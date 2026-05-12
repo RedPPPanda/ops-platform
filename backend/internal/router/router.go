@@ -3,7 +3,9 @@ package router
 import (
 	"net/http"
 
+	"ops-platform/backend/internal/api"
 	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/middleware"
 
 	"github.com/gin-gonic/gin"
 )
@@ -32,13 +34,24 @@ func SetupRouter() *gin.Engine {
 		c.JSON(http.StatusOK, status)
 	})
 
-	api := r.Group("/api/v1")
+	apiV1 := r.Group("/api/v1")
 	{
-		api.GET("/ping", func(c *gin.Context) {
+		apiV1.GET("/ping", func(c *gin.Context) {
 			c.JSON(http.StatusOK, gin.H{
 				"message": "pong",
 			})
 		})
+
+		auth := apiV1.Group("/auth")
+		{
+			auth.POST("/login", api.Login)
+
+			authProtected := auth.Group("")
+			authProtected.Use(middleware.AuthRequired())
+			{
+				authProtected.GET("/me", api.Me)
+			}
+		}
 	}
 
 	return r

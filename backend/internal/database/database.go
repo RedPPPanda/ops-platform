@@ -2,9 +2,12 @@ package database
 
 import (
 	"context"
+	"log"
 	"time"
 
 	"ops-platform/backend/internal/config"
+	"ops-platform/backend/internal/models"
+	"ops-platform/backend/internal/services"
 
 	"github.com/redis/go-redis/v9"
 	"gorm.io/driver/postgres"
@@ -30,6 +33,15 @@ func InitPostgres(cfg *config.Config) error {
 	sqlDB.SetConnMaxLifetime(time.Hour)
 
 	DB = db
+
+	if err := autoMigrate(); err != nil {
+		return err
+	}
+
+	if err := seedAdminUser(); err != nil {
+		return err
+	}
+
 	return nil
 }
 
@@ -41,4 +53,41 @@ func InitRedis(cfg *config.Config) error {
 	})
 
 	return RDB.Ping(context.Background()).Err()
+}
+
+func autoMigrate() error {
+	return DB.AutoMigrate(
+		&models.User{},
+	)
+}
+
+func seedAdminUser() error {
+	var count int64
+	if err := DB.Model(&models.User{}).Where("username = ?", "admin").Count(&count).Error; err != nil {
+		return err
+	}
+
+	if count > 0 {
+		return nil
+	}
+
+	hash, err := services.HashPassword("admin123")
+	if err != nil {
+		return err
+	}
+
+	user := models.User{
+		Username:     "admin",
+		PasswordHash: hash,
+		Nickname:     "系统管理员",
+		Role:         "admin",
+		Status:       "active",
+	}
+
+	if err := DB.Create(&user).Error; err != nil {
+		return err
+	}
+
+	log.Println("default admin user created: admin / admin123")
+	return nil
 }
