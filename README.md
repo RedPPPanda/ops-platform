@@ -1,3 +1,677 @@
 # Ops Platform
 
-运维管理平台
+运维管理平台，用于统一管理集群资产、任务执行、监控告警、日志审计、用户权限、Slurm 作业、GPFS 存储、Kubernetes 资源等运维对象。
+
+---
+
+# 1. 项目目标
+
+本项目目标是建设一个面向服务器集群 / HPC / 私有云环境的统一运维管理平台，提供以下能力：
+
+- 集群与节点资产管理
+- 批量命令执行
+- SSH / pdsh 任务封装
+- Slurm 作业查询与管理
+- GPFS / IBM Storage Scale 状态与配额管理
+- Prometheus 告警接入
+- 操作审计
+- 用户与权限管理
+- WebSocket 实时任务输出
+- 报表导出
+- Kubernetes 资源管理
+- 自动化巡检与修复
+- 日志与告警统一中心
+- 多集群统一管理
+- AI 运维分析能力
+
+---
+
+# 2. 总体技术架构
+
+```text
+Browser
+    │
+    │ HTTP / HTTPS / WebSocket
+    ▼
+Caddy / Nginx
+    │
+    ▼
+Vue3 Frontend
+    │
+    ▼
+Go Backend API
+    │
+    ├── PostgreSQL
+    ├── Redis
+    ├── Prometheus
+    ├── Alertmanager
+    ├── Slurm
+    ├── GPFS
+    ├── Kubernetes API
+    ├── Loki / OpenSearch
+    ├── SSH / pdsh
+    ├── Python Plugin Runtime
+    └── Go Agent
+```
+
+---
+
+# 3. 技术栈设计
+
+## 3.1 前端
+
+### 技术选型
+
+- Vue 3
+- TypeScript
+- Vite
+- Element Plus
+- Pinia
+- Vue Router
+- Axios
+- ECharts
+- xterm.js
+
+### 前端职责
+
+- 登录认证
+- 资产管理页面
+- 批量命令执行页面
+- WebSocket 实时输出
+- 告警展示
+- 监控图表
+- Slurm 作业管理
+- GPFS 配额展示
+- 用户与权限管理
+- 审计日志展示
+- Web SSH 页面
+
+### 目录建议
+
+```text
+frontend/
+├── src/
+│   ├── api/
+│   ├── assets/
+│   ├── components/
+│   ├── layouts/
+│   ├── router/
+│   ├── stores/
+│   ├── views/
+│   ├── styles/
+│   └── main.ts
+├── public/
+├── package.json
+└── vite.config.ts
+```
+
+---
+
+## 3.2 后端
+
+### 技术选型
+
+- Golang 1.24+
+- Gin / Echo
+- GORM / SQLX
+- Casbin
+- JWT
+- Redis
+- WebSocket
+- gRPC
+- Prometheus SDK
+- SSH Client
+
+### 后端职责
+
+- REST API
+- WebSocket 实时通信
+- JWT 认证
+- RBAC 权限控制
+- SSH / Slurm / GPFS 调用
+- Agent 通信
+- Prometheus 指标聚合
+- 告警接收
+- 审计日志记录
+- 任务调度
+- 配置中心
+
+### 目录建议
+
+```text
+backend/
+├── cmd/
+├── internal/
+│   ├── api/
+│   ├── auth/
+│   ├── config/
+│   ├── database/
+│   ├── middleware/
+│   ├── models/
+│   ├── modules/
+│   ├── services/
+│   ├── websocket/
+│   ├── scheduler/
+│   ├── agent/
+│   └── utils/
+├── pkg/
+├── scripts/
+├── go.mod
+└── main.go
+```
+
+---
+
+## 3.3 Python 插件层
+
+### 用途
+
+- GPFS 运维脚本
+- Slurm 分析脚本
+- AI 运维分析
+- 日志分析
+- 临时运维工具
+- 历史脚本兼容
+
+### 技术方案
+
+- Python 3.12
+- FastAPI（可选）
+- Celery（可选）
+
+---
+
+## 3.4 Agent 设计
+
+### 技术方案
+
+- Golang
+- gRPC / HTTP
+- WebSocket
+- Prometheus Exporter
+
+### Agent 职责
+
+- 节点资源采集
+- GPU 信息采集
+- Slurm 状态采集
+- 日志采集
+- 命令执行
+- 文件分发
+- 自动化修复
+- 心跳上报
+
+### Agent 特性
+
+- 单二进制部署
+- 低资源占用
+- 自动重连
+- 支持离线缓存
+- 支持批量升级
+
+---
+
+## 3.5 数据库
+
+### 技术选型
+
+- PostgreSQL 16
+
+### 存储内容
+
+- 用户信息
+- 角色权限
+- 集群信息
+- 节点资产
+- 节点标签
+- 执行任务
+- 执行日志
+- 审计日志
+- 告警事件
+- 巡检记录
+- 系统配置
+
+### 推荐核心表
+
+```text
+users
+roles
+permissions
+clusters
+nodes
+node_tags
+jobs
+job_logs
+alerts
+audit_logs
+slurm_jobs
+gpfs_quotas
+system_configs
+```
+
+---
+
+## 3.6 缓存与队列
+
+### 技术选型
+
+- Redis
+
+### 用途
+
+- Session 缓存
+- WebSocket 状态
+- 任务队列
+- 分布式锁
+- 限流
+- 实时任务状态
+
+---
+
+## 3.7 监控系统
+
+### 技术选型
+
+- Prometheus
+- Grafana
+- Alertmanager
+
+### 监控内容
+
+- 节点资源
+- GPU 使用率
+- Slurm 状态
+- GPFS 状态
+- API 服务状态
+- Redis/PostgreSQL 状态
+
+---
+
+## 3.8 日志系统
+
+### 当前推荐
+
+- Loki
+
+### 后期可选
+
+- OpenSearch
+
+### 日志内容
+
+- 系统日志
+- 审计日志
+- SSH 执行日志
+- Agent 日志
+- API 日志
+
+---
+
+## 3.9 权限系统
+
+### 技术方案
+
+- JWT
+- RBAC
+- Casbin
+
+### 角色建议
+
+- Super Admin
+- Cluster Admin
+- Operator
+- Auditor
+- Readonly User
+
+### 权限维度
+
+- 菜单权限
+- API 权限
+- 集群权限
+- 节点权限
+- 命令执行权限
+- 高危操作权限
+
+---
+
+## 3.10 SSH 与集群控制
+
+### 当前阶段
+
+- SSH
+- pdsh
+
+### 后期扩展
+
+- Ansible（可选）
+
+### 支持功能
+
+- 批量命令
+- 文件分发
+- 日志采集
+- 自动化修复
+- 节点巡检
+- 配置同步
+
+---
+
+# 4. 核心功能模块
+
+## 4.1 资产管理
+
+### 功能
+
+- 节点列表
+- IP 管理
+- 节点角色
+- GPU 信息
+- CPU / 内存信息
+- 系统版本
+- 网络信息
+- 标签管理
+
+---
+
+## 4.2 批量命令执行
+
+### 功能
+
+- 节点选择
+- 实时输出
+- 并发控制
+- 超时控制
+- 命令模板
+- 高危命令拦截
+- 审计日志
+
+---
+
+## 4.3 Slurm 管理
+
+### 功能
+
+- 节点状态
+- 分区状态
+- 作业查询
+- 作业取消
+- sacct 查询
+- 用户资源统计
+- GPU 使用情况
+
+---
+
+## 4.4 GPFS 管理
+
+### 功能
+
+- 节点状态
+- 文件系统状态
+- 配额查询
+- Fileset 查询
+- License 查询
+- 挂载检查
+
+---
+
+## 4.5 Kubernetes 管理
+
+### 功能
+
+- Node 查询
+- Pod 查询
+- Namespace 管理
+- Deployment 管理
+- 日志查看
+- Event 查询
+
+---
+
+## 4.6 告警中心
+
+### 功能
+
+- 告警列表
+- 告警确认
+- 告警恢复
+- 告警静默
+- 告警等级
+- 告警统计
+
+---
+
+## 4.7 审计系统
+
+### 记录内容
+
+- 登录行为
+- 命令执行
+- 权限变更
+- 节点变更
+- 配置修改
+- 告警处理
+
+---
+
+## 4.8 报表系统
+
+### 支持报表
+
+- 节点资源报表
+- Slurm 作业报表
+- GPFS 配额报表
+- GPU 使用率报表
+- 告警统计报表
+
+---
+
+# 5. 部署架构
+
+## 5.1 开发环境
+
+### 环境
+
+- Ubuntu 24.04 LTS
+- 4C8G
+- Docker Compose
+
+### 运行方式
+
+```text
+Vue Dev Server
+Go Backend Dev Server
+PostgreSQL Container
+Redis Container
+Prometheus Container
+Grafana Container
+Loki Container
+```
+
+---
+
+## 5.2 生产环境
+
+### 初期
+
+- Docker Compose
+- Caddy / Nginx
+- 单 PostgreSQL
+- 单 Redis
+
+### 后期
+
+- Kubernetes
+- 多实例 Go Backend
+- Redis 队列
+- Go Worker 横向扩展
+- PostgreSQL 主从
+
+---
+
+# 6. 推荐目录结构
+
+```text
+ops-platform/
+├── backend/
+├── frontend/
+├── agent/
+├── deploy/
+├── scripts/
+├── docs/
+├── monitoring/
+├── logs/
+├── tools/
+├── README.md
+└── .gitignore
+```
+
+---
+
+# 7. 开发计划
+
+# 第一阶段：基础框架
+
+预计：1~2 周
+
+## 目标
+
+- 初始化 GitHub 仓库
+- 初始化 Vue3
+- 初始化 Go Backend
+- 接入 PostgreSQL
+- 接入 Redis
+- 登录认证
+- RBAC 基础权限
+
+## 输出
+
+- 登录页面
+- 用户表
+- JWT 登录接口
+- 基础后台框架
+
+---
+
+# 第二阶段：资产管理
+
+预计：1~2 周
+
+## 目标
+
+- 节点资产表
+- 节点标签
+- 集群管理
+- 节点搜索
+- 节点状态同步
+
+## 输出
+
+- 节点列表页面
+- 节点详情页面
+- 节点 API
+
+---
+
+# 第三阶段：命令执行系统
+
+预计：2~3 周
+
+## 目标
+
+- SSH 执行
+- pdsh 批量执行
+- WebSocket 实时输出
+- 审计日志
+
+## 输出
+
+- 批量执行页面
+- 实时输出窗口
+- 历史任务页面
+
+---
+
+# 第四阶段：HPC 集成
+
+预计：2~4 周
+
+## 目标
+
+- Slurm 接入
+- GPFS 接入
+- GPU 资源统计
+
+## 输出
+
+- Slurm 作业页面
+- GPFS 配额页面
+- GPU 使用率页面
+
+---
+
+# 第五阶段：监控与告警
+
+预计：1~2 周
+
+## 目标
+
+- Prometheus API
+- Alertmanager Webhook
+- 告警中心
+
+## 输出
+
+- 告警列表
+- 告警统计
+- 告警确认
+
+---
+
+# 第六阶段：平台完善
+
+预计：长期
+
+## 目标
+
+- Kubernetes 集成
+- Loki / OpenSearch 集成
+- 自动化修复
+- 多集群统一管理
+- 工单系统
+- AI 运维分析
+
+---
+
+# 8. 当前推荐开发环境
+
+## 系统
+
+- Ubuntu 24.04 LTS
+
+## IDE
+
+- VS Code Remote SSH
+
+## 开发方式
+
+```text
+Windows/macOS/Linux
+        │
+        ▼
+VS Code Remote SSH
+        │
+        ▼
+Ubuntu 开发服务器
+```
+
+## 推荐软件
+
+- Docker
+- Docker Compose
+- Git
+- Node.js 22 LTS
+- Golang 1.24+
+- Python 3.12
+
+---
+
