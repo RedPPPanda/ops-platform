@@ -1,7 +1,6 @@
 package api
 
 import (
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -168,7 +167,7 @@ func GetClusterStatusSummary(c *gin.Context) {
 	}
 
 	var summary ClusterStatusSummary
-	if ok, err := cache.GetJSON(c.Request.Context(), clusterStatusCacheKey(cluster.ID), &summary); err != nil {
+	if ok, err := cache.GetJSON(c.Request.Context(), cache.ClusterSummaryKey(cluster.ID), &summary); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster status cache failed"})
 		return
 	} else if ok {
@@ -344,7 +343,7 @@ func GetNodeStatus(c *gin.Context) {
 	}
 
 	var snapshot NodeStatusSnapshot
-	if ok, err := cache.GetJSON(c.Request.Context(), nodeStatusCacheKey(node.ID), &snapshot); err != nil {
+	if ok, err := cache.GetJSON(c.Request.Context(), cache.NodeStatusKey(node.ID), &snapshot); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load node status cache failed"})
 		return
 	} else if ok {
@@ -483,14 +482,6 @@ func defaultString(value string, fallback string) string {
 		return fallback
 	}
 	return value
-}
-
-func nodeStatusCacheKey(id uint) string {
-	return fmt.Sprintf("ops:node:status:%d", id)
-}
-
-func clusterStatusCacheKey(id uint) string {
-	return fmt.Sprintf("ops:cluster:summary:%d", id)
 }
 
 func pagination(c *gin.Context) (int, int) {

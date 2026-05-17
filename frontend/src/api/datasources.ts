@@ -36,6 +36,17 @@ export interface DataSourcePayload {
   cluster_ids: number[]
 }
 
+export interface DataSourceSyncResult {
+  data_source_id: number
+  clusters: Array<{
+    cluster_id: number
+    code: string
+    online: number
+    offline: number
+    total: number
+  }>
+}
+
 export async function getDataSources(params: {
   page: number
   page_size: number
@@ -60,4 +71,8 @@ export async function deleteDataSource(id: number): Promise<{ deleted: boolean }
 
 export async function checkDataSource(id: number): Promise<DataSourceItem> {
   return request.post(`/api/v1/datasources/${id}/check`)
+}
+
+export async function syncDataSourceStatus(id: number): Promise<DataSourceSyncResult> {
+  return request.post(`/api/v1/datasources/${id}/sync-status`)
 }

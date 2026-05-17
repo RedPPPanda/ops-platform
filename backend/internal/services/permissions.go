@@ -44,6 +44,7 @@ var roleDefinitions = map[string]RoleDefinition{
 			"asset_read_*",
 			"datasource_read_*",
 			"datasource_write_check",
+			"datasource_write_sync",
 			"job_read_*",
 			"alert_read_*",
 		},

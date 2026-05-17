@@ -44,9 +44,10 @@
           <el-table-column label="最近检查" min-width="170">
             <template #default="{ row }">{{ formatTime(row.last_checked_at) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="250" fixed="right">
+          <el-table-column label="操作" width="330" fixed="right">
             <template #default="{ row }">
               <el-button size="small" :loading="checkingID === row.id" @click="check(row)">检查</el-button>
+              <el-button size="small" :loading="syncingID === row.id" @click="syncStatus(row)">同步状态</el-button>
               <el-button size="small" @click="openEdit(row)">编辑</el-button>
               <el-button size="small" type="danger" @click="remove(row)">删除</el-button>
             </template>
@@ -136,6 +137,7 @@ import {
   createDataSource,
   deleteDataSource,
   getDataSources,
+  syncDataSourceStatus,
   updateDataSource,
   type DataSourceItem,
   type DataSourcePayload,
@@ -145,6 +147,7 @@ const pageSize = 20
 const loading = ref(false)
 const saving = ref(false)
 const checkingID = ref<number | null>(null)
+const syncingID = ref<number | null>(null)
 const items = ref<DataSourceItem[]>([])
 const clusters = ref<ClusterItem[]>([])
 const total = ref(0)
@@ -264,6 +267,19 @@ async function check(item: DataSourceItem) {
     ElMessage.error('检查数据源失败')
   } finally {
     checkingID.value = null
+  }
+}
+
+async function syncStatus(item: DataSourceItem) {
+  syncingID.value = item.id
+  try {
+    const res = await syncDataSourceStatus(item.id)
+    const total = res.clusters.reduce((sum, cluster) => sum + cluster.total, 0)
+    ElMessage.success(`已同步 ${res.clusters.length} 个集群，${total} 个目标`)
+  } catch (error) {
+    ElMessage.error('同步状态失败')
+  } finally {
+    syncingID.value = null
   }
 }
 

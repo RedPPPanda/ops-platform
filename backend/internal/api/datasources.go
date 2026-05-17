@@ -2,12 +2,16 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
+	"ops-platform/backend/internal/cache"
 	"ops-platform/backend/internal/database"
 	"ops-platform/backend/internal/models"
 
@@ -48,6 +52,31 @@ type DataSourceResponse struct {
 	LastCheckMessage string           `json:"last_check_message"`
 	CreatedAt        time.Time        `json:"created_at"`
 	UpdatedAt        time.Time        `json:"updated_at"`
+}
+
+type PrometheusQueryResponse struct {
+	Status string `json:"status"`
+	Data   struct {
+		ResultType string                  `json:"resultType"`
+		Result     []PrometheusQueryResult `json:"result"`
+	} `json:"data"`
+	Error string `json:"error"`
+}
+
+type PrometheusQueryResult struct {
+	Metric map[string]string `json:"metric"`
+	Value  []any             `json:"value"`
+}
+
+type DataSourceSyncResult struct {
+	DataSourceID uint `json:"data_source_id"`
+	Clusters     []struct {
+		ClusterID uint   `json:"cluster_id"`
+		Code      string `json:"code"`
+		Online    int64  `json:"online"`
+		Offline   int64  `json:"offline"`
+		Total     int64  `json:"total"`
+	} `json:"clusters"`
 }
 
 func ListDataSources(c *gin.Context) {
@@ -206,6 +235,79 @@ func CheckDataSource(c *gin.Context) {
 	c.JSON(http.StatusOK, dataSourceResponse(dataSource))
 }
 
+func SyncDataSourceStatus(c *gin.Context) {
+	var dataSource models.DataSource
+	if err := database.DB.Preload("Clusters").Where("id = ?", c.Param("id")).First(&dataSource).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "data source not found"})
+		return
+	}
+	if dataSource.Type != "prometheus" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported data source type"})
+		return
+	}
+	if len(dataSource.Clusters) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "data source has no bound clusters"})
+		return
+	}
+
+	result := DataSourceSyncResult{DataSourceID: dataSource.ID}
+	ttl := time.Duration(configInt(dataSource.Config, "cache_ttl_seconds", 120)) * time.Second
+	now := time.Now()
+
+	for _, cluster := range dataSource.Clusters {
+		query := prometheusClusterQuery(dataSource.Config, cluster.Code)
+		queryResult, err := queryPrometheus(c.Request.Context(), dataSource, query)
+		if err != nil {
+			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "cluster": cluster.Code})
+			return
+		}
+
+		var online int64
+		var offline int64
+		for _, item := range queryResult.Data.Result {
+			if prometheusSampleValue(item) > 0 {
+				online++
+			} else {
+				offline++
+			}
+		}
+
+		summary := ClusterStatusSummary{
+			ClusterID:  cluster.ID,
+			Source:     "prometheus",
+			ObservedAt: &now,
+			StatusCounts: []ClusterStatusCount{
+				{Status: "online", Count: online},
+				{Status: "offline", Count: offline},
+			},
+			Metrics: models.JSONB{
+				"target_count": online + offline,
+				"query":        query,
+			},
+		}
+		if err := cache.SetJSON(c.Request.Context(), cache.ClusterSummaryKey(cluster.ID), summary, ttl); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "cache cluster summary failed"})
+			return
+		}
+
+		result.Clusters = append(result.Clusters, struct {
+			ClusterID uint   `json:"cluster_id"`
+			Code      string `json:"code"`
+			Online    int64  `json:"online"`
+			Offline   int64  `json:"offline"`
+			Total     int64  `json:"total"`
+		}{
+			ClusterID: cluster.ID,
+			Code:      cluster.Code,
+			Online:    online,
+			Offline:   offline,
+			Total:     online + offline,
+		})
+	}
+
+	c.JSON(http.StatusOK, result)
+}
+
 func dataSourceFromRequest(req DataSourceRequest, existing *models.DataSource) (models.DataSource, error) {
 	dataSourceType := strings.ToLower(defaultString(req.Type, "prometheus"))
 	if dataSourceType != "prometheus" {
@@ -307,6 +409,80 @@ func checkPrometheus(ctx context.Context, dataSource models.DataSource) (string,
 	return "healthy", "ok"
 }
 
+func queryPrometheus(ctx context.Context, dataSource models.DataSource, query string) (PrometheusQueryResponse, error) {
+	var decoded PrometheusQueryResponse
+
+	timeout := time.Duration(dataSource.TimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	endpoint := dataSource.URL + "/api/v1/query?query=" + url.QueryEscape(query)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return decoded, err
+	}
+	applyDataSourceAuth(req, dataSource)
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return decoded, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return decoded, fmt.Errorf("prometheus returned status %d", resp.StatusCode)
+	}
+
+	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
+		return decoded, err
+	}
+	if decoded.Status != "success" {
+		if decoded.Error != "" {
+			return decoded, errors.New(decoded.Error)
+		}
+		return decoded, fmt.Errorf("prometheus query failed")
+	}
+
+	return decoded, nil
+}
+
+func prometheusClusterQuery(config models.JSONB, clusterCode string) string {
+	statusQuery := configString(config, "status_query", "up")
+	clusterLabel := configString(config, "cluster_label", "cluster")
+
+	if strings.Contains(statusQuery, "$cluster") {
+		return strings.ReplaceAll(statusQuery, "$cluster", clusterCode)
+	}
+	if strings.Contains(statusQuery, "{") {
+		return statusQuery
+	}
+
+	return fmt.Sprintf(`%s{%s="%s"}`, statusQuery, clusterLabel, clusterCode)
+}
+
+func prometheusSampleValue(item PrometheusQueryResult) float64 {
+	if len(item.Value) < 2 {
+		return 0
+	}
+
+	switch value := item.Value[1].(type) {
+	case string:
+		parsed, err := strconv.ParseFloat(value, 64)
+		if err != nil {
+			return 0
+		}
+		return parsed
+	case float64:
+		return value
+	default:
+		return 0
+	}
+}
+
 func applyDataSourceAuth(req *http.Request, dataSource models.DataSource) {
 	switch dataSource.AuthType {
 	case "basic":
@@ -315,6 +491,47 @@ func applyDataSourceAuth(req *http.Request, dataSource models.DataSource) {
 		if dataSource.Token != "" {
 			req.Header.Set("Authorization", "Bearer "+dataSource.Token)
 		}
+	}
+}
+
+func configString(config models.JSONB, key string, fallback string) string {
+	if config == nil {
+		return fallback
+	}
+	value, ok := config[key]
+	if !ok {
+		return fallback
+	}
+	typed, ok := value.(string)
+	if !ok || strings.TrimSpace(typed) == "" {
+		return fallback
+	}
+	return strings.TrimSpace(typed)
+}
+
+func configInt(config models.JSONB, key string, fallback int) int {
+	if config == nil {
+		return fallback
+	}
+	value, ok := config[key]
+	if !ok {
+		return fallback
+	}
+	switch typed := value.(type) {
+	case int:
+		return typed
+	case int64:
+		return int(typed)
+	case float64:
+		return int(typed)
+	case string:
+		parsed, err := strconv.Atoi(typed)
+		if err != nil {
+			return fallback
+		}
+		return parsed
+	default:
+		return fallback
 	}
 }
 

@@ -190,6 +190,12 @@ func SetupRouter() *gin.Engine {
 				middleware.Audit("datasource.check", "datasource"),
 				api.CheckDataSource,
 			)
+			dataSourceRoutes.POST(
+				"/:id/sync-status",
+				middleware.RequirePermission("datasource_write_sync"),
+				middleware.Audit("datasource.sync", "datasource"),
+				api.SyncDataSourceStatus,
+			)
 		}
 
 		assetRoutes := apiV1.Group("/assets")

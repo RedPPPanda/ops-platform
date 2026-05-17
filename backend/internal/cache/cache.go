@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"ops-platform/backend/internal/database"
@@ -49,4 +50,12 @@ func Delete(ctx context.Context, key string) error {
 	}
 
 	return database.RDB.Del(ctx, key).Err()
+}
+
+func NodeStatusKey(id uint) string {
+	return fmt.Sprintf("ops:node:status:%d", id)
+}
+
+func ClusterSummaryKey(id uint) string {
+	return fmt.Sprintf("ops:cluster:summary:%d", id)
 }
