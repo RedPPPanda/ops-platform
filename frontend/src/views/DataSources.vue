@@ -112,28 +112,9 @@
             <el-option label="disabled" value="disabled" />
           </el-select>
         </el-form-item>
-        <div class="form-section">解析配置</div>
-        <el-form-item label="集群标签">
-          <el-input v-model="parserForm.cluster_label" placeholder="cluster" />
-        </el-form-item>
-        <el-form-item label="实例标签">
-          <el-input v-model="parserForm.instance_label" placeholder="instance" />
-        </el-form-item>
-        <el-form-item label="角色标签">
-          <el-input v-model="parserForm.role_label" placeholder="role" />
-        </el-form-item>
-        <el-form-item label="Job 标签">
-          <el-input v-model="parserForm.job_label" placeholder="job" />
-        </el-form-item>
-        <el-form-item label="状态查询">
-          <el-input v-model="parserForm.status_query" placeholder="up" />
-        </el-form-item>
-        <el-form-item label="缓存 TTL">
-          <el-input-number v-model="parserForm.cache_ttl_seconds" :min="10" :max="3600" controls-position="right" />
-        </el-form-item>
         <el-form-item label="参数">
-          <el-input v-model="configText" type="textarea" :rows="7" placeholder='{"instance_label":"instance"}' />
-          <div class="field-help">JSON 扩展参数会与上方解析配置合并保存。</div>
+          <el-input v-model="configText" type="textarea" :rows="5" placeholder="{}" />
+          <div class="field-help">连接扩展参数。指标解析规则请在“指标配置”中维护。</div>
         </el-form-item>
         <el-form-item label="说明">
           <el-input v-model="form.description" />
@@ -195,15 +176,6 @@ const form = reactive<DataSourcePayload>({
   cluster_ids: [],
 })
 
-const parserForm = reactive({
-  cluster_label: 'cluster',
-  instance_label: 'instance',
-  role_label: 'role',
-  job_label: 'job',
-  status_query: 'up',
-  cache_ttl_seconds: 120,
-})
-
 async function loadData() {
   loading.value = true
   try {
@@ -237,7 +209,6 @@ function openCreate() {
     config: {},
     cluster_ids: [],
   })
-  resetParserForm({})
   configText.value = '{}'
   dialogVisible.value = true
 }
@@ -259,8 +230,7 @@ function openEdit(item: DataSourceItem) {
     config,
     cluster_ids: item.cluster_ids || [],
   })
-  resetParserForm(config)
-  configText.value = JSON.stringify(advancedConfig(config), null, 2)
+  configText.value = JSON.stringify(config, null, 2)
   dialogVisible.value = true
 }
 
@@ -273,7 +243,7 @@ async function save() {
     return
   }
 
-  const payload = { ...form, config: buildConfig(config) }
+  const payload = { ...form, config }
   saving.value = true
   try {
     if (editing.value) {
@@ -354,55 +324,6 @@ function formatTime(value?: string) {
   return new Date(value).toLocaleString()
 }
 
-function resetParserForm(config: Record<string, unknown>) {
-  Object.assign(parserForm, {
-    cluster_label: stringConfig(config, 'cluster_label', 'cluster'),
-    instance_label: stringConfig(config, 'instance_label', 'instance'),
-    role_label: stringConfig(config, 'role_label', 'role'),
-    job_label: stringConfig(config, 'job_label', 'job'),
-    status_query: stringConfig(config, 'status_query', 'up'),
-    cache_ttl_seconds: numberConfig(config, 'cache_ttl_seconds', 120),
-  })
-}
-
-function buildConfig(extra: Record<string, unknown>) {
-  return {
-    ...extra,
-    cluster_label: parserForm.cluster_label || 'cluster',
-    instance_label: parserForm.instance_label || 'instance',
-    role_label: parserForm.role_label || 'role',
-    job_label: parserForm.job_label || 'job',
-    status_query: parserForm.status_query || 'up',
-    cache_ttl_seconds: parserForm.cache_ttl_seconds || 120,
-  }
-}
-
-function advancedConfig(config: Record<string, unknown>) {
-  const result = { ...config }
-  delete result.cluster_label
-  delete result.instance_label
-  delete result.role_label
-  delete result.job_label
-  delete result.status_query
-  delete result.cache_ttl_seconds
-  return result
-}
-
-function stringConfig(config: Record<string, unknown>, key: string, fallback: string) {
-  const value = config[key]
-  return typeof value === 'string' && value ? value : fallback
-}
-
-function numberConfig(config: Record<string, unknown>, key: string, fallback: number) {
-  const value = config[key]
-  if (typeof value === 'number') return value
-  if (typeof value === 'string') {
-    const parsed = Number(value)
-    if (Number.isFinite(parsed)) return parsed
-  }
-  return fallback
-}
-
 watch([keyword, status], () => {
   page.value = 1
   loadData()
@@ -441,10 +362,4 @@ onMounted(loadData)
   line-height: 1.5;
 }
 
-.form-section {
-  margin: 4px 0 14px 110px;
-  color: var(--ops-text);
-  font-size: 14px;
-  font-weight: 650;
-}
 </style>

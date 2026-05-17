@@ -69,6 +69,7 @@ func autoMigrate() error {
 		&models.Node{},
 		&models.DataSource{},
 		&models.DataSourceCluster{},
+		&models.MetricProfile{},
 	)
 }
 

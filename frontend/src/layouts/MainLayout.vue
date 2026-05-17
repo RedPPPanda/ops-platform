@@ -22,6 +22,10 @@
           <el-icon><Connection /></el-icon>
           <span>数据源</span>
         </el-menu-item>
+        <el-menu-item index="/metric-profiles">
+          <el-icon><Operation /></el-icon>
+          <span>指标配置</span>
+        </el-menu-item>
         <el-menu-item index="/security">
           <el-icon><Lock /></el-icon>
           <span>权限与安全</span>
@@ -56,7 +60,7 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import { useRoute } from 'vue-router'
-import { Connection, Lock, Monitor, SwitchButton, Tickets, User } from '@element-plus/icons-vue'
+import { Connection, Lock, Monitor, Operation, SwitchButton, Tickets, User } from '@element-plus/icons-vue'
 import { useAuthStore } from '../stores/auth'
 
 const route = useRoute()

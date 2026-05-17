@@ -273,11 +273,11 @@ func SyncDataSourceStatus(c *gin.Context) {
 	}
 
 	result := DataSourceSyncResult{DataSourceID: dataSource.ID}
-	ttl := time.Duration(configInt(dataSource.Config, "cache_ttl_seconds", 120)) * time.Second
 	now := time.Now()
 
 	for _, cluster := range dataSource.Clusters {
-		query := prometheusClusterQuery(dataSource.Config, cluster.Code)
+		config := metricProfileConfig(dataSource.ID, cluster.ID, 0, dataSource.Config)
+		query := prometheusClusterQuery(config, cluster.Code)
 		queryResult, err := queryPrometheus(c.Request.Context(), dataSource, query)
 		if err != nil {
 			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "cluster": cluster.Code})
@@ -294,6 +294,7 @@ func SyncDataSourceStatus(c *gin.Context) {
 			}
 		}
 
+		ttl := time.Duration(configInt(config, "cache_ttl_seconds", 120)) * time.Second
 		summary := ClusterStatusSummary{
 			ClusterID:  cluster.ID,
 			Source:     "prometheus",
@@ -346,21 +347,22 @@ func DiscoverDataSourceNodes(c *gin.Context) {
 	}
 
 	result := DataSourceDiscoverResult{DataSourceID: dataSource.ID}
-	ttl := time.Duration(configInt(dataSource.Config, "cache_ttl_seconds", 120)) * time.Second
 	now := time.Now()
 
 	for _, cluster := range dataSource.Clusters {
-		query := prometheusClusterQuery(dataSource.Config, cluster.Code)
+		config := metricProfileConfig(dataSource.ID, cluster.ID, 0, dataSource.Config)
+		query := prometheusClusterQuery(config, cluster.Code)
 		queryResult, err := queryPrometheus(c.Request.Context(), dataSource, query)
 		if err != nil {
 			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "cluster": cluster.Code})
 			return
 		}
 
-		discovered := aggregatePrometheusNodes(dataSource.Config, queryResult.Data.Result)
+		discovered := aggregatePrometheusNodes(config, queryResult.Data.Result)
 		var created int64
 		var updated int64
 
+		ttl := time.Duration(configInt(config, "cache_ttl_seconds", 120)) * time.Second
 		err = database.DB.Transaction(func(tx *gorm.DB) error {
 			for _, item := range discovered {
 				node, isCreated, err := upsertDiscoveredNode(tx, cluster.ID, item, now)
@@ -462,6 +464,31 @@ func dataSourceFromRequest(req DataSourceRequest, existing *models.DataSource) (
 		Description:    strings.TrimSpace(req.Description),
 		Config:         ensureJSONB(req.Config),
 	}, nil
+}
+
+func metricProfileConfig(dataSourceID uint, clusterID uint, nodeID uint, fallback models.JSONB) models.JSONB {
+	var profile models.MetricProfile
+	query := database.DB.Where("data_source_id = ? AND enabled = ?", dataSourceID, true)
+	if nodeID > 0 {
+		if err := query.Where("scope_type = ? AND node_id = ?", "node", nodeID).
+			Order("priority ASC, id ASC").
+			First(&profile).Error; err == nil {
+			return mergeJSONB(fallback, profile.Config)
+		}
+	}
+	if clusterID > 0 {
+		if err := query.Where("scope_type = ? AND cluster_id = ?", "cluster", clusterID).
+			Order("priority ASC, id ASC").
+			First(&profile).Error; err == nil {
+			return mergeJSONB(fallback, profile.Config)
+		}
+	}
+	if err := query.Where("scope_type = ?", "global").
+		Order("priority ASC, id ASC").
+		First(&profile).Error; err == nil {
+		return mergeJSONB(fallback, profile.Config)
+	}
+	return ensureJSONB(fallback)
 }
 
 func replaceDataSourceClusters(tx *gorm.DB, dataSourceID uint, clusterIDs []uint) error {

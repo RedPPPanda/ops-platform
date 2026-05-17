@@ -469,6 +469,18 @@ func clusterExists(id uint) bool {
 	return err == nil && count > 0
 }
 
+func nodeExists(id uint) bool {
+	var count int64
+	err := database.DB.Model(&models.Node{}).Where("id = ?", id).Count(&count).Error
+	return err == nil && count > 0
+}
+
+func dataSourceExists(id uint) bool {
+	var count int64
+	err := database.DB.Model(&models.DataSource{}).Where("id = ?", id).Count(&count).Error
+	return err == nil && count > 0
+}
+
 func ensureJSONB(value models.JSONB) models.JSONB {
 	if value == nil {
 		return models.JSONB{}
