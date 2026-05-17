@@ -101,6 +101,34 @@ export interface NodeMetricsResponse {
   panels: NodeMetricPanel[]
 }
 
+export interface NodeTableMetricValue {
+  value?: number
+  status: string
+  message: string
+  observed_at?: string
+}
+
+export interface NodeTableMetricColumn {
+  key: string
+  title: string
+  unit: string
+  type: string
+}
+
+export interface NodeTableMetricRow {
+  node_id: number
+  hostname: string
+  values: Record<string, NodeTableMetricValue>
+}
+
+export interface NodeTableMetricsResponse {
+  cluster_id: number
+  source: string
+  observed_at?: string
+  columns: NodeTableMetricColumn[]
+  rows: NodeTableMetricRow[]
+}
+
 export interface ClusterMetricsResponse {
   cluster_id: number
   source: string
@@ -140,6 +168,12 @@ export async function getClusterStatus(id: number): Promise<ClusterStatusSummary
 
 export async function getClusterMetrics(id: number): Promise<ClusterMetricsResponse> {
   return request.get(`/api/v1/assets/clusters/${id}/metrics`)
+}
+
+export async function getClusterNodeTableMetrics(id: number, nodeIds: number[]): Promise<NodeTableMetricsResponse> {
+  return request.get(`/api/v1/assets/clusters/${id}/node-table-metrics`, {
+    params: { node_ids: nodeIds.join(',') },
+  })
 }
 
 export async function getClusterNodes(

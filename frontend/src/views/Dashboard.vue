@@ -26,25 +26,6 @@
       </div>
     </div>
 
-    <div class="stat-grid">
-      <div class="stat-card">
-        <div class="stat-label">登记 CPU 核数</div>
-        <div class="stat-value resource-value">{{ registeredValue(overview?.capacity.cpu_core, '核') }}</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">登记内存</div>
-        <div class="stat-value resource-value">{{ registeredValue(overview?.capacity.memory_gb, 'GB') }}</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">登记 GPU</div>
-        <div class="stat-value resource-value">{{ registeredValue(overview?.capacity.gpu_count, '块') }}</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-label">数据来源</div>
-        <div class="stat-value resource-value">{{ overview?.source || '-' }}</div>
-      </div>
-    </div>
-
     <div class="panel">
       <div class="table-toolbar">
         <strong>平台状态</strong>
@@ -122,11 +103,6 @@ function statusCount(status: string) {
   return overview.value?.status_counts.find((item) => item.status === status)?.count || 0
 }
 
-function registeredValue(value?: number, unit = '') {
-  if (!value) return '未登记'
-  return `${value}${unit}`
-}
-
 onMounted(async () => {
   try {
     const [healthRes, overviewRes] = await Promise.all([getHealth(), getSystemOverview()])
@@ -150,7 +126,4 @@ onMounted(async () => {
   margin-bottom: 16px;
 }
 
-.resource-value {
-  font-size: 24px;
-}
 </style>

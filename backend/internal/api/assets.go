@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -117,6 +118,34 @@ type ClusterMetricsResponse struct {
 	CacheKey   string            `json:"cache_key"`
 	CacheHit   bool              `json:"cache_hit"`
 	Panels     []NodeMetricPanel `json:"panels"`
+}
+
+type NodeTableMetricValue struct {
+	Value      *float64   `json:"value"`
+	Status     string     `json:"status"`
+	Message    string     `json:"message"`
+	ObservedAt *time.Time `json:"observed_at"`
+}
+
+type NodeTableMetricColumn struct {
+	Key   string `json:"key"`
+	Title string `json:"title"`
+	Unit  string `json:"unit"`
+	Type  string `json:"type"`
+}
+
+type NodeTableMetricRow struct {
+	NodeID   uint                            `json:"node_id"`
+	Hostname string                          `json:"hostname"`
+	Values   map[string]NodeTableMetricValue `json:"values"`
+}
+
+type NodeTableMetricsResponse struct {
+	ClusterID  uint                    `json:"cluster_id"`
+	Source     string                  `json:"source"`
+	ObservedAt *time.Time              `json:"observed_at"`
+	Columns    []NodeTableMetricColumn `json:"columns"`
+	Rows       []NodeTableMetricRow    `json:"rows"`
 }
 
 type metricPanelConfig struct {
@@ -296,6 +325,95 @@ func GetClusterMetrics(c *gin.Context) {
 	if err := cache.SetJSON(c.Request.Context(), cacheKey, response, ttl); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "cache cluster metrics failed"})
 		return
+	}
+
+	c.JSON(http.StatusOK, response)
+}
+
+func GetClusterNodeTableMetrics(c *gin.Context) {
+	var cluster models.Cluster
+	if err := database.DB.Where("id = ?", c.Param("id")).First(&cluster).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "cluster not found"})
+		return
+	}
+
+	var nodes []models.Node
+	nodeIDs := uniqueUint(parseUintList(c.Query("node_ids")))
+	query := database.DB.Where("cluster_id = ?", cluster.ID).Order("hostname ASC")
+	if len(nodeIDs) > 0 {
+		query = query.Where("id IN ?", nodeIDs)
+	}
+	if err := query.Find(&nodes).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load nodes failed"})
+		return
+	}
+	if len(nodes) == 0 {
+		c.JSON(http.StatusOK, NodeTableMetricsResponse{ClusterID: cluster.ID, Source: "database", Columns: []NodeTableMetricColumn{}, Rows: []NodeTableMetricRow{}})
+		return
+	}
+
+	dataSource, config, ok, err := clusterMetricProfile(cluster)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load node table metric profile failed"})
+		return
+	}
+	columns := metricPanelsFrom(config, "node_table_columns")
+	if !ok || len(columns) == 0 {
+		c.JSON(http.StatusOK, nodeTableEmptyResponse(cluster.ID, nodes, "none"))
+		return
+	}
+
+	now := time.Now()
+	response := NodeTableMetricsResponse{
+		ClusterID:  cluster.ID,
+		Source:     "prometheus",
+		ObservedAt: &now,
+		Columns:    make([]NodeTableMetricColumn, 0, len(columns)),
+		Rows:       nodeTableRows(nodes),
+	}
+
+	rowIndex := make(map[string]int, len(nodes))
+	for index, row := range response.Rows {
+		rowIndex[row.Hostname] = index
+	}
+	instanceLabel := metricLabelName(config, "instance", "instance")
+
+	for _, column := range columns {
+		response.Columns = append(response.Columns, NodeTableMetricColumn{
+			Key:   column.Key,
+			Title: column.Title,
+			Unit:  column.Unit,
+			Type:  defaultString(column.Type, "stat"),
+		})
+
+		renderedQuery := renderMetricQuery(column.Query, cluster.Code, "", "")
+		if strings.TrimSpace(renderedQuery) == "" {
+			fillTableColumnError(response.Rows, column.Key, "query is empty")
+			continue
+		}
+
+		queryResult, err := queryPrometheus(c.Request.Context(), dataSource, renderedQuery)
+		if err != nil {
+			fillTableColumnError(response.Rows, column.Key, err.Error())
+			continue
+		}
+
+		for _, result := range queryResult.Data.Result {
+			hostname := hostnameFromInstance(result.Metric[instanceLabel])
+			if hostname == "" {
+				continue
+			}
+			index, ok := rowIndex[hostname]
+			if !ok {
+				continue
+			}
+			value := prometheusSampleValue(result)
+			response.Rows[index].Values[column.Key] = NodeTableMetricValue{
+				Value:      &value,
+				Status:     "normal",
+				ObservedAt: prometheusSampleTimestamp(result),
+			}
+		}
 	}
 
 	c.JSON(http.StatusOK, response)
@@ -852,11 +970,58 @@ func renderMetricQuery(query string, clusterCode string, hostname string, instan
 	return replacer.Replace(query)
 }
 
+func nodeTableEmptyResponse(clusterID uint, nodes []models.Node, source string) NodeTableMetricsResponse {
+	return NodeTableMetricsResponse{
+		ClusterID: clusterID,
+		Source:    source,
+		Columns:   []NodeTableMetricColumn{},
+		Rows:      nodeTableRows(nodes),
+	}
+}
+
+func nodeTableRows(nodes []models.Node) []NodeTableMetricRow {
+	rows := make([]NodeTableMetricRow, 0, len(nodes))
+	for _, node := range nodes {
+		rows = append(rows, NodeTableMetricRow{
+			NodeID:   node.ID,
+			Hostname: node.Hostname,
+			Values:   map[string]NodeTableMetricValue{},
+		})
+	}
+	return rows
+}
+
+func fillTableColumnError(rows []NodeTableMetricRow, key string, message string) {
+	for index := range rows {
+		rows[index].Values[key] = NodeTableMetricValue{
+			Status:  "error",
+			Message: message,
+		}
+	}
+}
+
 func ensureJSONB(value models.JSONB) models.JSONB {
 	if value == nil {
 		return models.JSONB{}
 	}
 	return value
+}
+
+func parseUintList(value string) []uint {
+	parts := strings.Split(value, ",")
+	result := make([]uint, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		parsed, err := strconv.ParseUint(part, 10, 64)
+		if err != nil || parsed == 0 {
+			continue
+		}
+		result = append(result, uint(parsed))
+	}
+	return result
 }
 
 func defaultString(value string, fallback string) string {

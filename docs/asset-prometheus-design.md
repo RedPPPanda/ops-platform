@@ -110,6 +110,16 @@
       "ttl_seconds": 60
     }
   ],
+  "node_table_columns": [
+    {
+      "key": "cpu_usage",
+      "title": "CPU 使用率",
+      "type": "stat",
+      "unit": "%",
+      "query": "100 - (avg by(instance)(rate(node_cpu_seconds_total{cluster=\"$cluster\",mode=\"idle\"}[5m])) * 100)",
+      "ttl_seconds": 60
+    }
+  ],
   "cluster_panels": [
     {
       "key": "cluster_cpu_usage",
@@ -148,7 +158,7 @@ Redis 是优化层，不是唯一数据源。读取缓存失败应降级为数�
 
 Redis 缓存适合做前端可视化观测，但不建议做成可随意编辑的配置源。当前缓存观测页只读展示 `ops:*` 缓存键、用途、TTL、大小和脱敏后的 JSON 预览；接口需要 JWT 和 `system_read_cache` 权限。配置变更仍应落在 MetricProfile、数据源和调度任务中。
 
-平台仪表盘中的 CPU / 内存 / GPU 是资产主数据中已登记的硬件容量。Prometheus 可以提供运行时利用率，但不等同于资产容量；自动发现节点未写入硬件信息时，前端显示为“未登记”，避免把 0 误解为真实容量。
+平台仪表盘不展示人工登记的 CPU / 内存 / GPU 容量。节点列表和节点详情优先从 Prometheus 获取当前运行状态；`node_table_columns` 用于配置列表列，`node_panels` 用于配置详情页指标面板。这样 GPU 节点、IO 节点、计算节点可以绑定不同 MetricProfile，展示不同指标。
 
 ### 后续同步任务
 
@@ -244,6 +254,7 @@ AI 分析可以后置，先把可解释的规则、阈值、聚合结果做好�
 8. 节点详情读取 MetricProfile 指标面板并展示当前摘要。
 9. 集群详情读取 MetricProfile 指标面板并展示运行概览。
 10. Redis 缓存观测页。
+11. 节点列表显示模板 `node_table_columns`。
 
 ### 下一步
 

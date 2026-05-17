@@ -50,6 +50,9 @@
 - 节点详情指标面板：
   - 根据 MetricProfile `node_panels` 配置查询 Prometheus
   - 当前已验证在线状态、CPU 使用率、内存使用率
+- 节点列表显示模板：
+  - 根据 MetricProfile `node_table_columns` 配置 PromQL 列
+  - 按当前页节点批量查询并回填，支持不同集群/节点类型展示不同指标
 - 集群详情运行概览：
   - 根据 MetricProfile `cluster_panels` 配置查询 Prometheus
   - 当前已验证 Exporter 目标、在线目标、CPU 平均使用率、内存平均使用率
@@ -58,7 +61,7 @@
   - 接口需要 JWT 和 `system_read_cache` 权限
 - 仪表盘：
   - 读取真实集群数、节点数和节点状态分布
-  - CPU / 内存 / GPU 显示平台已登记资产容量；自动发现节点未登记硬件容量时显示“未登记”
+  - 不再展示人工登记的 CPU / 内存 / GPU 容量
 - Docker Compose 启动 PostgreSQL 和 Redis
 
 ## 本地开发
@@ -97,8 +100,9 @@ pnpm dev
 6. 已完成：节点详情读取 MetricProfile 指标面板并展示当前摘要
 7. 已完成：集群详情读取 MetricProfile 指标面板并展示运行概览
 8. 已完成：Redis 缓存观测页
-9. 进行中：异常节点 Top N 和 exporter 异常分析
-10. 后续：告警分析、Slurm/GPFS 查询、用户侧资源/作业查询
+9. 已完成：节点列表显示模板 `node_table_columns`
+10. 进行中：异常节点 Top N 和 exporter 异常分析
+11. 后续：告警分析、Slurm/GPFS 查询、用户侧资源/作业查询
 
 ## 资产与数据源设计
 

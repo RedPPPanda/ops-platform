@@ -105,6 +105,9 @@
         <el-form-item label="节点面板">
           <el-input v-model="nodePanelsText" type="textarea" :rows="7" placeholder="[]" />
         </el-form-item>
+        <el-form-item label="节点列表列">
+          <el-input v-model="nodeTableColumnsText" type="textarea" :rows="7" placeholder="[]" />
+        </el-form-item>
         <el-form-item label="集群面板">
           <el-input v-model="clusterPanelsText" type="textarea" :rows="7" placeholder="[]" />
         </el-form-item>
@@ -149,6 +152,7 @@ const dialogVisible = ref(false)
 const editing = ref<MetricProfileItem | null>(null)
 const configText = ref('{}')
 const nodePanelsText = ref('[]')
+const nodeTableColumnsText = ref('[]')
 const clusterPanelsText = ref('[]')
 
 const form = reactive<MetricProfilePayload>({
@@ -208,6 +212,7 @@ function openCreate() {
   resetParserForm({})
   configText.value = '{}'
   nodePanelsText.value = '[]'
+  nodeTableColumnsText.value = '[]'
   clusterPanelsText.value = '[]'
   dialogVisible.value = true
 }
@@ -228,6 +233,7 @@ function openEdit(item: MetricProfileItem) {
   resetParserForm(item.config || {})
   configText.value = JSON.stringify(advancedConfig(item.config || {}), null, 2)
   nodePanelsText.value = JSON.stringify(configPanels(item.config || {}, 'node_panels'), null, 2)
+  nodeTableColumnsText.value = JSON.stringify(configPanels(item.config || {}, 'node_table_columns'), null, 2)
   clusterPanelsText.value = JSON.stringify(configPanels(item.config || {}, 'cluster_panels'), null, 2)
   dialogVisible.value = true
 }
@@ -235,6 +241,7 @@ function openEdit(item: MetricProfileItem) {
 async function save() {
   let extra: Record<string, unknown>
   let nodePanels: unknown
+  let nodeTableColumns: unknown
   let clusterPanels: unknown
   try {
     extra = JSON.parse(configText.value || '{}')
@@ -249,17 +256,23 @@ async function save() {
     return
   }
   try {
+    nodeTableColumns = JSON.parse(nodeTableColumnsText.value || '[]')
+  } catch (error) {
+    ElMessage.error('节点列表列必须是合法 JSON')
+    return
+  }
+  try {
     clusterPanels = JSON.parse(clusterPanelsText.value || '[]')
   } catch (error) {
     ElMessage.error('集群面板必须是合法 JSON')
     return
   }
-  if (!Array.isArray(nodePanels) || !Array.isArray(clusterPanels)) {
+  if (!Array.isArray(nodePanels) || !Array.isArray(nodeTableColumns) || !Array.isArray(clusterPanels)) {
     ElMessage.error('面板配置必须是 JSON 数组')
     return
   }
 
-  const payload = { ...form, config: buildConfig(extra, nodePanels, clusterPanels) }
+  const payload = { ...form, config: buildConfig(extra, nodePanels, nodeTableColumns, clusterPanels) }
   if (payload.scope_type !== 'cluster') payload.cluster_id = undefined
   if (payload.scope_type !== 'node') payload.node_id = undefined
 
@@ -311,7 +324,7 @@ function resetParserForm(config: Record<string, unknown>) {
   })
 }
 
-function buildConfig(extra: Record<string, unknown>, nodePanels: unknown[], clusterPanels: unknown[]) {
+function buildConfig(extra: Record<string, unknown>, nodePanels: unknown[], nodeTableColumns: unknown[], clusterPanels: unknown[]) {
   const label_mapping = labelMappings.value.reduce<Record<string, string>>((result, item) => {
     const key = item.key.trim()
     const value = item.value.trim()
@@ -329,6 +342,7 @@ function buildConfig(extra: Record<string, unknown>, nodePanels: unknown[], clus
       cache_ttl_seconds: statusForm.cache_ttl_seconds || 120,
     },
     node_panels: nodePanels,
+    node_table_columns: nodeTableColumns,
     cluster_panels: clusterPanels,
   }
 }
@@ -339,6 +353,7 @@ function advancedConfig(config: Record<string, unknown>) {
   delete result.status
   delete result.panels
   delete result.node_panels
+  delete result.node_table_columns
   delete result.cluster_panels
   delete result.cluster_label
   delete result.instance_label
@@ -351,7 +366,7 @@ function advancedConfig(config: Record<string, unknown>) {
   return result
 }
 
-function configPanels(config: Record<string, unknown>, key: 'node_panels' | 'cluster_panels') {
+function configPanels(config: Record<string, unknown>, key: 'node_panels' | 'node_table_columns' | 'cluster_panels') {
   if (Array.isArray(config[key])) return config[key]
   if (key === 'node_panels' && Array.isArray(config.panels)) return config.panels
   return []

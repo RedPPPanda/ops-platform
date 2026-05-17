@@ -106,9 +106,9 @@
               <el-tag :type="nodeStatusType(row.status)">{{ row.status }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="cpu_core_count" label="CPU" width="90" />
-          <el-table-column prop="memory_gb" label="内存GB" width="100" />
-          <el-table-column prop="gpu_count" label="GPU" width="90" />
+          <el-table-column v-for="column in tableMetricColumns" :key="column.key" :label="column.title" min-width="120">
+            <template #default="{ row }">{{ formatTableMetric(row.id, column) }}</template>
+          </el-table-column>
           <el-table-column label="操作" width="90" fixed="right">
             <template #default="{ row }">
               <el-button size="small" @click="router.push(`/assets/nodes/${row.id}`)">详情</el-button>
@@ -139,11 +139,14 @@ import {
   getCluster,
   getClusterMetrics,
   getClusterNodes,
+  getClusterNodeTableMetrics,
   getClusterStatus,
   type ClusterDetail,
   type ClusterMetricsResponse,
   type ClusterStatusSummary,
   type NodeMetricPanel,
+  type NodeTableMetricColumn,
+  type NodeTableMetricRow,
   type NodeItem,
 } from '../api/assets'
 
@@ -157,6 +160,8 @@ const detail = ref<ClusterDetail | null>(null)
 const statusSummary = ref<ClusterStatusSummary | null>(null)
 const metricsSummary = ref<ClusterMetricsResponse | null>(null)
 const metricPanels = ref<NodeMetricPanel[]>([])
+const tableMetricColumns = ref<NodeTableMetricColumn[]>([])
+const tableMetricRows = ref<Record<number, NodeTableMetricRow>>({})
 const nodes = ref<NodeItem[]>([])
 const total = ref(0)
 const page = ref(1)
@@ -197,6 +202,7 @@ async function loadNodes() {
   })
   nodes.value = res.items
   total.value = res.total
+  await loadNodeTableMetrics()
 }
 
 function nodeStatusType(value: string) {
@@ -218,6 +224,37 @@ function formatMetricValue(value?: number) {
   if (Math.abs(value) >= 100) return value.toFixed(0)
   if (Math.abs(value) >= 10) return value.toFixed(1)
   return value.toFixed(2)
+}
+
+function nodeTableMetric(nodeID: number, key: string) {
+  return tableMetricRows.value[nodeID]?.values[key]
+}
+
+function formatTableMetric(nodeID: number, column: NodeTableMetricColumn) {
+  const item = nodeTableMetric(nodeID, column.key)
+  if (!item || item.status === 'no_data') return '-'
+  if (item.message) return item.message
+  const value = item.value
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
+  const formatted = Math.abs(value) >= 100 ? value.toFixed(0) : Math.abs(value) >= 10 ? value.toFixed(1) : value.toFixed(2)
+  return `${formatted}${column.unit || ''}`
+}
+
+async function loadNodeTableMetrics() {
+  const nodeIds = nodes.value.map((node) => node.id)
+  if (!nodeIds.length) {
+    tableMetricColumns.value = []
+    tableMetricRows.value = {}
+    return
+  }
+  try {
+    const res = await getClusterNodeTableMetrics(clusterID, nodeIds)
+    tableMetricColumns.value = res.columns || []
+    tableMetricRows.value = Object.fromEntries((res.rows || []).map((row) => [row.node_id, row]))
+  } catch (error) {
+    tableMetricColumns.value = []
+    tableMetricRows.value = {}
+  }
 }
 
 function formatTime(value?: string | null) {
