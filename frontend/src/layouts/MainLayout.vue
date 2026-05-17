@@ -18,6 +18,10 @@
           <el-icon><Monitor /></el-icon>
           <span>资产管理</span>
         </el-menu-item>
+        <el-menu-item index="/datasources">
+          <el-icon><Connection /></el-icon>
+          <span>数据源</span>
+        </el-menu-item>
         <el-menu-item index="/security">
           <el-icon><Lock /></el-icon>
           <span>权限与安全</span>
@@ -52,7 +56,7 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import { useRoute } from 'vue-router'
-import { Lock, Monitor, SwitchButton, Tickets, User } from '@element-plus/icons-vue'
+import { Connection, Lock, Monitor, SwitchButton, Tickets, User } from '@element-plus/icons-vue'
 import { useAuthStore } from '../stores/auth'
 
 const route = useRoute()

@@ -151,6 +151,47 @@ func SetupRouter() *gin.Engine {
 			auditRoutes.GET("/logs", middleware.Audit("audit.read", "audit"), api.ListAuditLogs)
 		}
 
+		dataSourceRoutes := apiV1.Group("/datasources")
+		dataSourceRoutes.Use(middleware.AuthRequired())
+		{
+			dataSourceRoutes.GET(
+				"",
+				middleware.RequirePermission("datasource_read_list"),
+				middleware.Audit("datasource.read", "datasource"),
+				api.ListDataSources,
+			)
+			dataSourceRoutes.GET(
+				"/:id",
+				middleware.RequirePermission("datasource_read_detail"),
+				middleware.Audit("datasource.detail", "datasource"),
+				api.GetDataSource,
+			)
+			dataSourceRoutes.POST(
+				"",
+				middleware.RequirePermission("datasource_write_create"),
+				middleware.Audit("datasource.create", "datasource"),
+				api.CreateDataSource,
+			)
+			dataSourceRoutes.PUT(
+				"/:id",
+				middleware.RequirePermission("datasource_write_update"),
+				middleware.Audit("datasource.update", "datasource"),
+				api.UpdateDataSource,
+			)
+			dataSourceRoutes.DELETE(
+				"/:id",
+				middleware.RequirePermission("datasource_write_delete"),
+				middleware.Audit("datasource.delete", "datasource"),
+				api.DeleteDataSource,
+			)
+			dataSourceRoutes.POST(
+				"/:id/check",
+				middleware.RequirePermission("datasource_write_check"),
+				middleware.Audit("datasource.check", "datasource"),
+				api.CheckDataSource,
+			)
+		}
+
 		assetRoutes := apiV1.Group("/assets")
 		assetRoutes.Use(middleware.AuthRequired())
 		{

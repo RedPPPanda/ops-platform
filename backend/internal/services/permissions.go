@@ -29,6 +29,7 @@ var roleDefinitions = map[string]RoleDefinition{
 			"role_*",
 			"audit_read_*",
 			"asset_*",
+			"datasource_*",
 			"job_read_*",
 			"alert_read_*",
 		},
@@ -41,6 +42,8 @@ var roleDefinitions = map[string]RoleDefinition{
 		Permissions: []string{
 			"system_read_*",
 			"asset_read_*",
+			"datasource_read_*",
+			"datasource_write_check",
 			"job_read_*",
 			"alert_read_*",
 		},

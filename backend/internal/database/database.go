@@ -67,6 +67,8 @@ func autoMigrate() error {
 		&models.AuditLog{},
 		&models.Cluster{},
 		&models.Node{},
+		&models.DataSource{},
+		&models.DataSourceCluster{},
 	)
 }
 

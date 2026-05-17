@@ -1,0 +1,63 @@
+import request from './request'
+import type { ClusterItem, PageResponse } from './assets'
+
+export interface DataSourceItem {
+  id: number
+  name: string
+  type: string
+  url: string
+  auth_type: string
+  username?: string
+  secret_set: boolean
+  timeout_seconds: number
+  status: string
+  description: string
+  config: Record<string, unknown>
+  cluster_ids: number[]
+  clusters?: ClusterItem[]
+  last_checked_at?: string
+  last_check_message: string
+  created_at: string
+  updated_at: string
+}
+
+export interface DataSourcePayload {
+  name: string
+  type: string
+  url: string
+  auth_type: string
+  username: string
+  password?: string
+  token?: string
+  timeout_seconds: number
+  status: string
+  description: string
+  config: Record<string, unknown>
+  cluster_ids: number[]
+}
+
+export async function getDataSources(params: {
+  page: number
+  page_size: number
+  type?: string
+  status?: string
+  keyword?: string
+}): Promise<PageResponse<DataSourceItem>> {
+  return request.get('/api/v1/datasources', { params })
+}
+
+export async function createDataSource(data: DataSourcePayload): Promise<DataSourceItem> {
+  return request.post('/api/v1/datasources', data)
+}
+
+export async function updateDataSource(id: number, data: DataSourcePayload): Promise<DataSourceItem> {
+  return request.put(`/api/v1/datasources/${id}`, data)
+}
+
+export async function deleteDataSource(id: number): Promise<{ deleted: boolean }> {
+  return request.delete(`/api/v1/datasources/${id}`)
+}
+
+export async function checkDataSource(id: number): Promise<DataSourceItem> {
+  return request.post(`/api/v1/datasources/${id}/check`)
+}

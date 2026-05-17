@@ -1,0 +1,384 @@
+package api
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/models"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
+type DataSourceRequest struct {
+	Name           string       `json:"name" binding:"required"`
+	Type           string       `json:"type" binding:"required"`
+	URL            string       `json:"url" binding:"required"`
+	AuthType       string       `json:"auth_type"`
+	Username       string       `json:"username"`
+	Password       string       `json:"password"`
+	Token          string       `json:"token"`
+	TimeoutSeconds int          `json:"timeout_seconds"`
+	Status         string       `json:"status"`
+	Description    string       `json:"description"`
+	Config         models.JSONB `json:"config"`
+	ClusterIDs     []uint       `json:"cluster_ids"`
+}
+
+type DataSourceResponse struct {
+	ID               uint             `json:"id"`
+	Name             string           `json:"name"`
+	Type             string           `json:"type"`
+	URL              string           `json:"url"`
+	AuthType         string           `json:"auth_type"`
+	Username         string           `json:"username,omitempty"`
+	SecretSet        bool             `json:"secret_set"`
+	TimeoutSeconds   int              `json:"timeout_seconds"`
+	Status           string           `json:"status"`
+	Description      string           `json:"description"`
+	Config           models.JSONB     `json:"config"`
+	ClusterIDs       []uint           `json:"cluster_ids"`
+	Clusters         []models.Cluster `json:"clusters,omitempty"`
+	LastCheckedAt    *time.Time       `json:"last_checked_at"`
+	LastCheckMessage string           `json:"last_check_message"`
+	CreatedAt        time.Time        `json:"created_at"`
+	UpdatedAt        time.Time        `json:"updated_at"`
+}
+
+func ListDataSources(c *gin.Context) {
+	page, pageSize := pagination(c)
+	query := database.DB.Model(&models.DataSource{}).Preload("Clusters")
+
+	if dataSourceType := strings.TrimSpace(c.Query("type")); dataSourceType != "" {
+		query = query.Where("type = ?", dataSourceType)
+	}
+	if status := strings.TrimSpace(c.Query("status")); status != "" {
+		query = query.Where("status = ?", status)
+	}
+	if keyword := strings.TrimSpace(c.Query("keyword")); keyword != "" {
+		like := "%" + keyword + "%"
+		query = query.Where("name ILIKE ? OR url ILIKE ?", like, like)
+	}
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "count data sources failed"})
+		return
+	}
+
+	var dataSources []models.DataSource
+	if err := query.Order("id ASC").Limit(pageSize).Offset((page - 1) * pageSize).Find(&dataSources).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "list data sources failed"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"items": dataSourceResponses(dataSources), "total": total, "page": page, "page_size": pageSize})
+}
+
+func GetDataSource(c *gin.Context) {
+	var dataSource models.DataSource
+	if err := database.DB.Preload("Clusters").Where("id = ?", c.Param("id")).First(&dataSource).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "data source not found"})
+		return
+	}
+
+	c.JSON(http.StatusOK, dataSourceResponse(dataSource))
+}
+
+func CreateDataSource(c *gin.Context) {
+	var req DataSourceRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		return
+	}
+
+	dataSource, err := dataSourceFromRequest(req, nil)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	err = database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&dataSource).Error; err != nil {
+			return err
+		}
+		return replaceDataSourceClusters(tx, dataSource.ID, req.ClusterIDs)
+	})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "create data source failed"})
+		return
+	}
+
+	if err := database.DB.Preload("Clusters").First(&dataSource, dataSource.ID).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load data source failed"})
+		return
+	}
+
+	c.JSON(http.StatusCreated, dataSourceResponse(dataSource))
+}
+
+func UpdateDataSource(c *gin.Context) {
+	var dataSource models.DataSource
+	if err := database.DB.Where("id = ?", c.Param("id")).First(&dataSource).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "data source not found"})
+		return
+	}
+
+	var req DataSourceRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		return
+	}
+
+	updated, err := dataSourceFromRequest(req, &dataSource)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	updated.ID = dataSource.ID
+	updated.CreatedAt = dataSource.CreatedAt
+	updated.LastCheckedAt = dataSource.LastCheckedAt
+	updated.LastCheckMessage = dataSource.LastCheckMessage
+
+	err = database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(&updated).Error; err != nil {
+			return err
+		}
+		return replaceDataSourceClusters(tx, updated.ID, req.ClusterIDs)
+	})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "update data source failed"})
+		return
+	}
+
+	if err := database.DB.Preload("Clusters").First(&updated, updated.ID).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load data source failed"})
+		return
+	}
+
+	c.JSON(http.StatusOK, dataSourceResponse(updated))
+}
+
+func DeleteDataSource(c *gin.Context) {
+	var dataSource models.DataSource
+	if err := database.DB.Where("id = ?", c.Param("id")).First(&dataSource).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "data source not found"})
+		return
+	}
+
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("data_source_id = ?", dataSource.ID).Delete(&models.DataSourceCluster{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&dataSource).Error
+	})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "delete data source failed"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"deleted": true})
+}
+
+func CheckDataSource(c *gin.Context) {
+	var dataSource models.DataSource
+	if err := database.DB.Where("id = ?", c.Param("id")).First(&dataSource).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "data source not found"})
+		return
+	}
+
+	status, message := checkPrometheus(c.Request.Context(), dataSource)
+	now := time.Now()
+	dataSource.Status = status
+	dataSource.LastCheckedAt = &now
+	dataSource.LastCheckMessage = message
+
+	if err := database.DB.Save(&dataSource).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "save check result failed"})
+		return
+	}
+
+	c.JSON(http.StatusOK, dataSourceResponse(dataSource))
+}
+
+func dataSourceFromRequest(req DataSourceRequest, existing *models.DataSource) (models.DataSource, error) {
+	dataSourceType := strings.ToLower(defaultString(req.Type, "prometheus"))
+	if dataSourceType != "prometheus" {
+		return models.DataSource{}, fmt.Errorf("unsupported data source type")
+	}
+
+	dataSourceURL := strings.TrimSpace(req.URL)
+	if err := validateHTTPURL(dataSourceURL); err != nil {
+		return models.DataSource{}, err
+	}
+
+	authType := strings.ToLower(defaultString(req.AuthType, "none"))
+	if authType != "none" && authType != "basic" && authType != "bearer" {
+		return models.DataSource{}, fmt.Errorf("unsupported auth type")
+	}
+
+	timeoutSeconds := req.TimeoutSeconds
+	if timeoutSeconds <= 0 {
+		timeoutSeconds = 5
+	}
+	if timeoutSeconds > 60 {
+		timeoutSeconds = 60
+	}
+
+	password := strings.TrimSpace(req.Password)
+	token := strings.TrimSpace(req.Token)
+	if existing != nil {
+		if password == "" {
+			password = existing.Password
+		}
+		if token == "" {
+			token = existing.Token
+		}
+	}
+
+	return models.DataSource{
+		Name:           strings.TrimSpace(req.Name),
+		Type:           dataSourceType,
+		URL:            strings.TrimRight(dataSourceURL, "/"),
+		AuthType:       authType,
+		Username:       strings.TrimSpace(req.Username),
+		Password:       password,
+		Token:          token,
+		TimeoutSeconds: timeoutSeconds,
+		Status:         defaultString(req.Status, "unknown"),
+		Description:    strings.TrimSpace(req.Description),
+		Config:         ensureJSONB(req.Config),
+	}, nil
+}
+
+func replaceDataSourceClusters(tx *gorm.DB, dataSourceID uint, clusterIDs []uint) error {
+	if err := tx.Where("data_source_id = ?", dataSourceID).Delete(&models.DataSourceCluster{}).Error; err != nil {
+		return err
+	}
+
+	for _, clusterID := range uniqueUint(clusterIDs) {
+		if !clusterExists(clusterID) {
+			return fmt.Errorf("cluster not found")
+		}
+		binding := models.DataSourceCluster{DataSourceID: dataSourceID, ClusterID: clusterID}
+		if err := tx.Create(&binding).Error; err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func checkPrometheus(ctx context.Context, dataSource models.DataSource) (string, string) {
+	if dataSource.Type != "prometheus" {
+		return "unhealthy", "unsupported data source type"
+	}
+
+	timeout := time.Duration(dataSource.TimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	endpoint := dataSource.URL + "/api/v1/query?query=up"
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return "unhealthy", err.Error()
+	}
+	applyDataSourceAuth(req, dataSource)
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return "unhealthy", err.Error()
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return "unhealthy", fmt.Sprintf("prometheus returned status %d", resp.StatusCode)
+	}
+
+	return "healthy", "ok"
+}
+
+func applyDataSourceAuth(req *http.Request, dataSource models.DataSource) {
+	switch dataSource.AuthType {
+	case "basic":
+		req.SetBasicAuth(dataSource.Username, dataSource.Password)
+	case "bearer":
+		if dataSource.Token != "" {
+			req.Header.Set("Authorization", "Bearer "+dataSource.Token)
+		}
+	}
+}
+
+func validateHTTPURL(value string) error {
+	parsed, err := url.ParseRequestURI(value)
+	if err != nil {
+		return fmt.Errorf("invalid url")
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return fmt.Errorf("url must use http or https")
+	}
+	if parsed.Host == "" {
+		return fmt.Errorf("url host required")
+	}
+	return nil
+}
+
+func dataSourceResponses(dataSources []models.DataSource) []DataSourceResponse {
+	responses := make([]DataSourceResponse, 0, len(dataSources))
+	for _, dataSource := range dataSources {
+		responses = append(responses, dataSourceResponse(dataSource))
+	}
+	return responses
+}
+
+func dataSourceResponse(dataSource models.DataSource) DataSourceResponse {
+	clusterIDs := make([]uint, 0, len(dataSource.Clusters))
+	for _, cluster := range dataSource.Clusters {
+		clusterIDs = append(clusterIDs, cluster.ID)
+	}
+
+	return DataSourceResponse{
+		ID:               dataSource.ID,
+		Name:             dataSource.Name,
+		Type:             dataSource.Type,
+		URL:              dataSource.URL,
+		AuthType:         dataSource.AuthType,
+		Username:         dataSource.Username,
+		SecretSet:        dataSource.Password != "" || dataSource.Token != "",
+		TimeoutSeconds:   dataSource.TimeoutSeconds,
+		Status:           dataSource.Status,
+		Description:      dataSource.Description,
+		Config:           ensureJSONB(dataSource.Config),
+		ClusterIDs:       clusterIDs,
+		Clusters:         dataSource.Clusters,
+		LastCheckedAt:    dataSource.LastCheckedAt,
+		LastCheckMessage: dataSource.LastCheckMessage,
+		CreatedAt:        dataSource.CreatedAt,
+		UpdatedAt:        dataSource.UpdatedAt,
+	}
+}
+
+func uniqueUint(values []uint) []uint {
+	seen := make(map[uint]struct{}, len(values))
+	result := make([]uint, 0, len(values))
+	for _, value := range values {
+		if value == 0 {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		result = append(result, value)
+	}
+	return result
+}

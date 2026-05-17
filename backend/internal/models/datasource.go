@@ -1,0 +1,30 @@
+package models
+
+import "time"
+
+type DataSource struct {
+	ID               uint                `gorm:"primaryKey" json:"id"`
+	Name             string              `gorm:"size:128;not null" json:"name"`
+	Type             string              `gorm:"size:32;not null;index" json:"type"`
+	URL              string              `gorm:"size:512;not null" json:"url"`
+	AuthType         string              `gorm:"size:32;default:none" json:"auth_type"`
+	Username         string              `gorm:"size:128" json:"username,omitempty"`
+	Password         string              `gorm:"size:512" json:"-"`
+	Token            string              `gorm:"size:1024" json:"-"`
+	TimeoutSeconds   int                 `gorm:"default:5" json:"timeout_seconds"`
+	Status           string              `gorm:"size:32;default:unknown;index" json:"status"`
+	Description      string              `gorm:"size:255" json:"description"`
+	Config           JSONB               `gorm:"type:jsonb;default:'{}'" json:"config"`
+	LastCheckedAt    *time.Time          `json:"last_checked_at"`
+	LastCheckMessage string              `gorm:"size:512" json:"last_check_message"`
+	Clusters         []Cluster           `gorm:"many2many:data_source_clusters;" json:"clusters,omitempty"`
+	ClusterBindings  []DataSourceCluster `json:"-"`
+	CreatedAt        time.Time           `json:"created_at"`
+	UpdatedAt        time.Time           `json:"updated_at"`
+}
+
+type DataSourceCluster struct {
+	DataSourceID uint      `gorm:"primaryKey" json:"data_source_id"`
+	ClusterID    uint      `gorm:"primaryKey" json:"cluster_id"`
+	CreatedAt    time.Time `json:"created_at"`
+}
