@@ -1,5 +1,7 @@
 package services
 
+import "strings"
+
 type RoleDefinition struct {
 	Name        string   `json:"name"`
 	DisplayName string   `json:"display_name"`
@@ -20,13 +22,13 @@ var roleDefinitions = map[string]RoleDefinition{
 		DisplayName: "系统管理员",
 		Description: "可查看平台配置、用户、审计与只读运维数据。",
 		Permissions: []string{
-			"system:read",
-			"user:read",
-			"role:read",
-			"audit:read",
-			"asset:read",
-			"job:read",
-			"alert:read",
+			"system_read_*",
+			"user_read_*",
+			"role_read_*",
+			"audit_read_*",
+			"asset_read_*",
+			"job_read_*",
+			"alert_read_*",
 		},
 	},
 	"operator": {
@@ -34,10 +36,10 @@ var roleDefinitions = map[string]RoleDefinition{
 		DisplayName: "运维",
 		Description: "可查看资产、作业和告警，不具备命令执行能力。",
 		Permissions: []string{
-			"system:read",
-			"asset:read",
-			"job:read",
-			"alert:read",
+			"system_read_*",
+			"asset_read_*",
+			"job_read_*",
+			"alert_read_*",
 		},
 	},
 	"user": {
@@ -45,8 +47,8 @@ var roleDefinitions = map[string]RoleDefinition{
 		DisplayName: "用户",
 		Description: "面向普通用户的只读查询角色，可用于代入用户名调用查询接口。",
 		Permissions: []string{
-			"system:read",
-			"job:read",
+			"system_read_self",
+			"job_read_self",
 		},
 	},
 	"readonly": {
@@ -54,7 +56,7 @@ var roleDefinitions = map[string]RoleDefinition{
 		DisplayName: "只读用户",
 		Description: "仅可查看基础平台状态。",
 		Permissions: []string{
-			"system:read",
+			"system_read_self",
 		},
 	},
 }
@@ -89,11 +91,39 @@ func CanLoginToPortal(role string, portal string) bool {
 }
 
 func HasPermission(role string, permission string) bool {
-	for _, item := range PermissionsForRole(role) {
-		if item == permission {
+	return HasAnyPermission(PermissionsForRole(role), permission)
+}
+
+func HasAnyPermission(grants []string, permission string) bool {
+	for _, grant := range grants {
+		if PermissionMatches(grant, permission) {
 			return true
 		}
 	}
+	return false
+}
+
+func PermissionMatches(grant string, permission string) bool {
+	grant = strings.TrimSpace(grant)
+	permission = strings.TrimSpace(permission)
+
+	if grant == "" || permission == "" {
+		return false
+	}
+
+	if grant == "*" || strings.EqualFold(grant, "ALL") {
+		return true
+	}
+
+	if grant == permission {
+		return true
+	}
+
+	if strings.HasSuffix(grant, "*") {
+		prefix := strings.TrimSuffix(grant, "*")
+		return strings.HasPrefix(permission, prefix)
+	}
+
 	return false
 }
 

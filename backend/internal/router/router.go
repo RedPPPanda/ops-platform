@@ -86,20 +86,20 @@ func SetupRouter() *gin.Engine {
 			permissionRoutes.GET("/me", middleware.Audit("permission.me", "permission"), api.MyPermissions)
 			permissionRoutes.GET(
 				"/roles",
-				middleware.RequirePermission("role:read"),
+				middleware.RequirePermission("role_read_list"),
 				middleware.Audit("role.read", "role"),
 				api.ListRoles,
 			)
 		}
 
 		userRoutes := apiV1.Group("/users")
-		userRoutes.Use(middleware.AuthRequired(), middleware.RequirePermission("user:read"))
+		userRoutes.Use(middleware.AuthRequired(), middleware.RequirePermission("user_read_list"))
 		{
 			userRoutes.GET("", middleware.Audit("user.read", "user"), api.ListUsers)
 		}
 
 		auditRoutes := apiV1.Group("/audit")
-		auditRoutes.Use(middleware.AuthRequired(), middleware.RequirePermission("audit:read"))
+		auditRoutes.Use(middleware.AuthRequired(), middleware.RequirePermission("audit_read_log"))
 		{
 			auditRoutes.GET("/logs", middleware.Audit("audit.read", "audit"), api.ListAuditLogs)
 		}
