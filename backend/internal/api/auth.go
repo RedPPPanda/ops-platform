@@ -20,6 +20,7 @@ func Login(c *gin.Context) {
 	var req LoginRequest
 
 	if err := c.ShouldBindJSON(&req); err != nil {
+		writeLoginAudit(c, "", http.StatusBadRequest, "invalid request")
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error": "invalid request",
 		})
@@ -28,6 +29,7 @@ func Login(c *gin.Context) {
 
 	var user models.User
 	if err := database.DB.Where("username = ?", req.Username).First(&user).Error; err != nil {
+		writeLoginAudit(c, req.Username, http.StatusUnauthorized, "invalid username or password")
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"error": "invalid username or password",
 		})
@@ -35,6 +37,7 @@ func Login(c *gin.Context) {
 	}
 
 	if user.Status != "active" {
+		writeLoginAudit(c, user.Username, http.StatusForbidden, "user disabled")
 		c.JSON(http.StatusForbidden, gin.H{
 			"error": "user disabled",
 		})
@@ -42,6 +45,7 @@ func Login(c *gin.Context) {
 	}
 
 	if !services.CheckPassword(req.Password, user.PasswordHash) {
+		writeLoginAudit(c, user.Username, http.StatusUnauthorized, "invalid username or password")
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"error": "invalid username or password",
 		})
@@ -52,12 +56,14 @@ func Login(c *gin.Context) {
 
 	token, err := services.GenerateToken(cfg.JWTSecret, user.ID, user.Username, user.Role)
 	if err != nil {
+		writeLoginAudit(c, user.Username, http.StatusInternalServerError, "generate token failed")
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"error": "generate token failed",
 		})
 		return
 	}
 
+	writeLoginAudit(c, user.Username, http.StatusOK, "login success")
 	c.JSON(http.StatusOK, gin.H{
 		"token": token,
 		"user": gin.H{
@@ -68,6 +74,30 @@ func Login(c *gin.Context) {
 			"status":   user.Status,
 		},
 	})
+}
+
+func writeLoginAudit(c *gin.Context, username string, status int, message string) {
+	if database.DB == nil {
+		return
+	}
+
+	entry := models.AuditLog{
+		Username:  username,
+		Action:    "auth.login",
+		Resource:  "auth",
+		Method:    c.Request.Method,
+		Path:      c.FullPath(),
+		Status:    status,
+		ClientIP:  c.ClientIP(),
+		UserAgent: c.Request.UserAgent(),
+		Message:   message,
+	}
+
+	if entry.Path == "" {
+		entry.Path = c.Request.URL.Path
+	}
+
+	_ = database.DB.Create(&entry).Error
 }
 
 func Me(c *gin.Context) {

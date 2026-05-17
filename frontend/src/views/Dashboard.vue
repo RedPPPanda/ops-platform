@@ -1,37 +1,44 @@
 <template>
-  <div>
-    <el-row :gutter="16">
-      <el-col :span="6">
-        <el-card>
-          <div class="card-title">节点数量</div>
-          <div class="card-value">0</div>
-        </el-card>
-      </el-col>
+  <div class="page">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">仪表盘</h1>
+        <p class="page-subtitle">只读运维平台基线状态</p>
+      </div>
+    </div>
 
-      <el-col :span="6">
-        <el-card>
-          <div class="card-title">运行任务</div>
-          <div class="card-value">0</div>
-        </el-card>
-      </el-col>
+    <div class="stat-grid">
+      <div class="stat-card">
+        <div class="stat-label">节点数量</div>
+        <div class="stat-value">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">运行任务</div>
+        <div class="stat-value">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">当前告警</div>
+        <div class="stat-value">0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">在线 Agent</div>
+        <div class="stat-value">0</div>
+      </div>
+    </div>
 
-      <el-col :span="6">
-        <el-card>
-          <div class="card-title">当前告警</div>
-          <div class="card-value">0</div>
-        </el-card>
-      </el-col>
-
-      <el-col :span="6">
-        <el-card>
-          <div class="card-title">在线 Agent</div>
-          <div class="card-value">0</div>
-        </el-card>
-      </el-col>
-    </el-row>
-
-    <el-card class="mt">
-      <template #header>平台状态</template>
+    <div class="panel">
+      <div class="table-toolbar">
+        <strong>平台状态</strong>
+        <el-tag type="info">Read Only</el-tag>
+      </div>
+      <div class="panel-body">
+        <el-alert
+          title="当前安全基线为只读平台，暂不开放集群管理节点命令执行能力。"
+          type="warning"
+          show-icon
+          :closable="false"
+          class="security-alert"
+        />
       <el-skeleton v-if="loading" :rows="3" animated />
       <el-alert
         v-else-if="loadError"
@@ -63,7 +70,8 @@
           </span>
         </el-descriptions-item>
       </el-descriptions>
-    </el-card>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -99,23 +107,12 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.card-title {
-  color: #6b7280;
-  font-size: 14px;
-}
-
-.card-value {
-  font-size: 28px;
-  font-weight: bold;
-  margin-top: 8px;
-}
-
-.mt {
-  margin-top: 16px;
-}
-
 .error-text {
   color: #dc2626;
   margin-left: 8px;
+}
+
+.security-alert {
+  margin-bottom: 16px;
 }
 </style>

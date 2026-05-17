@@ -4,14 +4,27 @@
       <div class="logo">Ops Platform</div>
 
       <el-menu
-        default-active="/dashboard"
+        :default-active="route.path"
         router
         background-color="#1f2937"
         text-color="#d1d5db"
         active-text-color="#ffffff"
       >
         <el-menu-item index="/dashboard">
+          <el-icon><Monitor /></el-icon>
           <span>仪表盘</span>
+        </el-menu-item>
+        <el-menu-item index="/security">
+          <el-icon><Lock /></el-icon>
+          <span>权限与安全</span>
+        </el-menu-item>
+        <el-menu-item index="/users">
+          <el-icon><User /></el-icon>
+          <span>用户</span>
+        </el-menu-item>
+        <el-menu-item index="/audit">
+          <el-icon><Tickets /></el-icon>
+          <span>审计日志</span>
         </el-menu-item>
       </el-menu>
     </el-aside>
@@ -21,7 +34,7 @@
         <div>运维管理平台</div>
         <div class="user-area">
           <span>{{ authStore.user?.username || 'admin' }}</span>
-          <el-button size="small" @click="authStore.logout()">退出</el-button>
+          <el-button :icon="SwitchButton" size="small" @click="authStore.logout()">退出</el-button>
         </div>
       </el-header>
 
@@ -34,8 +47,11 @@
 
 <script setup lang="ts">
 import { onMounted } from 'vue'
+import { useRoute } from 'vue-router'
+import { Lock, Monitor, SwitchButton, Tickets, User } from '@element-plus/icons-vue'
 import { useAuthStore } from '../stores/auth'
 
+const route = useRoute()
 const authStore = useAuthStore()
 
 onMounted(() => {
@@ -51,7 +67,7 @@ onMounted(() => {
 }
 
 .aside {
-  background: #1f2937;
+  background: var(--ops-sidebar);
 }
 
 .logo {
@@ -64,8 +80,8 @@ onMounted(() => {
 }
 
 .header {
-  background: #ffffff;
-  border-bottom: 1px solid #e5e7eb;
+  background: var(--ops-surface);
+  border-bottom: 1px solid var(--ops-border);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -78,6 +94,7 @@ onMounted(() => {
 }
 
 .main {
-  background: #f3f4f6;
+  background: var(--ops-bg);
+  padding: 20px;
 }
 </style>

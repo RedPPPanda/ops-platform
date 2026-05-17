@@ -2,20 +2,29 @@ import { createRouter, createWebHistory } from 'vue-router'
 
 const routes = [
   {
-    path: '/',
-    redirect: '/dashboard',
-  },
-  {
     path: '/login',
     component: () => import('../views/Login.vue'),
   },
   {
-    path: '/dashboard',
+    path: '/',
     component: () => import('../layouts/MainLayout.vue'),
+    redirect: '/dashboard',
     children: [
       {
-        path: '',
+        path: 'dashboard',
         component: () => import('../views/Dashboard.vue'),
+      },
+      {
+        path: 'security',
+        component: () => import('../views/Security.vue'),
+      },
+      {
+        path: 'users',
+        component: () => import('../views/Users.vue'),
+      },
+      {
+        path: 'audit',
+        component: () => import('../views/AuditLogs.vue'),
       },
     ],
   },

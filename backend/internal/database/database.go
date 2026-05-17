@@ -58,6 +58,7 @@ func InitRedis(cfg *config.Config) error {
 func autoMigrate() error {
 	return DB.AutoMigrate(
 		&models.User{},
+		&models.AuditLog{},
 	)
 }
 
