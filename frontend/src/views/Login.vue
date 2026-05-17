@@ -1,8 +1,8 @@
 <template>
   <div class="login-page">
     <el-card class="login-card">
-      <h2>{{ pageTitle }}</h2>
-      <p class="subtitle">{{ pageSubtitle }}</p>
+      <h2>Ops Platform</h2>
+      <p class="subtitle">运维管理平台登录</p>
 
       <el-form :model="form" @keyup.enter="handleLogin">
         <el-form-item>
@@ -32,15 +32,9 @@
           :loading="loading"
           @click="handleLogin"
         >
-          {{ pageTitle }}
+          登录
         </el-button>
       </el-form>
-
-      <div class="portal-switch">
-        <router-link :to="portal === 'admin' ? '/login' : '/admin/login'">
-          {{ portal === 'admin' ? '用户入口' : '管理员入口' }}
-        </router-link>
-      </div>
     </el-card>
   </div>
 </template>
@@ -57,10 +51,6 @@ const authStore = useAuthStore()
 
 const loading = ref(false)
 const portal = computed<'admin' | 'user'>(() => (route.path.startsWith('/admin') ? 'admin' : 'user'))
-const pageTitle = computed(() => (portal.value === 'admin' ? '管理员登录' : '用户登录'))
-const pageSubtitle = computed(() =>
-  portal.value === 'admin' ? '管理员 / 运维入口' : '普通用户只读查询入口',
-)
 
 const form = reactive({
   username: '',
@@ -113,16 +103,5 @@ async function handleLogin() {
 
 .login-button {
   width: 100%;
-}
-
-.portal-switch {
-  margin-top: 16px;
-  text-align: center;
-  font-size: 14px;
-}
-
-.portal-switch a {
-  color: #2563eb;
-  text-decoration: none;
 }
 </style>
