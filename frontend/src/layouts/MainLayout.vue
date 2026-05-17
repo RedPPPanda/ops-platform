@@ -38,6 +38,10 @@
           <el-icon><Tickets /></el-icon>
           <span>审计日志</span>
         </el-menu-item>
+        <el-menu-item index="/cache">
+          <el-icon><Coin /></el-icon>
+          <span>缓存观测</span>
+        </el-menu-item>
       </el-menu>
     </el-aside>
 
@@ -60,7 +64,7 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import { useRoute } from 'vue-router'
-import { Connection, Lock, Monitor, Operation, SwitchButton, Tickets, User } from '@element-plus/icons-vue'
+import { Coin, Connection, Lock, Monitor, Operation, SwitchButton, Tickets, User } from '@element-plus/icons-vue'
 import { useAuthStore } from '../stores/auth'
 
 const route = useRoute()

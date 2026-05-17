@@ -26,6 +26,7 @@
   - 权限与安全
   - 用户
   - 审计日志
+  - 缓存观测
 - 用户侧独立首页
 - 集群与节点资产管理
 - 集群详情和节点详情
@@ -52,6 +53,9 @@
 - 集群详情运行概览：
   - 根据 MetricProfile `cluster_panels` 配置查询 Prometheus
   - 当前已验证 Exporter 目标、在线目标、CPU 平均使用率、内存平均使用率
+- 缓存观测：
+  - 只读展示 `ops:*` 缓存键、用途、TTL、大小和脱敏预览
+  - 接口需要 JWT 和 `system_read_cache` 权限
 - Docker Compose 启动 PostgreSQL 和 Redis
 
 ## 本地开发
@@ -89,8 +93,9 @@ pnpm dev
 5. 已完成：Prometheus 集群状态同步、节点发现导入、Redis 状态缓存
 6. 已完成：节点详情读取 MetricProfile 指标面板并展示当前摘要
 7. 已完成：集群详情读取 MetricProfile 指标面板并展示运行概览
-8. 进行中：异常节点 Top N、exporter 异常分析和缓存观测页
-9. 后续：告警分析、Slurm/GPFS 查询、用户侧资源/作业查询
+8. 已完成：Redis 缓存观测页
+9. 进行中：异常节点 Top N 和 exporter 异常分析
+10. 后续：告警分析、Slurm/GPFS 查询、用户侧资源/作业查询
 
 ## 资产与数据源设计
 
@@ -113,7 +118,6 @@ pnpm dev
 
 - 把 `ce_node_exporter` / `node_exporter` 的 GPU、磁盘、文件系统指标补成可复用模板。
 - 在集群详情页展示异常节点 Top N 和 exporter 异常。
-- 增加缓存观测页：展示缓存键、用途、TTL、来源、更新时间和脱敏预览，不把 Redis 作为手工配置中心。
 - 增加指标配置的测试查询/预览能力。
 - 增加定时同步任务，而不是只靠手动点击同步。
 - 审计留存策略：数据库保留周期、是否需要归档到对象存储或日志系统。

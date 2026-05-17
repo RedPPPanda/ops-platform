@@ -151,6 +151,17 @@ func SetupRouter() *gin.Engine {
 			auditRoutes.GET("/logs", middleware.Audit("audit.read", "audit"), api.ListAuditLogs)
 		}
 
+		systemRoutes := apiV1.Group("/system")
+		systemRoutes.Use(middleware.AuthRequired())
+		{
+			systemRoutes.GET(
+				"/cache",
+				middleware.RequirePermission("system_read_cache"),
+				middleware.Audit("system.cache.read", "system"),
+				api.ListCacheEntries,
+			)
+		}
+
 		dataSourceRoutes := apiV1.Group("/datasources")
 		dataSourceRoutes.Use(middleware.AuthRequired())
 		{
