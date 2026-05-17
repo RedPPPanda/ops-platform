@@ -15,27 +15,31 @@ const routes = [
   },
   {
     path: '/',
+    redirect: '/user',
+  },
+  {
+    path: '/admin',
     component: () => import('../layouts/MainLayout.vue'),
     redirect: '/dashboard',
     children: [
       {
-        path: 'dashboard',
+        path: '/dashboard',
         component: () => import('../views/Dashboard.vue'),
       },
       {
-        path: 'assets',
+        path: '/assets',
         component: () => import('../views/Assets.vue'),
       },
       {
-        path: 'security',
+        path: '/security',
         component: () => import('../views/Security.vue'),
       },
       {
-        path: 'users',
+        path: '/users',
         component: () => import('../views/Users.vue'),
       },
       {
-        path: 'audit',
+        path: '/audit',
         component: () => import('../views/AuditLogs.vue'),
       },
     ],
@@ -47,13 +51,13 @@ const router = createRouter({
   routes,
 })
 
-const adminPaths = new Set(['/dashboard', '/assets', '/security', '/users', '/audit'])
+const adminPaths = new Set(['/admin', '/dashboard', '/assets', '/security', '/users', '/audit'])
 
 router.beforeEach((to) => {
   const token = localStorage.getItem('token')
   const portal = localStorage.getItem('portal') === 'admin' ? 'admin' : 'user'
   const isLoginPage = to.path === '/login' || to.path === '/admin/login'
-  const isAdminPage = adminPaths.has(to.path) || to.path === '/'
+  const isAdminPage = adminPaths.has(to.path)
   const isUserPage = to.path === '/user'
 
   if (!isLoginPage && !token) {
