@@ -88,36 +88,34 @@
 
 ```json
 {
-  "cluster_label": "cluster",
-  "instance_label": "instance",
-  "role_label": "role",
-  "job_label": "job",
-  "status_query": "up",
-  "cache_ttl_seconds": 120
-}
-```
-
-后续会继续扩展为：
-
-```json
-{
-  "node_discovery": {
-    "query": "up{cluster=\"$cluster\"}",
-    "hostname_from": "instance",
-    "hostname_strip_port": true
+  "label_mapping": {
+    "cluster": "cluster",
+    "instance": "instance",
+    "role": "role",
+    "job": "job"
   },
-  "metrics": {
-    "cpu_usage": {
-      "query": "100 - avg by(instance)(rate(node_cpu_seconds_total{mode=\"idle\",cluster=\"$cluster\"}[5m])) * 100",
-      "ttl_seconds": 60
-    },
-    "memory_usage": {
-      "query": "100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)",
+  "status": {
+    "query": "up",
+    "stale_after_seconds": 300,
+    "offline_after_seconds": 900,
+    "cache_ttl_seconds": 120
+  },
+  "panels": [
+    {
+      "key": "cpu_usage",
+      "title": "CPU 使用率",
+      "type": "stat",
+      "unit": "%",
+      "query": "100 - (avg(rate(node_cpu_seconds_total{cluster=\"$cluster\",instance=\"$instance\",mode=\"idle\"}[5m])) * 100)",
       "ttl_seconds": 60
     }
-  }
+  ]
 }
 ```
+
+旧版 `cluster_label`、`instance_label`、`role_label`、`job_label`、`status_query`、`cache_ttl_seconds` 仍保持兼容，但新配置优先使用上面的结构。
+
+状态字段不是纯手工静态值。平台会读取 Prometheus instant query 的样本时间戳：`up <= 0` 视为 `offline`，样本超过 `stale_after_seconds` 视为 `stale`，超过 `offline_after_seconds` 视为 `offline`。
 
 ### Redis 状态缓存
 
@@ -125,12 +123,14 @@
 
 - `ops:cluster:summary:{cluster_id}`
 - `ops:node:status:{node_id}`
+- `ops:node:metrics:{node_id}`
 
 当前已实现：
 
 - 数据源同步状态：按绑定集群查询 Prometheus，并写入集群摘要缓存。
 - 数据源发现节点：按 `cluster_id + hostname` 去重，把同一主机的多个 exporter 聚合为一个节点。
 - 节点状态缓存：节点发现时同步写入节点状态快照。
+- 节点指标缓存：节点详情按 `panels` 配置查询 Prometheus，并短期缓存指标面板结果。
 
 ### 后续同步任务
 
@@ -151,7 +151,7 @@
 
 ## Prometheus 指标映射
 
-当前已支持 `up` 作为状态和节点发现入口。下一步支持常见 exporter 指标：
+当前已支持 `up` 作为状态和节点发现入口，并支持用 `panels` 配置节点详情指标摘要。常见 exporter 指标建议按环境配置为模板：
 
 - 在线状态：`up{job="node"}`
 - 主机信息：`node_uname_info`
@@ -168,6 +168,7 @@
 - 发现节点时默认从 `instance` 去掉端口得到 hostname。
 - 同一 hostname 的多个 exporter 聚合为一个节点。
 - exporter 来源写入节点 `metadata.exporters`、`metadata.jobs`、`metadata.instances`。
+- 节点指标查询支持 `$cluster`、`$hostname`、`$node`、`$instance` 变量；`$instance` 优先选择 node_exporter 常用的 `:9100` 实例。
 - 后续可增加“待确认节点”流程，避免自动导入不符合规则的目标。
 
 ## 查询与分析设计
@@ -222,12 +223,12 @@ AI 分析可以后置，先把可解释的规则、阈值、聚合结果做好�
 5. Prometheus 节点发现导入，按 hostname 去重并聚合 exporter。
 6. 资产列表分页、筛选、排序。
 7. 集群详情和节点详情读取状态缓存。
+8. 节点详情读取 MetricProfile 指标面板并展示当前摘要。
 
 ### 下一步
 
-1. 把 CPU、内存、GPU、磁盘等指标做成 MetricProfile 中的模板配置。
+1. 把 GPU、磁盘、文件系统等指标补成 MetricProfile 中的模板配置。
 2. 实现指标配置的测试查询/预览。
-3. 节点详情展示当前指标摘要。
-4. 集群详情展示资源利用率、异常节点 Top N。
-5. 增加周期性同步任务。
-6. 增加导入预览/待确认节点，降低误导入风险。
+3. 集群详情展示资源利用率、异常节点 Top N。
+4. 增加周期性同步任务。
+5. 增加导入预览/待确认节点，降低误导入风险。

@@ -57,6 +57,23 @@
         <div><dt>摘要</dt><dd>{{ statusSnapshot?.message || '-' }}</dd></div>
       </dl>
     </section>
+
+    <section class="panel panel-body">
+      <div class="panel-title">指标面板</div>
+      <div v-if="metricPanels.length" class="metric-grid">
+        <div v-for="panel in metricPanels" :key="panel.key" class="metric-card">
+          <div class="metric-header">
+            <span>{{ panel.title }}</span>
+            <el-tag size="small" :type="metricStatusType(panel.status)">{{ panel.status }}</el-tag>
+          </div>
+          <div class="metric-value">
+            {{ formatMetricValue(panel.value) }}<span v-if="panel.unit" class="metric-unit">{{ panel.unit }}</span>
+          </div>
+          <div class="metric-meta">{{ panel.message || formatTime(panel.observed_at) }}</div>
+        </div>
+      </div>
+      <el-empty v-else description="暂无指标" :image-size="80" />
+    </section>
   </div>
 </template>
 
@@ -65,7 +82,14 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft, Refresh } from '@element-plus/icons-vue'
-import { getNode, getNodeStatus, type NodeItem, type NodeStatusSnapshot } from '../api/assets'
+import {
+  getNode,
+  getNodeMetrics,
+  getNodeStatus,
+  type NodeItem,
+  type NodeMetricPanel,
+  type NodeStatusSnapshot,
+} from '../api/assets'
 
 const route = useRoute()
 const router = useRouter()
@@ -74,14 +98,16 @@ const nodeID = Number(route.params.id)
 const loading = ref(false)
 const node = ref<NodeItem | null>(null)
 const statusSnapshot = ref<NodeStatusSnapshot | null>(null)
+const metricPanels = ref<NodeMetricPanel[]>([])
 const currentStatus = computed(() => statusSnapshot.value?.status || node.value?.status || '-')
 
 async function loadData() {
   loading.value = true
   try {
-    const [nodeRes, statusRes] = await Promise.all([getNode(nodeID), getNodeStatus(nodeID)])
+    const [nodeRes, statusRes, metricsRes] = await Promise.all([getNode(nodeID), getNodeStatus(nodeID), getNodeMetrics(nodeID)])
     node.value = nodeRes
     statusSnapshot.value = statusRes
+    metricPanels.value = metricsRes.panels || []
   } catch (error) {
     ElMessage.error('加载节点详情失败')
   } finally {
@@ -100,8 +126,22 @@ function goBack() {
 function nodeStatusType(value: string) {
   if (value === 'online') return 'success'
   if (value === 'offline') return 'danger'
-  if (value === 'maintenance') return 'warning'
+  if (value === 'maintenance' || value === 'stale') return 'warning'
   return 'info'
+}
+
+function metricStatusType(value: string) {
+  if (value === 'normal') return 'success'
+  if (value === 'no_data') return 'warning'
+  if (value === 'error') return 'danger'
+  return 'info'
+}
+
+function formatMetricValue(value?: number) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
+  if (Math.abs(value) >= 100) return value.toFixed(0)
+  if (Math.abs(value) >= 10) return value.toFixed(1)
+  return value.toFixed(2)
 }
 
 function formatTime(value?: string | null) {
@@ -147,8 +187,59 @@ onMounted(loadData)
   min-width: 0;
 }
 
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.metric-card {
+  border: 1px solid var(--ops-border);
+  border-radius: 8px;
+  padding: 14px;
+  min-height: 120px;
+}
+
+.metric-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--ops-text-muted);
+  font-size: 13px;
+}
+
+.metric-value {
+  margin-top: 18px;
+  color: var(--ops-text);
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.metric-unit {
+  margin-left: 6px;
+  color: var(--ops-text-muted);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.metric-meta {
+  margin-top: 12px;
+  color: var(--ops-text-muted);
+  font-size: 12px;
+  min-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @media (max-width: 900px) {
   .info-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .metric-grid {
     grid-template-columns: 1fr;
   }
 }

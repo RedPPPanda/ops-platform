@@ -1,6 +1,8 @@
 package api
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"ops-platform/backend/internal/models"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 type ClusterRequest struct {
@@ -84,6 +87,33 @@ type ClusterStatusSummary struct {
 	ObservedAt   *time.Time           `json:"observed_at"`
 	StatusCounts []ClusterStatusCount `json:"status_counts"`
 	Metrics      models.JSONB         `json:"metrics"`
+}
+
+type NodeMetricPanel struct {
+	Key        string     `json:"key"`
+	Title      string     `json:"title"`
+	Type       string     `json:"type"`
+	Unit       string     `json:"unit"`
+	Value      *float64   `json:"value"`
+	Status     string     `json:"status"`
+	Message    string     `json:"message"`
+	ObservedAt *time.Time `json:"observed_at"`
+}
+
+type NodeMetricsResponse struct {
+	NodeID     uint              `json:"node_id"`
+	Source     string            `json:"source"`
+	ObservedAt *time.Time        `json:"observed_at"`
+	Panels     []NodeMetricPanel `json:"panels"`
+}
+
+type metricPanelConfig struct {
+	Key        string
+	Title      string
+	Type       string
+	Unit       string
+	Query      string
+	TTLSeconds int
 }
 
 func ListClusters(c *gin.Context) {
@@ -365,6 +395,95 @@ func GetNodeStatus(c *gin.Context) {
 	})
 }
 
+func GetNodeMetrics(c *gin.Context) {
+	var node models.Node
+	if err := database.DB.Preload("Cluster").Where("id = ?", c.Param("id")).First(&node).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "node not found"})
+		return
+	}
+
+	var cached NodeMetricsResponse
+	if ok, err := cache.GetJSON(c.Request.Context(), cache.NodeMetricsKey(node.ID), &cached); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load node metrics cache failed"})
+		return
+	} else if ok {
+		if cached.Source == "" {
+			cached.Source = "redis"
+		}
+		c.JSON(http.StatusOK, cached)
+		return
+	}
+
+	dataSource, config, ok, err := nodeMetricProfile(node)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load node metric profile failed"})
+		return
+	}
+	if !ok {
+		c.JSON(http.StatusOK, NodeMetricsResponse{NodeID: node.ID, Source: "none", Panels: []NodeMetricPanel{}})
+		return
+	}
+
+	panels := metricPanels(config)
+	if len(panels) == 0 {
+		c.JSON(http.StatusOK, NodeMetricsResponse{NodeID: node.ID, Source: "prometheus", Panels: []NodeMetricPanel{}})
+		return
+	}
+
+	now := time.Now()
+	instance := firstNodeInstance(node)
+	response := NodeMetricsResponse{
+		NodeID:     node.ID,
+		Source:     "prometheus",
+		ObservedAt: &now,
+		Panels:     make([]NodeMetricPanel, 0, len(panels)),
+	}
+	ttl := profileCacheTTL(config, 60)
+
+	for _, panel := range panels {
+		renderedQuery := renderMetricQuery(panel.Query, node.Cluster.Code, node.Hostname, instance)
+		item := NodeMetricPanel{
+			Key:    panel.Key,
+			Title:  panel.Title,
+			Type:   defaultString(panel.Type, "stat"),
+			Unit:   panel.Unit,
+			Status: "normal",
+		}
+		if strings.TrimSpace(renderedQuery) == "" {
+			item.Status = "error"
+			item.Message = "query is empty"
+			response.Panels = append(response.Panels, item)
+			continue
+		}
+
+		queryResult, err := queryPrometheus(c.Request.Context(), dataSource, renderedQuery)
+		if err != nil {
+			item.Status = "error"
+			item.Message = err.Error()
+			response.Panels = append(response.Panels, item)
+			continue
+		}
+		if len(queryResult.Data.Result) == 0 {
+			item.Status = "no_data"
+			item.Message = "no data"
+			response.Panels = append(response.Panels, item)
+			continue
+		}
+
+		value := prometheusSampleValue(queryResult.Data.Result[0])
+		item.Value = &value
+		item.ObservedAt = prometheusSampleTimestamp(queryResult.Data.Result[0])
+		response.Panels = append(response.Panels, item)
+	}
+
+	if err := cache.SetJSON(c.Request.Context(), cache.NodeMetricsKey(node.ID), response, ttl); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "cache node metrics failed"})
+		return
+	}
+
+	c.JSON(http.StatusOK, response)
+}
+
 func CreateNode(c *gin.Context) {
 	var req NodeRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -479,6 +598,134 @@ func dataSourceExists(id uint) bool {
 	var count int64
 	err := database.DB.Model(&models.DataSource{}).Where("id = ?", id).Count(&count).Error
 	return err == nil && count > 0
+}
+
+func nodeMetricProfile(node models.Node) (models.DataSource, models.JSONB, bool, error) {
+	var profile models.MetricProfile
+	baseQuery := func() *gorm.DB {
+		return database.DB.Where("enabled = ?", true).Order("priority ASC, id ASC")
+	}
+
+	if err := baseQuery().Where("scope_type = ? AND node_id = ?", "node", node.ID).First(&profile).Error; err == nil {
+		return dataSourceWithProfile(profile, node)
+	}
+	if err := baseQuery().Where("scope_type = ? AND cluster_id = ?", "cluster", node.ClusterID).First(&profile).Error; err == nil {
+		return dataSourceWithProfile(profile, node)
+	}
+	if err := baseQuery().Where("scope_type = ?", "global").First(&profile).Error; err == nil {
+		return dataSourceWithProfile(profile, node)
+	}
+
+	var dataSource models.DataSource
+	err := database.DB.Joins("JOIN data_source_clusters ON data_source_clusters.data_source_id = data_sources.id").
+		Where("data_sources.type = ? AND data_source_clusters.cluster_id = ?", "prometheus", node.ClusterID).
+		Order("data_sources.id ASC").
+		First(&dataSource).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return models.DataSource{}, nil, false, nil
+		}
+		return models.DataSource{}, nil, false, err
+	}
+
+	return dataSource, ensureJSONB(dataSource.Config), true, nil
+}
+
+func dataSourceWithProfile(profile models.MetricProfile, node models.Node) (models.DataSource, models.JSONB, bool, error) {
+	var dataSource models.DataSource
+	if err := database.DB.Where("id = ?", profile.DataSourceID).First(&dataSource).Error; err != nil {
+		return models.DataSource{}, nil, false, err
+	}
+	config := metricProfileConfig(dataSource.ID, node.ClusterID, node.ID, dataSource.Config)
+	return dataSource, config, true, nil
+}
+
+func metricPanels(config models.JSONB) []metricPanelConfig {
+	raw, ok := config["panels"]
+	if !ok || raw == nil {
+		return []metricPanelConfig{}
+	}
+
+	var values []any
+	switch typed := raw.(type) {
+	case []any:
+		values = typed
+	default:
+		return []metricPanelConfig{}
+	}
+
+	panels := make([]metricPanelConfig, 0, len(values))
+	for index, value := range values {
+		panelMap, ok := value.(map[string]any)
+		if !ok {
+			continue
+		}
+		query, _ := panelMap["query"].(string)
+		if strings.TrimSpace(query) == "" {
+			continue
+		}
+		key, _ := panelMap["key"].(string)
+		if strings.TrimSpace(key) == "" {
+			key = fmt.Sprintf("panel_%d", index+1)
+		}
+		title, _ := panelMap["title"].(string)
+		if strings.TrimSpace(title) == "" {
+			title = key
+		}
+		panelType, _ := panelMap["type"].(string)
+		unit, _ := panelMap["unit"].(string)
+		panels = append(panels, metricPanelConfig{
+			Key:        strings.TrimSpace(key),
+			Title:      strings.TrimSpace(title),
+			Type:       defaultString(panelType, "stat"),
+			Unit:       strings.TrimSpace(unit),
+			Query:      strings.TrimSpace(query),
+			TTLSeconds: configInt(models.JSONB(panelMap), "ttl_seconds", 0),
+		})
+	}
+
+	return panels
+}
+
+func firstNodeInstance(node models.Node) string {
+	raw, ok := node.Metadata["instances"]
+	if !ok {
+		return node.Hostname
+	}
+	candidates := make([]string, 0)
+	switch values := raw.(type) {
+	case []any:
+		for _, value := range values {
+			if text, ok := value.(string); ok && strings.TrimSpace(text) != "" {
+				candidates = append(candidates, strings.TrimSpace(text))
+			}
+		}
+	case []string:
+		for _, value := range values {
+			if strings.TrimSpace(value) != "" {
+				candidates = append(candidates, strings.TrimSpace(value))
+			}
+		}
+	}
+	for _, candidate := range candidates {
+		if strings.HasSuffix(candidate, ":9100") {
+			return candidate
+		}
+	}
+	if len(candidates) > 0 {
+		return candidates[0]
+	}
+	return node.Hostname
+}
+
+func renderMetricQuery(query string, clusterCode string, hostname string, instance string) string {
+	replacer := strings.NewReplacer(
+		"$cluster", clusterCode,
+		"$hostname", hostname,
+		"$node", hostname,
+		"$instance", instance,
+	)
+	return replacer.Replace(query)
 }
 
 func ensureJSONB(value models.JSONB) models.JSONB {

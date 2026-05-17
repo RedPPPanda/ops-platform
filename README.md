@@ -37,13 +37,17 @@
 - 指标配置 `MetricProfile`：
   - 从数据源中拆出 Prometheus / exporter 解析规则
   - 支持全局、集群、节点范围绑定
-  - 支持优先级、启用状态、标签映射、PromQL 模板和缓存 TTL
+  - 支持优先级、启用状态、自定义标签映射、状态时效和 PromQL 面板模板
 - Prometheus 状态同步到 Redis：
   - `ops:cluster:summary:{cluster_id}`
   - `ops:node:status:{node_id}`
+  - `ops:node:metrics:{node_id}`
 - Prometheus 节点发现导入：
   - 按 `cluster_id + hostname` 去重
   - 多 exporter 信息记录到节点 `metadata.exporters/jobs/instances`
+- 节点详情指标面板：
+  - 根据 MetricProfile `panels` 配置查询 Prometheus
+  - 当前已验证在线状态、CPU 使用率、内存使用率
 - Docker Compose 启动 PostgreSQL 和 Redis
 
 ## 本地开发
@@ -79,8 +83,8 @@ pnpm dev
 3. 已完成：集群/节点资产管理、详情页、分页筛选排序
 4. 已完成：Prometheus 数据源、指标配置、连通性检查
 5. 已完成：Prometheus 集群状态同步、节点发现导入、Redis 状态缓存
-6. 进行中：把 Prometheus 指标真正用于节点详情和集群分析
-7. 下一步：CPU、内存、GPU、磁盘等指标模板与状态摘要
+6. 已完成：节点详情读取 MetricProfile 指标面板并展示当前摘要
+7. 进行中：集群资源利用率、异常节点 Top N 和 exporter 异常分析
 8. 后续：告警分析、Slurm/GPFS 查询、用户侧资源/作业查询
 
 ## 资产与数据源设计
@@ -92,7 +96,7 @@ pnpm dev
 ## 当前 Prometheus 接入方式
 
 - 数据源只负责连接信息，例如 `http://127.0.0.1:19090`。
-- 指标配置负责解析规则和指标模板，可以绑定到全局、集群或节点。
+- 指标配置负责解析规则、状态时效和指标面板模板，可以绑定到全局、集群或节点。
 - 多集群汇总 Prometheus 场景下，一个数据源可以绑定多个集群。
 - 当前开发环境已验证汇总 Prometheus：
   - `hanhai20`
@@ -102,8 +106,7 @@ pnpm dev
 
 ## 下一步技术重点
 
-- 把 `ce_node_exporter` / `node_exporter` 的 CPU、内存、GPU、磁盘指标配置成可复用模板。
-- 在节点详情页展示当前指标摘要。
+- 把 `ce_node_exporter` / `node_exporter` 的 GPU、磁盘、文件系统指标补成可复用模板。
 - 在集群详情页展示资源利用率、异常节点 Top N 和 exporter 异常。
 - 增加指标配置的测试查询/预览能力。
 - 增加定时同步任务，而不是只靠手动点击同步。

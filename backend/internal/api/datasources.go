@@ -72,11 +72,13 @@ type PrometheusQueryResult struct {
 type DataSourceSyncResult struct {
 	DataSourceID uint `json:"data_source_id"`
 	Clusters     []struct {
-		ClusterID uint   `json:"cluster_id"`
-		Code      string `json:"code"`
-		Online    int64  `json:"online"`
-		Offline   int64  `json:"offline"`
-		Total     int64  `json:"total"`
+		ClusterID    uint                 `json:"cluster_id"`
+		Code         string               `json:"code"`
+		Online       int64                `json:"online"`
+		Stale        int64                `json:"stale"`
+		Offline      int64                `json:"offline"`
+		Total        int64                `json:"total"`
+		StatusCounts []ClusterStatusCount `json:"status_counts"`
 	} `json:"clusters"`
 }
 
@@ -99,6 +101,7 @@ type discoveredNode struct {
 	Jobs        map[string]struct{}
 	Instances   []string
 	LastValue   float64
+	ObservedAt  *time.Time
 }
 
 func ListDataSources(c *gin.Context) {
@@ -284,28 +287,26 @@ func SyncDataSourceStatus(c *gin.Context) {
 			return
 		}
 
-		var online int64
-		var offline int64
+		staleAfter, offlineAfter := freshnessDurations(config)
+		statusCounts := map[string]int64{"online": 0, "stale": 0, "offline": 0}
 		for _, item := range queryResult.Data.Result {
-			if prometheusSampleValue(item) > 0 {
-				online++
-			} else {
-				offline++
-			}
+			status := observedTargetStatus(prometheusSampleValue(item), prometheusSampleTimestamp(item), now, staleAfter, offlineAfter)
+			statusCounts[status]++
 		}
 
-		ttl := time.Duration(configInt(config, "cache_ttl_seconds", 120)) * time.Second
+		counts := clusterStatusCounts(statusCounts)
+		total := statusCounts["online"] + statusCounts["stale"] + statusCounts["offline"]
+		ttl := profileCacheTTL(config, 120)
 		summary := ClusterStatusSummary{
-			ClusterID:  cluster.ID,
-			Source:     "prometheus",
-			ObservedAt: &now,
-			StatusCounts: []ClusterStatusCount{
-				{Status: "online", Count: online},
-				{Status: "offline", Count: offline},
-			},
+			ClusterID:    cluster.ID,
+			Source:       "prometheus",
+			ObservedAt:   &now,
+			StatusCounts: counts,
 			Metrics: models.JSONB{
-				"target_count": online + offline,
-				"query":        query,
+				"target_count":          total,
+				"query":                 query,
+				"stale_after_seconds":   int(staleAfter.Seconds()),
+				"offline_after_seconds": int(offlineAfter.Seconds()),
 			},
 		}
 		if err := cache.SetJSON(c.Request.Context(), cache.ClusterSummaryKey(cluster.ID), summary, ttl); err != nil {
@@ -314,17 +315,21 @@ func SyncDataSourceStatus(c *gin.Context) {
 		}
 
 		result.Clusters = append(result.Clusters, struct {
-			ClusterID uint   `json:"cluster_id"`
-			Code      string `json:"code"`
-			Online    int64  `json:"online"`
-			Offline   int64  `json:"offline"`
-			Total     int64  `json:"total"`
+			ClusterID    uint                 `json:"cluster_id"`
+			Code         string               `json:"code"`
+			Online       int64                `json:"online"`
+			Stale        int64                `json:"stale"`
+			Offline      int64                `json:"offline"`
+			Total        int64                `json:"total"`
+			StatusCounts []ClusterStatusCount `json:"status_counts"`
 		}{
-			ClusterID: cluster.ID,
-			Code:      cluster.Code,
-			Online:    online,
-			Offline:   offline,
-			Total:     online + offline,
+			ClusterID:    cluster.ID,
+			Code:         cluster.Code,
+			Online:       statusCounts["online"],
+			Stale:        statusCounts["stale"],
+			Offline:      statusCounts["offline"],
+			Total:        total,
+			StatusCounts: counts,
 		})
 	}
 
@@ -358,11 +363,12 @@ func DiscoverDataSourceNodes(c *gin.Context) {
 			return
 		}
 
-		discovered := aggregatePrometheusNodes(config, queryResult.Data.Result)
+		staleAfter, offlineAfter := freshnessDurations(config)
+		discovered := aggregatePrometheusNodes(config, queryResult.Data.Result, now, staleAfter, offlineAfter)
 		var created int64
 		var updated int64
 
-		ttl := time.Duration(configInt(config, "cache_ttl_seconds", 120)) * time.Second
+		ttl := profileCacheTTL(config, 120)
 		err = database.DB.Transaction(func(tx *gorm.DB) error {
 			for _, item := range discovered {
 				node, isCreated, err := upsertDiscoveredNode(tx, cluster.ID, item, now)
@@ -381,10 +387,13 @@ func DiscoverDataSourceNodes(c *gin.Context) {
 					Hostname:   node.Hostname,
 					Status:     node.Status,
 					Source:     "prometheus",
-					ObservedAt: &now,
+					ObservedAt: item.ObservedAt,
 					Metrics: models.JSONB{
-						"exporter_count": len(item.ExporterSet),
-						"instances":      item.Instances,
+						"exporter_count":        len(item.ExporterSet),
+						"instances":             item.Instances,
+						"last_value":            item.LastValue,
+						"stale_after_seconds":   int(staleAfter.Seconds()),
+						"offline_after_seconds": int(offlineAfter.Seconds()),
 					},
 				}
 				if err := cache.SetJSON(c.Request.Context(), cache.NodeStatusKey(node.ID), snapshot, ttl); err != nil {
@@ -468,22 +477,24 @@ func dataSourceFromRequest(req DataSourceRequest, existing *models.DataSource) (
 
 func metricProfileConfig(dataSourceID uint, clusterID uint, nodeID uint, fallback models.JSONB) models.JSONB {
 	var profile models.MetricProfile
-	query := database.DB.Where("data_source_id = ? AND enabled = ?", dataSourceID, true)
+	baseQuery := func() *gorm.DB {
+		return database.DB.Where("data_source_id = ? AND enabled = ?", dataSourceID, true)
+	}
 	if nodeID > 0 {
-		if err := query.Where("scope_type = ? AND node_id = ?", "node", nodeID).
+		if err := baseQuery().Where("scope_type = ? AND node_id = ?", "node", nodeID).
 			Order("priority ASC, id ASC").
 			First(&profile).Error; err == nil {
 			return mergeJSONB(fallback, profile.Config)
 		}
 	}
 	if clusterID > 0 {
-		if err := query.Where("scope_type = ? AND cluster_id = ?", "cluster", clusterID).
+		if err := baseQuery().Where("scope_type = ? AND cluster_id = ?", "cluster", clusterID).
 			Order("priority ASC, id ASC").
 			First(&profile).Error; err == nil {
 			return mergeJSONB(fallback, profile.Config)
 		}
 	}
-	if err := query.Where("scope_type = ?", "global").
+	if err := baseQuery().Where("scope_type = ?", "global").
 		Order("priority ASC, id ASC").
 		First(&profile).Error; err == nil {
 		return mergeJSONB(fallback, profile.Config)
@@ -584,8 +595,8 @@ func queryPrometheus(ctx context.Context, dataSource models.DataSource, query st
 }
 
 func prometheusClusterQuery(config models.JSONB, clusterCode string) string {
-	statusQuery := configString(config, "status_query", "up")
-	clusterLabel := configString(config, "cluster_label", "cluster")
+	statusQuery := statusQuery(config)
+	clusterLabel := metricLabelName(config, "cluster", "cluster")
 
 	if strings.Contains(statusQuery, "$cluster") {
 		return strings.ReplaceAll(statusQuery, "$cluster", clusterCode)
@@ -616,10 +627,38 @@ func prometheusSampleValue(item PrometheusQueryResult) float64 {
 	}
 }
 
-func aggregatePrometheusNodes(config models.JSONB, results []PrometheusQueryResult) map[string]*discoveredNode {
-	instanceLabel := configString(config, "instance_label", "instance")
-	roleLabel := configString(config, "role_label", "role")
-	jobLabel := configString(config, "job_label", "job")
+func prometheusSampleTimestamp(item PrometheusQueryResult) *time.Time {
+	if len(item.Value) < 1 {
+		return nil
+	}
+
+	var seconds float64
+	switch value := item.Value[0].(type) {
+	case float64:
+		seconds = value
+	case string:
+		parsed, err := strconv.ParseFloat(value, 64)
+		if err != nil {
+			return nil
+		}
+		seconds = parsed
+	default:
+		return nil
+	}
+	if seconds <= 0 {
+		return nil
+	}
+
+	sec := int64(seconds)
+	nsec := int64((seconds - float64(sec)) * 1e9)
+	observedAt := time.Unix(sec, nsec).UTC()
+	return &observedAt
+}
+
+func aggregatePrometheusNodes(config models.JSONB, results []PrometheusQueryResult, now time.Time, staleAfter time.Duration, offlineAfter time.Duration) map[string]*discoveredNode {
+	instanceLabel := metricLabelName(config, "instance", "instance")
+	roleLabel := metricLabelName(config, "role", "role")
+	jobLabel := metricLabelName(config, "job", "job")
 
 	nodes := make(map[string]*discoveredNode)
 	for _, result := range results {
@@ -636,6 +675,7 @@ func aggregatePrometheusNodes(config models.JSONB, results []PrometheusQueryResu
 				Status:      "offline",
 				ExporterSet: map[string]struct{}{},
 				Jobs:        map[string]struct{}{},
+				ObservedAt:  &now,
 			}
 			nodes[hostname] = node
 		}
@@ -662,10 +702,12 @@ func aggregatePrometheusNodes(config models.JSONB, results []PrometheusQueryResu
 		}
 
 		value := prometheusSampleValue(result)
+		observedAt := prometheusSampleTimestamp(result)
 		node.LastValue = value
-		if value > 0 {
-			node.Status = "online"
+		if observedAt != nil && (node.ObservedAt == nil || observedAt.After(*node.ObservedAt)) {
+			node.ObservedAt = observedAt
 		}
+		node.Status = mergeObservedStatus(node.Status, observedTargetStatus(value, observedAt, now, staleAfter, offlineAfter))
 	}
 
 	return nodes
@@ -744,6 +786,92 @@ func sortedKeys(values map[string]struct{}) []string {
 	return result
 }
 
+func metricLabelName(config models.JSONB, semantic string, fallback string) string {
+	if labelMapping, ok := configMap(config, "label_mapping"); ok {
+		if value, ok := labelMapping[semantic].(string); ok && strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+
+	return configString(config, semantic+"_label", fallback)
+}
+
+func statusQuery(config models.JSONB) string {
+	if status, ok := configMap(config, "status"); ok {
+		if value, ok := status["query"].(string); ok && strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+
+	return configString(config, "status_query", "up")
+}
+
+func profileCacheTTL(config models.JSONB, fallbackSeconds int) time.Duration {
+	seconds := nestedConfigInt(config, "status", "cache_ttl_seconds", configInt(config, "cache_ttl_seconds", fallbackSeconds))
+	if seconds < 10 {
+		seconds = 10
+	}
+	return time.Duration(seconds) * time.Second
+}
+
+func freshnessDurations(config models.JSONB) (time.Duration, time.Duration) {
+	staleSeconds := nestedConfigInt(config, "status", "stale_after_seconds", configInt(config, "stale_after_seconds", 300))
+	offlineSeconds := nestedConfigInt(config, "status", "offline_after_seconds", configInt(config, "offline_after_seconds", 900))
+	if staleSeconds <= 0 {
+		staleSeconds = 300
+	}
+	if offlineSeconds <= staleSeconds {
+		offlineSeconds = staleSeconds * 3
+	}
+	return time.Duration(staleSeconds) * time.Second, time.Duration(offlineSeconds) * time.Second
+}
+
+func observedTargetStatus(value float64, observedAt *time.Time, now time.Time, staleAfter time.Duration, offlineAfter time.Duration) string {
+	if value <= 0 {
+		return "offline"
+	}
+	if observedAt == nil {
+		return "stale"
+	}
+	age := now.Sub(*observedAt)
+	if age > offlineAfter {
+		return "offline"
+	}
+	if age > staleAfter {
+		return "stale"
+	}
+	return "online"
+}
+
+func mergeObservedStatus(current string, next string) string {
+	if statusRank(next) > statusRank(current) {
+		return next
+	}
+	return current
+}
+
+func statusRank(status string) int {
+	switch status {
+	case "online":
+		return 3
+	case "stale":
+		return 2
+	case "offline":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func clusterStatusCounts(values map[string]int64) []ClusterStatusCount {
+	statuses := []string{"online", "stale", "offline"}
+	counts := make([]ClusterStatusCount, 0, len(statuses))
+	for _, status := range statuses {
+		counts = append(counts, ClusterStatusCount{Status: status, Count: values[status]})
+	}
+	return counts
+}
+
 func mergeJSONB(base models.JSONB, extra models.JSONB) models.JSONB {
 	merged := ensureJSONB(base)
 	for key, value := range extra {
@@ -801,6 +929,33 @@ func configInt(config models.JSONB, key string, fallback int) int {
 		return parsed
 	default:
 		return fallback
+	}
+}
+
+func nestedConfigInt(config models.JSONB, section string, key string, fallback int) int {
+	value, ok := configMap(config, section)
+	if !ok {
+		return fallback
+	}
+	return configInt(value, key, fallback)
+}
+
+func configMap(config models.JSONB, key string) (models.JSONB, bool) {
+	if config == nil {
+		return nil, false
+	}
+	value, ok := config[key]
+	if !ok || value == nil {
+		return nil, false
+	}
+
+	switch typed := value.(type) {
+	case models.JSONB:
+		return typed, true
+	case map[string]any:
+		return models.JSONB(typed), true
+	default:
+		return nil, false
 	}
 }
 

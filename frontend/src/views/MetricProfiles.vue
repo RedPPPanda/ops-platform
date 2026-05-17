@@ -78,14 +78,32 @@
         </el-form-item>
         <el-form-item label="启用"><el-switch v-model="form.enabled" /></el-form-item>
 
-        <div class="form-section">解析规则</div>
-        <el-form-item label="集群标签"><el-input v-model="parserForm.cluster_label" /></el-form-item>
-        <el-form-item label="实例标签"><el-input v-model="parserForm.instance_label" /></el-form-item>
-        <el-form-item label="角色标签"><el-input v-model="parserForm.role_label" /></el-form-item>
-        <el-form-item label="Job 标签"><el-input v-model="parserForm.job_label" /></el-form-item>
-        <el-form-item label="状态查询"><el-input v-model="parserForm.status_query" /></el-form-item>
+        <div class="form-section">标签映射</div>
+        <el-form-item label="映射规则">
+          <div class="mapping-list">
+            <div v-for="(item, index) in labelMappings" :key="index" class="mapping-row">
+              <el-input v-model="item.key" placeholder="标准字段" />
+              <el-input v-model="item.value" placeholder="Prometheus 标签名" />
+              <el-button @click="removeLabelMapping(index)">删除</el-button>
+            </div>
+            <el-button @click="addLabelMapping">新增映射</el-button>
+          </div>
+        </el-form-item>
+        <div class="form-section">状态规则</div>
+        <el-form-item label="状态查询"><el-input v-model="statusForm.query" /></el-form-item>
+        <el-form-item label="状态时效">
+          <el-space wrap>
+            <el-input-number v-model="statusForm.stale_after_seconds" :min="30" :max="86400" controls-position="right" />
+            <span class="inline-label">疑似异常</span>
+            <el-input-number v-model="statusForm.offline_after_seconds" :min="60" :max="86400" controls-position="right" />
+            <span class="inline-label">离线</span>
+          </el-space>
+        </el-form-item>
         <el-form-item label="缓存 TTL">
-          <el-input-number v-model="parserForm.cache_ttl_seconds" :min="10" :max="3600" controls-position="right" />
+          <el-input-number v-model="statusForm.cache_ttl_seconds" :min="10" :max="3600" controls-position="right" />
+        </el-form-item>
+        <el-form-item label="指标面板">
+          <el-input v-model="panelsText" type="textarea" :rows="7" placeholder="[]" />
         </el-form-item>
         <el-form-item label="扩展参数">
           <el-input v-model="configText" type="textarea" :rows="6" placeholder="{}" />
@@ -127,6 +145,7 @@ const scopeType = ref('')
 const dialogVisible = ref(false)
 const editing = ref<MetricProfileItem | null>(null)
 const configText = ref('{}')
+const panelsText = ref('[]')
 
 const form = reactive<MetricProfilePayload>({
   name: '',
@@ -140,12 +159,12 @@ const form = reactive<MetricProfilePayload>({
   description: '',
 })
 
-const parserForm = reactive({
-  cluster_label: 'cluster',
-  instance_label: 'instance',
-  role_label: 'role',
-  job_label: 'job',
-  status_query: 'up',
+const labelMappings = ref<Array<{ key: string; value: string }>>([])
+
+const statusForm = reactive({
+  query: 'up',
+  stale_after_seconds: 300,
+  offline_after_seconds: 900,
   cache_ttl_seconds: 120,
 })
 
@@ -184,6 +203,7 @@ function openCreate() {
   })
   resetParserForm({})
   configText.value = '{}'
+  panelsText.value = '[]'
   dialogVisible.value = true
 }
 
@@ -202,19 +222,31 @@ function openEdit(item: MetricProfileItem) {
   })
   resetParserForm(item.config || {})
   configText.value = JSON.stringify(advancedConfig(item.config || {}), null, 2)
+  panelsText.value = JSON.stringify(configPanels(item.config || {}), null, 2)
   dialogVisible.value = true
 }
 
 async function save() {
   let extra: Record<string, unknown>
+  let panels: unknown
   try {
     extra = JSON.parse(configText.value || '{}')
   } catch (error) {
     ElMessage.error('扩展参数必须是合法 JSON')
     return
   }
+  try {
+    panels = JSON.parse(panelsText.value || '[]')
+  } catch (error) {
+    ElMessage.error('指标面板必须是合法 JSON')
+    return
+  }
+  if (!Array.isArray(panels)) {
+    ElMessage.error('指标面板必须是 JSON 数组')
+    return
+  }
 
-  const payload = { ...form, config: buildConfig(extra) }
+  const payload = { ...form, config: buildConfig(extra, panels) }
   if (payload.scope_type !== 'cluster') payload.cluster_id = undefined
   if (payload.scope_type !== 'node') payload.node_id = undefined
 
@@ -247,37 +279,76 @@ async function remove(item: MetricProfileItem) {
 }
 
 function resetParserForm(config: Record<string, unknown>) {
-  Object.assign(parserForm, {
-    cluster_label: stringConfig(config, 'cluster_label', 'cluster'),
-    instance_label: stringConfig(config, 'instance_label', 'instance'),
-    role_label: stringConfig(config, 'role_label', 'role'),
-    job_label: stringConfig(config, 'job_label', 'job'),
-    status_query: stringConfig(config, 'status_query', 'up'),
-    cache_ttl_seconds: numberConfig(config, 'cache_ttl_seconds', 120),
+  const mapping = configObject(config.label_mapping)
+  const entries = Object.entries({
+    cluster: stringConfig(mapping, 'cluster', stringConfig(config, 'cluster_label', 'cluster')),
+    instance: stringConfig(mapping, 'instance', stringConfig(config, 'instance_label', 'instance')),
+    role: stringConfig(mapping, 'role', stringConfig(config, 'role_label', 'role')),
+    job: stringConfig(mapping, 'job', stringConfig(config, 'job_label', 'job')),
+    ...mapping,
+  }).filter(([, value]) => typeof value === 'string' && value)
+  labelMappings.value = entries.map(([key, value]) => ({ key, value: String(value) }))
+
+  const status = configObject(config.status)
+  Object.assign(statusForm, {
+    query: stringConfig(status, 'query', stringConfig(config, 'status_query', 'up')),
+    stale_after_seconds: numberConfig(status, 'stale_after_seconds', numberConfig(config, 'stale_after_seconds', 300)),
+    offline_after_seconds: numberConfig(status, 'offline_after_seconds', numberConfig(config, 'offline_after_seconds', 900)),
+    cache_ttl_seconds: numberConfig(status, 'cache_ttl_seconds', numberConfig(config, 'cache_ttl_seconds', 120)),
   })
 }
 
-function buildConfig(extra: Record<string, unknown>) {
+function buildConfig(extra: Record<string, unknown>, panels: unknown[]) {
+  const label_mapping = labelMappings.value.reduce<Record<string, string>>((result, item) => {
+    const key = item.key.trim()
+    const value = item.value.trim()
+    if (key && value) result[key] = value
+    return result
+  }, {})
+
   return {
     ...extra,
-    cluster_label: parserForm.cluster_label || 'cluster',
-    instance_label: parserForm.instance_label || 'instance',
-    role_label: parserForm.role_label || 'role',
-    job_label: parserForm.job_label || 'job',
-    status_query: parserForm.status_query || 'up',
-    cache_ttl_seconds: parserForm.cache_ttl_seconds || 120,
+    label_mapping,
+    status: {
+      query: statusForm.query || 'up',
+      stale_after_seconds: statusForm.stale_after_seconds || 300,
+      offline_after_seconds: statusForm.offline_after_seconds || 900,
+      cache_ttl_seconds: statusForm.cache_ttl_seconds || 120,
+    },
+    panels,
   }
 }
 
 function advancedConfig(config: Record<string, unknown>) {
   const result = { ...config }
+  delete result.label_mapping
+  delete result.status
+  delete result.panels
   delete result.cluster_label
   delete result.instance_label
   delete result.role_label
   delete result.job_label
   delete result.status_query
+  delete result.stale_after_seconds
+  delete result.offline_after_seconds
   delete result.cache_ttl_seconds
   return result
+}
+
+function configPanels(config: Record<string, unknown>) {
+  return Array.isArray(config.panels) ? config.panels : []
+}
+
+function addLabelMapping() {
+  labelMappings.value.push({ key: '', value: '' })
+}
+
+function removeLabelMapping(index: number) {
+  labelMappings.value.splice(index, 1)
+}
+
+function configObject(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
 }
 
 function stringConfig(config: Record<string, unknown>, key: string, fallback: string) {
@@ -325,5 +396,23 @@ onMounted(loadData)
   color: var(--ops-text);
   font-size: 14px;
   font-weight: 650;
+}
+
+.mapping-list {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mapping-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto;
+  gap: 10px;
+}
+
+.inline-label {
+  color: var(--ops-text-muted);
+  font-size: 13px;
 }
 </style>

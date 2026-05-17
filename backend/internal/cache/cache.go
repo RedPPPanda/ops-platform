@@ -56,6 +56,10 @@ func NodeStatusKey(id uint) string {
 	return fmt.Sprintf("ops:node:status:%d", id)
 }
 
+func NodeMetricsKey(id uint) string {
+	return fmt.Sprintf("ops:node:metrics:%d", id)
+}
+
 func ClusterSummaryKey(id uint) string {
 	return fmt.Sprintf("ops:cluster:summary:%d", id)
 }

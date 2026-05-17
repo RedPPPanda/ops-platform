@@ -81,6 +81,24 @@ export interface NodeStatusSnapshot {
   metrics: Record<string, unknown>
 }
 
+export interface NodeMetricPanel {
+  key: string
+  title: string
+  type: string
+  unit: string
+  value?: number
+  status: string
+  message: string
+  observed_at?: string
+}
+
+export interface NodeMetricsResponse {
+  node_id: number
+  source: string
+  observed_at?: string
+  panels: NodeMetricPanel[]
+}
+
 export interface ClusterStatusSummary {
   cluster_id: number
   source: string
@@ -155,6 +173,10 @@ export async function getNode(id: number): Promise<NodeItem> {
 
 export async function getNodeStatus(id: number): Promise<NodeStatusSnapshot> {
   return request.get(`/api/v1/assets/nodes/${id}/status`)
+}
+
+export async function getNodeMetrics(id: number): Promise<NodeMetricsResponse> {
+  return request.get(`/api/v1/assets/nodes/${id}/metrics`)
 }
 
 export async function createNode(data: NodePayload): Promise<NodeItem> {

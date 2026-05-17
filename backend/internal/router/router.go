@@ -296,6 +296,12 @@ func SetupRouter() *gin.Engine {
 				middleware.Audit("asset.node.status", "node"),
 				api.GetNodeStatus,
 			)
+			assetRoutes.GET(
+				"/nodes/:id/metrics",
+				middleware.RequirePermission("asset_read_node"),
+				middleware.Audit("asset.node.metrics", "node"),
+				api.GetNodeMetrics,
+			)
 			assetRoutes.POST(
 				"/nodes",
 				middleware.RequirePermission("asset_write_node"),
