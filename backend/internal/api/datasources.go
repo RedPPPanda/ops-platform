@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -77,6 +78,27 @@ type DataSourceSyncResult struct {
 		Offline   int64  `json:"offline"`
 		Total     int64  `json:"total"`
 	} `json:"clusters"`
+}
+
+type DataSourceDiscoverResult struct {
+	DataSourceID uint `json:"data_source_id"`
+	Clusters     []struct {
+		ClusterID uint   `json:"cluster_id"`
+		Code      string `json:"code"`
+		Created   int64  `json:"created"`
+		Updated   int64  `json:"updated"`
+		Total     int64  `json:"total"`
+	} `json:"clusters"`
+}
+
+type discoveredNode struct {
+	Hostname    string
+	Role        string
+	Status      string
+	ExporterSet map[string]struct{}
+	Jobs        map[string]struct{}
+	Instances   []string
+	LastValue   float64
 }
 
 func ListDataSources(c *gin.Context) {
@@ -308,6 +330,90 @@ func SyncDataSourceStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
+func DiscoverDataSourceNodes(c *gin.Context) {
+	var dataSource models.DataSource
+	if err := database.DB.Preload("Clusters").Where("id = ?", c.Param("id")).First(&dataSource).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "data source not found"})
+		return
+	}
+	if dataSource.Type != "prometheus" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported data source type"})
+		return
+	}
+	if len(dataSource.Clusters) == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "data source has no bound clusters"})
+		return
+	}
+
+	result := DataSourceDiscoverResult{DataSourceID: dataSource.ID}
+	ttl := time.Duration(configInt(dataSource.Config, "cache_ttl_seconds", 120)) * time.Second
+	now := time.Now()
+
+	for _, cluster := range dataSource.Clusters {
+		query := prometheusClusterQuery(dataSource.Config, cluster.Code)
+		queryResult, err := queryPrometheus(c.Request.Context(), dataSource, query)
+		if err != nil {
+			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "cluster": cluster.Code})
+			return
+		}
+
+		discovered := aggregatePrometheusNodes(dataSource.Config, queryResult.Data.Result)
+		var created int64
+		var updated int64
+
+		err = database.DB.Transaction(func(tx *gorm.DB) error {
+			for _, item := range discovered {
+				node, isCreated, err := upsertDiscoveredNode(tx, cluster.ID, item, now)
+				if err != nil {
+					return err
+				}
+				if isCreated {
+					created++
+				} else {
+					updated++
+				}
+
+				snapshot := NodeStatusSnapshot{
+					NodeID:     node.ID,
+					ClusterID:  cluster.ID,
+					Hostname:   node.Hostname,
+					Status:     node.Status,
+					Source:     "prometheus",
+					ObservedAt: &now,
+					Metrics: models.JSONB{
+						"exporter_count": len(item.ExporterSet),
+						"instances":      item.Instances,
+					},
+				}
+				if err := cache.SetJSON(c.Request.Context(), cache.NodeStatusKey(node.ID), snapshot, ttl); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "discover nodes failed", "detail": err.Error()})
+			return
+		}
+
+		result.Clusters = append(result.Clusters, struct {
+			ClusterID uint   `json:"cluster_id"`
+			Code      string `json:"code"`
+			Created   int64  `json:"created"`
+			Updated   int64  `json:"updated"`
+			Total     int64  `json:"total"`
+		}{
+			ClusterID: cluster.ID,
+			Code:      cluster.Code,
+			Created:   created,
+			Updated:   updated,
+			Total:     int64(len(discovered)),
+		})
+	}
+
+	c.JSON(http.StatusOK, result)
+}
+
 func dataSourceFromRequest(req DataSourceRequest, existing *models.DataSource) (models.DataSource, error) {
 	dataSourceType := strings.ToLower(defaultString(req.Type, "prometheus"))
 	if dataSourceType != "prometheus" {
@@ -481,6 +587,142 @@ func prometheusSampleValue(item PrometheusQueryResult) float64 {
 	default:
 		return 0
 	}
+}
+
+func aggregatePrometheusNodes(config models.JSONB, results []PrometheusQueryResult) map[string]*discoveredNode {
+	instanceLabel := configString(config, "instance_label", "instance")
+	roleLabel := configString(config, "role_label", "role")
+	jobLabel := configString(config, "job_label", "job")
+
+	nodes := make(map[string]*discoveredNode)
+	for _, result := range results {
+		instance := strings.TrimSpace(result.Metric[instanceLabel])
+		hostname := hostnameFromInstance(instance)
+		if hostname == "" {
+			continue
+		}
+
+		node, ok := nodes[hostname]
+		if !ok {
+			node = &discoveredNode{
+				Hostname:    hostname,
+				Status:      "offline",
+				ExporterSet: map[string]struct{}{},
+				Jobs:        map[string]struct{}{},
+			}
+			nodes[hostname] = node
+		}
+
+		role := strings.TrimSpace(result.Metric[roleLabel])
+		if node.Role == "" && role != "" {
+			node.Role = role
+		}
+
+		job := strings.TrimSpace(result.Metric[jobLabel])
+		if job != "" {
+			node.Jobs[job] = struct{}{}
+		}
+		if instance != "" {
+			node.Instances = append(node.Instances, instance)
+		}
+
+		exporterKey := job
+		if exporterKey == "" {
+			exporterKey = instance
+		}
+		if exporterKey != "" {
+			node.ExporterSet[exporterKey] = struct{}{}
+		}
+
+		value := prometheusSampleValue(result)
+		node.LastValue = value
+		if value > 0 {
+			node.Status = "online"
+		}
+	}
+
+	return nodes
+}
+
+func upsertDiscoveredNode(tx *gorm.DB, clusterID uint, item *discoveredNode, observedAt time.Time) (models.Node, bool, error) {
+	var node models.Node
+	err := tx.Where("cluster_id = ? AND hostname = ?", clusterID, item.Hostname).First(&node).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return node, false, err
+	}
+
+	metadata := models.JSONB{
+		"discovery_source": "prometheus",
+		"exporters":        sortedKeys(item.ExporterSet),
+		"jobs":             sortedKeys(item.Jobs),
+		"instances":        item.Instances,
+	}
+
+	role := item.Role
+	if role == "" {
+		role = "unknown"
+	}
+
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		node = models.Node{
+			ClusterID:      clusterID,
+			Hostname:       item.Hostname,
+			Role:           role,
+			Status:         item.Status,
+			LastObservedAt: &observedAt,
+			Metadata:       metadata,
+			Labels:         models.JSONB{},
+		}
+		if err := tx.Create(&node).Error; err != nil {
+			return node, false, err
+		}
+		return node, true, nil
+	}
+
+	node.Role = role
+	node.Status = item.Status
+	node.LastObservedAt = &observedAt
+	node.Metadata = mergeJSONB(node.Metadata, metadata)
+	if err := tx.Save(&node).Error; err != nil {
+		return node, false, err
+	}
+	return node, false, nil
+}
+
+func hostnameFromInstance(instance string) string {
+	instance = strings.TrimSpace(instance)
+	if instance == "" {
+		return ""
+	}
+
+	host := instance
+	if strings.Contains(host, "://") {
+		parsed, err := url.Parse(host)
+		if err == nil {
+			host = parsed.Host
+		}
+	}
+	if strings.Contains(host, ":") {
+		host = strings.Split(host, ":")[0]
+	}
+	return strings.TrimSpace(host)
+}
+
+func sortedKeys(values map[string]struct{}) []string {
+	result := make([]string, 0, len(values))
+	for value := range values {
+		result = append(result, value)
+	}
+	sort.Strings(result)
+	return result
+}
+
+func mergeJSONB(base models.JSONB, extra models.JSONB) models.JSONB {
+	merged := ensureJSONB(base)
+	for key, value := range extra {
+		merged[key] = value
+	}
+	return merged
 }
 
 func applyDataSourceAuth(req *http.Request, dataSource models.DataSource) {

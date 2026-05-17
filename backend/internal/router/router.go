@@ -196,6 +196,12 @@ func SetupRouter() *gin.Engine {
 				middleware.Audit("datasource.sync", "datasource"),
 				api.SyncDataSourceStatus,
 			)
+			dataSourceRoutes.POST(
+				"/:id/discover-nodes",
+				middleware.RequirePermission("datasource_write_discover"),
+				middleware.Audit("datasource.discover", "datasource"),
+				api.DiscoverDataSourceNodes,
+			)
 		}
 
 		assetRoutes := apiV1.Group("/assets")

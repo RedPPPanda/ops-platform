@@ -44,10 +44,11 @@
           <el-table-column label="最近检查" min-width="170">
             <template #default="{ row }">{{ formatTime(row.last_checked_at) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="330" fixed="right">
+          <el-table-column label="操作" width="420" fixed="right">
             <template #default="{ row }">
               <el-button size="small" :loading="checkingID === row.id" @click="check(row)">检查</el-button>
               <el-button size="small" :loading="syncingID === row.id" @click="syncStatus(row)">同步状态</el-button>
+              <el-button size="small" :loading="discoveringID === row.id" @click="discoverNodes(row)">发现节点</el-button>
               <el-button size="small" @click="openEdit(row)">编辑</el-button>
               <el-button size="small" type="danger" @click="remove(row)">删除</el-button>
             </template>
@@ -136,6 +137,7 @@ import {
   checkDataSource,
   createDataSource,
   deleteDataSource,
+  discoverDataSourceNodes,
   getDataSources,
   syncDataSourceStatus,
   updateDataSource,
@@ -148,6 +150,7 @@ const loading = ref(false)
 const saving = ref(false)
 const checkingID = ref<number | null>(null)
 const syncingID = ref<number | null>(null)
+const discoveringID = ref<number | null>(null)
 const items = ref<DataSourceItem[]>([])
 const clusters = ref<ClusterItem[]>([])
 const total = ref(0)
@@ -280,6 +283,20 @@ async function syncStatus(item: DataSourceItem) {
     ElMessage.error('同步状态失败')
   } finally {
     syncingID.value = null
+  }
+}
+
+async function discoverNodes(item: DataSourceItem) {
+  discoveringID.value = item.id
+  try {
+    const res = await discoverDataSourceNodes(item.id)
+    const created = res.clusters.reduce((sum, cluster) => sum + cluster.created, 0)
+    const updated = res.clusters.reduce((sum, cluster) => sum + cluster.updated, 0)
+    ElMessage.success(`已新增 ${created} 个节点，更新 ${updated} 个节点`)
+  } catch (error) {
+    ElMessage.error('发现节点失败')
+  } finally {
+    discoveringID.value = null
   }
 }
 

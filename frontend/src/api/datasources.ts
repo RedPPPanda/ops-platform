@@ -47,6 +47,17 @@ export interface DataSourceSyncResult {
   }>
 }
 
+export interface DataSourceDiscoverResult {
+  data_source_id: number
+  clusters: Array<{
+    cluster_id: number
+    code: string
+    created: number
+    updated: number
+    total: number
+  }>
+}
+
 export async function getDataSources(params: {
   page: number
   page_size: number
@@ -75,4 +86,8 @@ export async function checkDataSource(id: number): Promise<DataSourceItem> {
 
 export async function syncDataSourceStatus(id: number): Promise<DataSourceSyncResult> {
   return request.post(`/api/v1/datasources/${id}/sync-status`)
+}
+
+export async function discoverDataSourceNodes(id: number): Promise<DataSourceDiscoverResult> {
+  return request.post(`/api/v1/datasources/${id}/discover-nodes`)
 }
