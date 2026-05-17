@@ -68,7 +68,7 @@ async function handleLogin() {
   try {
     await authStore.loginAction(form.username, form.password, portal.value)
     ElMessage.success('登录成功')
-    router.push('/dashboard')
+    router.push(portal.value === 'admin' ? '/dashboard' : '/user')
   } catch (error) {
     ElMessage.error(portal.value === 'admin' ? '账号无管理员入口权限或密码错误' : '账号无用户入口权限或密码错误')
   } finally {

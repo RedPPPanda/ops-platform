@@ -10,6 +10,10 @@ const routes = [
     component: () => import('../views/Login.vue'),
   },
   {
+    path: '/user',
+    component: () => import('../views/UserHome.vue'),
+  },
+  {
     path: '/',
     component: () => import('../layouts/MainLayout.vue'),
     redirect: '/dashboard',
@@ -43,14 +47,28 @@ const router = createRouter({
   routes,
 })
 
+const adminPaths = new Set(['/dashboard', '/assets', '/security', '/users', '/audit'])
+
 router.beforeEach((to) => {
   const token = localStorage.getItem('token')
+  const portal = localStorage.getItem('portal') === 'admin' ? 'admin' : 'user'
+  const isLoginPage = to.path === '/login' || to.path === '/admin/login'
+  const isAdminPage = adminPaths.has(to.path) || to.path === '/'
+  const isUserPage = to.path === '/user'
 
-  if (!to.path.endsWith('/login') && !token) {
-    return '/login'
+  if (!isLoginPage && !token) {
+    return isAdminPage ? '/admin/login' : '/login'
   }
 
-  if (to.path.endsWith('/login') && token) {
+  if (isLoginPage && token) {
+    return portal === 'admin' ? '/dashboard' : '/user'
+  }
+
+  if (token && portal === 'user' && isAdminPage) {
+    return '/user'
+  }
+
+  if (token && portal === 'admin' && isUserPage) {
     return '/dashboard'
   }
 
