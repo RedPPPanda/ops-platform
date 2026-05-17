@@ -65,6 +65,8 @@ func autoMigrate() error {
 		&models.Role{},
 		&models.RolePermission{},
 		&models.AuditLog{},
+		&models.Cluster{},
+		&models.Node{},
 	)
 }
 
@@ -130,6 +132,25 @@ func seedDefaultRoles() error {
 			}
 
 			continue
+		}
+
+		for _, permission := range definition.Permissions {
+			var permissionCount int64
+			if err := DB.Model(&models.RolePermission{}).
+				Where("role_name = ? AND permission = ?", definition.Name, permission).
+				Count(&permissionCount).Error; err != nil {
+				return err
+			}
+
+			if permissionCount == 0 {
+				entry := models.RolePermission{
+					RoleName:   definition.Name,
+					Permission: permission,
+				}
+				if err := DB.Create(&entry).Error; err != nil {
+					return err
+				}
+			}
 		}
 	}
 

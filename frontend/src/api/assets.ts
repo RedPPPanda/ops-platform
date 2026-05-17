@@ -1,0 +1,94 @@
+import request from './request'
+
+export interface ClusterItem {
+  id: number
+  name: string
+  code: string
+  type: string
+  environment: string
+  status: string
+  endpoint: string
+  data_source_type: string
+  description: string
+  labels: Record<string, unknown>
+  metadata: Record<string, unknown>
+  created_at: string
+  updated_at: string
+}
+
+export interface NodeItem {
+  id: number
+  cluster_id: number
+  cluster?: ClusterItem
+  hostname: string
+  management_ip: string
+  service_ip: string
+  role: string
+  status: string
+  cpu_core_count: number
+  memory_gb: number
+  gpu_count: number
+  os: string
+  kernel: string
+  arch: string
+  description: string
+  labels: Record<string, unknown>
+  metadata: Record<string, unknown>
+  last_observed_at?: string
+  created_at: string
+  updated_at: string
+}
+
+export interface PageResponse<T> {
+  items: T[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export type ClusterPayload = Omit<ClusterItem, 'id' | 'created_at' | 'updated_at'>
+export type NodePayload = Omit<NodeItem, 'id' | 'cluster' | 'last_observed_at' | 'created_at' | 'updated_at'>
+
+export async function getClusters(params: {
+  page: number
+  page_size: number
+  status?: string
+  keyword?: string
+}): Promise<PageResponse<ClusterItem>> {
+  return request.get('/api/v1/assets/clusters', { params })
+}
+
+export async function createCluster(data: ClusterPayload): Promise<ClusterItem> {
+  return request.post('/api/v1/assets/clusters', data)
+}
+
+export async function updateCluster(id: number, data: ClusterPayload): Promise<ClusterItem> {
+  return request.put(`/api/v1/assets/clusters/${id}`, data)
+}
+
+export async function deleteCluster(id: number): Promise<{ deleted: boolean }> {
+  return request.delete(`/api/v1/assets/clusters/${id}`)
+}
+
+export async function getNodes(params: {
+  page: number
+  page_size: number
+  cluster_id?: number
+  status?: string
+  role?: string
+  keyword?: string
+}): Promise<PageResponse<NodeItem>> {
+  return request.get('/api/v1/assets/nodes', { params })
+}
+
+export async function createNode(data: NodePayload): Promise<NodeItem> {
+  return request.post('/api/v1/assets/nodes', data)
+}
+
+export async function updateNode(id: number, data: NodePayload): Promise<NodeItem> {
+  return request.put(`/api/v1/assets/nodes/${id}`, data)
+}
+
+export async function deleteNode(id: number): Promise<{ deleted: boolean }> {
+  return request.delete(`/api/v1/assets/nodes/${id}`)
+}

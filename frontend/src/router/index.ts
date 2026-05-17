@@ -19,6 +19,10 @@ const routes = [
         component: () => import('../views/Dashboard.vue'),
       },
       {
+        path: 'assets',
+        component: () => import('../views/Assets.vue'),
+      },
+      {
         path: 'security',
         component: () => import('../views/Security.vue'),
       },

@@ -14,6 +14,10 @@
           <el-icon><Monitor /></el-icon>
           <span>仪表盘</span>
         </el-menu-item>
+        <el-menu-item index="/assets">
+          <el-icon><Monitor /></el-icon>
+          <span>资产管理</span>
+        </el-menu-item>
         <el-menu-item index="/security">
           <el-icon><Lock /></el-icon>
           <span>权限与安全</span>

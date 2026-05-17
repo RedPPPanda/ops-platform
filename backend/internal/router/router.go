@@ -150,6 +150,59 @@ func SetupRouter() *gin.Engine {
 		{
 			auditRoutes.GET("/logs", middleware.Audit("audit.read", "audit"), api.ListAuditLogs)
 		}
+
+		assetRoutes := apiV1.Group("/assets")
+		assetRoutes.Use(middleware.AuthRequired())
+		{
+			assetRoutes.GET(
+				"/clusters",
+				middleware.RequirePermission("asset_read_cluster"),
+				middleware.Audit("asset.cluster.read", "cluster"),
+				api.ListClusters,
+			)
+			assetRoutes.POST(
+				"/clusters",
+				middleware.RequirePermission("asset_write_cluster"),
+				middleware.Audit("asset.cluster.create", "cluster"),
+				api.CreateCluster,
+			)
+			assetRoutes.PUT(
+				"/clusters/:id",
+				middleware.RequirePermission("asset_write_cluster"),
+				middleware.Audit("asset.cluster.update", "cluster"),
+				api.UpdateCluster,
+			)
+			assetRoutes.DELETE(
+				"/clusters/:id",
+				middleware.RequirePermission("asset_write_cluster"),
+				middleware.Audit("asset.cluster.delete", "cluster"),
+				api.DeleteCluster,
+			)
+			assetRoutes.GET(
+				"/nodes",
+				middleware.RequirePermission("asset_read_node"),
+				middleware.Audit("asset.node.read", "node"),
+				api.ListNodes,
+			)
+			assetRoutes.POST(
+				"/nodes",
+				middleware.RequirePermission("asset_write_node"),
+				middleware.Audit("asset.node.create", "node"),
+				api.CreateNode,
+			)
+			assetRoutes.PUT(
+				"/nodes/:id",
+				middleware.RequirePermission("asset_write_node"),
+				middleware.Audit("asset.node.update", "node"),
+				api.UpdateNode,
+			)
+			assetRoutes.DELETE(
+				"/nodes/:id",
+				middleware.RequirePermission("asset_write_node"),
+				middleware.Audit("asset.node.delete", "node"),
+				api.DeleteNode,
+			)
+		}
 	}
 
 	return r

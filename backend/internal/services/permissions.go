@@ -28,7 +28,7 @@ var roleDefinitions = map[string]RoleDefinition{
 			"user_*",
 			"role_*",
 			"audit_read_*",
-			"asset_read_*",
+			"asset_*",
 			"job_read_*",
 			"alert_read_*",
 		},
