@@ -21,7 +21,7 @@ func GetJSON(ctx context.Context, key string, target any) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, err
+		return false, nil
 	}
 
 	if err := json.Unmarshal([]byte(value), target); err != nil {
@@ -41,7 +41,10 @@ func SetJSON(ctx context.Context, key string, value any, ttl time.Duration) erro
 		return err
 	}
 
-	return database.RDB.Set(ctx, key, bytes, ttl).Err()
+	if err := database.RDB.Set(ctx, key, bytes, ttl).Err(); err != nil {
+		return nil
+	}
+	return nil
 }
 
 func Delete(ctx context.Context, key string) error {
@@ -49,7 +52,10 @@ func Delete(ctx context.Context, key string) error {
 		return nil
 	}
 
-	return database.RDB.Del(ctx, key).Err()
+	if err := database.RDB.Del(ctx, key).Err(); err != nil {
+		return nil
+	}
+	return nil
 }
 
 func NodeStatusKey(id uint) string {

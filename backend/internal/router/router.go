@@ -155,6 +155,12 @@ func SetupRouter() *gin.Engine {
 		systemRoutes.Use(middleware.AuthRequired())
 		{
 			systemRoutes.GET(
+				"/overview",
+				middleware.RequirePermission("system_read_overview"),
+				middleware.Audit("system.overview.read", "system"),
+				api.GetSystemOverview,
+			)
+			systemRoutes.GET(
 				"/cache",
 				middleware.RequirePermission("system_read_cache"),
 				middleware.Audit("system.cache.read", "system"),

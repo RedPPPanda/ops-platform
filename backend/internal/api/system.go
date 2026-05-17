@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/models"
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
@@ -23,6 +24,48 @@ type CacheEntry struct {
 	SizeBytes   int    `json:"size_bytes"`
 	Preview     any    `json:"preview"`
 	PreviewText string `json:"preview_text"`
+}
+
+type SystemOverview struct {
+	Source       string               `json:"source"`
+	ObservedAt   time.Time            `json:"observed_at"`
+	ClusterCount int64                `json:"cluster_count"`
+	Capacity     ClusterCapacity      `json:"capacity"`
+	StatusCounts []ClusterStatusCount `json:"status_counts"`
+}
+
+func GetSystemOverview(c *gin.Context) {
+	var clusterCount int64
+	if err := database.DB.Model(&models.Cluster{}).Count(&clusterCount).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "count clusters failed"})
+		return
+	}
+
+	var capacity ClusterCapacity
+	if err := database.DB.Model(&models.Node{}).
+		Select("COUNT(*) AS node_count, COALESCE(SUM(cpu_core_count), 0) AS cpu_core, COALESCE(SUM(memory_gb), 0) AS memory_gb, COALESCE(SUM(gpu_count), 0) AS gpu_count").
+		Scan(&capacity).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load platform capacity failed"})
+		return
+	}
+
+	var statusCounts []ClusterStatusCount
+	if err := database.DB.Model(&models.Node{}).
+		Select("status, COUNT(*) AS count").
+		Group("status").
+		Order("status ASC").
+		Scan(&statusCounts).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load node status counts failed"})
+		return
+	}
+
+	c.JSON(http.StatusOK, SystemOverview{
+		Source:       "database",
+		ObservedAt:   time.Now(),
+		ClusterCount: clusterCount,
+		Capacity:     capacity,
+		StatusCounts: statusCounts,
+	})
 }
 
 func ListCacheEntries(c *gin.Context) {
@@ -46,7 +89,7 @@ func ListCacheEntries(c *gin.Context) {
 
 	keys, err := scanRedisKeys(ctx, pattern, limit)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "scan cache failed"})
+		c.JSON(http.StatusOK, gin.H{"items": []CacheEntry{}, "total": 0, "status": "error", "error": "redis unavailable"})
 		return
 	}
 	sort.Strings(keys)

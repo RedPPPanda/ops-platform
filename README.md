@@ -56,6 +56,9 @@
 - 缓存观测：
   - 只读展示 `ops:*` 缓存键、用途、TTL、大小和脱敏预览
   - 接口需要 JWT 和 `system_read_cache` 权限
+- 仪表盘：
+  - 读取真实集群数、节点数和节点状态分布
+  - CPU / 内存 / GPU 显示平台已登记资产容量；自动发现节点未登记硬件容量时显示“未登记”
 - Docker Compose 启动 PostgreSQL 和 Redis
 
 ## 本地开发
@@ -99,7 +102,7 @@ pnpm dev
 
 ## 资产与数据源设计
 
-平台侧的集群和节点是资产主数据，Prometheus 是只读数据源。资产模型保存稳定信息，Prometheus 同步动态状态、指标和异常摘要。短期状态优先写入 Redis，历史时序仍保留在 Prometheus / Thanos / VictoriaMetrics 侧。
+平台侧的集群和节点是资产主数据，Prometheus 是只读数据源。资产模型保存稳定信息，Prometheus 同步动态状态、指标和异常摘要。短期状态优先写入 Redis，历史时序仍保留在 Prometheus / Thanos / VictoriaMetrics 侧。Redis 只作为缓存加速层，不作为业务数据的唯一来源。
 
 详细设计见 [资产模型与 Prometheus 接入设计](docs/asset-prometheus-design.md)。
 
