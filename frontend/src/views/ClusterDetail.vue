@@ -30,6 +30,29 @@
       </div>
     </div>
 
+    <section class="panel panel-body">
+      <div class="panel-title">运行概览</div>
+      <div v-if="metricPanels.length" class="metric-grid">
+        <div v-for="panel in metricPanels" :key="panel.key" class="metric-card">
+          <div class="metric-header">
+            <span>{{ panel.title }}</span>
+            <el-tag size="small" :type="metricStatusType(panel.status)">{{ panel.status }}</el-tag>
+          </div>
+          <div class="metric-value">
+            {{ formatMetricValue(panel.value) }}<span v-if="panel.unit" class="metric-unit">{{ panel.unit }}</span>
+          </div>
+          <div class="metric-meta">{{ panel.message || formatTime(panel.observed_at) }}</div>
+        </div>
+      </div>
+      <el-empty v-else description="暂无指标" :image-size="80" />
+      <div class="summary-meta">
+        <span>来源：{{ metricsSummary?.source || '-' }}</span>
+        <span>缓存命中：{{ metricsSummary?.cache_hit ? '是' : '否' }}</span>
+        <span>缓存：{{ metricsSummary?.cache_key || '-' }}</span>
+        <span>观测时间：{{ formatTime(metricsSummary?.observed_at) }}</span>
+      </div>
+    </section>
+
     <div class="detail-grid">
       <section class="panel panel-body">
         <div class="panel-title">基础信息</div>
@@ -114,10 +137,13 @@ import { ElMessage } from 'element-plus'
 import { ArrowLeft, Refresh } from '@element-plus/icons-vue'
 import {
   getCluster,
+  getClusterMetrics,
   getClusterNodes,
   getClusterStatus,
   type ClusterDetail,
+  type ClusterMetricsResponse,
   type ClusterStatusSummary,
+  type NodeMetricPanel,
   type NodeItem,
 } from '../api/assets'
 
@@ -129,6 +155,8 @@ const pageSize = 20
 const loading = ref(false)
 const detail = ref<ClusterDetail | null>(null)
 const statusSummary = ref<ClusterStatusSummary | null>(null)
+const metricsSummary = ref<ClusterMetricsResponse | null>(null)
+const metricPanels = ref<NodeMetricPanel[]>([])
 const nodes = ref<NodeItem[]>([])
 const total = ref(0)
 const page = ref(1)
@@ -141,9 +169,16 @@ const statusItems = computed(() => statusSummary.value?.status_counts || detail.
 async function loadData() {
   loading.value = true
   try {
-    const [clusterRes, statusRes] = await Promise.all([getCluster(clusterID), getClusterStatus(clusterID), loadNodes()])
+    const [clusterRes, statusRes, metricsRes] = await Promise.all([
+      getCluster(clusterID),
+      getClusterStatus(clusterID),
+      getClusterMetrics(clusterID),
+      loadNodes(),
+    ])
     detail.value = clusterRes
     statusSummary.value = statusRes
+    metricsSummary.value = metricsRes
+    metricPanels.value = metricsRes.panels || []
   } catch (error) {
     ElMessage.error('加载集群详情失败')
   } finally {
@@ -167,8 +202,22 @@ async function loadNodes() {
 function nodeStatusType(value: string) {
   if (value === 'online') return 'success'
   if (value === 'offline') return 'danger'
-  if (value === 'maintenance') return 'warning'
+  if (value === 'maintenance' || value === 'stale') return 'warning'
   return 'info'
+}
+
+function metricStatusType(value: string) {
+  if (value === 'normal') return 'success'
+  if (value === 'no_data') return 'warning'
+  if (value === 'error') return 'danger'
+  return 'info'
+}
+
+function formatMetricValue(value?: number) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
+  if (Math.abs(value) >= 100) return value.toFixed(0)
+  if (Math.abs(value) >= 10) return value.toFixed(1)
+  return value.toFixed(2)
 }
 
 function formatTime(value?: string | null) {
@@ -253,6 +302,53 @@ onMounted(loadData)
   font-size: 13px;
 }
 
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.metric-card {
+  border: 1px solid var(--ops-border);
+  border-radius: 8px;
+  padding: 14px;
+  min-height: 120px;
+}
+
+.metric-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--ops-text-muted);
+  font-size: 13px;
+}
+
+.metric-value {
+  margin-top: 18px;
+  color: var(--ops-text);
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.metric-unit {
+  margin-left: 6px;
+  color: var(--ops-text-muted);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.metric-meta {
+  margin-top: 12px;
+  color: var(--ops-text-muted);
+  font-size: 12px;
+  min-height: 18px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .role-list div {
   display: flex;
   align-items: center;
@@ -286,6 +382,10 @@ onMounted(loadData)
 
 @media (max-width: 900px) {
   .detail-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .metric-grid {
     grid-template-columns: 1fr;
   }
 }

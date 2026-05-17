@@ -73,6 +73,10 @@
         </div>
       </div>
       <el-empty v-else description="暂无指标" :image-size="80" />
+      <div class="metric-cache-meta">
+        <span>缓存命中：{{ metricsSummary?.cache_hit ? '是' : '否' }}</span>
+        <span>缓存：{{ metricsSummary?.cache_key || '-' }}</span>
+      </div>
     </section>
   </div>
 </template>
@@ -88,6 +92,7 @@ import {
   getNodeStatus,
   type NodeItem,
   type NodeMetricPanel,
+  type NodeMetricsResponse,
   type NodeStatusSnapshot,
 } from '../api/assets'
 
@@ -98,6 +103,7 @@ const nodeID = Number(route.params.id)
 const loading = ref(false)
 const node = ref<NodeItem | null>(null)
 const statusSnapshot = ref<NodeStatusSnapshot | null>(null)
+const metricsSummary = ref<NodeMetricsResponse | null>(null)
 const metricPanels = ref<NodeMetricPanel[]>([])
 const currentStatus = computed(() => statusSnapshot.value?.status || node.value?.status || '-')
 
@@ -107,6 +113,7 @@ async function loadData() {
     const [nodeRes, statusRes, metricsRes] = await Promise.all([getNode(nodeID), getNodeStatus(nodeID), getNodeMetrics(nodeID)])
     node.value = nodeRes
     statusSnapshot.value = statusRes
+    metricsSummary.value = metricsRes
     metricPanels.value = metricsRes.panels || []
   } catch (error) {
     ElMessage.error('加载节点详情失败')
@@ -232,6 +239,15 @@ onMounted(loadData)
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.metric-cache-meta {
+  margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  color: var(--ops-text-muted);
+  font-size: 13px;
 }
 
 @media (max-width: 900px) {

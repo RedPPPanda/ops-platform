@@ -100,7 +100,7 @@
     "offline_after_seconds": 900,
     "cache_ttl_seconds": 120
   },
-  "panels": [
+  "node_panels": [
     {
       "key": "cpu_usage",
       "title": "CPU 使用率",
@@ -109,11 +109,21 @@
       "query": "100 - (avg(rate(node_cpu_seconds_total{cluster=\"$cluster\",instance=\"$instance\",mode=\"idle\"}[5m])) * 100)",
       "ttl_seconds": 60
     }
+  ],
+  "cluster_panels": [
+    {
+      "key": "cluster_cpu_usage",
+      "title": "CPU 平均使用率",
+      "type": "stat",
+      "unit": "%",
+      "query": "100 - (avg(rate(node_cpu_seconds_total{cluster=\"$cluster\",mode=\"idle\"}[5m])) * 100)",
+      "ttl_seconds": 60
+    }
   ]
 }
 ```
 
-旧版 `cluster_label`、`instance_label`、`role_label`、`job_label`、`status_query`、`cache_ttl_seconds` 仍保持兼容，但新配置优先使用上面的结构。
+旧版 `cluster_label`、`instance_label`、`role_label`、`job_label`、`status_query`、`cache_ttl_seconds` 和 `panels` 仍保持兼容，但新配置优先使用上面的结构。
 
 状态字段不是纯手工静态值。平台会读取 Prometheus instant query 的样本时间戳：`up <= 0` 视为 `offline`，样本超过 `stale_after_seconds` 视为 `stale`，超过 `offline_after_seconds` 视为 `offline`。
 
@@ -122,6 +132,7 @@
 短期状态不频繁写数据库，优先写 Redis：
 
 - `ops:cluster:summary:{cluster_id}`
+- `ops:cluster:metrics:{cluster_id}`
 - `ops:node:status:{node_id}`
 - `ops:node:metrics:{node_id}`
 
@@ -130,7 +141,10 @@
 - 数据源同步状态：按绑定集群查询 Prometheus，并写入集群摘要缓存。
 - 数据源发现节点：按 `cluster_id + hostname` 去重，把同一主机的多个 exporter 聚合为一个节点。
 - 节点状态缓存：节点发现时同步写入节点状态快照。
-- 节点指标缓存：节点详情按 `panels` 配置查询 Prometheus，并短期缓存指标面板结果。
+- 节点指标缓存：节点详情按 `node_panels` 配置查询 Prometheus，并短期缓存指标面板结果。
+- 集群指标缓存：集群详情按 `cluster_panels` 配置查询 Prometheus 聚合指标，并短期缓存运行概览。
+
+Redis 缓存适合做前端可视化观测，但不建议做成可随意编辑的配置源。管理页可以展示缓存键、用途、TTL、命中来源、最近观测时间和脱敏后的 JSON 预览；配置变更仍应落在 MetricProfile、数据源和调度任务中。
 
 ### 后续同步任务
 
@@ -224,11 +238,13 @@ AI 分析可以后置，先把可解释的规则、阈值、聚合结果做好�
 6. 资产列表分页、筛选、排序。
 7. 集群详情和节点详情读取状态缓存。
 8. 节点详情读取 MetricProfile 指标面板并展示当前摘要。
+9. 集群详情读取 MetricProfile 指标面板并展示运行概览。
 
 ### 下一步
 
 1. 把 GPU、磁盘、文件系统等指标补成 MetricProfile 中的模板配置。
 2. 实现指标配置的测试查询/预览。
-3. 集群详情展示资源利用率、异常节点 Top N。
-4. 增加周期性同步任务。
-5. 增加导入预览/待确认节点，降低误导入风险。
+3. 集群详情展示异常节点 Top N 和 exporter 异常。
+4. 增加缓存观测页。
+5. 增加周期性同步任务。
+6. 增加导入预览/待确认节点，降低误导入风险。

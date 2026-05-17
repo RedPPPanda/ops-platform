@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -104,6 +105,17 @@ type NodeMetricsResponse struct {
 	NodeID     uint              `json:"node_id"`
 	Source     string            `json:"source"`
 	ObservedAt *time.Time        `json:"observed_at"`
+	CacheKey   string            `json:"cache_key"`
+	CacheHit   bool              `json:"cache_hit"`
+	Panels     []NodeMetricPanel `json:"panels"`
+}
+
+type ClusterMetricsResponse struct {
+	ClusterID  uint              `json:"cluster_id"`
+	Source     string            `json:"source"`
+	ObservedAt *time.Time        `json:"observed_at"`
+	CacheKey   string            `json:"cache_key"`
+	CacheHit   bool              `json:"cache_hit"`
 	Panels     []NodeMetricPanel `json:"panels"`
 }
 
@@ -225,6 +237,68 @@ func GetClusterStatusSummary(c *gin.Context) {
 		StatusCounts: statusCounts,
 		Metrics:      models.JSONB{},
 	})
+}
+
+func GetClusterMetrics(c *gin.Context) {
+	var cluster models.Cluster
+	if err := database.DB.Where("id = ?", c.Param("id")).First(&cluster).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "cluster not found"})
+		return
+	}
+
+	cacheKey := cache.ClusterMetricsKey(cluster.ID)
+	var cached ClusterMetricsResponse
+	if ok, err := cache.GetJSON(c.Request.Context(), cacheKey, &cached); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster metrics cache failed"})
+		return
+	} else if ok {
+		if cached.Source == "" {
+			cached.Source = "redis"
+		}
+		cached.CacheKey = cacheKey
+		cached.CacheHit = true
+		c.JSON(http.StatusOK, cached)
+		return
+	}
+
+	dataSource, config, ok, err := clusterMetricProfile(cluster)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster metric profile failed"})
+		return
+	}
+	if !ok {
+		c.JSON(http.StatusOK, ClusterMetricsResponse{ClusterID: cluster.ID, Source: "none", CacheKey: cacheKey, Panels: []NodeMetricPanel{}})
+		return
+	}
+
+	panels := metricPanelsFrom(config, "cluster_panels")
+	if len(panels) == 0 {
+		c.JSON(http.StatusOK, ClusterMetricsResponse{ClusterID: cluster.ID, Source: "prometheus", CacheKey: cacheKey, Panels: []NodeMetricPanel{}})
+		return
+	}
+
+	now := time.Now()
+	response := ClusterMetricsResponse{
+		ClusterID:  cluster.ID,
+		Source:     "prometheus",
+		ObservedAt: &now,
+		CacheKey:   cacheKey,
+		Panels:     make([]NodeMetricPanel, 0, len(panels)),
+	}
+	ttl := profileCacheTTL(config, 60)
+
+	for _, panel := range panels {
+		renderedQuery := renderMetricQuery(panel.Query, cluster.Code, "", "")
+		item := queryMetricPanel(c.Request.Context(), dataSource, panel, renderedQuery)
+		response.Panels = append(response.Panels, item)
+	}
+
+	if err := cache.SetJSON(c.Request.Context(), cacheKey, response, ttl); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "cache cluster metrics failed"})
+		return
+	}
+
+	c.JSON(http.StatusOK, response)
 }
 
 func ListClusterNodes(c *gin.Context) {
@@ -402,14 +476,17 @@ func GetNodeMetrics(c *gin.Context) {
 		return
 	}
 
+	cacheKey := cache.NodeMetricsKey(node.ID)
 	var cached NodeMetricsResponse
-	if ok, err := cache.GetJSON(c.Request.Context(), cache.NodeMetricsKey(node.ID), &cached); err != nil {
+	if ok, err := cache.GetJSON(c.Request.Context(), cacheKey, &cached); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load node metrics cache failed"})
 		return
 	} else if ok {
 		if cached.Source == "" {
 			cached.Source = "redis"
 		}
+		cached.CacheKey = cacheKey
+		cached.CacheHit = true
 		c.JSON(http.StatusOK, cached)
 		return
 	}
@@ -420,13 +497,13 @@ func GetNodeMetrics(c *gin.Context) {
 		return
 	}
 	if !ok {
-		c.JSON(http.StatusOK, NodeMetricsResponse{NodeID: node.ID, Source: "none", Panels: []NodeMetricPanel{}})
+		c.JSON(http.StatusOK, NodeMetricsResponse{NodeID: node.ID, Source: "none", CacheKey: cacheKey, Panels: []NodeMetricPanel{}})
 		return
 	}
 
 	panels := metricPanels(config)
 	if len(panels) == 0 {
-		c.JSON(http.StatusOK, NodeMetricsResponse{NodeID: node.ID, Source: "prometheus", Panels: []NodeMetricPanel{}})
+		c.JSON(http.StatusOK, NodeMetricsResponse{NodeID: node.ID, Source: "prometheus", CacheKey: cacheKey, Panels: []NodeMetricPanel{}})
 		return
 	}
 
@@ -436,47 +513,18 @@ func GetNodeMetrics(c *gin.Context) {
 		NodeID:     node.ID,
 		Source:     "prometheus",
 		ObservedAt: &now,
+		CacheKey:   cacheKey,
 		Panels:     make([]NodeMetricPanel, 0, len(panels)),
 	}
 	ttl := profileCacheTTL(config, 60)
 
 	for _, panel := range panels {
 		renderedQuery := renderMetricQuery(panel.Query, node.Cluster.Code, node.Hostname, instance)
-		item := NodeMetricPanel{
-			Key:    panel.Key,
-			Title:  panel.Title,
-			Type:   defaultString(panel.Type, "stat"),
-			Unit:   panel.Unit,
-			Status: "normal",
-		}
-		if strings.TrimSpace(renderedQuery) == "" {
-			item.Status = "error"
-			item.Message = "query is empty"
-			response.Panels = append(response.Panels, item)
-			continue
-		}
-
-		queryResult, err := queryPrometheus(c.Request.Context(), dataSource, renderedQuery)
-		if err != nil {
-			item.Status = "error"
-			item.Message = err.Error()
-			response.Panels = append(response.Panels, item)
-			continue
-		}
-		if len(queryResult.Data.Result) == 0 {
-			item.Status = "no_data"
-			item.Message = "no data"
-			response.Panels = append(response.Panels, item)
-			continue
-		}
-
-		value := prometheusSampleValue(queryResult.Data.Result[0])
-		item.Value = &value
-		item.ObservedAt = prometheusSampleTimestamp(queryResult.Data.Result[0])
+		item := queryMetricPanel(c.Request.Context(), dataSource, panel, renderedQuery)
 		response.Panels = append(response.Panels, item)
 	}
 
-	if err := cache.SetJSON(c.Request.Context(), cache.NodeMetricsKey(node.ID), response, ttl); err != nil {
+	if err := cache.SetJSON(c.Request.Context(), cacheKey, response, ttl); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "cache node metrics failed"})
 		return
 	}
@@ -600,6 +648,43 @@ func dataSourceExists(id uint) bool {
 	return err == nil && count > 0
 }
 
+func clusterMetricProfile(cluster models.Cluster) (models.DataSource, models.JSONB, bool, error) {
+	var profile models.MetricProfile
+	baseQuery := func() *gorm.DB {
+		return database.DB.Where("enabled = ?", true).Order("priority ASC, id ASC")
+	}
+
+	if err := baseQuery().Where("scope_type = ? AND cluster_id = ?", "cluster", cluster.ID).First(&profile).Error; err == nil {
+		return dataSourceWithClusterProfile(profile, cluster)
+	}
+	if err := baseQuery().Where("scope_type = ?", "global").First(&profile).Error; err == nil {
+		return dataSourceWithClusterProfile(profile, cluster)
+	}
+
+	var dataSource models.DataSource
+	err := database.DB.Joins("JOIN data_source_clusters ON data_source_clusters.data_source_id = data_sources.id").
+		Where("data_sources.type = ? AND data_source_clusters.cluster_id = ?", "prometheus", cluster.ID).
+		Order("data_sources.id ASC").
+		First(&dataSource).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return models.DataSource{}, nil, false, nil
+		}
+		return models.DataSource{}, nil, false, err
+	}
+
+	return dataSource, ensureJSONB(dataSource.Config), true, nil
+}
+
+func dataSourceWithClusterProfile(profile models.MetricProfile, cluster models.Cluster) (models.DataSource, models.JSONB, bool, error) {
+	var dataSource models.DataSource
+	if err := database.DB.Where("id = ?", profile.DataSourceID).First(&dataSource).Error; err != nil {
+		return models.DataSource{}, nil, false, err
+	}
+	config := metricProfileConfig(dataSource.ID, cluster.ID, 0, dataSource.Config)
+	return dataSource, config, true, nil
+}
+
 func nodeMetricProfile(node models.Node) (models.DataSource, models.JSONB, bool, error) {
 	var profile models.MetricProfile
 	baseQuery := func() *gorm.DB {
@@ -641,7 +726,14 @@ func dataSourceWithProfile(profile models.MetricProfile, node models.Node) (mode
 }
 
 func metricPanels(config models.JSONB) []metricPanelConfig {
-	raw, ok := config["panels"]
+	if panels := metricPanelsFrom(config, "node_panels"); len(panels) > 0 {
+		return panels
+	}
+	return metricPanelsFrom(config, "panels")
+}
+
+func metricPanelsFrom(config models.JSONB, key string) []metricPanelConfig {
+	raw, ok := config[key]
 	if !ok || raw == nil {
 		return []metricPanelConfig{}
 	}
@@ -685,6 +777,38 @@ func metricPanels(config models.JSONB) []metricPanelConfig {
 	}
 
 	return panels
+}
+
+func queryMetricPanel(ctx context.Context, dataSource models.DataSource, panel metricPanelConfig, renderedQuery string) NodeMetricPanel {
+	item := NodeMetricPanel{
+		Key:    panel.Key,
+		Title:  panel.Title,
+		Type:   defaultString(panel.Type, "stat"),
+		Unit:   panel.Unit,
+		Status: "normal",
+	}
+	if strings.TrimSpace(renderedQuery) == "" {
+		item.Status = "error"
+		item.Message = "query is empty"
+		return item
+	}
+
+	queryResult, err := queryPrometheus(ctx, dataSource, renderedQuery)
+	if err != nil {
+		item.Status = "error"
+		item.Message = err.Error()
+		return item
+	}
+	if len(queryResult.Data.Result) == 0 {
+		item.Status = "no_data"
+		item.Message = "no data"
+		return item
+	}
+
+	value := prometheusSampleValue(queryResult.Data.Result[0])
+	item.Value = &value
+	item.ObservedAt = prometheusSampleTimestamp(queryResult.Data.Result[0])
+	return item
 }
 
 func firstNodeInstance(node models.Node) string {

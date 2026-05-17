@@ -96,6 +96,17 @@ export interface NodeMetricsResponse {
   node_id: number
   source: string
   observed_at?: string
+  cache_key: string
+  cache_hit: boolean
+  panels: NodeMetricPanel[]
+}
+
+export interface ClusterMetricsResponse {
+  cluster_id: number
+  source: string
+  observed_at?: string
+  cache_key: string
+  cache_hit: boolean
   panels: NodeMetricPanel[]
 }
 
@@ -125,6 +136,10 @@ export async function getCluster(id: number): Promise<ClusterDetail> {
 
 export async function getClusterStatus(id: number): Promise<ClusterStatusSummary> {
   return request.get(`/api/v1/assets/clusters/${id}/status`)
+}
+
+export async function getClusterMetrics(id: number): Promise<ClusterMetricsResponse> {
+  return request.get(`/api/v1/assets/clusters/${id}/metrics`)
 }
 
 export async function getClusterNodes(
