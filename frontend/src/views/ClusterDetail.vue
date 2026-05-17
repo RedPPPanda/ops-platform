@@ -1,0 +1,248 @@
+<template>
+  <div class="page">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">{{ detail?.cluster.name || '集群详情' }}</h1>
+        <p class="page-subtitle">{{ detail?.cluster.code || '-' }}</p>
+      </div>
+      <el-space>
+        <el-button :icon="ArrowLeft" @click="router.push('/assets')">返回</el-button>
+        <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
+      </el-space>
+    </div>
+
+    <div class="stat-grid">
+      <div class="stat-card">
+        <div class="stat-label">节点数</div>
+        <div class="stat-value">{{ detail?.capacity.node_count ?? 0 }}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">CPU 核数</div>
+        <div class="stat-value">{{ detail?.capacity.cpu_core ?? 0 }}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">内存 GB</div>
+        <div class="stat-value">{{ detail?.capacity.memory_gb ?? 0 }}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">GPU</div>
+        <div class="stat-value">{{ detail?.capacity.gpu_count ?? 0 }}</div>
+      </div>
+    </div>
+
+    <div class="detail-grid">
+      <section class="panel panel-body">
+        <div class="panel-title">基础信息</div>
+        <dl class="info-list">
+          <div><dt>类型</dt><dd>{{ detail?.cluster.type || '-' }}</dd></div>
+          <div><dt>环境</dt><dd>{{ detail?.cluster.environment || '-' }}</dd></div>
+          <div><dt>状态</dt><dd><el-tag :type="detail?.cluster.status === 'active' ? 'success' : 'info'">{{ detail?.cluster.status || '-' }}</el-tag></dd></div>
+          <div><dt>数据源</dt><dd>{{ detail?.cluster.data_source_type || '-' }}</dd></div>
+          <div><dt>说明</dt><dd>{{ detail?.cluster.description || '-' }}</dd></div>
+        </dl>
+      </section>
+
+      <section class="panel panel-body">
+        <div class="panel-title">节点分布</div>
+        <div class="tag-group">
+          <el-tag v-for="item in detail?.status_counts" :key="item.status" :type="nodeStatusType(item.status)">
+            {{ item.status || 'unknown' }} {{ item.count }}
+          </el-tag>
+          <span v-if="!detail?.status_counts.length" class="muted">无数据</span>
+        </div>
+        <div class="role-list">
+          <div v-for="item in detail?.role_counts" :key="item.role || 'empty'">
+            <span>{{ item.role || '-' }}</span>
+            <strong>{{ item.count }}</strong>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <section class="panel">
+      <div class="table-toolbar node-toolbar">
+        <el-input v-model="keyword" placeholder="搜索主机名/IP" clearable class="search-input" />
+        <el-select v-model="status" placeholder="状态" clearable class="filter-select">
+          <el-option label="online" value="online" />
+          <el-option label="offline" value="offline" />
+          <el-option label="unknown" value="unknown" />
+          <el-option label="maintenance" value="maintenance" />
+        </el-select>
+      </div>
+      <div class="panel-body">
+        <el-table :data="nodes" v-loading="loading" border>
+          <el-table-column prop="hostname" label="主机名" min-width="170" />
+          <el-table-column prop="management_ip" label="管理 IP" min-width="140" />
+          <el-table-column prop="role" label="角色" width="110" />
+          <el-table-column label="状态" width="110">
+            <template #default="{ row }">
+              <el-tag :type="nodeStatusType(row.status)">{{ row.status }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="cpu_core_count" label="CPU" width="90" />
+          <el-table-column prop="memory_gb" label="内存GB" width="100" />
+          <el-table-column prop="gpu_count" label="GPU" width="90" />
+          <el-table-column label="操作" width="90" fixed="right">
+            <template #default="{ row }">
+              <el-button size="small" @click="router.push(`/assets/nodes/${row.id}`)">详情</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div class="pagination">
+          <el-pagination
+            background
+            layout="prev, pager, next"
+            :total="total"
+            :page-size="pageSize"
+            v-model:current-page="page"
+            @current-change="loadNodes"
+          />
+        </div>
+      </div>
+    </section>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { ArrowLeft, Refresh } from '@element-plus/icons-vue'
+import { getCluster, getClusterNodes, type ClusterDetail, type NodeItem } from '../api/assets'
+
+const route = useRoute()
+const router = useRouter()
+const clusterID = Number(route.params.id)
+const pageSize = 20
+
+const loading = ref(false)
+const detail = ref<ClusterDetail | null>(null)
+const nodes = ref<NodeItem[]>([])
+const total = ref(0)
+const page = ref(1)
+const keyword = ref('')
+const status = ref('')
+
+async function loadData() {
+  loading.value = true
+  try {
+    const [clusterRes] = await Promise.all([getCluster(clusterID), loadNodes()])
+    detail.value = clusterRes
+  } catch (error) {
+    ElMessage.error('加载集群详情失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadNodes() {
+  const res = await getClusterNodes(clusterID, {
+    page: page.value,
+    page_size: pageSize,
+    keyword: keyword.value,
+    status: status.value,
+  })
+  nodes.value = res.items
+  total.value = res.total
+}
+
+function nodeStatusType(value: string) {
+  if (value === 'online') return 'success'
+  if (value === 'offline') return 'danger'
+  if (value === 'maintenance') return 'warning'
+  return 'info'
+}
+
+watch([keyword, status], () => {
+  page.value = 1
+  loadNodes().catch(() => ElMessage.error('加载节点失败'))
+})
+
+onMounted(loadData)
+</script>
+
+<style scoped>
+.detail-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.panel-title {
+  color: var(--ops-text);
+  font-size: 15px;
+  font-weight: 650;
+  margin-bottom: 14px;
+}
+
+.info-list {
+  margin: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.info-list div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.info-list dt {
+  color: var(--ops-text-muted);
+}
+
+.info-list dd {
+  margin: 0;
+  color: var(--ops-text);
+  min-width: 0;
+}
+
+.tag-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.role-list {
+  margin-top: 16px;
+  display: grid;
+  gap: 10px;
+}
+
+.role-list div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--ops-text-muted);
+}
+
+.role-list strong {
+  color: var(--ops-text);
+}
+
+.node-toolbar {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+.search-input {
+  max-width: 260px;
+}
+
+.filter-select {
+  width: 160px;
+}
+
+.pagination {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+@media (max-width: 900px) {
+  .detail-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

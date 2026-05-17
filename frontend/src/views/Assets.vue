@@ -28,8 +28,9 @@
               </el-table-column>
               <el-table-column prop="data_source_type" label="数据源" width="120" />
               <el-table-column prop="description" label="说明" min-width="180" />
-              <el-table-column label="操作" width="150" fixed="right">
+              <el-table-column label="操作" width="210" fixed="right">
                 <template #default="{ row }">
+                  <el-button size="small" @click="goClusterDetail(row)">详情</el-button>
                   <el-button size="small" @click="openClusterEdit(row)">编辑</el-button>
                   <el-button size="small" type="danger" @click="removeCluster(row)">删除</el-button>
                 </template>
@@ -81,8 +82,9 @@
               <el-table-column prop="memory_gb" label="内存GB" width="100" />
               <el-table-column prop="gpu_count" label="GPU" width="90" />
               <el-table-column prop="os" label="系统" min-width="150" />
-              <el-table-column label="操作" width="150" fixed="right">
+              <el-table-column label="操作" width="210" fixed="right">
                 <template #default="{ row }">
+                  <el-button size="small" @click="goNodeDetail(row)">详情</el-button>
                   <el-button size="small" @click="openNodeEdit(row)">编辑</el-button>
                   <el-button size="small" type="danger" @click="removeNode(row)">删除</el-button>
                 </template>
@@ -180,6 +182,7 @@
 
 <script setup lang="ts">
 import { onMounted, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import {
@@ -197,6 +200,7 @@ import {
   type NodePayload,
 } from '../api/assets'
 
+const router = useRouter()
 const pageSize = 20
 const activeTab = ref('clusters')
 const loading = ref(false)
@@ -297,6 +301,10 @@ function openClusterEdit(cluster: ClusterItem) {
   clusterDialogVisible.value = true
 }
 
+function goClusterDetail(cluster: ClusterItem) {
+  router.push(`/assets/clusters/${cluster.id}`)
+}
+
 async function saveCluster() {
   saving.value = true
   try {
@@ -352,6 +360,10 @@ function openNodeEdit(node: NodeItem) {
   editingNode.value = node
   Object.assign(nodeForm, { ...node })
   nodeDialogVisible.value = true
+}
+
+function goNodeDetail(node: NodeItem) {
+  router.push(`/assets/nodes/${node.id}`)
 }
 
 async function saveNode() {

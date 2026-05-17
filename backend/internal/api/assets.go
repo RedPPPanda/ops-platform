@@ -41,6 +41,30 @@ type NodeRequest struct {
 	Metadata     models.JSONB `json:"metadata"`
 }
 
+type ClusterStatusCount struct {
+	Status string `json:"status"`
+	Count  int64  `json:"count"`
+}
+
+type ClusterRoleCount struct {
+	Role  string `json:"role"`
+	Count int64  `json:"count"`
+}
+
+type ClusterCapacity struct {
+	NodeCount int64 `json:"node_count"`
+	CPUCore   int64 `json:"cpu_core"`
+	MemoryGB  int64 `json:"memory_gb"`
+	GPUCount  int64 `json:"gpu_count"`
+}
+
+type ClusterDetailResponse struct {
+	Cluster      models.Cluster       `json:"cluster"`
+	Capacity     ClusterCapacity      `json:"capacity"`
+	StatusCounts []ClusterStatusCount `json:"status_counts"`
+	RoleCounts   []ClusterRoleCount   `json:"role_counts"`
+}
+
 func ListClusters(c *gin.Context) {
 	page, pageSize := pagination(c)
 	query := database.DB.Model(&models.Cluster{})
@@ -66,6 +90,82 @@ func ListClusters(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"items": clusters, "total": total, "page": page, "page_size": pageSize})
+}
+
+func GetCluster(c *gin.Context) {
+	var cluster models.Cluster
+	if err := database.DB.Where("id = ?", c.Param("id")).First(&cluster).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "cluster not found"})
+		return
+	}
+
+	var capacity ClusterCapacity
+	if err := database.DB.Model(&models.Node{}).
+		Select("COUNT(*) AS node_count, COALESCE(SUM(cpu_core_count), 0) AS cpu_core, COALESCE(SUM(memory_gb), 0) AS memory_gb, COALESCE(SUM(gpu_count), 0) AS gpu_count").
+		Where("cluster_id = ?", cluster.ID).
+		Scan(&capacity).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster capacity failed"})
+		return
+	}
+
+	var statusCounts []ClusterStatusCount
+	if err := database.DB.Model(&models.Node{}).
+		Select("status, COUNT(*) AS count").
+		Where("cluster_id = ?", cluster.ID).
+		Group("status").
+		Order("status ASC").
+		Scan(&statusCounts).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster status counts failed"})
+		return
+	}
+
+	var roleCounts []ClusterRoleCount
+	if err := database.DB.Model(&models.Node{}).
+		Select("role, COUNT(*) AS count").
+		Where("cluster_id = ?", cluster.ID).
+		Group("role").
+		Order("count DESC").
+		Scan(&roleCounts).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster role counts failed"})
+		return
+	}
+
+	c.JSON(http.StatusOK, ClusterDetailResponse{
+		Cluster:      cluster,
+		Capacity:     capacity,
+		StatusCounts: statusCounts,
+		RoleCounts:   roleCounts,
+	})
+}
+
+func ListClusterNodes(c *gin.Context) {
+	page, pageSize := pagination(c)
+	query := database.DB.Model(&models.Node{}).Preload("Cluster").Where("cluster_id = ?", c.Param("id"))
+
+	if status := strings.TrimSpace(c.Query("status")); status != "" {
+		query = query.Where("status = ?", status)
+	}
+	if role := strings.TrimSpace(c.Query("role")); role != "" {
+		query = query.Where("role = ?", role)
+	}
+	if keyword := strings.TrimSpace(c.Query("keyword")); keyword != "" {
+		like := "%" + keyword + "%"
+		query = query.Where("hostname ILIKE ? OR management_ip ILIKE ? OR service_ip ILIKE ?", like, like, like)
+	}
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "count cluster nodes failed"})
+		return
+	}
+
+	var nodes []models.Node
+	if err := query.Order("id ASC").Limit(pageSize).Offset((page - 1) * pageSize).Find(&nodes).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "list cluster nodes failed"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"items": nodes, "total": total, "page": page, "page_size": pageSize})
 }
 
 func CreateCluster(c *gin.Context) {
@@ -164,6 +264,16 @@ func ListNodes(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"items": nodes, "total": total, "page": page, "page_size": pageSize})
+}
+
+func GetNode(c *gin.Context) {
+	var node models.Node
+	if err := database.DB.Preload("Cluster").Where("id = ?", c.Param("id")).First(&node).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "node not found"})
+		return
+	}
+
+	c.JSON(http.StatusOK, node)
 }
 
 func CreateNode(c *gin.Context) {

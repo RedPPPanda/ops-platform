@@ -46,6 +46,30 @@ export interface PageResponse<T> {
   page_size: number
 }
 
+export interface ClusterCapacity {
+  node_count: number
+  cpu_core: number
+  memory_gb: number
+  gpu_count: number
+}
+
+export interface ClusterStatusCount {
+  status: string
+  count: number
+}
+
+export interface ClusterRoleCount {
+  role: string
+  count: number
+}
+
+export interface ClusterDetail {
+  cluster: ClusterItem
+  capacity: ClusterCapacity
+  status_counts: ClusterStatusCount[]
+  role_counts: ClusterRoleCount[]
+}
+
 export type ClusterPayload = Omit<ClusterItem, 'id' | 'created_at' | 'updated_at'>
 export type NodePayload = Omit<NodeItem, 'id' | 'cluster' | 'last_observed_at' | 'created_at' | 'updated_at'>
 
@@ -56,6 +80,23 @@ export async function getClusters(params: {
   keyword?: string
 }): Promise<PageResponse<ClusterItem>> {
   return request.get('/api/v1/assets/clusters', { params })
+}
+
+export async function getCluster(id: number): Promise<ClusterDetail> {
+  return request.get(`/api/v1/assets/clusters/${id}`)
+}
+
+export async function getClusterNodes(
+  id: number,
+  params: {
+    page: number
+    page_size: number
+    status?: string
+    role?: string
+    keyword?: string
+  },
+): Promise<PageResponse<NodeItem>> {
+  return request.get(`/api/v1/assets/clusters/${id}/nodes`, { params })
 }
 
 export async function createCluster(data: ClusterPayload): Promise<ClusterItem> {
@@ -79,6 +120,10 @@ export async function getNodes(params: {
   keyword?: string
 }): Promise<PageResponse<NodeItem>> {
   return request.get('/api/v1/assets/nodes', { params })
+}
+
+export async function getNode(id: number): Promise<NodeItem> {
+  return request.get(`/api/v1/assets/nodes/${id}`)
 }
 
 export async function createNode(data: NodePayload): Promise<NodeItem> {

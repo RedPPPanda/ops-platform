@@ -31,6 +31,14 @@ const routes = [
         component: () => import('../views/Assets.vue'),
       },
       {
+        path: '/assets/clusters/:id',
+        component: () => import('../views/ClusterDetail.vue'),
+      },
+      {
+        path: '/assets/nodes/:id',
+        component: () => import('../views/NodeDetail.vue'),
+      },
+      {
         path: '/security',
         component: () => import('../views/Security.vue'),
       },
@@ -51,13 +59,13 @@ const router = createRouter({
   routes,
 })
 
-const adminPaths = new Set(['/admin', '/dashboard', '/assets', '/security', '/users', '/audit'])
+const adminPathPrefixes = ['/admin', '/dashboard', '/assets', '/security', '/users', '/audit']
 
 router.beforeEach((to) => {
   const token = localStorage.getItem('token')
   const portal = localStorage.getItem('portal') === 'admin' ? 'admin' : 'user'
   const isLoginPage = to.path === '/login' || to.path === '/admin/login'
-  const isAdminPage = adminPaths.has(to.path)
+  const isAdminPage = adminPathPrefixes.some((path) => to.path === path || to.path.startsWith(`${path}/`))
   const isUserPage = to.path === '/user'
 
   if (!isLoginPage && !token) {
