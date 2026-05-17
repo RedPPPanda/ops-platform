@@ -27,3 +27,4 @@ frontend/.vite/
 
 # Docker
 *.pid
+deploy/data/

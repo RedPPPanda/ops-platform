@@ -2,6 +2,68 @@
 
 运维管理平台，用于统一管理集群资产、任务执行、监控告警、日志审计、用户权限、Slurm 作业、GPFS 存储、Kubernetes 资源等运维对象。
 
+> 当前 README 后半部分是目标蓝图，不等同于最终设计。当前开发优先级是先把最小可运行平台做稳，再逐步接入资产、任务、审计、Slurm/GPFS/Kubernetes 等模块。
+
+---
+
+# 0. 当前工程状态
+
+## 已有能力
+
+- Go + Gin 后端骨架
+- PostgreSQL / Redis 初始化
+- GORM 自动迁移 `users` 表
+- 默认管理员账号种子数据：`admin / admin123`
+- JWT 登录认证：`/api/v1/auth/login`、`/api/v1/auth/me`
+- 健康检查：`/health`
+- Vue 3 + TypeScript + Vite 前端骨架
+- Element Plus / Pinia / Vue Router / Axios 已接入
+- 登录页、主布局、基础仪表盘
+- Docker Compose 启动 PostgreSQL 和 Redis
+
+## 本地开发
+
+```bash
+# 1. 启动依赖
+cd deploy
+docker compose up -d
+
+# 2. 配置后端环境
+cd ../backend
+cp .env.example .env
+
+# 3. 启动后端
+go run cmd/server/main.go
+
+# 4. 启动前端
+cd ../frontend
+pnpm install
+pnpm dev
+```
+
+默认访问：
+
+- 前端：http://127.0.0.1:5173
+- 后端：http://127.0.0.1:8080
+- 健康检查：http://127.0.0.1:8080/health
+
+## 近期开发顺序
+
+1. 开发基线：环境模板、健康检查、Git 忽略运行数据、README 运行说明
+2. 用户与权限：用户列表、角色模型、RBAC 权限点、操作审计
+3. 资产管理：集群、节点、标签、节点状态
+4. 任务执行：任务模型、命令模板、高危命令拦截、WebSocket 输出
+5. HPC 模块：Slurm 作业查询、GPFS 配额查询
+6. 告警与监控：Prometheus / Alertmanager 接入
+
+## 需要后续确认的技术细节
+
+- 权限粒度：先做平台级 RBAC，还是一开始就做集群/节点级授权
+- 批量命令执行路径：后端直连 SSH/pdsh，还是尽早引入 Agent
+- Slurm/GPFS 接入方式：通过登录节点命令封装，还是部署采集 Agent
+- 审计留存策略：数据库保留周期、是否需要归档到对象存储或日志系统
+- 多集群模型：单租户多集群即可，还是需要组织/租户隔离
+
 ---
 
 # 1. 项目目标
@@ -674,4 +736,3 @@ Ubuntu 开发服务器
 - Python 3.12
 
 ---
-
