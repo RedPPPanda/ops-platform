@@ -70,6 +70,25 @@ export interface ClusterDetail {
   role_counts: ClusterRoleCount[]
 }
 
+export interface NodeStatusSnapshot {
+  node_id: number
+  cluster_id: number
+  hostname: string
+  status: string
+  source: string
+  observed_at?: string
+  message: string
+  metrics: Record<string, unknown>
+}
+
+export interface ClusterStatusSummary {
+  cluster_id: number
+  source: string
+  observed_at?: string
+  status_counts: ClusterStatusCount[]
+  metrics: Record<string, unknown>
+}
+
 export type ClusterPayload = Omit<ClusterItem, 'id' | 'created_at' | 'updated_at'>
 export type NodePayload = Omit<NodeItem, 'id' | 'cluster' | 'last_observed_at' | 'created_at' | 'updated_at'>
 
@@ -84,6 +103,10 @@ export async function getClusters(params: {
 
 export async function getCluster(id: number): Promise<ClusterDetail> {
   return request.get(`/api/v1/assets/clusters/${id}`)
+}
+
+export async function getClusterStatus(id: number): Promise<ClusterStatusSummary> {
+  return request.get(`/api/v1/assets/clusters/${id}/status`)
 }
 
 export async function getClusterNodes(
@@ -124,6 +147,10 @@ export async function getNodes(params: {
 
 export async function getNode(id: number): Promise<NodeItem> {
   return request.get(`/api/v1/assets/nodes/${id}`)
+}
+
+export async function getNodeStatus(id: number): Promise<NodeStatusSnapshot> {
+  return request.get(`/api/v1/assets/nodes/${id}/status`)
 }
 
 export async function createNode(data: NodePayload): Promise<NodeItem> {

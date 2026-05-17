@@ -43,12 +43,16 @@
       </section>
 
       <section class="panel panel-body">
-        <div class="panel-title">节点分布</div>
+        <div class="panel-title">状态分布</div>
         <div class="tag-group">
-          <el-tag v-for="item in detail?.status_counts" :key="item.status" :type="nodeStatusType(item.status)">
+          <el-tag v-for="item in statusItems" :key="item.status" :type="nodeStatusType(item.status)">
             {{ item.status || 'unknown' }} {{ item.count }}
           </el-tag>
-          <span v-if="!detail?.status_counts.length" class="muted">无数据</span>
+          <span v-if="!statusItems.length" class="muted">无数据</span>
+        </div>
+        <div class="summary-meta">
+          <span>来源：{{ statusSummary?.source || '-' }}</span>
+          <span>观测时间：{{ formatTime(statusSummary?.observed_at) }}</span>
         </div>
         <div class="role-list">
           <div v-for="item in detail?.role_counts" :key="item.role || 'empty'">
@@ -104,11 +108,18 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft, Refresh } from '@element-plus/icons-vue'
-import { getCluster, getClusterNodes, type ClusterDetail, type NodeItem } from '../api/assets'
+import {
+  getCluster,
+  getClusterNodes,
+  getClusterStatus,
+  type ClusterDetail,
+  type ClusterStatusSummary,
+  type NodeItem,
+} from '../api/assets'
 
 const route = useRoute()
 const router = useRouter()
@@ -117,17 +128,20 @@ const pageSize = 20
 
 const loading = ref(false)
 const detail = ref<ClusterDetail | null>(null)
+const statusSummary = ref<ClusterStatusSummary | null>(null)
 const nodes = ref<NodeItem[]>([])
 const total = ref(0)
 const page = ref(1)
 const keyword = ref('')
 const status = ref('')
+const statusItems = computed(() => statusSummary.value?.status_counts || detail.value?.status_counts || [])
 
 async function loadData() {
   loading.value = true
   try {
-    const [clusterRes] = await Promise.all([getCluster(clusterID), loadNodes()])
+    const [clusterRes, statusRes] = await Promise.all([getCluster(clusterID), getClusterStatus(clusterID), loadNodes()])
     detail.value = clusterRes
+    statusSummary.value = statusRes
   } catch (error) {
     ElMessage.error('加载集群详情失败')
   } finally {
@@ -151,6 +165,11 @@ function nodeStatusType(value: string) {
   if (value === 'offline') return 'danger'
   if (value === 'maintenance') return 'warning'
   return 'info'
+}
+
+function formatTime(value?: string | null) {
+  if (!value) return '-'
+  return new Date(value).toLocaleString()
 }
 
 watch([keyword, status], () => {
@@ -207,6 +226,15 @@ onMounted(loadData)
   margin-top: 16px;
   display: grid;
   gap: 10px;
+}
+
+.summary-meta {
+  margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  color: var(--ops-text-muted);
+  font-size: 13px;
 }
 
 .role-list div {

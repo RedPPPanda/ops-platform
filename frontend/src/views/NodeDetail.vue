@@ -15,7 +15,7 @@
       <div class="stat-card">
         <div class="stat-label">状态</div>
         <div class="status-value">
-          <el-tag :type="nodeStatusType(node?.status || '')">{{ node?.status || '-' }}</el-tag>
+          <el-tag :type="nodeStatusType(currentStatus)">{{ currentStatus }}</el-tag>
         </div>
       </div>
       <div class="stat-card">
@@ -47,15 +47,25 @@
         <div><dt>说明</dt><dd>{{ node?.description || '-' }}</dd></div>
       </dl>
     </section>
+
+    <section class="panel panel-body">
+      <div class="panel-title">状态快照</div>
+      <dl class="info-grid">
+        <div><dt>来源</dt><dd>{{ statusSnapshot?.source || '-' }}</dd></div>
+        <div><dt>观测时间</dt><dd>{{ formatTime(statusSnapshot?.observed_at) }}</dd></div>
+        <div><dt>状态</dt><dd>{{ currentStatus }}</dd></div>
+        <div><dt>摘要</dt><dd>{{ statusSnapshot?.message || '-' }}</dd></div>
+      </dl>
+    </section>
   </div>
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft, Refresh } from '@element-plus/icons-vue'
-import { getNode, type NodeItem } from '../api/assets'
+import { getNode, getNodeStatus, type NodeItem, type NodeStatusSnapshot } from '../api/assets'
 
 const route = useRoute()
 const router = useRouter()
@@ -63,11 +73,15 @@ const nodeID = Number(route.params.id)
 
 const loading = ref(false)
 const node = ref<NodeItem | null>(null)
+const statusSnapshot = ref<NodeStatusSnapshot | null>(null)
+const currentStatus = computed(() => statusSnapshot.value?.status || node.value?.status || '-')
 
 async function loadData() {
   loading.value = true
   try {
-    node.value = await getNode(nodeID)
+    const [nodeRes, statusRes] = await Promise.all([getNode(nodeID), getNodeStatus(nodeID)])
+    node.value = nodeRes
+    statusSnapshot.value = statusRes
   } catch (error) {
     ElMessage.error('加载节点详情失败')
   } finally {
@@ -90,7 +104,7 @@ function nodeStatusType(value: string) {
   return 'info'
 }
 
-function formatTime(value?: string) {
+function formatTime(value?: string | null) {
   if (!value) return '-'
   return new Date(value).toLocaleString()
 }

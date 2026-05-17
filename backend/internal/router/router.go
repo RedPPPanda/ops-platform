@@ -208,6 +208,12 @@ func SetupRouter() *gin.Engine {
 				api.GetCluster,
 			)
 			assetRoutes.GET(
+				"/clusters/:id/status",
+				middleware.RequirePermission("asset_read_cluster"),
+				middleware.Audit("asset.cluster.status", "cluster"),
+				api.GetClusterStatusSummary,
+			)
+			assetRoutes.GET(
 				"/clusters/:id/nodes",
 				middleware.RequirePermission("asset_read_node"),
 				middleware.Audit("asset.cluster.nodes", "node"),
@@ -242,6 +248,12 @@ func SetupRouter() *gin.Engine {
 				middleware.RequirePermission("asset_read_node"),
 				middleware.Audit("asset.node.detail", "node"),
 				api.GetNode,
+			)
+			assetRoutes.GET(
+				"/nodes/:id/status",
+				middleware.RequirePermission("asset_read_node"),
+				middleware.Audit("asset.node.status", "node"),
+				api.GetNodeStatus,
 			)
 			assetRoutes.POST(
 				"/nodes",

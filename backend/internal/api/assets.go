@@ -1,9 +1,12 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
+	"ops-platform/backend/internal/cache"
 	"ops-platform/backend/internal/database"
 	"ops-platform/backend/internal/models"
 
@@ -63,6 +66,25 @@ type ClusterDetailResponse struct {
 	Capacity     ClusterCapacity      `json:"capacity"`
 	StatusCounts []ClusterStatusCount `json:"status_counts"`
 	RoleCounts   []ClusterRoleCount   `json:"role_counts"`
+}
+
+type NodeStatusSnapshot struct {
+	NodeID     uint         `json:"node_id"`
+	ClusterID  uint         `json:"cluster_id"`
+	Hostname   string       `json:"hostname"`
+	Status     string       `json:"status"`
+	Source     string       `json:"source"`
+	ObservedAt *time.Time   `json:"observed_at"`
+	Message    string       `json:"message"`
+	Metrics    models.JSONB `json:"metrics"`
+}
+
+type ClusterStatusSummary struct {
+	ClusterID    uint                 `json:"cluster_id"`
+	Source       string               `json:"source"`
+	ObservedAt   *time.Time           `json:"observed_at"`
+	StatusCounts []ClusterStatusCount `json:"status_counts"`
+	Metrics      models.JSONB         `json:"metrics"`
 }
 
 func ListClusters(c *gin.Context) {
@@ -135,6 +157,44 @@ func GetCluster(c *gin.Context) {
 		Capacity:     capacity,
 		StatusCounts: statusCounts,
 		RoleCounts:   roleCounts,
+	})
+}
+
+func GetClusterStatusSummary(c *gin.Context) {
+	var cluster models.Cluster
+	if err := database.DB.Where("id = ?", c.Param("id")).First(&cluster).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "cluster not found"})
+		return
+	}
+
+	var summary ClusterStatusSummary
+	if ok, err := cache.GetJSON(c.Request.Context(), clusterStatusCacheKey(cluster.ID), &summary); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster status cache failed"})
+		return
+	} else if ok {
+		if summary.Source == "" {
+			summary.Source = "redis"
+		}
+		c.JSON(http.StatusOK, summary)
+		return
+	}
+
+	var statusCounts []ClusterStatusCount
+	if err := database.DB.Model(&models.Node{}).
+		Select("status, COUNT(*) AS count").
+		Where("cluster_id = ?", cluster.ID).
+		Group("status").
+		Order("status ASC").
+		Scan(&statusCounts).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster status summary failed"})
+		return
+	}
+
+	c.JSON(http.StatusOK, ClusterStatusSummary{
+		ClusterID:    cluster.ID,
+		Source:       "database",
+		StatusCounts: statusCounts,
+		Metrics:      models.JSONB{},
 	})
 }
 
@@ -276,6 +336,36 @@ func GetNode(c *gin.Context) {
 	c.JSON(http.StatusOK, node)
 }
 
+func GetNodeStatus(c *gin.Context) {
+	var node models.Node
+	if err := database.DB.Where("id = ?", c.Param("id")).First(&node).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "node not found"})
+		return
+	}
+
+	var snapshot NodeStatusSnapshot
+	if ok, err := cache.GetJSON(c.Request.Context(), nodeStatusCacheKey(node.ID), &snapshot); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load node status cache failed"})
+		return
+	} else if ok {
+		if snapshot.Source == "" {
+			snapshot.Source = "redis"
+		}
+		c.JSON(http.StatusOK, snapshot)
+		return
+	}
+
+	c.JSON(http.StatusOK, NodeStatusSnapshot{
+		NodeID:     node.ID,
+		ClusterID:  node.ClusterID,
+		Hostname:   node.Hostname,
+		Status:     defaultString(node.Status, "unknown"),
+		Source:     "database",
+		ObservedAt: node.LastObservedAt,
+		Metrics:    models.JSONB{},
+	})
+}
+
 func CreateNode(c *gin.Context) {
 	var req NodeRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -393,6 +483,14 @@ func defaultString(value string, fallback string) string {
 		return fallback
 	}
 	return value
+}
+
+func nodeStatusCacheKey(id uint) string {
+	return fmt.Sprintf("ops:node:status:%d", id)
+}
+
+func clusterStatusCacheKey(id uint) string {
+	return fmt.Sprintf("ops:cluster:summary:%d", id)
 }
 
 func pagination(c *gin.Context) (int, int) {
