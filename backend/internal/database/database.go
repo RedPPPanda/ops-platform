@@ -38,6 +38,10 @@ func InitPostgres(cfg *config.Config) error {
 		return err
 	}
 
+	if err := seedDefaultRoles(); err != nil {
+		return err
+	}
+
 	if err := seedAdminUser(); err != nil {
 		return err
 	}
@@ -58,6 +62,8 @@ func InitRedis(cfg *config.Config) error {
 func autoMigrate() error {
 	return DB.AutoMigrate(
 		&models.User{},
+		&models.Role{},
+		&models.RolePermission{},
 		&models.AuditLog{},
 	)
 }
@@ -90,5 +96,42 @@ func seedAdminUser() error {
 	}
 
 	log.Println("default admin user created: admin / admin123")
+	return nil
+}
+
+func seedDefaultRoles() error {
+	for _, definition := range services.RoleDefinitions() {
+		var count int64
+		if err := DB.Model(&models.Role{}).Where("name = ?", definition.Name).Count(&count).Error; err != nil {
+			return err
+		}
+
+		if count == 0 {
+			role := models.Role{
+				Name:        definition.Name,
+				DisplayName: definition.DisplayName,
+				Description: definition.Description,
+				BuiltIn:     definition.BuiltIn,
+				Status:      "active",
+			}
+
+			if err := DB.Create(&role).Error; err != nil {
+				return err
+			}
+
+			for _, permission := range definition.Permissions {
+				entry := models.RolePermission{
+					RoleName:   definition.Name,
+					Permission: permission,
+				}
+				if err := DB.Create(&entry).Error; err != nil {
+					return err
+				}
+			}
+
+			continue
+		}
+	}
+
 	return nil
 }

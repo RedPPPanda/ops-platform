@@ -90,12 +90,59 @@ func SetupRouter() *gin.Engine {
 				middleware.Audit("role.read", "role"),
 				api.ListRoles,
 			)
+			permissionRoutes.POST(
+				"/roles",
+				middleware.RequirePermission("role_write_create"),
+				middleware.Audit("role.create", "role"),
+				api.CreateRole,
+			)
+			permissionRoutes.PUT(
+				"/roles/:name",
+				middleware.RequirePermission("role_write_update"),
+				middleware.Audit("role.update", "role"),
+				api.UpdateRole,
+			)
+			permissionRoutes.DELETE(
+				"/roles/:name",
+				middleware.RequirePermission("role_write_delete"),
+				middleware.Audit("role.delete", "role"),
+				api.DeleteRole,
+			)
 		}
 
 		userRoutes := apiV1.Group("/users")
-		userRoutes.Use(middleware.AuthRequired(), middleware.RequirePermission("user_read_list"))
+		userRoutes.Use(middleware.AuthRequired())
 		{
-			userRoutes.GET("", middleware.Audit("user.read", "user"), api.ListUsers)
+			userRoutes.GET(
+				"",
+				middleware.RequirePermission("user_read_list"),
+				middleware.Audit("user.read", "user"),
+				api.ListUsers,
+			)
+			userRoutes.POST(
+				"",
+				middleware.RequirePermission("user_write_create"),
+				middleware.Audit("user.create", "user"),
+				api.CreateUser,
+			)
+			userRoutes.PUT(
+				"/:id",
+				middleware.RequirePermission("user_write_update"),
+				middleware.Audit("user.update", "user"),
+				api.UpdateUser,
+			)
+			userRoutes.PUT(
+				"/:id/password",
+				middleware.RequirePermission("user_write_password"),
+				middleware.Audit("user.password", "user"),
+				api.ResetUserPassword,
+			)
+			userRoutes.DELETE(
+				"/:id",
+				middleware.RequirePermission("user_write_delete"),
+				middleware.Audit("user.delete", "user"),
+				api.DeleteUser,
+			)
 		}
 
 		auditRoutes := apiV1.Group("/audit")

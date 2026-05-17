@@ -3,6 +3,8 @@ package middleware
 import (
 	"net/http"
 
+	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/models"
 	"ops-platform/backend/internal/services"
 
 	"github.com/gin-gonic/gin"
@@ -18,7 +20,7 @@ func RequirePermission(permission string) gin.HandlerFunc {
 		}
 
 		role, ok := roleValue.(string)
-		if !ok || !services.HasPermission(role, permission) {
+		if !ok || !roleHasPermission(role, permission) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "permission denied"})
 			c.Abort()
 			return
@@ -26,4 +28,27 @@ func RequirePermission(permission string) gin.HandlerFunc {
 
 		c.Next()
 	}
+}
+
+func roleHasPermission(role string, permission string) bool {
+	if database.DB == nil {
+		return services.HasPermission(role, permission)
+	}
+
+	var roleModel models.Role
+	if err := database.DB.Where("name = ? AND status = ?", role, "active").First(&roleModel).Error; err != nil {
+		return services.HasPermission(role, permission)
+	}
+
+	var permissions []models.RolePermission
+	if err := database.DB.Where("role_name = ?", role).Find(&permissions).Error; err != nil {
+		return false
+	}
+
+	grants := make([]string, 0, len(permissions))
+	for _, item := range permissions {
+		grants = append(grants, item.Permission)
+	}
+
+	return services.HasAnyPermission(grants, permission)
 }

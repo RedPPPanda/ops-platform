@@ -6,6 +6,7 @@ type RoleDefinition struct {
 	Name        string   `json:"name"`
 	DisplayName string   `json:"display_name"`
 	Description string   `json:"description"`
+	BuiltIn     bool     `json:"built_in"`
 	Permissions []string `json:"permissions"`
 }
 
@@ -21,10 +22,11 @@ var roleDefinitions = map[string]RoleDefinition{
 		Name:        "admin",
 		DisplayName: "系统管理员",
 		Description: "可查看平台配置、用户、审计与只读运维数据。",
+		BuiltIn:     true,
 		Permissions: []string{
 			"system_read_*",
-			"user_read_*",
-			"role_read_*",
+			"user_*",
+			"role_*",
 			"audit_read_*",
 			"asset_read_*",
 			"job_read_*",
@@ -35,6 +37,7 @@ var roleDefinitions = map[string]RoleDefinition{
 		Name:        "operator",
 		DisplayName: "运维",
 		Description: "可查看资产、作业和告警，不具备命令执行能力。",
+		BuiltIn:     true,
 		Permissions: []string{
 			"system_read_*",
 			"asset_read_*",
@@ -46,6 +49,7 @@ var roleDefinitions = map[string]RoleDefinition{
 		Name:        "user",
 		DisplayName: "用户",
 		Description: "面向普通用户的只读查询角色，可用于代入用户名调用查询接口。",
+		BuiltIn:     true,
 		Permissions: []string{
 			"system_read_self",
 			"job_read_self",
@@ -55,6 +59,7 @@ var roleDefinitions = map[string]RoleDefinition{
 		Name:        "readonly",
 		DisplayName: "只读用户",
 		Description: "仅可查看基础平台状态。",
+		BuiltIn:     true,
 		Permissions: []string{
 			"system_read_self",
 		},
