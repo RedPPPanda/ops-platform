@@ -56,6 +56,12 @@ pnpm dev
 5. HPC 模块：Slurm 作业查询、GPFS 配额查询
 6. 告警与监控：Prometheus / Alertmanager 接入
 
+## 资产与数据源设计
+
+平台侧的集群和节点是资产主数据，Prometheus 只是后续接入的一类只读数据源。资产模型保存稳定信息，Prometheus 同步动态状态、指标和异常摘要。
+
+详细设计见 [资产模型与 Prometheus 接入设计](docs/asset-prometheus-design.md)。
+
 ## 需要后续确认的技术细节
 
 - 权限粒度：先做平台级 RBAC，还是一开始就做集群/节点级授权
