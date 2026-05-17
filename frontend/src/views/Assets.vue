@@ -66,14 +66,14 @@
             <el-button type="primary" @click="openNodeCreate">新建节点</el-button>
           </div>
           <div class="panel-body">
-            <el-table :data="nodes" v-loading="loading" border>
-              <el-table-column prop="hostname" label="主机名" min-width="170" />
-              <el-table-column label="集群" min-width="140">
+            <el-table :data="nodes" v-loading="loading" border @sort-change="handleNodeSortChange">
+              <el-table-column prop="hostname" label="主机名" min-width="170" sortable="custom" />
+              <el-table-column prop="cluster" label="集群" min-width="140" sortable="custom">
                 <template #default="{ row }">{{ row.cluster?.name || row.cluster_id }}</template>
               </el-table-column>
               <el-table-column prop="management_ip" label="管理 IP" min-width="140" />
-              <el-table-column prop="role" label="角色" width="110" />
-              <el-table-column label="状态" width="110">
+              <el-table-column prop="role" label="角色" width="110" sortable="custom" />
+              <el-table-column prop="status" label="状态" width="110" sortable="custom">
                 <template #default="{ row }">
                   <el-tag :type="nodeStatusType(row.status)">{{ row.status }}</el-tag>
                 </template>
@@ -215,6 +215,8 @@ const clusterKeyword = ref('')
 const nodeKeyword = ref('')
 const nodeClusterID = ref<number | undefined>()
 const nodeStatus = ref('')
+const nodeSortBy = ref('hostname')
+const nodeSortOrder = ref<'asc' | 'desc'>('asc')
 const clusterDialogVisible = ref(false)
 const nodeDialogVisible = ref(false)
 const editingCluster = ref<ClusterItem | null>(null)
@@ -273,6 +275,8 @@ async function loadNodes() {
     keyword: nodeKeyword.value,
     cluster_id: nodeClusterID.value,
     status: nodeStatus.value,
+    sort_by: nodeSortBy.value,
+    sort_order: nodeSortOrder.value,
   })
   nodes.value = res.items
   nodeTotal.value = res.total
@@ -400,6 +404,19 @@ function nodeStatusType(status: string) {
   if (status === 'offline') return 'danger'
   if (status === 'maintenance') return 'warning'
   return 'info'
+}
+
+function handleNodeSortChange(event: { prop?: string; order?: string | null }) {
+  const propMap: Record<string, string> = {
+    hostname: 'hostname',
+    cluster: 'cluster',
+    role: 'role',
+    status: 'status',
+  }
+  nodeSortBy.value = propMap[event.prop || ''] || 'hostname'
+  nodeSortOrder.value = event.order === 'descending' ? 'desc' : 'asc'
+  nodePage.value = 1
+  loadNodes().catch(() => ElMessage.error('加载节点失败'))
 }
 
 watch([clusterKeyword], () => {

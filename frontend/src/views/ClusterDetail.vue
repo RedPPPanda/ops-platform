@@ -74,11 +74,11 @@
         </el-select>
       </div>
       <div class="panel-body">
-        <el-table :data="nodes" v-loading="loading" border>
-          <el-table-column prop="hostname" label="主机名" min-width="170" />
+        <el-table :data="nodes" v-loading="loading" border @sort-change="handleNodeSortChange">
+          <el-table-column prop="hostname" label="主机名" min-width="170" sortable="custom" />
           <el-table-column prop="management_ip" label="管理 IP" min-width="140" />
-          <el-table-column prop="role" label="角色" width="110" />
-          <el-table-column label="状态" width="110">
+          <el-table-column prop="role" label="角色" width="110" sortable="custom" />
+          <el-table-column prop="status" label="状态" width="110" sortable="custom">
             <template #default="{ row }">
               <el-tag :type="nodeStatusType(row.status)">{{ row.status }}</el-tag>
             </template>
@@ -134,6 +134,8 @@ const total = ref(0)
 const page = ref(1)
 const keyword = ref('')
 const status = ref('')
+const sortBy = ref('hostname')
+const sortOrder = ref<'asc' | 'desc'>('asc')
 const statusItems = computed(() => statusSummary.value?.status_counts || detail.value?.status_counts || [])
 
 async function loadData() {
@@ -155,6 +157,8 @@ async function loadNodes() {
     page_size: pageSize,
     keyword: keyword.value,
     status: status.value,
+    sort_by: sortBy.value,
+    sort_order: sortOrder.value,
   })
   nodes.value = res.items
   total.value = res.total
@@ -170,6 +174,18 @@ function nodeStatusType(value: string) {
 function formatTime(value?: string | null) {
   if (!value) return '-'
   return new Date(value).toLocaleString()
+}
+
+function handleNodeSortChange(event: { prop?: string; order?: string | null }) {
+  const propMap: Record<string, string> = {
+    hostname: 'hostname',
+    role: 'role',
+    status: 'status',
+  }
+  sortBy.value = propMap[event.prop || ''] || 'hostname'
+  sortOrder.value = event.order === 'descending' ? 'desc' : 'asc'
+  page.value = 1
+  loadNodes().catch(() => ElMessage.error('加载节点失败'))
 }
 
 watch([keyword, status], () => {

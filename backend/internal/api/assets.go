@@ -219,7 +219,7 @@ func ListClusterNodes(c *gin.Context) {
 	}
 
 	var nodes []models.Node
-	if err := query.Order("id ASC").Limit(pageSize).Offset((page - 1) * pageSize).Find(&nodes).Error; err != nil {
+	if err := query.Order(nodeOrder(c, false)).Limit(pageSize).Offset((page - 1) * pageSize).Find(&nodes).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "list cluster nodes failed"})
 		return
 	}
@@ -294,7 +294,7 @@ func DeleteCluster(c *gin.Context) {
 
 func ListNodes(c *gin.Context) {
 	page, pageSize := pagination(c)
-	query := database.DB.Model(&models.Node{}).Preload("Cluster")
+	query := database.DB.Model(&models.Node{}).Preload("Cluster").Joins("LEFT JOIN clusters ON clusters.id = nodes.cluster_id")
 
 	if clusterID := strings.TrimSpace(c.Query("cluster_id")); clusterID != "" {
 		query = query.Where("cluster_id = ?", clusterID)
@@ -317,7 +317,7 @@ func ListNodes(c *gin.Context) {
 	}
 
 	var nodes []models.Node
-	if err := query.Order("id ASC").Limit(pageSize).Offset((page - 1) * pageSize).Find(&nodes).Error; err != nil {
+	if err := query.Order(nodeOrder(c, true)).Limit(pageSize).Offset((page - 1) * pageSize).Find(&nodes).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "list nodes failed"})
 		return
 	}
@@ -482,6 +482,30 @@ func defaultString(value string, fallback string) string {
 		return fallback
 	}
 	return value
+}
+
+func nodeOrder(c *gin.Context, allowClusterSort bool) string {
+	direction := "ASC"
+	if strings.EqualFold(c.Query("sort_order"), "desc") || strings.EqualFold(c.Query("sort_order"), "descending") {
+		direction = "DESC"
+	}
+
+	switch strings.TrimSpace(c.Query("sort_by")) {
+	case "hostname":
+		return "nodes.hostname " + direction + ", nodes.id ASC"
+	case "cluster":
+		if allowClusterSort {
+			return "clusters.name " + direction + ", nodes.hostname ASC, nodes.id ASC"
+		}
+	case "role":
+		return "nodes.role " + direction + ", nodes.hostname ASC, nodes.id ASC"
+	case "status":
+		return "nodes.status " + direction + ", nodes.hostname ASC, nodes.id ASC"
+	case "last_observed_at":
+		return "nodes.last_observed_at " + direction + " NULLS LAST, nodes.hostname ASC, nodes.id ASC"
+	}
+
+	return "nodes.hostname ASC, nodes.id ASC"
 }
 
 func pagination(c *gin.Context) (int, int) {

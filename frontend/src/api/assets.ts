@@ -117,6 +117,8 @@ export async function getClusterNodes(
     status?: string
     role?: string
     keyword?: string
+    sort_by?: string
+    sort_order?: string
   },
 ): Promise<PageResponse<NodeItem>> {
   return request.get(`/api/v1/assets/clusters/${id}/nodes`, { params })
@@ -141,6 +143,8 @@ export async function getNodes(params: {
   status?: string
   role?: string
   keyword?: string
+  sort_by?: string
+  sort_order?: string
 }): Promise<PageResponse<NodeItem>> {
   return request.get('/api/v1/assets/nodes', { params })
 }
