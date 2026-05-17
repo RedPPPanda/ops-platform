@@ -6,6 +6,10 @@ const routes = [
     component: () => import('../views/Login.vue'),
   },
   {
+    path: '/admin/login',
+    component: () => import('../views/Login.vue'),
+  },
+  {
     path: '/',
     component: () => import('../layouts/MainLayout.vue'),
     redirect: '/dashboard',
@@ -38,11 +42,11 @@ const router = createRouter({
 router.beforeEach((to) => {
   const token = localStorage.getItem('token')
 
-  if (to.path !== '/login' && !token) {
+  if (!to.path.endsWith('/login') && !token) {
     return '/login'
   }
 
-  if (to.path === '/login' && token) {
+  if (to.path.endsWith('/login') && token) {
     return '/dashboard'
   }
 

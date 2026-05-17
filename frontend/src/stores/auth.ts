@@ -16,11 +16,12 @@ export const useAuthStore = defineStore('auth', {
   }),
 
   actions: {
-    async loginAction(username: string, password: string) {
-      const res: any = await login({ username, password })
+    async loginAction(username: string, password: string, portal: 'admin' | 'user') {
+      const res: any = await login({ username, password, portal })
       this.token = res.token
       this.user = res.user
       localStorage.setItem('token', res.token)
+      localStorage.setItem('portal', portal)
       return res
     },
 
@@ -34,7 +35,9 @@ export const useAuthStore = defineStore('auth', {
       this.token = ''
       this.user = null
       localStorage.removeItem('token')
-      window.location.href = '/login'
+      const portal = localStorage.getItem('portal') === 'admin' ? 'admin' : 'user'
+      localStorage.removeItem('portal')
+      window.location.href = portal === 'admin' ? '/admin/login' : '/login'
     },
   },
 })

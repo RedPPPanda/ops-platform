@@ -14,6 +14,7 @@ import (
 type LoginRequest struct {
 	Username string `json:"username" binding:"required"`
 	Password string `json:"password" binding:"required"`
+	Portal   string `json:"portal" binding:"required,oneof=admin user"`
 }
 
 func Login(c *gin.Context) {
@@ -52,6 +53,14 @@ func Login(c *gin.Context) {
 		return
 	}
 
+	if !services.CanLoginToPortal(user.Role, req.Portal) {
+		writeLoginAudit(c, user.Username, http.StatusForbidden, "portal access denied")
+		c.JSON(http.StatusForbidden, gin.H{
+			"error": "portal access denied",
+		})
+		return
+	}
+
 	cfg := config.Load()
 
 	token, err := services.GenerateToken(cfg.JWTSecret, user.ID, user.Username, user.Role)
@@ -63,7 +72,7 @@ func Login(c *gin.Context) {
 		return
 	}
 
-	writeLoginAudit(c, user.Username, http.StatusOK, "login success")
+	writeLoginAudit(c, user.Username, http.StatusOK, "login success:"+req.Portal)
 	c.JSON(http.StatusOK, gin.H{
 		"token": token,
 		"user": gin.H{

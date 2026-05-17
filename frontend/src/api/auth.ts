@@ -3,6 +3,7 @@ import request from './request'
 export interface LoginParams {
   username: string
   password: string
+  portal: 'admin' | 'user'
 }
 
 export function login(data: LoginParams) {

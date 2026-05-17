@@ -29,24 +29,24 @@ var roleDefinitions = map[string]RoleDefinition{
 			"alert:read",
 		},
 	},
-	"auditor": {
-		Name:        "auditor",
-		DisplayName: "审计员",
-		Description: "可查看审计日志与只读平台状态。",
-		Permissions: []string{
-			"system:read",
-			"audit:read",
-		},
-	},
 	"operator": {
 		Name:        "operator",
-		DisplayName: "运维人员",
+		DisplayName: "运维",
 		Description: "可查看资产、作业和告警，不具备命令执行能力。",
 		Permissions: []string{
 			"system:read",
 			"asset:read",
 			"job:read",
 			"alert:read",
+		},
+	},
+	"user": {
+		Name:        "user",
+		DisplayName: "用户",
+		Description: "面向普通用户的只读查询角色，可用于代入用户名调用查询接口。",
+		Permissions: []string{
+			"system:read",
+			"job:read",
 		},
 	},
 	"readonly": {
@@ -62,8 +62,8 @@ var roleDefinitions = map[string]RoleDefinition{
 func RoleDefinitions() []RoleDefinition {
 	roles := []RoleDefinition{
 		roleDefinitions["admin"],
-		roleDefinitions["auditor"],
 		roleDefinitions["operator"],
+		roleDefinitions["user"],
 		roleDefinitions["readonly"],
 	}
 	return roles
@@ -75,6 +75,17 @@ func PermissionsForRole(role string) []string {
 		return roleDefinitions["readonly"].Permissions
 	}
 	return definition.Permissions
+}
+
+func CanLoginToPortal(role string, portal string) bool {
+	switch portal {
+	case "admin":
+		return role == "admin" || role == "operator"
+	case "user":
+		return role == "user" || role == "readonly"
+	default:
+		return false
+	}
 }
 
 func HasPermission(role string, permission string) bool {

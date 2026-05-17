@@ -1,8 +1,8 @@
 <template>
   <div class="login-page">
     <el-card class="login-card">
-      <h2>Ops Platform</h2>
-      <p class="subtitle">运维管理平台</p>
+      <h2>{{ pageTitle }}</h2>
+      <p class="subtitle">{{ pageSubtitle }}</p>
 
       <el-form :model="form" @keyup.enter="handleLogin">
         <el-form-item>
@@ -32,23 +32,35 @@
           :loading="loading"
           @click="handleLogin"
         >
-          登录
+          {{ pageTitle }}
         </el-button>
       </el-form>
+
+      <div class="portal-switch">
+        <router-link :to="portal === 'admin' ? '/login' : '/admin/login'">
+          {{ portal === 'admin' ? '用户入口' : '管理员入口' }}
+        </router-link>
+      </div>
     </el-card>
   </div>
 </template>
 
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '../stores/auth'
 
+const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 
 const loading = ref(false)
+const portal = computed<'admin' | 'user'>(() => (route.path.startsWith('/admin') ? 'admin' : 'user'))
+const pageTitle = computed(() => (portal.value === 'admin' ? '管理员登录' : '用户登录'))
+const pageSubtitle = computed(() =>
+  portal.value === 'admin' ? '管理员 / 运维入口' : '普通用户只读查询入口',
+)
 
 const form = reactive({
   username: '',
@@ -64,11 +76,11 @@ async function handleLogin() {
   loading.value = true
 
   try {
-    await authStore.loginAction(form.username, form.password)
+    await authStore.loginAction(form.username, form.password, portal.value)
     ElMessage.success('登录成功')
     router.push('/dashboard')
   } catch (error) {
-    ElMessage.error('用户名或密码错误')
+    ElMessage.error(portal.value === 'admin' ? '账号无管理员入口权限或密码错误' : '账号无用户入口权限或密码错误')
   } finally {
     loading.value = false
   }
@@ -101,5 +113,16 @@ async function handleLogin() {
 
 .login-button {
   width: 100%;
+}
+
+.portal-switch {
+  margin-top: 16px;
+  text-align: center;
+  font-size: 14px;
+}
+
+.portal-switch a {
+  color: #2563eb;
+  text-decoration: none;
 }
 </style>
