@@ -1,8 +1,8 @@
 # Ops Platform
 
-运维管理平台，用于统一管理集群资产、任务执行、监控告警、日志审计、用户权限、Slurm 作业、GPFS 存储、Kubernetes 资源等运维对象。
+运维管理平台，用于统一管理多集群资产、只读状态采集、权限审计、数据源接入和后续 Slurm / GPFS / Kubernetes 等运维对象。
 
-> 当前 README 后半部分是目标蓝图，不等同于最终设计。当前开发优先级是先把最小可运行平台做稳，再逐步接入资产、任务、审计、Slurm/GPFS/Kubernetes 等模块。
+> 当前阶段优先建设只读平台能力：资产主数据、Prometheus 汇总数据接入、短期状态缓存、权限和审计。命令执行、远端写操作和自动修复暂不开放。
 
 ---
 
@@ -10,15 +10,40 @@
 
 ## 已有能力
 
-- Go + Gin 后端骨架
-- PostgreSQL / Redis 初始化
-- GORM 自动迁移 `users` 表
-- 默认管理员账号种子数据：`admin / admin123`
-- JWT 登录认证：`/api/v1/auth/login`、`/api/v1/auth/me`
-- 健康检查：`/health`
-- Vue 3 + TypeScript + Vite 前端骨架
-- Element Plus / Pinia / Vue Router / Axios 已接入
-- 登录页、主布局、基础仪表盘
+- Go + Gin 后端，Vue 3 + TypeScript + Vite 前端
+- PostgreSQL / Redis 初始化和 GORM 自动迁移
+- 默认管理员账号：`admin / admin123`
+- JWT 登录认证和入口隔离：
+  - 用户入口：`/login`
+  - 管理入口：`/admin/login`
+  - 默认根路径进入用户侧
+- 角色权限、通配权限和审计日志
+- 管理侧页面：
+  - 仪表盘
+  - 资产管理
+  - 数据源
+  - 指标配置
+  - 权限与安全
+  - 用户
+  - 审计日志
+- 用户侧独立首页
+- 集群与节点资产管理
+- 集群详情和节点详情
+- 节点列表分页、筛选、按主机名/集群/角色/状态排序
+- Prometheus 数据源管理：
+  - 多集群绑定
+  - 连通性检查
+  - 通过 SSH 隧道或本地地址访问汇总 Prometheus
+- 指标配置 `MetricProfile`：
+  - 从数据源中拆出 Prometheus / exporter 解析规则
+  - 支持全局、集群、节点范围绑定
+  - 支持优先级、启用状态、标签映射、PromQL 模板和缓存 TTL
+- Prometheus 状态同步到 Redis：
+  - `ops:cluster:summary:{cluster_id}`
+  - `ops:node:status:{node_id}`
+- Prometheus 节点发现导入：
+  - 按 `cluster_id + hostname` 去重
+  - 多 exporter 信息记录到节点 `metadata.exporters/jobs/instances`
 - Docker Compose 启动 PostgreSQL 和 Redis
 
 ## 本地开发
@@ -49,26 +74,41 @@ pnpm dev
 
 ## 近期开发顺序
 
-1. 开发基线：环境模板、健康检查、Git 忽略运行数据、README 运行说明
-2. 用户与权限：用户列表、角色模型、RBAC 权限点、操作审计
-3. 资产管理：集群、节点、标签、节点状态
-4. 任务执行：任务模型、命令模板、高危命令拦截、WebSocket 输出
-5. HPC 模块：Slurm 作业查询、GPFS 配额查询
-6. 告警与监控：Prometheus / Alertmanager 接入
+1. 已完成：开发基线、登录认证、管理/用户入口隔离
+2. 已完成：用户、角色、通配权限、审计日志
+3. 已完成：集群/节点资产管理、详情页、分页筛选排序
+4. 已完成：Prometheus 数据源、指标配置、连通性检查
+5. 已完成：Prometheus 集群状态同步、节点发现导入、Redis 状态缓存
+6. 进行中：把 Prometheus 指标真正用于节点详情和集群分析
+7. 下一步：CPU、内存、GPU、磁盘等指标模板与状态摘要
+8. 后续：告警分析、Slurm/GPFS 查询、用户侧资源/作业查询
 
 ## 资产与数据源设计
 
-平台侧的集群和节点是资产主数据，Prometheus 只是后续接入的一类只读数据源。资产模型保存稳定信息，Prometheus 同步动态状态、指标和异常摘要。
+平台侧的集群和节点是资产主数据，Prometheus 是只读数据源。资产模型保存稳定信息，Prometheus 同步动态状态、指标和异常摘要。短期状态优先写入 Redis，历史时序仍保留在 Prometheus / Thanos / VictoriaMetrics 侧。
 
 详细设计见 [资产模型与 Prometheus 接入设计](docs/asset-prometheus-design.md)。
 
-## 需要后续确认的技术细节
+## 当前 Prometheus 接入方式
 
-- 权限粒度：先做平台级 RBAC，还是一开始就做集群/节点级授权
-- 批量命令执行路径：后端直连 SSH/pdsh，还是尽早引入 Agent
-- Slurm/GPFS 接入方式：通过登录节点命令封装，还是部署采集 Agent
-- 审计留存策略：数据库保留周期、是否需要归档到对象存储或日志系统
-- 多集群模型：单租户多集群即可，还是需要组织/租户隔离
+- 数据源只负责连接信息，例如 `http://127.0.0.1:19090`。
+- 指标配置负责解析规则和指标模板，可以绑定到全局、集群或节点。
+- 多集群汇总 Prometheus 场景下，一个数据源可以绑定多个集群。
+- 当前开发环境已验证汇总 Prometheus：
+  - `hanhai20`
+  - `hanhai22`
+  - `hanhai25`
+- 节点发现会把同一主机的多个 exporter 聚合为一个节点，避免重复资产。
+
+## 下一步技术重点
+
+- 把 `ce_node_exporter` / `node_exporter` 的 CPU、内存、GPU、磁盘指标配置成可复用模板。
+- 在节点详情页展示当前指标摘要。
+- 在集群详情页展示资源利用率、异常节点 Top N 和 exporter 异常。
+- 增加指标配置的测试查询/预览能力。
+- 增加定时同步任务，而不是只靠手动点击同步。
+- 审计留存策略：数据库保留周期、是否需要归档到对象存储或日志系统。
+- Slurm/GPFS 接入方式：优先只读查询，避免平台直接具备集群管理节点命令执行能力。
 
 ## 权限命名规范
 

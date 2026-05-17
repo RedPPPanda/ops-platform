@@ -1,11 +1,12 @@
 # 资产模型与 Prometheus 接入设计
 
-## 目标
+## 当前目标
 
-平台侧先维护稳定资产模型，Prometheus 作为只读数据源提供动态状态和指标。两者分层：
+平台侧维护稳定资产模型，Prometheus 作为只读数据源提供动态状态和指标。两者分层：
 
 - 资产主数据：集群、节点、角色、标签、人工说明、业务归属。
-- 观测数据：在线状态、CPU、内存、磁盘、Exporter 状态、采集时间。
+- 短期状态：在线状态、Exporter 状态、最近观测时间、指标摘要，优先写入 Redis。
+- 时序数据：CPU、内存、磁盘、GPU 等历史曲线继续保留在 Prometheus / Thanos / VictoriaMetrics。
 - 分析结果：异常摘要、健康评分、风险节点、趋势和聚合统计。
 
 这样 Prometheus、Slurm、GPFS、Kubernetes 等都可以作为数据源接入，不会改变平台资产主模型。
@@ -41,57 +42,116 @@
 
 ## Prometheus 接入层
 
-后续建议新增表：
+当前已实现三层配置：
 
-### metric_datasources
+### data_sources
 
-保存数据源配置。
+保存外部只读数据源连接配置。
 
-建议字段：
+关键字段：
 
 - `name`
-- `type`：第一版为 `prometheus`
-- `base_url`
-- `cluster_code`
+- `type`：当前支持 `prometheus`
+- `url`
 - `auth_type`
+- `username`
+- `password` / `token`：接口不回显
 - `status`
-- `sync_interval_seconds`
-- `metadata`
+- `timeout_seconds`
+- `config`：连接层扩展参数，不再承载主要解析规则
 
-### metric_sync_jobs
+一个 Prometheus 数据源可以绑定多个集群，适合多集群汇总到一个 Prometheus 的场景。
 
-保存同步任务状态。
+### metric_profiles
 
-建议字段：
+保存 Prometheus / exporter 解析规则和指标模板。
 
-- `datasource_id`
-- `target`：`nodes`、`node_status`、`node_metrics`
-- `last_success_at`
-- `last_error`
-- `status`
+关键字段：
 
-### node_metric_snapshots
-
-保存节点最新状态快照，不直接覆盖资产主数据。
-
-建议字段：
-
+- `data_source_id`
+- `scope_type`：`global`、`cluster`、`node`
 - `cluster_id`
 - `node_id`
-- `observed_at`
-- `online`
-- `cpu_usage_percent`
-- `memory_usage_percent`
-- `disk_usage_percent`
-- `load1`
-- `exporter_up`
-- `raw`
+- `priority`
+- `enabled`
+- `config`
 
-第一版只保留最新快照即可；历史趋势可以后续继续查 Prometheus 或写入时序存储。
+配置选择优先级：
+
+1. 节点级指标配置
+2. 集群级指标配置
+3. 全局指标配置
+4. 数据源旧 `config` 兼容配置
+5. 平台默认配置
+
+当前 `config` 支持：
+
+```json
+{
+  "cluster_label": "cluster",
+  "instance_label": "instance",
+  "role_label": "role",
+  "job_label": "job",
+  "status_query": "up",
+  "cache_ttl_seconds": 120
+}
+```
+
+后续会继续扩展为：
+
+```json
+{
+  "node_discovery": {
+    "query": "up{cluster=\"$cluster\"}",
+    "hostname_from": "instance",
+    "hostname_strip_port": true
+  },
+  "metrics": {
+    "cpu_usage": {
+      "query": "100 - avg by(instance)(rate(node_cpu_seconds_total{mode=\"idle\",cluster=\"$cluster\"}[5m])) * 100",
+      "ttl_seconds": 60
+    },
+    "memory_usage": {
+      "query": "100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)",
+      "ttl_seconds": 60
+    }
+  }
+}
+```
+
+### Redis 状态缓存
+
+短期状态不频繁写数据库，优先写 Redis：
+
+- `ops:cluster:summary:{cluster_id}`
+- `ops:node:status:{node_id}`
+
+当前已实现：
+
+- 数据源同步状态：按绑定集群查询 Prometheus，并写入集群摘要缓存。
+- 数据源发现节点：按 `cluster_id + hostname` 去重，把同一主机的多个 exporter 聚合为一个节点。
+- 节点状态缓存：节点发现时同步写入节点状态快照。
+
+### 后续同步任务
+
+当前同步为手动触发接口：
+
+- `POST /api/v1/datasources/:id/sync-status`
+- `POST /api/v1/datasources/:id/discover-nodes`
+
+后续建议增加 `metric_sync_jobs` 或调度任务，保存：
+
+- 数据源
+- 指标配置
+- 目标范围
+- 同步间隔
+- 最近成功时间
+- 最近错误
+- 状态
 
 ## Prometheus 指标映射
 
-第一版建议先支持常见 node_exporter 指标：
+当前已支持 `up` 作为状态和节点发现入口。下一步支持常见 exporter 指标：
 
 - 在线状态：`up{job="node"}`
 - 主机信息：`node_uname_info`
@@ -99,12 +159,16 @@
 - 内存：`node_memory_MemAvailable_bytes` / `node_memory_MemTotal_bytes`
 - 磁盘：`node_filesystem_avail_bytes` / `node_filesystem_size_bytes`
 - Load：`node_load1`
+- GPU：根据 `nvidia-smi` / DCGM exporter 实际指标配置
+- ce_node_exporter：通过指标配置自定义 PromQL 和标签映射
 
 映射原则：
 
 - Prometheus 的 `instance` 不一定等于平台 `hostname`，需要支持映射规则。
-- 优先通过 `hostname`、`management_ip`、`metadata.prometheus_instance` 关联。
-- 不能关联的目标进入“待确认节点”，不直接污染正式资产。
+- 发现节点时默认从 `instance` 去掉端口得到 hostname。
+- 同一 hostname 的多个 exporter 聚合为一个节点。
+- exporter 来源写入节点 `metadata.exporters`、`metadata.jobs`、`metadata.instances`。
+- 后续可增加“待确认节点”流程，避免自动导入不符合规则的目标。
 
 ## 查询与分析设计
 
@@ -149,10 +213,21 @@ AI 分析可以后置，先把可解释的规则、阈值、聚合结果做好�
 
 ## 开发顺序建议
 
-1. 完善资产模型说明和 UI。
-2. 新增 Prometheus 数据源配置表和只读测试连接接口。
-3. 实现 Prometheus 查询客户端。
-4. 实现节点发现预览，不自动落库。
-5. 实现手动确认/匹配后写入节点资产。
-6. 实现节点最新状态快照同步。
-7. 实现健康概览和异常 Top N。
+### 已完成
+
+1. 集群与节点资产模型。
+2. 数据源配置和 Prometheus 连通性检查。
+3. 指标配置拆分，支持全局/集群/节点范围绑定。
+4. Prometheus `up` 查询同步集群状态摘要到 Redis。
+5. Prometheus 节点发现导入，按 hostname 去重并聚合 exporter。
+6. 资产列表分页、筛选、排序。
+7. 集群详情和节点详情读取状态缓存。
+
+### 下一步
+
+1. 把 CPU、内存、GPU、磁盘等指标做成 MetricProfile 中的模板配置。
+2. 实现指标配置的测试查询/预览。
+3. 节点详情展示当前指标摘要。
+4. 集群详情展示资源利用率、异常节点 Top N。
+5. 增加周期性同步任务。
+6. 增加导入预览/待确认节点，降低误导入风险。
