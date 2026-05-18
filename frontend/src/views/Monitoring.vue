@@ -52,19 +52,24 @@
               </div>
             </div>
 
-            <div class="trend-grid">
-              <MetricLineChart
-                v-for="item in trendCards"
-                :key="item.key"
-                :title="item.title"
-                :legend="trendLegend"
-                :unit="item.unit"
-                :points="item.points"
-                :loading="trendsLoading"
-                :status="item.status"
-                :message="item.message"
-              />
-            </div>
+            <el-tabs v-model="activeTrendGroup" class="trend-tabs" @tab-change="loadTrends">
+              <el-tab-pane v-for="group in trendGroups" :key="group.type" :label="group.title" :name="group.type">
+                <div class="trend-group-meta">{{ group.description || '按模板配置展示趋势监控' }}</div>
+                <div class="trend-grid">
+                  <MetricLineChart
+                    v-for="item in trendCards"
+                    :key="item.key"
+                    :title="item.title"
+                    :legend="trendLegend"
+                    :unit="item.unit"
+                    :points="item.points"
+                    :loading="trendsLoading"
+                    :status="item.status"
+                    :message="item.message"
+                  />
+                </div>
+              </el-tab-pane>
+            </el-tabs>
 
             <el-tabs class="monitor-tabs">
               <el-tab-pane label="异常节点">
@@ -166,6 +171,7 @@ import {
   type NodeItem,
 } from '../api/assets'
 import { queryMonitoringRange, type MonitoringRangePoint } from '../api/monitoring'
+import { getMonitoringPanelGroups, type MonitoringPanelGroup } from '../api/metricTemplates'
 
 const pageSize = 100
 const clustersLoading = ref(false)
@@ -174,10 +180,12 @@ const nodesLoading = ref(false)
 const trendsLoading = ref(false)
 const monitorMode = ref<'cluster' | 'node'>('cluster')
 const trendRange = ref('1h')
+const activeTrendGroup = ref('system_resource')
 const clusters = ref<ClusterItem[]>([])
 const nodes = ref<NodeItem[]>([])
 const nodeMetricColumns = ref<NodeTableMetricColumn[]>([])
 const nodeMetricRows = ref<Record<number, NodeTableMetricRow>>({})
+const trendGroups = ref<TrendGroup[]>(defaultTrendGroups())
 const selectedClusterID = ref<number>()
 const monitoring = ref<ClusterMonitoringSummary | null>(null)
 const nodeKeyword = ref('')
@@ -199,42 +207,15 @@ interface TrendCard extends TrendDefinition {
   message: string
 }
 
-const clusterTrendDefinitions: TrendDefinition[] = [
-  {
-    key: 'cpu',
-    title: 'CPU 使用率',
-    unit: '%',
-    query: '(1 - avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100',
-  },
-  {
-    key: 'memory',
-    title: '内存使用率',
-    unit: '%',
-    query:
-      '(1 - sum by (cluster) (node_memory_MemAvailable_bytes{cluster="$cluster"}) / sum by (cluster) (node_memory_MemTotal_bytes{cluster="$cluster"})) * 100',
-  },
-  {
-    key: 'load',
-    title: '平均 Load1',
-    unit: '',
-    query: 'avg by (cluster) (ce_node_load1{cluster="$cluster"})',
-  },
-  {
-    key: 'network_rx',
-    title: '网络接收',
-    unit: 'B/s',
-    query: 'sum by (cluster) (rate(node_network_receive_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
-  },
-  {
-    key: 'network_tx',
-    title: '网络发送',
-    unit: 'B/s',
-    query: 'sum by (cluster) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
-  },
-]
+interface TrendGroup {
+  type: string
+  title: string
+  description: string
+  panels: TrendDefinition[]
+}
 
 const selectedCluster = computed(() => clusters.value.find((item) => item.id === selectedClusterID.value))
-const activeTrendDefinitions = computed(() => clusterTrendDefinitions)
+const activeTrendDefinitions = computed(() => trendGroups.value.find((group) => group.type === activeTrendGroup.value)?.panels || [])
 const trendLegend = computed(() => selectedCluster.value?.name || '集群')
 const trendCards = ref<TrendCard[]>(defaultTrendCards())
 const monitorNodes = computed<ClusterMonitoringNode[]>(() => {
@@ -282,6 +263,8 @@ async function loadMonitoring() {
     nodes.value = []
     nodeMetricColumns.value = []
     nodeMetricRows.value = {}
+    trendGroups.value = defaultTrendGroups()
+    activeTrendGroup.value = 'system_resource'
     trendCards.value = defaultTrendCards()
     return
   }
@@ -289,6 +272,7 @@ async function loadMonitoring() {
   try {
     const [monitoringRes] = await Promise.all([getClusterMonitoring(selectedClusterID.value), loadNodes()])
     monitoring.value = monitoringRes
+    await loadTrendGroups()
     await loadTrends()
   } catch (error) {
     ElMessage.error('加载监控数据失败')
@@ -321,6 +305,25 @@ async function loadNodes() {
     ElMessage.error('加载节点列表失败')
   } finally {
     nodesLoading.value = false
+  }
+}
+
+async function loadTrendGroups() {
+  if (!selectedClusterID.value) {
+    trendGroups.value = defaultTrendGroups()
+    activeTrendGroup.value = 'system_resource'
+    return
+  }
+  try {
+    const response = await getMonitoringPanelGroups(selectedClusterID.value)
+    const groups = normalizeTrendGroups(response.groups || [])
+    trendGroups.value = groups.length ? groups : defaultTrendGroups()
+    if (!trendGroups.value.some((group) => group.type === activeTrendGroup.value)) {
+      activeTrendGroup.value = trendGroups.value[0]?.type || 'system_resource'
+    }
+  } catch {
+    trendGroups.value = defaultTrendGroups()
+    activeTrendGroup.value = 'system_resource'
   }
 }
 
@@ -439,6 +442,67 @@ function defaultTrendCards(status = 'normal', message = ''): TrendCard[] {
   return activeTrendDefinitions.value.map((definition) => ({ ...definition, points: [], status, message }))
 }
 
+function normalizeTrendGroups(groups: MonitoringPanelGroup[]): TrendGroup[] {
+  return groups
+    .map((group) => ({
+      type: group.type,
+      title: group.title,
+      description: group.description,
+      panels: (group.panels || [])
+        .filter((panel) => panel.key && panel.query)
+        .map((panel) => ({
+          key: panel.key,
+          title: panel.title || panel.key,
+          unit: panel.unit || '',
+          query: panel.query,
+        })),
+    }))
+    .filter((group) => group.type && group.panels.length)
+}
+
+function defaultTrendGroups(): TrendGroup[] {
+  return [
+    {
+      type: 'system_resource',
+      title: '系统资源监控',
+      description: '操作系统资源总览、整体负载和网络传输趋势',
+      panels: [
+        {
+          key: 'cpu_usage',
+          title: 'CPU 使用率',
+          unit: '%',
+          query: '(1 - avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100',
+        },
+        {
+          key: 'memory_usage',
+          title: '内存使用率',
+          unit: '%',
+          query:
+            '(1 - sum by (cluster) (node_memory_MemAvailable_bytes{cluster="$cluster"}) / sum by (cluster) (node_memory_MemTotal_bytes{cluster="$cluster"})) * 100',
+        },
+        {
+          key: 'load1',
+          title: '平均 Load1',
+          unit: '',
+          query: 'avg by (cluster) (ce_node_load1{cluster="$cluster"})',
+        },
+        {
+          key: 'network_rx',
+          title: '网络接收',
+          unit: 'B/s',
+          query: 'sum by (cluster) (rate(node_network_receive_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
+        },
+        {
+          key: 'network_tx',
+          title: '网络发送',
+          unit: 'B/s',
+          query: 'sum by (cluster) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
+        },
+      ],
+    },
+  ]
+}
+
 function shortTrendMessage(message?: string) {
   if (!message) return ''
   if (message.includes('timeout') || message.includes('deadline')) return '趋势查询超时'
@@ -532,6 +596,15 @@ onMounted(loadClusters)
 
 .monitor-tabs {
   margin-top: 14px;
+}
+
+.trend-tabs {
+  margin-top: 14px;
+}
+
+.trend-group-meta {
+  color: var(--ops-text-muted);
+  font-size: 13px;
 }
 
 .node-monitor-toolbar {

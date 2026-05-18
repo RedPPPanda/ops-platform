@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 
 	"ops-platform/backend/internal/database"
@@ -29,6 +30,21 @@ type MetricTemplateBindingRequest struct {
 	Enabled    bool         `json:"enabled"`
 }
 
+type MonitoringPanelGroup struct {
+	Type        string                    `json:"type"`
+	Title       string                    `json:"title"`
+	Description string                    `json:"description"`
+	Panels      []MonitoringTemplatePanel `json:"panels"`
+}
+
+type MonitoringTemplatePanel struct {
+	Key   string `json:"key"`
+	Title string `json:"title"`
+	Type  string `json:"type"`
+	Unit  string `json:"unit"`
+	Query string `json:"query"`
+}
+
 func ListMetricTemplates(c *gin.Context) {
 	page, pageSize := pagination(c)
 	query := database.DB.Model(&models.MetricTemplate{})
@@ -52,6 +68,40 @@ func ListMetricTemplates(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"items": items, "total": total, "page": page, "page_size": pageSize})
+}
+
+func ListMonitoringPanelGroups(c *gin.Context) {
+	rawClusterID := strings.TrimSpace(c.Query("cluster_id"))
+	if rawClusterID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "cluster_id is required"})
+		return
+	}
+	parsedClusterID, err := strconv.ParseUint(rawClusterID, 10, 64)
+	if err != nil || parsedClusterID == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid cluster_id"})
+		return
+	}
+	clusterID := uint(parsedClusterID)
+
+	var cluster models.Cluster
+	if err := database.DB.Where("id = ?", clusterID).First(&cluster).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "cluster not found"})
+		return
+	}
+
+	var nodes []models.Node
+	if err := database.DB.Where("cluster_id = ?", cluster.ID).Find(&nodes).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "list cluster nodes failed"})
+		return
+	}
+
+	groups := defaultMonitoringPanelGroups()
+	templateGroups := monitoringPanelGroupsFromBindings(cluster, nodes)
+	for _, group := range templateGroups {
+		groups = mergeMonitoringPanelGroup(groups, group)
+	}
+
+	c.JSON(http.StatusOK, gin.H{"groups": groups})
 }
 
 func CreateMetricTemplate(c *gin.Context) {
@@ -199,6 +249,127 @@ func DeleteMetricTemplateBinding(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"deleted": true})
+}
+
+func defaultMonitoringPanelGroups() []MonitoringPanelGroup {
+	return []MonitoringPanelGroup{
+		{
+			Type:        "system_resource",
+			Title:       "系统资源监控",
+			Description: "操作系统资源总览、整体负载和网络传输趋势",
+			Panels: []MonitoringTemplatePanel{
+				{Key: "cpu_usage", Title: "CPU 使用率", Type: "line", Unit: "%", Query: `(1 - avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100`},
+				{Key: "memory_usage", Title: "内存使用率", Type: "line", Unit: "%", Query: `(1 - sum by (cluster) (node_memory_MemAvailable_bytes{cluster="$cluster"}) / sum by (cluster) (node_memory_MemTotal_bytes{cluster="$cluster"})) * 100`},
+				{Key: "load1", Title: "平均 Load1", Type: "line", Unit: "", Query: `avg by (cluster) (ce_node_load1{cluster="$cluster"})`},
+				{Key: "network_rx", Title: "网络接收", Type: "line", Unit: "B/s", Query: `sum by (cluster) (rate(node_network_receive_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))`},
+				{Key: "network_tx", Title: "网络发送", Type: "line", Unit: "B/s", Query: `sum by (cluster) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))`},
+			},
+		},
+	}
+}
+
+func monitoringPanelGroupsFromBindings(cluster models.Cluster, nodes []models.Node) []MonitoringPanelGroup {
+	var bindings []models.MetricTemplateBinding
+	if err := database.DB.Preload("Template").
+		Where("metric_template_bindings.enabled = ?", true).
+		Joins("JOIN metric_templates ON metric_templates.id = metric_template_bindings.template_id").
+		Where("metric_templates.enabled = ? AND metric_templates.type IN ?", true, monitoringPanelTemplateTypes()).
+		Order("metric_template_bindings.priority ASC, metric_template_bindings.id ASC").
+		Find(&bindings).Error; err != nil {
+		return []MonitoringPanelGroup{}
+	}
+
+	groups := []MonitoringPanelGroup{}
+	for _, binding := range bindings {
+		if !metricTemplateBindingMatches(binding, cluster, nodes) {
+			continue
+		}
+
+		group := MonitoringPanelGroup{
+			Type:        binding.Template.Type,
+			Title:       monitoringPanelGroupTitle(binding.Template.Type),
+			Description: binding.Template.Description,
+			Panels:      monitoringTemplatePanels(binding.Template.Config),
+		}
+		if title, ok := selectorString(binding.Template.Config, "title"); ok && title != "" {
+			group.Title = title
+		}
+		if len(group.Panels) == 0 {
+			continue
+		}
+		groups = append(groups, group)
+	}
+	return groups
+}
+
+func monitoringPanelTemplateTypes() []string {
+	return []string{"cluster_panel", "gpu_panel", "hardware_panel", "storage_panel", "job_panel", "user_panel", "custom"}
+}
+
+func monitoringPanelGroupTitle(templateType string) string {
+	switch templateType {
+	case "cluster_panel":
+		return "性能监控"
+	case "gpu_panel":
+		return "加速卡监控"
+	case "hardware_panel":
+		return "硬件监控"
+	case "storage_panel":
+		return "存储和文件系统监控"
+	case "job_panel":
+		return "作业调度监控"
+	case "user_panel":
+		return "用户监控"
+	default:
+		return "自定义监控"
+	}
+}
+
+func monitoringTemplatePanels(config models.JSONB) []MonitoringTemplatePanel {
+	panels := metricPanelsFrom(config, "panels")
+	if len(panels) == 0 {
+		panels = metricPanelsFrom(config, "trends")
+	}
+
+	result := make([]MonitoringTemplatePanel, 0, len(panels))
+	seen := map[string]struct{}{}
+	for _, panel := range panels {
+		if panel.Key == "" || panel.Query == "" {
+			continue
+		}
+		if _, ok := seen[panel.Key]; ok {
+			continue
+		}
+		seen[panel.Key] = struct{}{}
+		result = append(result, MonitoringTemplatePanel{
+			Key:   panel.Key,
+			Title: panel.Title,
+			Type:  panel.Type,
+			Unit:  panel.Unit,
+			Query: panel.Query,
+		})
+	}
+	return result
+}
+
+func mergeMonitoringPanelGroup(groups []MonitoringPanelGroup, next MonitoringPanelGroup) []MonitoringPanelGroup {
+	for index := range groups {
+		if groups[index].Type != next.Type {
+			continue
+		}
+		seen := map[string]struct{}{}
+		for _, panel := range groups[index].Panels {
+			seen[panel.Key] = struct{}{}
+		}
+		for _, panel := range next.Panels {
+			if _, ok := seen[panel.Key]; ok {
+				continue
+			}
+			groups[index].Panels = append(groups[index].Panels, panel)
+		}
+		return groups
+	}
+	return append(groups, next)
 }
 
 func metricTemplateFromRequest(req MetricTemplateRequest) models.MetricTemplate {

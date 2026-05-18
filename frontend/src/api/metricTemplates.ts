@@ -29,6 +29,21 @@ export interface MetricTemplateBindingItem {
   updated_at: string
 }
 
+export interface MonitoringTemplatePanel {
+  key: string
+  title: string
+  type: string
+  unit: string
+  query: string
+}
+
+export interface MonitoringPanelGroup {
+  type: string
+  title: string
+  description: string
+  panels: MonitoringTemplatePanel[]
+}
+
 export type MetricTemplatePayload = Omit<MetricTemplateItem, 'id' | 'created_at' | 'updated_at'>
 export type MetricTemplateBindingPayload = Omit<MetricTemplateBindingItem, 'id' | 'template' | 'cluster' | 'node' | 'created_at' | 'updated_at'>
 
@@ -39,6 +54,10 @@ export async function getMetricTemplates(params: {
   keyword?: string
 }): Promise<PageResponse<MetricTemplateItem>> {
   return request.get('/api/v1/metric-templates', { params })
+}
+
+export async function getMonitoringPanelGroups(clusterID: number): Promise<{ groups: MonitoringPanelGroup[] }> {
+  return request.get('/api/v1/metric-templates/monitoring-panels', { params: { cluster_id: clusterID } })
 }
 
 export async function createMetricTemplate(data: MetricTemplatePayload): Promise<MetricTemplateItem> {

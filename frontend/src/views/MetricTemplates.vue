@@ -84,7 +84,7 @@
         <div class="form-grid">
           <el-form-item label="名称"><el-input v-model="templateForm.name" /></el-form-item>
           <el-form-item label="类型">
-            <el-select v-model="templateForm.type" class="full-width">
+            <el-select v-model="templateForm.type" class="full-width" @change="handleTemplateTypeChange">
               <el-option v-for="item in templateTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
             </el-select>
           </el-form-item>
@@ -217,10 +217,7 @@ const bindingForm = reactive<MetricTemplateBindingPayload>({
 })
 
 const templatePlaceholder = computed(() => {
-  if (templateForm.type === 'node_health_table') {
-    return '{\n  "columns": [\n    {"key":"node_up","title":"在线","type":"status","query":"up{cluster=\\"$cluster\\"}"},\n    {"key":"load1","title":"Load1","type":"stat","query":"ce_node_load1{cluster=\\"$cluster\\"}"}\n  ]\n}'
-  }
-  return '{\n  "panels": []\n}'
+  return JSON.stringify(defaultTemplateConfig(templateForm.type), null, 2)
 })
 
 async function loadData() {
@@ -261,6 +258,12 @@ function openTemplateEdit(item: MetricTemplateItem) {
   })
   templateConfigText.value = JSON.stringify(item.config || {}, null, 2)
   templateDialogVisible.value = true
+}
+
+function handleTemplateTypeChange(type: string) {
+  if (!editingTemplate.value) {
+    templateConfigText.value = JSON.stringify(defaultTemplateConfig(type), null, 2)
+  }
 }
 
 async function saveTemplate() {
@@ -386,7 +389,15 @@ function templateTypeLabel(value?: string) {
 }
 
 function templateColumnCount(config: Record<string, unknown>) {
-  const columns = Array.isArray(config?.columns) ? config.columns : Array.isArray(config?.node_table_columns) ? config.node_table_columns : []
+  const columns = Array.isArray(config?.columns)
+    ? config.columns
+    : Array.isArray(config?.node_table_columns)
+      ? config.node_table_columns
+      : Array.isArray(config?.panels)
+        ? config.panels
+        : Array.isArray(config?.trends)
+          ? config.trends
+          : []
   return columns.length
 }
 
@@ -405,6 +416,65 @@ function defaultTemplateConfig(type: string) {
       columns: [
         { key: 'node_up', title: '在线', type: 'status', query: 'up{cluster="$cluster"}' },
         { key: 'load1', title: 'Load1', type: 'stat', query: 'ce_node_load1{cluster="$cluster"}' },
+      ],
+    }
+  }
+  if (type === 'cluster_panel') {
+    return {
+      title: '性能监控',
+      panels: [
+        { key: 'cpu_usage', title: 'CPU 使用率', type: 'line', unit: '%', query: '(1 - avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100' },
+        { key: 'memory_usage', title: '内存使用率', type: 'line', unit: '%', query: '(1 - sum by (cluster) (node_memory_MemAvailable_bytes{cluster="$cluster"}) / sum by (cluster) (node_memory_MemTotal_bytes{cluster="$cluster"})) * 100' },
+        { key: 'load1', title: '平均 Load1', type: 'line', query: 'avg by (cluster) (ce_node_load1{cluster="$cluster"})' },
+      ],
+    }
+  }
+  if (type === 'gpu_panel') {
+    return {
+      title: '加速卡监控',
+      panels: [
+        { key: 'gpu_utilization', title: 'GPU 利用率', type: 'line', unit: '%', query: 'avg by (cluster) (DCGM_FI_DEV_GPU_UTIL{cluster="$cluster"})' },
+        { key: 'gpu_temperature', title: 'GPU 温度', type: 'line', unit: '℃', query: 'avg by (cluster) (DCGM_FI_DEV_GPU_TEMP{cluster="$cluster"})' },
+        { key: 'gpu_power', title: 'GPU 功率', type: 'line', unit: 'W', query: 'avg by (cluster) (DCGM_FI_DEV_POWER_USAGE{cluster="$cluster"})' },
+      ],
+    }
+  }
+  if (type === 'hardware_panel') {
+    return {
+      title: '硬件监控',
+      panels: [
+        { key: 'inlet_temperature', title: '进风温度', type: 'line', unit: '℃', query: 'avg by (cluster) (ipmi_temperature_celsius{cluster="$cluster"})' },
+        { key: 'fan_speed', title: '风扇转速', type: 'line', unit: 'RPM', query: 'avg by (cluster) (ipmi_fan_speed_rpm{cluster="$cluster"})' },
+        { key: 'voltage', title: '电压', type: 'line', unit: 'V', query: 'avg by (cluster) (ipmi_voltage_volts{cluster="$cluster"})' },
+      ],
+    }
+  }
+  if (type === 'storage_panel') {
+    return {
+      title: '存储和文件系统监控',
+      panels: [
+        { key: 'filesystem_usage', title: '文件系统使用率', type: 'line', unit: '%', query: '(1 - sum by (cluster) (node_filesystem_avail_bytes{cluster="$cluster",fstype!~"tmpfs|overlay"}) / sum by (cluster) (node_filesystem_size_bytes{cluster="$cluster",fstype!~"tmpfs|overlay"})) * 100' },
+        { key: 'inode_usage', title: 'Inode 使用率', type: 'line', unit: '%', query: '(1 - sum by (cluster) (node_filesystem_files_free{cluster="$cluster",fstype!~"tmpfs|overlay"}) / sum by (cluster) (node_filesystem_files{cluster="$cluster",fstype!~"tmpfs|overlay"})) * 100' },
+        { key: 'io_wait', title: 'IO Wait', type: 'line', unit: '%', query: 'avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="iowait"}[5m])) * 100' },
+      ],
+    }
+  }
+  if (type === 'job_panel') {
+    return {
+      title: '作业调度监控',
+      panels: [
+        { key: 'pending_jobs', title: '排队作业数', type: 'line', query: 'sum by (cluster) (slurm_jobs_pending{cluster="$cluster"})' },
+        { key: 'running_jobs', title: '运行作业数', type: 'line', query: 'sum by (cluster) (slurm_jobs_running{cluster="$cluster"})' },
+        { key: 'allocated_cores', title: '已分配核数', type: 'line', query: 'sum by (cluster) (slurm_cpus_allocated{cluster="$cluster"})' },
+      ],
+    }
+  }
+  if (type === 'user_panel') {
+    return {
+      title: '用户监控',
+      panels: [
+        { key: 'active_users', title: '活跃用户数', type: 'line', query: 'count by (cluster) (hpc_user_login_session_active{cluster="$cluster"} > 0)' },
+        { key: 'zombie_process_users', title: '僵尸进程用户数', type: 'line', query: 'count by (cluster) (hpc_user_zombie_processes{cluster="$cluster"} > 0)' },
       ],
     }
   }

@@ -276,6 +276,12 @@ func SetupRouter() *gin.Engine {
 				middleware.Audit("metric_template.read", "metric_template"),
 				api.ListMetricTemplates,
 			)
+			metricTemplateRoutes.GET(
+				"/monitoring-panels",
+				middleware.RequirePermission("metric_profile_read_list"),
+				middleware.Audit("metric_template.monitoring_panels", "metric_template"),
+				api.ListMonitoringPanelGroups,
+			)
 			metricTemplateRoutes.POST(
 				"",
 				middleware.RequirePermission("metric_profile_write_create"),
