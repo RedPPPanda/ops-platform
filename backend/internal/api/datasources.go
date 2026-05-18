@@ -599,8 +599,8 @@ func queryPrometheusRange(ctx context.Context, dataSource models.DataSource, que
 	var decoded PrometheusQueryResponse
 
 	timeout := time.Duration(dataSource.TimeoutSeconds) * time.Second
-	if timeout <= 0 {
-		timeout = 5 * time.Second
+	if timeout < 30*time.Second {
+		timeout = 30 * time.Second
 	}
 
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -621,7 +621,10 @@ func queryPrometheusRange(ctx context.Context, dataSource models.DataSource, que
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return decoded, err
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(reqCtx.Err(), context.DeadlineExceeded) {
+			return decoded, fmt.Errorf("prometheus query_range timeout")
+		}
+		return decoded, fmt.Errorf("prometheus query_range request failed")
 	}
 	defer resp.Body.Close()
 

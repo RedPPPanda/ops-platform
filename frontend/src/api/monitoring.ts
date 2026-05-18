@@ -33,5 +33,5 @@ export interface MonitoringRangeParams {
 }
 
 export async function queryMonitoringRange(params: MonitoringRangeParams): Promise<MonitoringRangeResponse> {
-  return request.get('/api/v1/monitoring/query-range', { params })
+  return request.get('/api/v1/monitoring/query-range', { params, timeout: 45000 })
 }

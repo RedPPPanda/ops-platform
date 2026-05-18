@@ -336,19 +336,28 @@ async function loadTrends() {
   try {
     const results = await Promise.all(
       definitions.map(async (definition) => {
-        const response = await queryMonitoringRange({
-          cluster_id: clusterID,
-          query: definition.query,
-          start,
-          end,
-          step,
-          unit: definition.unit,
-        })
-        return {
-          ...definition,
-          points: response.series[0]?.points || [],
-          status: response.status,
-          message: response.message,
+        try {
+          const response = await queryMonitoringRange({
+            cluster_id: clusterID,
+            query: definition.query,
+            start,
+            end,
+            step,
+            unit: definition.unit,
+          })
+          return {
+            ...definition,
+            points: response.series[0]?.points || [],
+            status: response.status,
+            message: shortTrendMessage(response.message),
+          }
+        } catch {
+          return {
+            ...definition,
+            points: [],
+            status: 'error',
+            message: '趋势查询失败',
+          }
         }
       }),
     )
@@ -428,6 +437,13 @@ function formatTime(value?: string | null) {
 
 function defaultTrendCards(status = 'normal', message = ''): TrendCard[] {
   return activeTrendDefinitions.value.map((definition) => ({ ...definition, points: [], status, message }))
+}
+
+function shortTrendMessage(message?: string) {
+  if (!message) return ''
+  if (message.includes('timeout') || message.includes('deadline')) return '趋势查询超时'
+  if (message.includes('query_range')) return '趋势查询失败'
+  return message.length > 80 ? '趋势查询失败' : message
 }
 
 function trendWindow(value: string) {
