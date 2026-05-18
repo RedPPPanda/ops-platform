@@ -35,6 +35,7 @@ export interface MonitoringTemplatePanel {
   type: string
   unit: string
   query: string
+  node_query: string
 }
 
 export interface MonitoringPanelGroup {

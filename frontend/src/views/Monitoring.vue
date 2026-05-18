@@ -27,7 +27,7 @@
           <el-tag :type="monitoringLevel.type">{{ monitoringLevel.text }}</el-tag>
         </div>
 
-        <el-tabs v-model="monitorMode" class="monitor-tabs">
+        <el-tabs v-model="monitorMode" class="monitor-tabs" @tab-change="handleMonitorModeChange">
           <el-tab-pane label="集群监控" name="cluster">
             <div class="monitor-grid">
               <div class="monitor-card danger">
@@ -122,7 +122,28 @@
                 <el-option label="stale" value="stale" />
                 <el-option label="unknown" value="unknown" />
               </el-select>
+              <el-select v-model="selectedTrendNodeID" placeholder="趋势节点" filterable class="node-select" @change="loadTrends">
+                <el-option v-for="node in nodes" :key="node.id" :label="node.hostname" :value="node.id" />
+              </el-select>
             </div>
+            <el-tabs v-model="activeTrendGroup" class="trend-tabs" @tab-change="loadTrends">
+              <el-tab-pane v-for="group in trendGroups" :key="group.type" :label="group.title" :name="group.type">
+                <div class="trend-group-meta">{{ selectedTrendNode?.hostname || '选择节点查看节点级趋势' }}</div>
+                <div class="trend-grid">
+                  <MetricLineChart
+                    v-for="item in trendCards"
+                    :key="item.key"
+                    :title="item.title"
+                    :legend="selectedTrendNode?.hostname || trendLegend"
+                    :unit="item.unit"
+                    :points="item.points"
+                    :loading="trendsLoading"
+                    :status="item.status"
+                    :message="item.message"
+                  />
+                </div>
+              </el-tab-pane>
+            </el-tabs>
             <el-table :data="nodes" v-loading="nodesLoading" border class="node-monitor-table">
               <el-table-column prop="hostname" label="主机名" min-width="170" />
               <el-table-column prop="status" label="状态" width="110">
@@ -190,6 +211,7 @@ const selectedClusterID = ref<number>()
 const monitoring = ref<ClusterMonitoringSummary | null>(null)
 const nodeKeyword = ref('')
 const nodeStatus = ref('')
+const selectedTrendNodeID = ref<number>()
 const nodePage = ref(1)
 const nodePageSize = 50
 const nodeTotal = ref(0)
@@ -199,6 +221,7 @@ interface TrendDefinition {
   title: string
   unit: string
   query: string
+  nodeQuery?: string
 }
 
 interface TrendCard extends TrendDefinition {
@@ -215,6 +238,7 @@ interface TrendGroup {
 }
 
 const selectedCluster = computed(() => clusters.value.find((item) => item.id === selectedClusterID.value))
+const selectedTrendNode = computed(() => nodes.value.find((item) => item.id === selectedTrendNodeID.value))
 const activeTrendDefinitions = computed(() => trendGroups.value.find((group) => group.type === activeTrendGroup.value)?.panels || [])
 const trendLegend = computed(() => selectedCluster.value?.name || '集群')
 const trendCards = ref<TrendCard[]>(defaultTrendCards())
@@ -300,6 +324,9 @@ async function loadNodes() {
     })
     nodes.value = res.items
     nodeTotal.value = res.total
+    if (!selectedTrendNodeID.value || !nodes.value.some((node) => node.id === selectedTrendNodeID.value)) {
+      selectedTrendNodeID.value = nodes.value[0]?.id
+    }
     await loadNodeMetricColumns()
   } catch (error) {
     ElMessage.error('加载节点列表失败')
@@ -333,6 +360,11 @@ async function loadTrends() {
     return
   }
   const clusterID = selectedClusterID.value
+  const nodeID = monitorMode.value === 'node' ? selectedTrendNodeID.value : undefined
+  if (monitorMode.value === 'node' && !nodeID) {
+    trendCards.value = defaultTrendCards('normal', '请选择节点')
+    return
+  }
   trendsLoading.value = true
   const { start, end, step } = trendWindow(trendRange.value)
   const definitions = activeTrendDefinitions.value
@@ -340,9 +372,11 @@ async function loadTrends() {
     const results = await Promise.all(
       definitions.map(async (definition) => {
         try {
+          const query = monitorMode.value === 'node' ? definition.nodeQuery || definition.query : definition.query
           const response = await queryMonitoringRange({
-            cluster_id: clusterID,
-            query: definition.query,
+            cluster_id: nodeID ? undefined : clusterID,
+            node_id: nodeID,
+            query,
             start,
             end,
             step,
@@ -375,7 +409,12 @@ async function loadTrends() {
 
 function handleClusterChange() {
   nodePage.value = 1
+  selectedTrendNodeID.value = undefined
   loadMonitoring()
+}
+
+function handleMonitorModeChange() {
+  loadTrends()
 }
 
 async function reloadNodes() {
@@ -455,6 +494,7 @@ function normalizeTrendGroups(groups: MonitoringPanelGroup[]): TrendGroup[] {
           title: panel.title || panel.key,
           unit: panel.unit || '',
           query: panel.query,
+          nodeQuery: panel.node_query || panel.query,
         })),
     }))
     .filter((group) => group.type && group.panels.length)
@@ -472,6 +512,7 @@ function defaultTrendGroups(): TrendGroup[] {
           title: 'CPU 使用率',
           unit: '%',
           query: '(1 - avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100',
+          nodeQuery: '(1 - avg (rate(node_cpu_seconds_total{cluster="$cluster",instance="$instance",mode="idle"}[5m]))) * 100',
         },
         {
           key: 'memory_usage',
@@ -479,24 +520,28 @@ function defaultTrendGroups(): TrendGroup[] {
           unit: '%',
           query:
             '(1 - sum by (cluster) (node_memory_MemAvailable_bytes{cluster="$cluster"}) / sum by (cluster) (node_memory_MemTotal_bytes{cluster="$cluster"})) * 100',
+          nodeQuery: '(1 - node_memory_MemAvailable_bytes{cluster="$cluster",instance="$instance"} / node_memory_MemTotal_bytes{cluster="$cluster",instance="$instance"}) * 100',
         },
         {
           key: 'load1',
           title: '平均 Load1',
           unit: '',
           query: 'avg by (cluster) (ce_node_load1{cluster="$cluster"})',
+          nodeQuery: 'ce_node_load1{cluster="$cluster",instance=~"$hostname:.*"} or node_load1{cluster="$cluster",instance="$instance"}',
         },
         {
           key: 'network_rx',
           title: '网络接收',
           unit: 'B/s',
           query: 'sum by (cluster) (rate(node_network_receive_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
+          nodeQuery: 'sum (rate(node_network_receive_bytes_total{cluster="$cluster",instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
         },
         {
           key: 'network_tx',
           title: '网络发送',
           unit: 'B/s',
           query: 'sum by (cluster) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
+          nodeQuery: 'sum (rate(node_network_transmit_bytes_total{cluster="$cluster",instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
         },
       ],
     },
@@ -639,6 +684,10 @@ onMounted(loadClusters)
 
 .filter-select {
   width: 140px;
+}
+
+.node-select {
+  width: 220px;
 }
 
 .pagination {

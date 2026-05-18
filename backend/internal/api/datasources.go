@@ -649,6 +649,9 @@ func prometheusClusterQuery(config models.JSONB, clusterCode string) string {
 	statusQuery := statusQuery(config)
 	clusterLabel := metricLabelName(config, "cluster", "cluster")
 
+	if statusQuery == "" || statusQuery == "up" {
+		return defaultPrometheusDiscoveryQuery(clusterLabel, clusterCode)
+	}
 	if strings.Contains(statusQuery, "$cluster") {
 		return strings.ReplaceAll(statusQuery, "$cluster", clusterCode)
 	}
@@ -657,6 +660,14 @@ func prometheusClusterQuery(config models.JSONB, clusterCode string) string {
 	}
 
 	return fmt.Sprintf(`%s{%s="%s"}`, statusQuery, clusterLabel, clusterCode)
+}
+
+func defaultPrometheusDiscoveryQuery(clusterLabel string, clusterCode string) string {
+	selector := fmt.Sprintf(`%s="%s"`, clusterLabel, clusterCode)
+	return fmt.Sprintf(
+		`up{%[1]s} or (nvidia_smi_utilization_gpu_ratio{%[1]s} * 0 + 1) or (ipmi_inlet_temp_celsius{%[1]s} * 0 + 1) or (ipmi_total_power_watts{%[1]s} * 0 + 1) or (gpfs_api_node_read_bps{%[1]s} * 0 + 1) or (gpfs_api_node_write_bps{%[1]s} * 0 + 1)`,
+		selector,
+	)
 }
 
 func prometheusSampleValue(item PrometheusQueryResult) float64 {
@@ -708,13 +719,17 @@ func prometheusSampleTimestamp(item PrometheusQueryResult) *time.Time {
 
 func aggregatePrometheusNodes(config models.JSONB, results []PrometheusQueryResult, now time.Time, staleAfter time.Duration, offlineAfter time.Duration) map[string]*discoveredNode {
 	instanceLabel := metricLabelName(config, "instance", "instance")
+	nodeLabel := metricLabelName(config, "node", "node")
 	roleLabel := metricLabelName(config, "role", "role")
 	jobLabel := metricLabelName(config, "job", "job")
 
 	nodes := make(map[string]*discoveredNode)
 	for _, result := range results {
 		instance := strings.TrimSpace(result.Metric[instanceLabel])
-		hostname := hostnameFromInstance(instance)
+		hostname := strings.TrimSpace(result.Metric[nodeLabel])
+		if hostname == "" {
+			hostname = hostnameFromInstance(instance)
+		}
 		if hostname == "" {
 			continue
 		}
@@ -775,7 +790,7 @@ func upsertDiscoveredNode(tx *gorm.DB, clusterID uint, item *discoveredNode, obs
 		"discovery_source": "prometheus",
 		"exporters":        sortedKeys(item.ExporterSet),
 		"jobs":             sortedKeys(item.Jobs),
-		"instances":        item.Instances,
+		"instances":        uniqueStrings(item.Instances),
 	}
 
 	role := item.Role
@@ -831,6 +846,24 @@ func hostnameFromInstance(instance string) string {
 func sortedKeys(values map[string]struct{}) []string {
 	result := make([]string, 0, len(values))
 	for value := range values {
+		result = append(result, value)
+	}
+	sort.Strings(result)
+	return result
+}
+
+func uniqueStrings(values []string) []string {
+	seen := map[string]struct{}{}
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
 		result = append(result, value)
 	}
 	sort.Strings(result)
