@@ -94,6 +94,7 @@
     "role": "role",
     "job": "job"
   },
+  "template_type": "system",
   "status": {
     "query": "up",
     "stale_after_seconds": 300,
@@ -159,6 +160,25 @@ Redis 是优化层，不是唯一数据源。读取缓存失败应降级为数�
 Redis 缓存适合做前端可视化观测，但不建议做成可随意编辑的配置源。当前缓存观测页只读展示 `ops:*` 缓存键、用途、TTL、大小和脱敏后的 JSON 预览；接口需要 JWT 和 `system_read_cache` 权限。配置变更仍应落在 MetricProfile、数据源和调度任务中。
 
 平台仪表盘不展示人工登记的 CPU / 内存 / GPU 容量。节点列表和节点详情优先从 Prometheus 获取当前运行状态；`node_table_columns` 用于配置列表列，`node_panels` 用于配置详情页指标面板。这样 GPU 节点、IO 节点、计算节点可以绑定不同 MetricProfile，展示不同指标。
+
+监控页拆分为：
+
+- 集群监控：展示集群级状态、异常节点、告警和资源趋势。
+- 节点监控：以分页列表展示节点状态，动态指标列复用 `node_table_columns`。
+
+`MetricProfile.config.template_type` 用于模板分类，当前建议值包括 `system`、`node_table`、`gpu`、`hardware`、`storage`、`job`、`user` 和 `custom`。
+
+注意 `node_table_columns` 的 PromQL 应返回多个带 `instance` 标签的样本，平台会按 `instance` 去掉端口后的 hostname 回填到节点。例如 `ce_node_load1` 来自 ce_node_exporter 的 `:9199`，适合配置为：
+
+```json
+{
+  "key": "load1",
+  "title": "Load1",
+  "type": "stat",
+  "unit": "",
+  "query": "ce_node_load1{cluster=\"$cluster\"}"
+}
+```
 
 ### 后续同步任务
 

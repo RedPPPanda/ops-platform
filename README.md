@@ -58,8 +58,9 @@
   - 当前已验证 Exporter 目标、在线目标、CPU 平均使用率、内存平均使用率
 - 监控页：
   - 支持 Prometheus `query_range` 时序查询
-  - 支持集群趋势和节点趋势切换
+  - 拆分为集群监控和节点监控
   - 当前展示 CPU 使用率、内存使用率、Load1、网络接收/发送趋势
+  - 节点监控以分页列表展示，并复用 `node_table_columns` 动态列模板
   - 查询通过集群或节点绑定的 MetricProfile 自动选择 Prometheus 数据源
   - 折线图支持图例、最小/最大值和鼠标 hover 查看具体时间点
 - 缓存观测：
@@ -130,7 +131,7 @@ pnpm dev
 
 ## 下一步技术重点
 
-- 把 `ce_node_exporter` / `node_exporter` / `nvidia_smi` / `gpfs` 指标补成可复用模板。
+- 把 `ce_node_exporter` / `node_exporter` / `nvidia_smi` / `gpfs` 指标按模板类型补成可复用模板。
 - 在集群详情页展示异常节点 Top N 和 exporter 异常。
 - 增加监控面板模板管理，把系统资源、GPU、硬件、GPFS、Slurm 作业按模板配置。
 - 增加定时同步任务，而不是只靠手动点击同步。

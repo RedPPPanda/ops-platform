@@ -27,6 +27,9 @@
             <template #default="{ row }">{{ row.data_source?.name || row.data_source_id }}</template>
           </el-table-column>
           <el-table-column prop="scope_type" label="范围" width="100" />
+          <el-table-column label="类型" width="110">
+            <template #default="{ row }">{{ templateTypeLabel(row.config?.template_type) }}</template>
+          </el-table-column>
           <el-table-column label="绑定对象" min-width="150">
             <template #default="{ row }">
               {{ row.cluster?.name || row.node?.hostname || '-' }}
@@ -61,6 +64,11 @@
               </el-form-item>
               <el-form-item label="范围">
                 <el-segmented v-model="form.scope_type" :options="scopeOptions" />
+              </el-form-item>
+              <el-form-item label="模板类型">
+                <el-select v-model="templateType" class="full-width">
+                  <el-option v-for="item in templateTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
+                </el-select>
               </el-form-item>
               <el-form-item v-if="form.scope_type === 'cluster'" label="集群">
                 <el-select v-model="form.cluster_id" class="full-width" clearable>
@@ -241,6 +249,7 @@ const dialogVisible = ref(false)
 const editing = ref<MetricProfileItem | null>(null)
 const activeConfigTab = ref('basic')
 const templateSections = ref(['cluster'])
+const templateType = ref('system')
 const configText = ref('{}')
 const nodePanelsText = ref('[]')
 const nodeTableColumnsText = ref('[]')
@@ -256,6 +265,16 @@ const scopeOptions = [
   { label: '全局', value: 'global' },
   { label: '集群', value: 'cluster' },
   { label: '节点', value: 'node' },
+]
+const templateTypeOptions = [
+  { label: '系统资源', value: 'system' },
+  { label: '节点列表', value: 'node_table' },
+  { label: 'GPU/加速卡', value: 'gpu' },
+  { label: '硬件/IPMI', value: 'hardware' },
+  { label: '存储/文件系统', value: 'storage' },
+  { label: '作业调度', value: 'job' },
+  { label: '用户监控', value: 'user' },
+  { label: '自定义', value: 'custom' },
 ]
 
 const form = reactive<MetricProfilePayload>({
@@ -327,6 +346,7 @@ function openCreate() {
     description: '',
   })
   resetParserForm({})
+  templateType.value = 'system'
   configText.value = '{}'
   nodePanelsText.value = '[]'
   nodeTableColumnsText.value = '[]'
@@ -354,6 +374,7 @@ function openEdit(item: MetricProfileItem) {
     description: item.description,
   })
   resetParserForm(item.config || {})
+  templateType.value = stringConfig(item.config || {}, 'template_type', 'system')
   configText.value = JSON.stringify(advancedConfig(item.config || {}), null, 2)
   nodePanelsText.value = JSON.stringify(configPanels(item.config || {}, 'node_panels'), null, 2)
   nodeTableColumnsText.value = JSON.stringify(configPanels(item.config || {}, 'node_table_columns'), null, 2)
@@ -463,6 +484,7 @@ function buildConfig(extra: Record<string, unknown>, nodePanels: unknown[], node
 
   return {
     ...extra,
+    template_type: templateType.value || 'custom',
     label_mapping,
     status: {
       query: statusForm.query || 'up',
@@ -493,7 +515,13 @@ function advancedConfig(config: Record<string, unknown>) {
   delete result.stale_after_seconds
   delete result.offline_after_seconds
   delete result.cache_ttl_seconds
+  delete result.template_type
   return result
+}
+
+function templateTypeLabel(value: unknown) {
+  const text = typeof value === 'string' ? value : 'system'
+  return templateTypeOptions.find((item) => item.value === text)?.label || text
 }
 
 function configPanels(config: Record<string, unknown>, key: 'node_panels' | 'node_table_columns' | 'cluster_panels') {

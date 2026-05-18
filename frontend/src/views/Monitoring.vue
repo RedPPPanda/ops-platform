@@ -46,65 +46,98 @@
           <el-tag :type="monitoringLevel.type">{{ monitoringLevel.text }}</el-tag>
         </div>
 
-        <div class="monitor-grid">
-          <div class="monitor-card danger">
-            <span>离线节点</span>
-            <strong>{{ monitoring?.offline_nodes.length ?? 0 }}</strong>
-          </div>
-          <div class="monitor-card warning">
-            <span>疑似异常</span>
-            <strong>{{ monitoring?.stale_nodes.length ?? 0 }}</strong>
-          </div>
-          <div class="monitor-card neutral">
-            <span>状态未知</span>
-            <strong>{{ monitoring?.unknown_nodes.length ?? 0 }}</strong>
-          </div>
-          <div class="monitor-card warning">
-            <span>观测过旧</span>
-            <strong>{{ monitoring?.old_observed_nodes.length ?? 0 }}</strong>
-          </div>
-          <div class="monitor-card danger">
-            <span>指标告警</span>
-            <strong>{{ monitoring?.metric_alerts.length ?? 0 }}</strong>
-          </div>
-        </div>
+        <el-tabs v-model="monitorMode" class="monitor-tabs">
+          <el-tab-pane label="集群监控" name="cluster">
+            <div class="monitor-grid">
+              <div class="monitor-card danger">
+                <span>离线节点</span>
+                <strong>{{ monitoring?.offline_nodes.length ?? 0 }}</strong>
+              </div>
+              <div class="monitor-card warning">
+                <span>疑似异常</span>
+                <strong>{{ monitoring?.stale_nodes.length ?? 0 }}</strong>
+              </div>
+              <div class="monitor-card neutral">
+                <span>状态未知</span>
+                <strong>{{ monitoring?.unknown_nodes.length ?? 0 }}</strong>
+              </div>
+              <div class="monitor-card warning">
+                <span>观测过旧</span>
+                <strong>{{ monitoring?.old_observed_nodes.length ?? 0 }}</strong>
+              </div>
+              <div class="monitor-card danger">
+                <span>指标告警</span>
+                <strong>{{ monitoring?.metric_alerts.length ?? 0 }}</strong>
+              </div>
+            </div>
 
-        <div class="trend-toolbar">
-          <el-radio-group v-model="trendScope" @change="handleTrendScopeChange">
-            <el-radio-button value="cluster">集群趋势</el-radio-button>
-            <el-radio-button value="node">节点趋势</el-radio-button>
-          </el-radio-group>
-          <el-select
-            v-if="trendScope === 'node'"
-            v-model="selectedNodeID"
-            placeholder="选择节点"
-            filterable
-            clearable
-            class="node-select"
-            :loading="nodesLoading"
-            @change="loadTrends"
-          >
-            <el-option v-for="node in nodes" :key="node.id" :label="node.hostname" :value="node.id" />
-          </el-select>
-        </div>
+            <div class="trend-grid">
+              <MetricLineChart
+                v-for="item in trendCards"
+                :key="item.key"
+                :title="item.title"
+                :legend="trendLegend"
+                :unit="item.unit"
+                :points="item.points"
+                :loading="trendsLoading"
+                :status="item.status"
+                :message="item.message"
+              />
+            </div>
 
-        <div class="trend-grid">
-          <MetricLineChart
-            v-for="item in trendCards"
-            :key="item.key"
-            :title="item.title"
-            :legend="trendLegend"
-            :unit="item.unit"
-            :points="item.points"
-            :loading="trendsLoading"
-            :status="item.status"
-            :message="item.message"
-          />
-        </div>
+            <el-tabs class="monitor-tabs">
+              <el-tab-pane label="异常节点">
+                <el-table :data="monitorNodes" size="small" border>
+                  <el-table-column prop="hostname" label="主机名" min-width="170" />
+                  <el-table-column prop="role" label="角色" width="110" />
+                  <el-table-column prop="status" label="状态" width="110">
+                    <template #default="{ row }">
+                      <el-tag :type="nodeStatusType(row.status)" size="small">{{ row.status }}</el-tag>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="观测时间" min-width="170">
+                    <template #default="{ row }">{{ formatTime(row.last_observed_at) }}</template>
+                  </el-table-column>
+                  <el-table-column prop="message" label="说明" min-width="180" />
+                </el-table>
+              </el-tab-pane>
+              <el-tab-pane label="指标告警">
+                <el-table :data="monitoring?.metric_alerts || []" size="small" border>
+                  <el-table-column prop="title" label="规则" min-width="150" />
+                  <el-table-column prop="hostname" label="主机名" min-width="160" />
+                  <el-table-column label="值" width="120">
+                    <template #default="{ row }">{{ formatMetricValue(row.value) }}{{ row.unit || '' }}</template>
+                  </el-table-column>
+                  <el-table-column prop="severity" label="等级" width="100">
+                    <template #default="{ row }">
+                      <el-tag :type="row.severity === 'critical' ? 'danger' : 'warning'" size="small">{{ row.severity }}</el-tag>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="观测时间" min-width="170">
+                    <template #default="{ row }">{{ formatTime(row.observed_at) }}</template>
+                  </el-table-column>
+                  <el-table-column prop="message" label="说明" min-width="180" />
+                </el-table>
+              </el-tab-pane>
+            </el-tabs>
 
-        <el-tabs class="monitor-tabs">
-          <el-tab-pane label="异常节点">
-            <el-table :data="monitorNodes" size="small" border>
+            <div class="summary-meta">
+              <span>来源：{{ monitoring?.source || '-' }}</span>
+              <span>观测时间：{{ formatTime(monitoring?.observed_at) }}</span>
+            </div>
+          </el-tab-pane>
+
+          <el-tab-pane label="节点监控" name="node">
+            <div class="node-monitor-toolbar">
+              <el-input v-model="nodeKeyword" placeholder="搜索节点" clearable class="search-input" @change="reloadNodes" />
+              <el-select v-model="nodeStatus" placeholder="状态" clearable class="filter-select" @change="reloadNodes">
+                <el-option label="online" value="online" />
+                <el-option label="offline" value="offline" />
+                <el-option label="stale" value="stale" />
+                <el-option label="unknown" value="unknown" />
+              </el-select>
+            </div>
+            <el-table :data="nodes" v-loading="nodesLoading" border class="node-monitor-table">
               <el-table-column prop="hostname" label="主机名" min-width="170" />
               <el-table-column prop="role" label="角色" width="110" />
               <el-table-column prop="status" label="状态" width="110">
@@ -112,36 +145,25 @@
                   <el-tag :type="nodeStatusType(row.status)" size="small">{{ row.status }}</el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="观测时间" min-width="170">
+              <el-table-column label="最近观测" min-width="170">
                 <template #default="{ row }">{{ formatTime(row.last_observed_at) }}</template>
               </el-table-column>
-              <el-table-column prop="message" label="说明" min-width="180" />
+              <el-table-column v-for="column in nodeMetricColumns" :key="column.key" :label="column.title" min-width="120">
+                <template #default="{ row }">{{ formatNodeTableMetric(row.id, column) }}</template>
+              </el-table-column>
             </el-table>
-          </el-tab-pane>
-          <el-tab-pane label="指标告警">
-            <el-table :data="monitoring?.metric_alerts || []" size="small" border>
-              <el-table-column prop="title" label="规则" min-width="150" />
-              <el-table-column prop="hostname" label="主机名" min-width="160" />
-              <el-table-column label="值" width="120">
-                <template #default="{ row }">{{ formatMetricValue(row.value) }}{{ row.unit || '' }}</template>
-              </el-table-column>
-              <el-table-column prop="severity" label="等级" width="100">
-                <template #default="{ row }">
-                  <el-tag :type="row.severity === 'critical' ? 'danger' : 'warning'" size="small">{{ row.severity }}</el-tag>
-                </template>
-              </el-table-column>
-              <el-table-column label="观测时间" min-width="170">
-                <template #default="{ row }">{{ formatTime(row.observed_at) }}</template>
-              </el-table-column>
-              <el-table-column prop="message" label="说明" min-width="180" />
-            </el-table>
+            <div class="pagination">
+              <el-pagination
+                background
+                layout="prev, pager, next"
+                :total="nodeTotal"
+                :page-size="nodePageSize"
+                v-model:current-page="nodePage"
+                @current-change="loadNodes"
+              />
+            </div>
           </el-tab-pane>
         </el-tabs>
-
-        <div class="summary-meta">
-          <span>来源：{{ monitoring?.source || '-' }}</span>
-          <span>观测时间：{{ formatTime(monitoring?.observed_at) }}</span>
-        </div>
       </section>
     </div>
   </div>
@@ -156,9 +178,12 @@ import {
   getClusters,
   getClusterMonitoring,
   getClusterNodes,
+  getClusterNodeTableMetrics,
   type ClusterItem,
   type ClusterMonitoringNode,
   type ClusterMonitoringSummary,
+  type NodeTableMetricColumn,
+  type NodeTableMetricRow,
   type NodeItem,
 } from '../api/assets'
 import { queryMonitoringRange, type MonitoringRangePoint } from '../api/monitoring'
@@ -169,13 +194,19 @@ const loading = ref(false)
 const nodesLoading = ref(false)
 const trendsLoading = ref(false)
 const keyword = ref('')
+const monitorMode = ref<'cluster' | 'node'>('cluster')
 const trendRange = ref('1h')
-const trendScope = ref<'cluster' | 'node'>('cluster')
 const clusters = ref<ClusterItem[]>([])
 const nodes = ref<NodeItem[]>([])
+const nodeMetricColumns = ref<NodeTableMetricColumn[]>([])
+const nodeMetricRows = ref<Record<number, NodeTableMetricRow>>({})
 const selectedClusterID = ref<number>()
-const selectedNodeID = ref<number>()
 const monitoring = ref<ClusterMonitoringSummary | null>(null)
+const nodeKeyword = ref('')
+const nodeStatus = ref('')
+const nodePage = ref(1)
+const nodePageSize = 50
+const nodeTotal = ref(0)
 
 interface TrendDefinition {
   key: string
@@ -224,46 +255,9 @@ const clusterTrendDefinitions: TrendDefinition[] = [
   },
 ]
 
-const nodeTrendDefinitions: TrendDefinition[] = [
-  {
-    key: 'cpu',
-    title: 'CPU 使用率',
-    unit: '%',
-    query: '(1 - avg by (instance) (rate(node_cpu_seconds_total{instance="$instance",mode="idle"}[5m]))) * 100',
-  },
-  {
-    key: 'memory',
-    title: '内存使用率',
-    unit: '%',
-    query: '(1 - node_memory_MemAvailable_bytes{instance="$instance"} / node_memory_MemTotal_bytes{instance="$instance"}) * 100',
-  },
-  {
-    key: 'load',
-    title: 'Load1',
-    unit: '',
-    query: 'ce_node_load1{instance="$instance"}',
-  },
-  {
-    key: 'network_rx',
-    title: '网络接收',
-    unit: 'B/s',
-    query: 'sum by (instance) (rate(node_network_receive_bytes_total{instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
-  },
-  {
-    key: 'network_tx',
-    title: '网络发送',
-    unit: 'B/s',
-    query: 'sum by (instance) (rate(node_network_transmit_bytes_total{instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
-  },
-]
-
 const selectedCluster = computed(() => clusters.value.find((item) => item.id === selectedClusterID.value))
-const selectedNode = computed(() => nodes.value.find((item) => item.id === selectedNodeID.value))
-const activeTrendDefinitions = computed(() => (trendScope.value === 'node' ? nodeTrendDefinitions : clusterTrendDefinitions))
-const trendLegend = computed(() => {
-  if (trendScope.value === 'node') return selectedNode.value?.hostname || '节点'
-  return selectedCluster.value?.name || '集群'
-})
+const activeTrendDefinitions = computed(() => clusterTrendDefinitions)
+const trendLegend = computed(() => selectedCluster.value?.name || '集群')
 const trendCards = ref<TrendCard[]>(defaultTrendCards())
 const monitorNodes = computed<ClusterMonitoringNode[]>(() => {
   const current = monitoring.value
@@ -308,7 +302,8 @@ async function loadMonitoring() {
   if (!selectedClusterID.value) {
     monitoring.value = null
     nodes.value = []
-    selectedNodeID.value = undefined
+    nodeMetricColumns.value = []
+    nodeMetricRows.value = {}
     trendCards.value = defaultTrendCards()
     return
   }
@@ -327,19 +322,23 @@ async function loadMonitoring() {
 async function loadNodes() {
   if (!selectedClusterID.value) {
     nodes.value = []
-    selectedNodeID.value = undefined
+    nodeMetricColumns.value = []
+    nodeMetricRows.value = {}
     return
   }
   nodesLoading.value = true
   try {
-    const res = await getClusterNodes(selectedClusterID.value, { page: 1, page_size: 1000, sort_by: 'hostname', sort_order: 'asc' })
+    const res = await getClusterNodes(selectedClusterID.value, {
+      page: nodePage.value,
+      page_size: nodePageSize,
+      keyword: nodeKeyword.value,
+      status: nodeStatus.value,
+      sort_by: 'hostname',
+      sort_order: 'asc',
+    })
     nodes.value = res.items
-    if (selectedNodeID.value && !nodes.value.some((node) => node.id === selectedNodeID.value)) {
-      selectedNodeID.value = undefined
-    }
-    if (trendScope.value === 'node' && !selectedNodeID.value && nodes.value.length) {
-      selectedNodeID.value = nodes.value[0].id
-    }
+    nodeTotal.value = res.total
+    await loadNodeMetricColumns()
   } catch (error) {
     ElMessage.error('加载节点列表失败')
   } finally {
@@ -352,12 +351,7 @@ async function loadTrends() {
     trendCards.value = defaultTrendCards()
     return
   }
-  if (trendScope.value === 'node' && !selectedNodeID.value) {
-    trendCards.value = defaultTrendCards('normal', '请选择节点')
-    return
-  }
   const clusterID = selectedClusterID.value
-  const nodeID = selectedNodeID.value
   trendsLoading.value = true
   const { start, end, step } = trendWindow(trendRange.value)
   const definitions = activeTrendDefinitions.value
@@ -365,8 +359,7 @@ async function loadTrends() {
     const results = await Promise.all(
       definitions.map(async (definition) => {
         const response = await queryMonitoringRange({
-          cluster_id: trendScope.value === 'cluster' ? clusterID : undefined,
-          node_id: trendScope.value === 'node' ? nodeID : undefined,
+          cluster_id: clusterID,
           query: definition.query,
           start,
           end,
@@ -392,18 +385,13 @@ async function loadTrends() {
 
 function selectCluster(cluster: ClusterItem) {
   selectedClusterID.value = cluster.id
-  selectedNodeID.value = undefined
+  nodePage.value = 1
   loadMonitoring()
 }
 
-async function handleTrendScopeChange() {
-  if (trendScope.value === 'node' && !nodes.value.length) {
-    await loadNodes()
-  }
-  if (trendScope.value === 'node' && !selectedNodeID.value && nodes.value.length) {
-    selectedNodeID.value = nodes.value[0].id
-  }
-  await loadTrends()
+async function reloadNodes() {
+  nodePage.value = 1
+  await loadNodes()
 }
 
 function nodeStatusType(value: string) {
@@ -418,6 +406,42 @@ function formatMetricValue(value?: number) {
   if (Math.abs(value) >= 100) return value.toFixed(0)
   if (Math.abs(value) >= 10) return value.toFixed(1)
   return value.toFixed(2)
+}
+
+function nodeTableMetric(nodeID: number, key: string) {
+  return nodeMetricRows.value[nodeID]?.values[key]
+}
+
+function formatNodeTableMetric(nodeID: number, column: NodeTableMetricColumn) {
+  const item = nodeTableMetric(nodeID, column.key)
+  if (!item || item.status === 'no_data') return '-'
+  if (item.message) return item.message
+  const value = item.value
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
+  if (isStatusColumn(column)) return value > 0 ? '在线' : '离线'
+  const formatted = Math.abs(value) >= 100 ? value.toFixed(0) : Math.abs(value) >= 10 ? value.toFixed(1) : value.toFixed(2)
+  return `${formatted}${column.unit || ''}`
+}
+
+function isStatusColumn(column: NodeTableMetricColumn) {
+  return column.type === 'status' || (!column.unit && (column.key === 'node_up' || column.key === 'up' || column.title === '在线' || column.title === '状态'))
+}
+
+async function loadNodeMetricColumns() {
+  const nodeIds = nodes.value.map((node) => node.id)
+  if (!selectedClusterID.value || !nodeIds.length) {
+    nodeMetricColumns.value = []
+    nodeMetricRows.value = {}
+    return
+  }
+  try {
+    const res = await getClusterNodeTableMetrics(selectedClusterID.value, nodeIds)
+    nodeMetricColumns.value = res.columns || []
+    nodeMetricRows.value = Object.fromEntries((res.rows || []).map((row) => [row.node_id, row]))
+  } catch (error) {
+    nodeMetricColumns.value = []
+    nodeMetricRows.value = {}
+  }
 }
 
 function formatTime(value?: string | null) {
@@ -455,10 +479,6 @@ onMounted(loadClusters)
 
 .range-select {
   width: 110px;
-}
-
-.node-select {
-  width: min(360px, 100%);
 }
 
 .monitor-layout {
@@ -531,12 +551,16 @@ onMounted(loadClusters)
   margin-top: 14px;
 }
 
-.trend-toolbar {
+.node-monitor-toolbar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
   margin-top: 14px;
+}
+
+.node-monitor-table {
+  margin-top: 12px;
 }
 
 .trend-grid {
@@ -555,6 +579,16 @@ onMounted(loadClusters)
 
 .search-input {
   max-width: 260px;
+}
+
+.filter-select {
+  width: 140px;
+}
+
+.pagination {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
 }
 
 @media (max-width: 1100px) {
