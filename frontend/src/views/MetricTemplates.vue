@@ -457,6 +457,20 @@ function defaultTemplateConfig(type: string) {
       columns: [
         { key: 'node_up', title: '在线', type: 'status', query: 'up{cluster="$cluster"}' },
         { key: 'load1', title: 'Load1', type: 'stat', query: 'ce_node_load1{cluster="$cluster"}' },
+        {
+          key: 'network_rx',
+          title: '入站带宽',
+          type: 'stat',
+          unit: 'B/s',
+          query: 'sum by (instance) (rate(node_network_receive_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
+        },
+        {
+          key: 'network_tx',
+          title: '出站带宽',
+          type: 'stat',
+          unit: 'B/s',
+          query: 'sum by (instance) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
+        },
       ],
     }
   }

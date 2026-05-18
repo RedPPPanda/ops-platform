@@ -451,12 +451,30 @@ function formatNodeTableMetric(nodeID: number, column: NodeTableMetricColumn) {
   const value = item.value
   if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
   if (isStatusColumn(column)) return value > 0 ? '在线' : '离线'
+  if (isBytesPerSecondColumn(column)) return formatBytesPerSecond(value)
   const formatted = Math.abs(value) >= 100 ? value.toFixed(0) : Math.abs(value) >= 10 ? value.toFixed(1) : value.toFixed(2)
   return `${formatted}${column.unit || ''}`
 }
 
 function isStatusColumn(column: NodeTableMetricColumn) {
   return column.type === 'status' || (!column.unit && (column.key === 'node_up' || column.key === 'up' || column.title === '在线' || column.title === '状态'))
+}
+
+function isBytesPerSecondColumn(column: NodeTableMetricColumn) {
+  return column.unit === 'B/s'
+}
+
+function formatBytesPerSecond(value: number) {
+  const units = ['B/s', 'KB/s', 'MB/s', 'GB/s', 'TB/s']
+  let next = Math.abs(value)
+  let index = 0
+  while (next >= 1024 && index < units.length - 1) {
+    next /= 1024
+    index += 1
+  }
+  const signed = value < 0 ? -next : next
+  const formatted = Math.abs(signed) >= 100 ? signed.toFixed(0) : Math.abs(signed) >= 10 ? signed.toFixed(1) : signed.toFixed(2)
+  return `${formatted}${units[index]}`
 }
 
 async function loadNodeMetricColumns() {
