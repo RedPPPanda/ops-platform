@@ -536,6 +536,7 @@ func GetClusterNodeTableMetrics(c *gin.Context) {
 		rowIndex[row.Hostname] = index
 	}
 	instanceLabel := metricLabelName(config, "instance", "instance")
+	nodeLabel := metricLabelName(config, "node", "node")
 
 	for _, column := range columns {
 		response.Columns = append(response.Columns, NodeTableMetricColumn{
@@ -558,7 +559,10 @@ func GetClusterNodeTableMetrics(c *gin.Context) {
 		}
 
 		for _, result := range queryResult.Data.Result {
-			hostname := hostnameFromInstance(result.Metric[instanceLabel])
+			hostname := strings.TrimSpace(result.Metric[nodeLabel])
+			if hostname == "" {
+				hostname = hostnameFromInstance(result.Metric[instanceLabel])
+			}
 			if hostname == "" {
 				continue
 			}

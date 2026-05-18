@@ -122,30 +122,18 @@
                 <el-option label="stale" value="stale" />
                 <el-option label="unknown" value="unknown" />
               </el-select>
-              <el-select v-model="selectedTrendNodeID" placeholder="趋势节点" filterable class="node-select" @change="loadTrends">
-                <el-option v-for="node in nodes" :key="node.id" :label="node.hostname" :value="node.id" />
-              </el-select>
             </div>
-            <el-tabs v-model="activeTrendGroup" class="trend-tabs" @tab-change="loadTrends">
-              <el-tab-pane v-for="group in trendGroups" :key="group.type" :label="group.title" :name="group.type">
-                <div class="trend-group-meta">{{ selectedTrendNode?.hostname || '选择节点查看节点级趋势' }}</div>
-                <div class="trend-grid">
-                  <MetricLineChart
-                    v-for="item in trendCards"
-                    :key="item.key"
-                    :title="item.title"
-                    :legend="selectedTrendNode?.hostname || trendLegend"
-                    :unit="item.unit"
-                    :points="item.points"
-                    :loading="trendsLoading"
-                    :status="item.status"
-                    :message="item.message"
-                  />
-                </div>
+            <el-tabs v-model="activeNodeRole" class="node-role-tabs" @tab-change="handleNodeRoleChange">
+              <el-tab-pane v-for="role in nodeRoleTabs" :key="role.value" :name="role.value">
+                <template #label>
+                  <span>{{ role.label }}</span>
+                  <span class="role-count">{{ role.count }}</span>
+                </template>
               </el-tab-pane>
             </el-tabs>
             <el-table :data="nodes" v-loading="nodesLoading" border class="node-monitor-table">
               <el-table-column prop="hostname" label="主机名" min-width="170" />
+              <el-table-column prop="role" label="类型" width="110" />
               <el-table-column prop="status" label="状态" width="110">
                 <template #default="{ row }">
                   <el-tag :type="nodeStatusType(row.status)" size="small">{{ row.status }}</el-tag>
@@ -181,12 +169,14 @@ import { Refresh } from '@element-plus/icons-vue'
 import MetricLineChart from '../components/MetricLineChart.vue'
 import {
   getClusters,
+  getCluster,
   getClusterMonitoring,
   getClusterNodes,
   getClusterNodeTableMetrics,
   type ClusterItem,
   type ClusterMonitoringNode,
   type ClusterMonitoringSummary,
+  type ClusterRoleCount,
   type NodeTableMetricColumn,
   type NodeTableMetricRow,
   type NodeItem,
@@ -211,7 +201,8 @@ const selectedClusterID = ref<number>()
 const monitoring = ref<ClusterMonitoringSummary | null>(null)
 const nodeKeyword = ref('')
 const nodeStatus = ref('')
-const selectedTrendNodeID = ref<number>()
+const activeNodeRole = ref('all')
+const nodeRoleCounts = ref<ClusterRoleCount[]>([])
 const nodePage = ref(1)
 const nodePageSize = 50
 const nodeTotal = ref(0)
@@ -238,10 +229,19 @@ interface TrendGroup {
 }
 
 const selectedCluster = computed(() => clusters.value.find((item) => item.id === selectedClusterID.value))
-const selectedTrendNode = computed(() => nodes.value.find((item) => item.id === selectedTrendNodeID.value))
 const activeTrendDefinitions = computed(() => trendGroups.value.find((group) => group.type === activeTrendGroup.value)?.panels || [])
 const trendLegend = computed(() => selectedCluster.value?.name || '集群')
 const trendCards = ref<TrendCard[]>(defaultTrendCards())
+const nodeRoleTabs = computed(() => {
+  const roles = nodeRoleCounts.value.filter((item) => item.role && item.role !== 'unknown')
+  const knownTotal = roles.reduce((sum, item) => sum + item.count, 0)
+  const unknownTotal = nodeRoleCounts.value.filter((item) => !item.role || item.role === 'unknown').reduce((sum, item) => sum + item.count, 0)
+  return [
+    { label: '全部', value: 'all', count: nodeRoleCounts.value.reduce((sum, item) => sum + item.count, 0) },
+    ...roles.map((item) => ({ label: item.role, value: item.role, count: item.count })),
+    ...(unknownTotal > 0 ? [{ label: 'unknown', value: 'unknown', count: unknownTotal }] : []),
+  ].filter((item) => item.value === 'all' || item.count > 0 || knownTotal === 0)
+})
 const monitorNodes = computed<ClusterMonitoringNode[]>(() => {
   const current = monitoring.value
   if (!current) return []
@@ -287,6 +287,7 @@ async function loadMonitoring() {
     nodes.value = []
     nodeMetricColumns.value = []
     nodeMetricRows.value = {}
+    nodeRoleCounts.value = []
     trendGroups.value = defaultTrendGroups()
     activeTrendGroup.value = 'system_resource'
     trendCards.value = defaultTrendCards()
@@ -294,8 +295,9 @@ async function loadMonitoring() {
   }
   loading.value = true
   try {
-    const [monitoringRes] = await Promise.all([getClusterMonitoring(selectedClusterID.value), loadNodes()])
+    const [monitoringRes, detailRes] = await Promise.all([getClusterMonitoring(selectedClusterID.value), getCluster(selectedClusterID.value), loadNodes()])
     monitoring.value = monitoringRes
+    nodeRoleCounts.value = detailRes.role_counts || []
     await loadTrendGroups()
     await loadTrends()
   } catch (error) {
@@ -319,14 +321,12 @@ async function loadNodes() {
       page_size: nodePageSize,
       keyword: nodeKeyword.value,
       status: nodeStatus.value,
+      role: activeNodeRole.value === 'all' ? undefined : activeNodeRole.value,
       sort_by: 'hostname',
       sort_order: 'asc',
     })
     nodes.value = res.items
     nodeTotal.value = res.total
-    if (!selectedTrendNodeID.value || !nodes.value.some((node) => node.id === selectedTrendNodeID.value)) {
-      selectedTrendNodeID.value = nodes.value[0]?.id
-    }
     await loadNodeMetricColumns()
   } catch (error) {
     ElMessage.error('加载节点列表失败')
@@ -360,9 +360,8 @@ async function loadTrends() {
     return
   }
   const clusterID = selectedClusterID.value
-  const nodeID = monitorMode.value === 'node' ? selectedTrendNodeID.value : undefined
-  if (monitorMode.value === 'node' && !nodeID) {
-    trendCards.value = defaultTrendCards('normal', '请选择节点')
+  if (monitorMode.value !== 'cluster') {
+    trendCards.value = []
     return
   }
   trendsLoading.value = true
@@ -372,11 +371,9 @@ async function loadTrends() {
     const results = await Promise.all(
       definitions.map(async (definition) => {
         try {
-          const query = monitorMode.value === 'node' ? definition.nodeQuery || definition.query : definition.query
           const response = await queryMonitoringRange({
-            cluster_id: nodeID ? undefined : clusterID,
-            node_id: nodeID,
-            query,
+            cluster_id: clusterID,
+            query: definition.query,
             start,
             end,
             step,
@@ -409,15 +406,22 @@ async function loadTrends() {
 
 function handleClusterChange() {
   nodePage.value = 1
-  selectedTrendNodeID.value = undefined
+  activeNodeRole.value = 'all'
   loadMonitoring()
 }
 
 function handleMonitorModeChange() {
-  loadTrends()
+  if (monitorMode.value === 'cluster') {
+    loadTrends()
+  }
 }
 
 async function reloadNodes() {
+  nodePage.value = 1
+  await loadNodes()
+}
+
+async function handleNodeRoleChange() {
   nodePage.value = 1
   await loadNodes()
 }
@@ -483,6 +487,7 @@ function defaultTrendCards(status = 'normal', message = ''): TrendCard[] {
 
 function normalizeTrendGroups(groups: MonitoringPanelGroup[]): TrendGroup[] {
   return groups
+    .filter((group) => monitorMode.value === 'cluster' || group.type !== 'storage_panel')
     .map((group) => ({
       type: group.type,
       title: group.title,
@@ -686,8 +691,14 @@ onMounted(loadClusters)
   width: 140px;
 }
 
-.node-select {
-  width: 220px;
+.node-role-tabs {
+  margin-top: 12px;
+}
+
+.role-count {
+  margin-left: 6px;
+  color: var(--ops-text-muted);
+  font-size: 12px;
 }
 
 .pagination {

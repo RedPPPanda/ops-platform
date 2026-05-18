@@ -434,6 +434,29 @@ func monitoringTemplateImportItems(cluster models.Cluster) []monitoringTemplateI
 				},
 			},
 		},
+		{
+			Name:        prefix + " 节点监控列表",
+			Type:        "node_health_table",
+			Description: "当前集群节点级 CPU、内存、网络、GPU、IPMI 和节点 IO 列表",
+			Priority:    160,
+			Config: models.JSONB{
+				"title": "节点监控列表",
+				"columns": []any{
+					monitoringImportPanel("node_up", "在线", "status", "", `up{cluster="$cluster"}`, ``),
+					monitoringImportPanel("cpu_usage", "CPU", "stat", "%", `(1 - avg by (instance) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100`, ``),
+					monitoringImportPanel("memory_usage", "内存", "stat", "%", `(1 - node_memory_MemAvailable_bytes{cluster="$cluster"} / node_memory_MemTotal_bytes{cluster="$cluster"}) * 100`, ``),
+					monitoringImportPanel("load1", "Load1", "stat", "", `ce_node_load1{cluster="$cluster"} or node_load1{cluster="$cluster"}`, ``),
+					monitoringImportPanel("network_rx", "网络入", "stat", "B/s", `sum by (instance) (rate(node_network_receive_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))`, ``),
+					monitoringImportPanel("network_tx", "网络出", "stat", "B/s", `sum by (instance) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))`, ``),
+					monitoringImportPanel("gpu_utilization", "GPU", "stat", "%", `avg by (instance) (nvidia_smi_utilization_gpu_ratio{cluster="$cluster"} * 100)`, ``),
+					monitoringImportPanel("gpu_temperature", "GPU 温度", "stat", "C", `avg by (instance) (nvidia_smi_temperature_gpu{cluster="$cluster"})`, ``),
+					monitoringImportPanel("ipmi_temperature", "IPMI 温度", "stat", "C", `avg by (node, instance) (ipmi_inlet_temp_celsius{cluster="$cluster"}) or avg by (node, instance) (ipmi_outlet_temp_celsius{cluster="$cluster"})`, ``),
+					monitoringImportPanel("ipmi_power", "IPMI 功率", "stat", "W", `avg by (node, instance) (ipmi_total_power_watts{cluster="$cluster"})`, ``),
+					monitoringImportPanel("node_io_read", "节点 IO 读", "stat", "B/s", `sum by (node, instance) (gpfs_api_node_read_bps{cluster="$cluster"}) or sum by (node, instance) (gpfs_api_node_read_bytes_per_second{cluster="$cluster"}) or sum by (instance) (rate(node_disk_read_bytes_total{cluster="$cluster"}[5m]))`, ``),
+					monitoringImportPanel("node_io_write", "节点 IO 写", "stat", "B/s", `sum by (node, instance) (gpfs_api_node_write_bps{cluster="$cluster"}) or sum by (node, instance) (gpfs_api_node_write_bytes_per_second{cluster="$cluster"}) or sum by (instance) (rate(node_disk_written_bytes_total{cluster="$cluster"}[5m]))`, ``),
+				},
+			},
+		},
 	}
 }
 
