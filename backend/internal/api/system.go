@@ -169,6 +169,8 @@ func cacheKind(key string) string {
 		return "node_status"
 	case strings.HasPrefix(key, "ops:node:metrics:"):
 		return "node_metrics"
+	case strings.HasPrefix(key, "ops:monitoring:range:"):
+		return "monitoring_range"
 	default:
 		return "unknown"
 	}
@@ -184,6 +186,8 @@ func cachePurpose(key string) string {
 		return "节点状态快照"
 	case "node_metrics":
 		return "节点指标面板"
+	case "monitoring_range":
+		return "监控趋势查询结果"
 	default:
 		return "平台运行缓存"
 	}

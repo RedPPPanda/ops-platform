@@ -1,11 +1,14 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"ops-platform/backend/internal/cache"
 	"ops-platform/backend/internal/database"
 	"ops-platform/backend/internal/models"
 
@@ -31,6 +34,9 @@ type MonitoringRangeResponse struct {
 	Series        []MonitoringRangeSeries `json:"series"`
 	Status        string                  `json:"status"`
 	Message       string                  `json:"message"`
+	CacheKey      string                  `json:"cache_key"`
+	CacheHit      bool                    `json:"cache_hit"`
+	CachedAt      *time.Time              `json:"cached_at"`
 }
 
 func QueryMonitoringRange(c *gin.Context) {
@@ -64,6 +70,29 @@ func QueryMonitoringRange(c *gin.Context) {
 
 	variables := monitoringRangeVariables(clusterID, nodeID, config)
 	renderedQuery := renderMetricQueryWithVariables(query, variables)
+	start, end = alignedMonitoringRange(start, end, step)
+	unit := strings.TrimSpace(c.Query("unit"))
+	cacheKey := cache.MonitoringRangeKey(
+		dataSource.ID,
+		monitoringRangeScope(clusterID, nodeID),
+		monitoringRangeQueryHash(renderedQuery),
+		start,
+		end,
+		step,
+		unit,
+	)
+
+	var cached MonitoringRangeResponse
+	if ok, err := cache.GetJSON(c.Request.Context(), cacheKey, &cached); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load monitoring range cache failed"})
+		return
+	} else if ok {
+		cached.CacheKey = cacheKey
+		cached.CacheHit = true
+		c.JSON(http.StatusOK, cached)
+		return
+	}
+
 	result, err := queryPrometheusRange(c.Request.Context(), dataSource, renderedQuery, start, end, step)
 	response := MonitoringRangeResponse{
 		DataSourceID:  dataSource.ID,
@@ -73,6 +102,7 @@ func QueryMonitoringRange(c *gin.Context) {
 		ResultType:    result.Data.ResultType,
 		Status:        "normal",
 		Series:        []MonitoringRangeSeries{},
+		CacheKey:      cacheKey,
 	}
 	if err != nil {
 		response.Status = "error"
@@ -81,7 +111,6 @@ func QueryMonitoringRange(c *gin.Context) {
 		return
 	}
 
-	unit := strings.TrimSpace(c.Query("unit"))
 	for _, item := range result.Data.Result {
 		series := MonitoringRangeSeries{
 			Metric: item.Metric,
@@ -105,7 +134,72 @@ func QueryMonitoringRange(c *gin.Context) {
 		response.Series = append(response.Series, series)
 	}
 
+	cachedAt := time.Now()
+	response.CachedAt = &cachedAt
+	if err := cache.SetJSON(c.Request.Context(), cacheKey, response, monitoringRangeCacheTTL(start, end)); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "cache monitoring range failed"})
+		return
+	}
+	response.CacheHit = false
 	c.JSON(http.StatusOK, response)
+}
+
+func alignedMonitoringRange(start string, end string, step string) (string, string) {
+	stepDuration, err := time.ParseDuration(step)
+	if err != nil || stepDuration <= 0 {
+		return start, end
+	}
+
+	startTime, err := time.Parse(time.RFC3339Nano, start)
+	if err != nil {
+		return start, end
+	}
+	endTime, err := time.Parse(time.RFC3339Nano, end)
+	if err != nil {
+		return start, end
+	}
+	if !endTime.After(startTime) {
+		return start, end
+	}
+
+	window := endTime.Sub(startTime)
+	alignedEnd := endTime.Truncate(stepDuration)
+	if alignedEnd.Before(startTime) {
+		alignedEnd = endTime
+	}
+	alignedStart := alignedEnd.Add(-window).Truncate(stepDuration)
+	return alignedStart.UTC().Format(time.RFC3339), alignedEnd.UTC().Format(time.RFC3339)
+}
+
+func monitoringRangeScope(clusterID *uint, nodeID *uint) string {
+	if nodeID != nil && *nodeID > 0 {
+		return "node-" + strconv.FormatUint(uint64(*nodeID), 10)
+	}
+	if clusterID != nil && *clusterID > 0 {
+		return "cluster-" + strconv.FormatUint(uint64(*clusterID), 10)
+	}
+	return "global"
+}
+
+func monitoringRangeQueryHash(query string) string {
+	sum := sha256.Sum256([]byte(query))
+	return hex.EncodeToString(sum[:])[:16]
+}
+
+func monitoringRangeCacheTTL(start string, end string) time.Duration {
+	startTime, startErr := time.Parse(time.RFC3339Nano, start)
+	endTime, endErr := time.Parse(time.RFC3339Nano, end)
+	if startErr != nil || endErr != nil {
+		return time.Minute
+	}
+	window := endTime.Sub(startTime)
+	if window >= 24*time.Hour {
+		return 5 * time.Minute
+	}
+	if window >= 6*time.Hour {
+		return 2 * time.Minute
+	}
+	return time.Minute
 }
 
 func monitoringRangeDataSource(c *gin.Context) (models.DataSource, models.JSONB, *uint, *uint, error) {

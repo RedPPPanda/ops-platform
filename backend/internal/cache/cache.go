@@ -77,3 +77,7 @@ func ClusterMetricsKey(id uint) string {
 func ClusterNodeTableMetricsKey(clusterID uint, signature string) string {
 	return fmt.Sprintf("ops:cluster:node-table-metrics:%d:%s", clusterID, signature)
 }
+
+func MonitoringRangeKey(dataSourceID uint, scope string, queryHash string, start string, end string, step string, unit string) string {
+	return fmt.Sprintf("ops:monitoring:range:%d:%s:%s:%s:%s:%s:%s", dataSourceID, scope, queryHash, start, end, step, unit)
+}

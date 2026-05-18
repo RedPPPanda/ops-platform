@@ -19,6 +19,9 @@ export interface MonitoringRangeResponse {
   series: MonitoringRangeSeries[]
   status: string
   message: string
+  cache_key: string
+  cache_hit: boolean
+  cached_at?: string
 }
 
 export interface MonitoringRangeParams {
