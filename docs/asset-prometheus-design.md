@@ -207,6 +207,7 @@ Redis 缓存适合做前端可视化观测，但不建议做成可随意编辑�
 - 权限：JWT + `system_read_overview`
 - 参数：
   - `cluster_id`：优先使用集群绑定的 MetricProfile 查找 Prometheus 数据源
+  - `node_id`：优先使用节点绑定的 MetricProfile 查找 Prometheus 数据源，并注入 `$hostname`、`$node`、`$instance`
   - `data_source_id`：也可直接指定 Prometheus 数据源
   - `query`：PromQL，支持 `$cluster`、`$cluster_code` 等变量
   - `start` / `end`：RFC3339 时间
@@ -220,6 +221,11 @@ Redis 缓存适合做前端可视化观测，但不建议做成可随意编辑�
 - 平均 Load1
 - 网络接收速率
 - 网络发送速率
+
+监控页支持两个观察层级：
+
+- 集群趋势：用于容量、整体负载和网络吞吐观察。
+- 节点趋势：用于单节点排障，节点选择器按当前集群加载节点，查询变量复用节点详情的 instance 映射。
 
 后续 GPU、硬件、GPFS、Slurm 作业趋势图都应复用这个接口，不再为每类指标单独写查询接口。
 

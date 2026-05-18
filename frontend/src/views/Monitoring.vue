@@ -69,11 +69,31 @@
           </div>
         </div>
 
+        <div class="trend-toolbar">
+          <el-radio-group v-model="trendScope" @change="handleTrendScopeChange">
+            <el-radio-button label="cluster">集群趋势</el-radio-button>
+            <el-radio-button label="node">节点趋势</el-radio-button>
+          </el-radio-group>
+          <el-select
+            v-if="trendScope === 'node'"
+            v-model="selectedNodeID"
+            placeholder="选择节点"
+            filterable
+            clearable
+            class="node-select"
+            :loading="nodesLoading"
+            @change="loadTrends"
+          >
+            <el-option v-for="node in nodes" :key="node.id" :label="node.hostname" :value="node.id" />
+          </el-select>
+        </div>
+
         <div class="trend-grid">
           <MetricLineChart
             v-for="item in trendCards"
             :key="item.key"
             :title="item.title"
+            :legend="trendLegend"
             :unit="item.unit"
             :points="item.points"
             :loading="trendsLoading"
@@ -135,20 +155,26 @@ import MetricLineChart from '../components/MetricLineChart.vue'
 import {
   getClusters,
   getClusterMonitoring,
+  getClusterNodes,
   type ClusterItem,
   type ClusterMonitoringNode,
   type ClusterMonitoringSummary,
+  type NodeItem,
 } from '../api/assets'
 import { queryMonitoringRange, type MonitoringRangePoint } from '../api/monitoring'
 
 const pageSize = 100
 const clustersLoading = ref(false)
 const loading = ref(false)
+const nodesLoading = ref(false)
 const trendsLoading = ref(false)
 const keyword = ref('')
 const trendRange = ref('1h')
+const trendScope = ref<'cluster' | 'node'>('cluster')
 const clusters = ref<ClusterItem[]>([])
+const nodes = ref<NodeItem[]>([])
 const selectedClusterID = ref<number>()
+const selectedNodeID = ref<number>()
 const monitoring = ref<ClusterMonitoringSummary | null>(null)
 
 interface TrendDefinition {
@@ -164,7 +190,7 @@ interface TrendCard extends TrendDefinition {
   message: string
 }
 
-const trendDefinitions: TrendDefinition[] = [
+const clusterTrendDefinitions: TrendDefinition[] = [
   {
     key: 'cpu',
     title: 'CPU 使用率',
@@ -197,9 +223,48 @@ const trendDefinitions: TrendDefinition[] = [
     query: 'sum by (cluster) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
   },
 ]
+
+const nodeTrendDefinitions: TrendDefinition[] = [
+  {
+    key: 'cpu',
+    title: 'CPU 使用率',
+    unit: '%',
+    query: '(1 - avg by (instance) (rate(node_cpu_seconds_total{instance="$instance",mode="idle"}[5m]))) * 100',
+  },
+  {
+    key: 'memory',
+    title: '内存使用率',
+    unit: '%',
+    query: '(1 - node_memory_MemAvailable_bytes{instance="$instance"} / node_memory_MemTotal_bytes{instance="$instance"}) * 100',
+  },
+  {
+    key: 'load',
+    title: 'Load1',
+    unit: '',
+    query: 'ce_node_load1{instance="$instance"}',
+  },
+  {
+    key: 'network_rx',
+    title: '网络接收',
+    unit: 'B/s',
+    query: 'sum by (instance) (rate(node_network_receive_bytes_total{instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
+  },
+  {
+    key: 'network_tx',
+    title: '网络发送',
+    unit: 'B/s',
+    query: 'sum by (instance) (rate(node_network_transmit_bytes_total{instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
+  },
+]
 const trendCards = ref<TrendCard[]>(defaultTrendCards())
 
 const selectedCluster = computed(() => clusters.value.find((item) => item.id === selectedClusterID.value))
+const selectedNode = computed(() => nodes.value.find((item) => item.id === selectedNodeID.value))
+const activeTrendDefinitions = computed(() => (trendScope.value === 'node' ? nodeTrendDefinitions : clusterTrendDefinitions))
+const trendLegend = computed(() => {
+  if (trendScope.value === 'node') return selectedNode.value?.hostname || '节点'
+  return selectedCluster.value?.name || '集群'
+})
 const monitorNodes = computed<ClusterMonitoringNode[]>(() => {
   const current = monitoring.value
   if (!current) return []
@@ -242,12 +307,15 @@ async function loadClusters() {
 async function loadMonitoring() {
   if (!selectedClusterID.value) {
     monitoring.value = null
+    nodes.value = []
+    selectedNodeID.value = undefined
     trendCards.value = defaultTrendCards()
     return
   }
   loading.value = true
   try {
-    monitoring.value = await getClusterMonitoring(selectedClusterID.value)
+    const [monitoringRes] = await Promise.all([getClusterMonitoring(selectedClusterID.value), loadNodes()])
+    monitoring.value = monitoringRes
     await loadTrends()
   } catch (error) {
     ElMessage.error('加载监控数据失败')
@@ -256,16 +324,49 @@ async function loadMonitoring() {
   }
 }
 
+async function loadNodes() {
+  if (!selectedClusterID.value) {
+    nodes.value = []
+    selectedNodeID.value = undefined
+    return
+  }
+  nodesLoading.value = true
+  try {
+    const res = await getClusterNodes(selectedClusterID.value, { page: 1, page_size: 1000, sort_by: 'hostname', sort_order: 'asc' })
+    nodes.value = res.items
+    if (selectedNodeID.value && !nodes.value.some((node) => node.id === selectedNodeID.value)) {
+      selectedNodeID.value = undefined
+    }
+    if (trendScope.value === 'node' && !selectedNodeID.value && nodes.value.length) {
+      selectedNodeID.value = nodes.value[0].id
+    }
+  } catch (error) {
+    ElMessage.error('加载节点列表失败')
+  } finally {
+    nodesLoading.value = false
+  }
+}
+
 async function loadTrends() {
-  if (!selectedClusterID.value) return
+  if (!selectedClusterID.value) {
+    trendCards.value = defaultTrendCards()
+    return
+  }
+  if (trendScope.value === 'node' && !selectedNodeID.value) {
+    trendCards.value = defaultTrendCards('normal', '请选择节点')
+    return
+  }
   const clusterID = selectedClusterID.value
+  const nodeID = selectedNodeID.value
   trendsLoading.value = true
   const { start, end, step } = trendWindow(trendRange.value)
+  const definitions = activeTrendDefinitions.value
   try {
     const results = await Promise.all(
-      trendDefinitions.map(async (definition) => {
+      definitions.map(async (definition) => {
         const response = await queryMonitoringRange({
-          cluster_id: clusterID,
+          cluster_id: trendScope.value === 'cluster' ? clusterID : undefined,
+          node_id: trendScope.value === 'node' ? nodeID : undefined,
           query: definition.query,
           start,
           end,
@@ -291,7 +392,18 @@ async function loadTrends() {
 
 function selectCluster(cluster: ClusterItem) {
   selectedClusterID.value = cluster.id
+  selectedNodeID.value = undefined
   loadMonitoring()
+}
+
+async function handleTrendScopeChange() {
+  if (trendScope.value === 'node' && !nodes.value.length) {
+    await loadNodes()
+  }
+  if (trendScope.value === 'node' && !selectedNodeID.value && nodes.value.length) {
+    selectedNodeID.value = nodes.value[0].id
+  }
+  await loadTrends()
 }
 
 function nodeStatusType(value: string) {
@@ -314,7 +426,7 @@ function formatTime(value?: string | null) {
 }
 
 function defaultTrendCards(status = 'normal', message = ''): TrendCard[] {
-  return trendDefinitions.map((definition) => ({ ...definition, points: [], status, message }))
+  return activeTrendDefinitions.value.map((definition) => ({ ...definition, points: [], status, message }))
 }
 
 function trendWindow(value: string) {
@@ -343,6 +455,10 @@ onMounted(loadClusters)
 
 .range-select {
   width: 110px;
+}
+
+.node-select {
+  width: min(360px, 100%);
 }
 
 .monitor-layout {
@@ -412,6 +528,14 @@ onMounted(loadClusters)
 }
 
 .monitor-tabs {
+  margin-top: 14px;
+}
+
+.trend-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
   margin-top: 14px;
 }
 

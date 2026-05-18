@@ -13,6 +13,7 @@ export interface MonitoringRangeSeries {
 export interface MonitoringRangeResponse {
   data_source_id: number
   cluster_id?: number
+  node_id?: number
   rendered_query: string
   result_type: string
   series: MonitoringRangeSeries[]
@@ -23,6 +24,7 @@ export interface MonitoringRangeResponse {
 export interface MonitoringRangeParams {
   data_source_id?: number
   cluster_id?: number
+  node_id?: number
   query: string
   start: string
   end: string

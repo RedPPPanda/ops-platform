@@ -25,6 +25,7 @@ type MonitoringRangeSeries struct {
 type MonitoringRangeResponse struct {
 	DataSourceID  uint                    `json:"data_source_id"`
 	ClusterID     *uint                   `json:"cluster_id"`
+	NodeID        *uint                   `json:"node_id"`
 	RenderedQuery string                  `json:"rendered_query"`
 	ResultType    string                  `json:"result_type"`
 	Series        []MonitoringRangeSeries `json:"series"`
@@ -51,7 +52,7 @@ func QueryMonitoringRange(c *gin.Context) {
 		start = now.Add(-time.Hour).Format(time.RFC3339)
 	}
 
-	dataSource, config, clusterID, err := monitoringRangeDataSource(c)
+	dataSource, config, clusterID, nodeID, err := monitoringRangeDataSource(c)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -61,12 +62,13 @@ func QueryMonitoringRange(c *gin.Context) {
 		return
 	}
 
-	variables := monitoringRangeVariables(clusterID, config)
+	variables := monitoringRangeVariables(clusterID, nodeID, config)
 	renderedQuery := renderMetricQueryWithVariables(query, variables)
 	result, err := queryPrometheusRange(c.Request.Context(), dataSource, renderedQuery, start, end, step)
 	response := MonitoringRangeResponse{
 		DataSourceID:  dataSource.ID,
 		ClusterID:     clusterID,
+		NodeID:        nodeID,
 		RenderedQuery: renderedQuery,
 		ResultType:    result.Data.ResultType,
 		Status:        "normal",
@@ -106,48 +108,87 @@ func QueryMonitoringRange(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
-func monitoringRangeDataSource(c *gin.Context) (models.DataSource, models.JSONB, *uint, error) {
+func monitoringRangeDataSource(c *gin.Context) (models.DataSource, models.JSONB, *uint, *uint, error) {
+	if rawNodeID := strings.TrimSpace(c.Query("node_id")); rawNodeID != "" {
+		id, err := strconv.ParseUint(rawNodeID, 10, 64)
+		if err != nil || id == 0 {
+			return models.DataSource{}, models.JSONB{}, nil, nil, errInvalidQuery("invalid node_id")
+		}
+		var node models.Node
+		if err := database.DB.Preload("Cluster").Where("id = ?", uint(id)).First(&node).Error; err != nil {
+			return models.DataSource{}, models.JSONB{}, nil, nil, errInvalidQuery("node not found")
+		}
+		dataSource, config, ok, err := nodeMetricProfile(node)
+		if err != nil {
+			return models.DataSource{}, models.JSONB{}, nil, nil, err
+		}
+		if !ok {
+			return models.DataSource{}, models.JSONB{}, nil, nil, errInvalidQuery("node metric profile not found")
+		}
+		clusterID := node.ClusterID
+		nodeID := node.ID
+		return dataSource, config, &clusterID, &nodeID, nil
+	}
+
 	if raw := strings.TrimSpace(c.Query("data_source_id")); raw != "" {
 		id, err := strconv.ParseUint(raw, 10, 64)
 		if err != nil || id == 0 {
-			return models.DataSource{}, models.JSONB{}, nil, errInvalidQuery("invalid data_source_id")
+			return models.DataSource{}, models.JSONB{}, nil, nil, errInvalidQuery("invalid data_source_id")
 		}
 		var dataSource models.DataSource
 		if err := database.DB.Where("id = ?", uint(id)).First(&dataSource).Error; err != nil {
-			return models.DataSource{}, models.JSONB{}, nil, errInvalidQuery("data source not found")
+			return models.DataSource{}, models.JSONB{}, nil, nil, errInvalidQuery("data source not found")
 		}
-		return dataSource, dataSource.Config, nil, nil
+		return dataSource, dataSource.Config, nil, nil, nil
 	}
 
 	rawClusterID := strings.TrimSpace(c.Query("cluster_id"))
 	if rawClusterID == "" {
-		return models.DataSource{}, models.JSONB{}, nil, errInvalidQuery("cluster_id or data_source_id is required")
+		return models.DataSource{}, models.JSONB{}, nil, nil, errInvalidQuery("cluster_id, node_id or data_source_id is required")
 	}
 	id, err := strconv.ParseUint(rawClusterID, 10, 64)
 	if err != nil || id == 0 {
-		return models.DataSource{}, models.JSONB{}, nil, errInvalidQuery("invalid cluster_id")
+		return models.DataSource{}, models.JSONB{}, nil, nil, errInvalidQuery("invalid cluster_id")
 	}
 
 	var cluster models.Cluster
 	if err := database.DB.Where("id = ?", uint(id)).First(&cluster).Error; err != nil {
-		return models.DataSource{}, models.JSONB{}, nil, errInvalidQuery("cluster not found")
+		return models.DataSource{}, models.JSONB{}, nil, nil, errInvalidQuery("cluster not found")
 	}
 	dataSource, config, ok, err := clusterMetricProfile(cluster)
 	if err != nil {
-		return models.DataSource{}, models.JSONB{}, nil, err
+		return models.DataSource{}, models.JSONB{}, nil, nil, err
 	}
 	if !ok {
-		return models.DataSource{}, models.JSONB{}, nil, errInvalidQuery("cluster metric profile not found")
+		return models.DataSource{}, models.JSONB{}, nil, nil, errInvalidQuery("cluster metric profile not found")
 	}
 
 	clusterID := cluster.ID
-	return dataSource, config, &clusterID, nil
+	return dataSource, config, &clusterID, nil, nil
 }
 
-func monitoringRangeVariables(clusterID *uint, config models.JSONB) map[string]string {
+func monitoringRangeVariables(clusterID *uint, nodeID *uint, config models.JSONB) map[string]string {
 	variables := map[string]string{}
 	for key, value := range configStringMap(configObjectFromJSONB(config, "variables")) {
 		variables[key] = value
+	}
+	if nodeID != nil && *nodeID > 0 {
+		var node models.Node
+		if err := database.DB.Preload("Cluster").Where("id = ?", *nodeID).First(&node).Error; err == nil {
+			instance := firstNodeInstance(node)
+			variables["node"] = node.Hostname
+			variables["hostname"] = node.Hostname
+			variables["instance"] = instance
+			mergeMetricLabelAliasVariables(variables, config, node.Hostname, instance)
+			mergeMetricVariables(variables, node.Labels)
+			mergeMetricVariables(variables, node.Metadata)
+			variables["cluster"] = node.Cluster.Code
+			variables["cluster_code"] = node.Cluster.Code
+			variables["cluster_name"] = node.Cluster.Name
+			mergeMetricVariables(variables, node.Cluster.Labels)
+			mergeMetricVariables(variables, node.Cluster.Metadata)
+			return variables
+		}
 	}
 	if clusterID == nil || *clusterID == 0 {
 		return variables

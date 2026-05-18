@@ -58,8 +58,10 @@
   - 当前已验证 Exporter 目标、在线目标、CPU 平均使用率、内存平均使用率
 - 监控页：
   - 支持 Prometheus `query_range` 时序查询
+  - 支持集群趋势和节点趋势切换
   - 当前展示 CPU 使用率、内存使用率、Load1、网络接收/发送趋势
-  - 查询通过集群绑定的 MetricProfile 自动选择 Prometheus 数据源
+  - 查询通过集群或节点绑定的 MetricProfile 自动选择 Prometheus 数据源
+  - 折线图支持图例、最小/最大值和鼠标 hover 查看具体时间点
 - 缓存观测：
   - 只读展示 `ops:*` 缓存键、用途、TTL、大小和脱敏预览
   - 接口需要 JWT 和 `system_read_cache` 权限
