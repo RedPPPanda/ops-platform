@@ -283,6 +283,24 @@ func SetupRouter() *gin.Engine {
 				middleware.Audit("alert_rule.delete", "alert_rule"),
 				api.DeleteAlertRule,
 			)
+			alertRuleRoutes.POST(
+				"/evaluate",
+				middleware.RequirePermission("metric_profile_write_update"),
+				middleware.Audit("alert_rule.evaluate", "alert_rule"),
+				api.EvaluateAlertRules,
+			)
+			alertRuleRoutes.GET(
+				"/events",
+				middleware.RequirePermission("metric_profile_read_list"),
+				middleware.Audit("alert_event.read", "alert_event"),
+				api.ListAlertEvents,
+			)
+			alertRuleRoutes.POST(
+				"/events/:id/ack",
+				middleware.RequirePermission("metric_profile_write_update"),
+				middleware.Audit("alert_event.ack", "alert_event"),
+				api.AcknowledgeAlertEvent,
+			)
 		}
 
 		assetRoutes := apiV1.Group("/assets")

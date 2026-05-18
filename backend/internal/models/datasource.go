@@ -71,3 +71,29 @@ type AlertRule struct {
 	CreatedAt    time.Time  `json:"created_at"`
 	UpdatedAt    time.Time  `json:"updated_at"`
 }
+
+type AlertEvent struct {
+	ID             uint       `gorm:"primaryKey" json:"id"`
+	AlertRuleID    uint       `gorm:"index;not null" json:"alert_rule_id"`
+	AlertRule      AlertRule  `json:"alert_rule,omitempty"`
+	ClusterID      uint       `gorm:"index;not null" json:"cluster_id"`
+	Cluster        Cluster    `json:"cluster,omitempty"`
+	NodeID         *uint      `gorm:"index" json:"node_id"`
+	Node           *Node      `json:"node,omitempty"`
+	Fingerprint    string     `gorm:"size:255;not null;uniqueIndex" json:"fingerprint"`
+	Hostname       string     `gorm:"size:128;index" json:"hostname"`
+	MetricKey      string     `gorm:"size:128;index" json:"metric_key"`
+	Title          string     `gorm:"size:128;not null" json:"title"`
+	Severity       string     `gorm:"size:32;index" json:"severity"`
+	Status         string     `gorm:"size:32;index" json:"status"`
+	Value          float64    `json:"value"`
+	Unit           string     `gorm:"size:32" json:"unit"`
+	Message        string     `gorm:"size:512" json:"message"`
+	FirstFiredAt   time.Time  `json:"first_fired_at"`
+	LastFiredAt    time.Time  `json:"last_fired_at"`
+	ResolvedAt     *time.Time `json:"resolved_at"`
+	AcknowledgedBy string     `gorm:"size:128" json:"acknowledged_by"`
+	AcknowledgedAt *time.Time `json:"acknowledged_at"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+}

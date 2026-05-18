@@ -71,6 +71,7 @@ func autoMigrate() error {
 		&models.DataSourceCluster{},
 		&models.MetricProfile{},
 		&models.AlertRule{},
+		&models.AlertEvent{},
 	)
 }
 
