@@ -3,7 +3,7 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">指标与显示模板</h1>
-        <p class="page-subtitle">Prometheus 解析、运行态面板与节点列表列配置</p>
+        <p class="page-subtitle">Prometheus 解析、运行态面板与节点健康列配置</p>
       </div>
       <el-space>
         <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
@@ -126,7 +126,7 @@
             <div class="template-summary">
               <div><strong>{{ parsePanelArray(clusterPanelsText).length }}</strong><span>集群面板</span></div>
               <div><strong>{{ parsePanelArray(nodePanelsText).length }}</strong><span>节点面板</span></div>
-              <div><strong>{{ parsePanelArray(nodeTableColumnsText).length }}</strong><span>节点列表列</span></div>
+              <div><strong>{{ parsePanelArray(nodeTableColumnsText).length }}</strong><span>节点健康列</span></div>
             </div>
 
             <el-collapse v-model="templateSections" class="template-collapse">
@@ -136,7 +136,7 @@
               <el-collapse-item title="节点面板 JSON" name="node">
                 <el-input v-model="nodePanelsText" type="textarea" :rows="8" placeholder="[]" />
               </el-collapse-item>
-              <el-collapse-item title="节点列表列 JSON" name="table">
+              <el-collapse-item title="节点健康列表列 JSON" name="table">
                 <el-input
                   v-model="nodeTableColumnsText"
                   type="textarea"
@@ -268,7 +268,7 @@ const scopeOptions = [
 ]
 const templateTypeOptions = [
   { label: '系统资源', value: 'system' },
-  { label: '节点列表', value: 'node_table' },
+  { label: '节点健康列表', value: 'node_table' },
   { label: 'GPU/加速卡', value: 'gpu' },
   { label: '硬件/IPMI', value: 'hardware' },
   { label: '存储/文件系统', value: 'storage' },
@@ -302,7 +302,7 @@ const previewPanelOptions = computed(() => {
   const groups = [
     { prefix: 'cluster', label: '集群面板', text: clusterPanelsText.value },
     { prefix: 'node', label: '节点面板', text: nodePanelsText.value },
-    { prefix: 'table', label: '节点列表列', text: nodeTableColumnsText.value },
+    { prefix: 'table', label: '节点健康列', text: nodeTableColumnsText.value },
   ]
   return groups.flatMap((group) =>
     parsePanelArray(group.text).map((item, index) => ({
@@ -408,7 +408,7 @@ async function save() {
   try {
     nodeTableColumns = JSON.parse(nodeTableColumnsText.value || '[]')
   } catch (error) {
-    ElMessage.error('节点列表列必须是合法 JSON')
+    ElMessage.error('节点健康列表列必须是合法 JSON')
     return
   }
   try {
@@ -568,7 +568,7 @@ async function runPreview() {
   try {
     extra = JSON.parse(configText.value || '{}')
     nodePanels = parseRequiredPanelArray(nodePanelsText.value, '节点面板')
-    nodeTableColumns = parseRequiredPanelArray(nodeTableColumnsText.value, '节点列表列')
+    nodeTableColumns = parseRequiredPanelArray(nodeTableColumnsText.value, '节点健康列表列')
     clusterPanels = parseRequiredPanelArray(clusterPanelsText.value, '集群面板')
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '测试配置必须是合法 JSON')

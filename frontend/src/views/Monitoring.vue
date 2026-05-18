@@ -11,33 +11,14 @@
           <el-option label="6 小时" value="6h" />
           <el-option label="24 小时" value="24h" />
         </el-select>
-        <el-select v-model="selectedClusterID" placeholder="选择集群" filterable class="cluster-select" @change="loadMonitoring">
+        <el-select v-model="selectedClusterID" placeholder="选择集群" filterable class="cluster-select" :loading="clustersLoading" @change="handleClusterChange">
           <el-option v-for="cluster in clusters" :key="cluster.id" :label="cluster.name" :value="cluster.id" />
         </el-select>
         <el-button :icon="Refresh" :loading="loading" @click="loadMonitoring">刷新</el-button>
       </el-space>
     </div>
 
-    <div class="monitor-layout">
-      <section class="panel">
-        <div class="table-toolbar">
-          <el-input v-model="keyword" placeholder="搜索集群" clearable class="search-input" />
-        </div>
-        <div class="panel-body">
-          <el-table :data="clusters" v-loading="clustersLoading" border highlight-current-row @row-click="selectCluster">
-            <el-table-column prop="name" label="集群" min-width="150" />
-            <el-table-column prop="code" label="编码" min-width="120" />
-            <el-table-column prop="environment" label="环境" width="90" />
-            <el-table-column label="状态" width="90">
-              <template #default="{ row }">
-                <el-tag :type="row.status === 'active' ? 'success' : 'info'" size="small">{{ row.status }}</el-tag>
-              </template>
-            </el-table-column>
-          </el-table>
-        </div>
-      </section>
-
-      <section class="panel panel-body">
+    <section class="panel panel-body">
         <div class="panel-heading">
           <div>
             <div class="panel-title">{{ selectedCluster?.name || '监控概览' }}</div>
@@ -127,7 +108,7 @@
             </div>
           </el-tab-pane>
 
-          <el-tab-pane label="节点监控" name="node">
+          <el-tab-pane label="节点健康" name="node">
             <div class="node-monitor-toolbar">
               <el-input v-model="nodeKeyword" placeholder="搜索节点" clearable class="search-input" @change="reloadNodes" />
               <el-select v-model="nodeStatus" placeholder="状态" clearable class="filter-select" @change="reloadNodes">
@@ -139,7 +120,6 @@
             </div>
             <el-table :data="nodes" v-loading="nodesLoading" border class="node-monitor-table">
               <el-table-column prop="hostname" label="主机名" min-width="170" />
-              <el-table-column prop="role" label="角色" width="110" />
               <el-table-column prop="status" label="状态" width="110">
                 <template #default="{ row }">
                   <el-tag :type="nodeStatusType(row.status)" size="small">{{ row.status }}</el-tag>
@@ -164,13 +144,12 @@
             </div>
           </el-tab-pane>
         </el-tabs>
-      </section>
-    </div>
+    </section>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import MetricLineChart from '../components/MetricLineChart.vue'
@@ -193,7 +172,6 @@ const clustersLoading = ref(false)
 const loading = ref(false)
 const nodesLoading = ref(false)
 const trendsLoading = ref(false)
-const keyword = ref('')
 const monitorMode = ref<'cluster' | 'node'>('cluster')
 const trendRange = ref('1h')
 const clusters = ref<ClusterItem[]>([])
@@ -285,7 +263,7 @@ const monitoringLevel = computed(() => {
 async function loadClusters() {
   clustersLoading.value = true
   try {
-    const res = await getClusters({ page: 1, page_size: pageSize, keyword: keyword.value })
+    const res = await getClusters({ page: 1, page_size: pageSize })
     clusters.value = res.items
     if (!selectedClusterID.value && clusters.value.length) {
       selectedClusterID.value = clusters.value[0].id
@@ -383,8 +361,7 @@ async function loadTrends() {
   }
 }
 
-function selectCluster(cluster: ClusterItem) {
-  selectedClusterID.value = cluster.id
+function handleClusterChange() {
   nodePage.value = 1
   loadMonitoring()
 }
@@ -465,10 +442,6 @@ function trendWindow(value: string) {
   }
 }
 
-watch(keyword, () => {
-  loadClusters()
-})
-
 onMounted(loadClusters)
 </script>
 
@@ -479,12 +452,6 @@ onMounted(loadClusters)
 
 .range-select {
   width: 110px;
-}
-
-.monitor-layout {
-  display: grid;
-  grid-template-columns: minmax(320px, 0.8fr) minmax(0, 1.5fr);
-  gap: 16px;
 }
 
 .panel-heading {
@@ -592,10 +559,6 @@ onMounted(loadClusters)
 }
 
 @media (max-width: 1100px) {
-  .monitor-layout {
-    grid-template-columns: 1fr;
-  }
-
   .monitor-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

@@ -164,7 +164,7 @@ Redis 缓存适合做前端可视化观测，但不建议做成可随意编辑�
 监控页拆分为：
 
 - 集群监控：展示集群级状态、异常节点、告警和资源趋势。
-- 节点监控：以分页列表展示节点状态，动态指标列复用 `node_table_columns`。
+- 节点健康：以分页列表展示节点状态，动态指标列复用 `node_table_columns`。页面只保留主机名、状态、观测时间等最小基础字段，CPU、Load、GPU、IO、文件系统等健康指标必须通过模板列配置。
 
 `MetricProfile.config.template_type` 用于模板分类，当前建议值包括 `system`、`node_table`、`gpu`、`hardware`、`storage`、`job`、`user` 和 `custom`。
 
