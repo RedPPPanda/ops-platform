@@ -73,3 +73,7 @@ func ClusterSummaryKey(id uint) string {
 func ClusterMetricsKey(id uint) string {
 	return fmt.Sprintf("ops:cluster:metrics:%d", id)
 }
+
+func ClusterNodeTableMetricsKey(clusterID uint, signature string) string {
+	return fmt.Sprintf("ops:cluster:node-table-metrics:%d:%s", clusterID, signature)
+}

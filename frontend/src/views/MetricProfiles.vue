@@ -2,12 +2,12 @@
   <div class="page">
     <div class="page-header">
       <div>
-        <h1 class="page-title">指标配置</h1>
-        <p class="page-subtitle">Prometheus 解析规则与绑定范围</p>
+        <h1 class="page-title">指标与显示模板</h1>
+        <p class="page-subtitle">Prometheus 解析、运行态面板与节点列表列配置</p>
       </div>
       <el-space>
         <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
-        <el-button type="primary" @click="openCreate">新建配置</el-button>
+        <el-button type="primary" @click="openCreate">新建模板</el-button>
       </el-space>
     </div>
 
@@ -48,7 +48,7 @@
       </div>
     </section>
 
-    <el-dialog v-model="dialogVisible" :title="editing ? '编辑指标配置' : '新建指标配置'" width="940px" class="profile-dialog">
+    <el-dialog v-model="dialogVisible" :title="editing ? '编辑模板' : '新建模板'" width="940px" class="profile-dialog">
       <el-tabs v-model="activeConfigTab" class="profile-editor-tabs">
         <el-tab-pane label="基础信息" name="basic">
           <el-form label-width="100px" class="profile-form">
@@ -100,7 +100,7 @@
           </el-form>
         </el-tab-pane>
 
-        <el-tab-pane label="指标模板" name="templates">
+        <el-tab-pane label="运行态模板" name="templates">
           <el-form label-width="100px" class="profile-form">
             <div class="section-title">状态规则</div>
             <el-form-item label="状态查询"><el-input v-model="statusForm.query" /></el-form-item>
@@ -128,7 +128,12 @@
                 <el-input v-model="nodePanelsText" type="textarea" :rows="8" placeholder="[]" />
               </el-collapse-item>
               <el-collapse-item title="节点列表列 JSON" name="table">
-                <el-input v-model="nodeTableColumnsText" type="textarea" :rows="8" placeholder="[]" />
+                <el-input
+                  v-model="nodeTableColumnsText"
+                  type="textarea"
+                  :rows="8"
+                  placeholder='[{"key":"node_up","title":"在线","type":"status","query":"up{instance=\"$instance\"}"}]'
+                />
               </el-collapse-item>
             </el-collapse>
           </el-form>

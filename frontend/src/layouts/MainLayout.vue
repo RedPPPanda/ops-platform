@@ -21,13 +21,17 @@
           <el-icon><Monitor /></el-icon>
           <span>资产管理</span>
         </el-menu-item>
+        <el-menu-item index="/monitoring">
+          <el-icon><DataAnalysis /></el-icon>
+          <span>监控</span>
+        </el-menu-item>
         <el-menu-item index="/datasources">
           <el-icon><Connection /></el-icon>
           <span>数据源</span>
         </el-menu-item>
         <el-menu-item index="/metric-profiles">
           <el-icon><Operation /></el-icon>
-          <span>指标配置</span>
+          <span>指标模板</span>
         </el-menu-item>
         <el-menu-item index="/security">
           <el-icon><Lock /></el-icon>
@@ -67,7 +71,7 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import { useRoute } from 'vue-router'
-import { Coin, Connection, Lock, Monitor, Operation, SwitchButton, Tickets, User } from '@element-plus/icons-vue'
+import { Coin, Connection, DataAnalysis, Lock, Monitor, Operation, SwitchButton, Tickets, User } from '@element-plus/icons-vue'
 import { useAuthStore } from '../stores/auth'
 
 const route = useRoute()

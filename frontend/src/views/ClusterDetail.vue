@@ -39,7 +39,7 @@
             <el-tag size="small" :type="metricStatusType(panel.status)">{{ panel.status }}</el-tag>
           </div>
           <div class="metric-value">
-            {{ formatMetricValue(panel.value) }}<span v-if="panel.unit" class="metric-unit">{{ panel.unit }}</span>
+            {{ formatMetricPanelValue(panel) }}<span v-if="panel.unit && panel.type !== 'status'" class="metric-unit">{{ panel.unit }}</span>
           </div>
           <div class="metric-meta">{{ panel.message || formatTime(panel.observed_at) }}</div>
         </div>
@@ -331,6 +331,14 @@ function formatMetricValue(value?: number) {
   return value.toFixed(2)
 }
 
+function formatMetricPanelValue(panel: NodeMetricPanel) {
+  if (panel.type === 'status') {
+    if (typeof panel.value !== 'number' || !Number.isFinite(panel.value)) return '-'
+    return panel.value > 0 ? '在线' : '离线'
+  }
+  return formatMetricValue(panel.value)
+}
+
 function nodeTableMetric(nodeID: number, key: string) {
   return tableMetricRows.value[nodeID]?.values[key]
 }
@@ -341,6 +349,7 @@ function formatTableMetric(nodeID: number, column: NodeTableMetricColumn) {
   if (item.message) return item.message
   const value = item.value
   if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
+  if (column.type === 'status') return value > 0 ? '在线' : '离线'
   const formatted = Math.abs(value) >= 100 ? value.toFixed(0) : Math.abs(value) >= 10 ? value.toFixed(1) : value.toFixed(2)
   return `${formatted}${column.unit || ''}`
 }

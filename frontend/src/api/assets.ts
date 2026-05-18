@@ -125,6 +125,8 @@ export interface NodeTableMetricsResponse {
   cluster_id: number
   source: string
   observed_at?: string
+  cache_key?: string
+  cache_hit?: boolean
   columns: NodeTableMetricColumn[]
   rows: NodeTableMetricRow[]
 }

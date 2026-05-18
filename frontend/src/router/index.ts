@@ -39,6 +39,10 @@ const routes = [
         component: () => import('../views/NodeDetail.vue'),
       },
       {
+        path: '/monitoring',
+        component: () => import('../views/Monitoring.vue'),
+      },
+      {
         path: '/datasources',
         component: () => import('../views/DataSources.vue'),
       },
@@ -71,7 +75,7 @@ const router = createRouter({
   routes,
 })
 
-const adminPathPrefixes = ['/admin', '/dashboard', '/assets', '/datasources', '/metric-profiles', '/security', '/users', '/audit', '/cache']
+const adminPathPrefixes = ['/admin', '/dashboard', '/assets', '/monitoring', '/datasources', '/metric-profiles', '/security', '/users', '/audit', '/cache']
 
 router.beforeEach((to) => {
   const token = localStorage.getItem('token')

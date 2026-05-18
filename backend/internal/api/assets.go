@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/sha1"
 	"encoding/csv"
 	"errors"
 	"fmt"
@@ -154,6 +155,8 @@ type NodeTableMetricsResponse struct {
 	ClusterID  uint                    `json:"cluster_id"`
 	Source     string                  `json:"source"`
 	ObservedAt *time.Time              `json:"observed_at"`
+	CacheKey   string                  `json:"cache_key"`
+	CacheHit   bool                    `json:"cache_hit"`
 	Columns    []NodeTableMetricColumn `json:"columns"`
 	Rows       []NodeTableMetricRow    `json:"rows"`
 }
@@ -209,6 +212,11 @@ type monitoringRuleConfig struct {
 	Threshold float64
 	Severity  string
 	Limit     int
+}
+
+type observedNodeStatus struct {
+	Status     string
+	ObservedAt *time.Time
 }
 
 func ListClusters(c *gin.Context) {
@@ -402,7 +410,7 @@ func GetClusterMonitoring(c *gin.Context) {
 		ClusterID:        cluster.ID,
 		Source:           "database",
 		ObservedAt:       &now,
-		StatusCounts:     monitoringStatusCounts(nodes),
+		StatusCounts:     []ClusterStatusCount{},
 		OfflineNodes:     []ClusterMonitoringNode{},
 		StaleNodes:       []ClusterMonitoringNode{},
 		UnknownNodes:     []ClusterMonitoringNode{},
@@ -421,9 +429,23 @@ func GetClusterMonitoring(c *gin.Context) {
 		observedAfter = 30 * time.Minute
 	}
 
+	liveNodes := map[string]observedNodeStatus{}
+	if ok {
+		response.Source = "prometheus"
+		liveNodes = liveClusterNodeStatuses(c.Request.Context(), cluster, config)
+	}
+
+	statusCounts := map[string]int64{"online": 0, "stale": 0, "offline": 0, "unknown": 0, "maintenance": 0}
 	for _, node := range nodes {
-		item := monitoringNode(node, now, observedAfter)
-		switch node.Status {
+		effectiveStatus := defaultString(node.Status, "unknown")
+		effectiveObservedAt := node.LastObservedAt
+		if live, ok := liveNodes[node.Hostname]; ok {
+			effectiveStatus = live.Status
+			effectiveObservedAt = live.ObservedAt
+		}
+		statusCounts[effectiveStatus]++
+		item := monitoringNode(node, effectiveStatus, effectiveObservedAt, now, observedAfter)
+		switch effectiveStatus {
 		case "offline":
 			response.OfflineNodes = append(response.OfflineNodes, item)
 		case "stale":
@@ -431,7 +453,7 @@ func GetClusterMonitoring(c *gin.Context) {
 		case "", "unknown":
 			response.UnknownNodes = append(response.UnknownNodes, item)
 		}
-		if node.LastObservedAt == nil || now.Sub(*node.LastObservedAt) > observedAfter {
+		if effectiveObservedAt != nil && now.Sub(*effectiveObservedAt) > observedAfter {
 			response.OldObservedNodes = append(response.OldObservedNodes, item)
 		}
 	}
@@ -440,9 +462,9 @@ func GetClusterMonitoring(c *gin.Context) {
 	response.StaleNodes = limitMonitoringNodes(response.StaleNodes, 10)
 	response.UnknownNodes = limitMonitoringNodes(response.UnknownNodes, 10)
 	response.OldObservedNodes = limitMonitoringNodes(response.OldObservedNodes, 10)
+	response.StatusCounts = monitoringStatusCountsFromMap(statusCounts)
 
 	if ok {
-		response.Source = "prometheus"
 		response.MetricAlerts = clusterMetricAlerts(c.Request.Context(), cluster, config)
 	}
 	c.JSON(http.StatusOK, response)
@@ -481,14 +503,31 @@ func GetClusterNodeTableMetrics(c *gin.Context) {
 		return
 	}
 
+	cacheKey := cache.ClusterNodeTableMetricsKey(cluster.ID, nodeTableMetricsSignature(nodes, columns))
+	var cached NodeTableMetricsResponse
+	if ok, err := cache.GetJSON(c.Request.Context(), cacheKey, &cached); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load node table metrics cache failed"})
+		return
+	} else if ok {
+		cached.CacheKey = cacheKey
+		cached.CacheHit = true
+		if cached.Source == "" {
+			cached.Source = "redis"
+		}
+		c.JSON(http.StatusOK, cached)
+		return
+	}
+
 	now := time.Now()
 	response := NodeTableMetricsResponse{
 		ClusterID:  cluster.ID,
 		Source:     "prometheus",
 		ObservedAt: &now,
+		CacheKey:   cacheKey,
 		Columns:    make([]NodeTableMetricColumn, 0, len(columns)),
 		Rows:       nodeTableRows(nodes),
 	}
+	ttl := profileCacheTTL(config, 60)
 
 	rowIndex := make(map[string]int, len(nodes))
 	for index, row := range response.Rows {
@@ -532,6 +571,11 @@ func GetClusterNodeTableMetrics(c *gin.Context) {
 				ObservedAt: prometheusSampleTimestamp(result),
 			}
 		}
+	}
+
+	if err := cache.SetJSON(c.Request.Context(), cacheKey, response, ttl); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "cache node table metrics failed"})
+		return
 	}
 
 	c.JSON(http.StatusOK, response)
@@ -1295,6 +1339,19 @@ func fillTableColumnError(rows []NodeTableMetricRow, key string, message string)
 	}
 }
 
+func nodeTableMetricsSignature(nodes []models.Node, columns []metricPanelConfig) string {
+	parts := make([]string, 0, len(nodes)+len(columns))
+	for _, node := range nodes {
+		parts = append(parts, fmt.Sprintf("node:%d:%s", node.ID, node.Hostname))
+	}
+	for _, column := range columns {
+		parts = append(parts, "column:"+column.Key+":"+column.Query)
+	}
+	sort.Strings(parts)
+	sum := sha1.Sum([]byte(strings.Join(parts, "|")))
+	return fmt.Sprintf("%x", sum)
+}
+
 func monitoringStatusCounts(nodes []models.Node) []ClusterStatusCount {
 	counts := map[string]int64{"online": 0, "stale": 0, "offline": 0, "unknown": 0, "maintenance": 0}
 	for _, node := range nodes {
@@ -1304,6 +1361,10 @@ func monitoringStatusCounts(nodes []models.Node) []ClusterStatusCount {
 		}
 		counts[status]++
 	}
+	return monitoringStatusCountsFromMap(counts)
+}
+
+func monitoringStatusCountsFromMap(counts map[string]int64) []ClusterStatusCount {
 	statuses := []string{"online", "stale", "offline", "unknown", "maintenance"}
 	result := make([]ClusterStatusCount, 0, len(statuses))
 	for _, status := range statuses {
@@ -1312,12 +1373,12 @@ func monitoringStatusCounts(nodes []models.Node) []ClusterStatusCount {
 	return result
 }
 
-func monitoringNode(node models.Node, now time.Time, observedAfter time.Duration) ClusterMonitoringNode {
+func monitoringNode(node models.Node, status string, observedAt *time.Time, now time.Time, observedAfter time.Duration) ClusterMonitoringNode {
 	message := ""
-	if node.LastObservedAt == nil {
+	if observedAt == nil {
 		message = "无观测时间"
 	} else {
-		age := now.Sub(*node.LastObservedAt)
+		age := now.Sub(*observedAt)
 		if age > observedAfter {
 			message = fmt.Sprintf("超过 %.0f 分钟未观测", age.Minutes())
 		}
@@ -1327,10 +1388,54 @@ func monitoringNode(node models.Node, now time.Time, observedAfter time.Duration
 		Hostname:       node.Hostname,
 		ManagementIP:   node.ManagementIP,
 		Role:           node.Role,
-		Status:         defaultString(node.Status, "unknown"),
-		LastObservedAt: node.LastObservedAt,
+		Status:         defaultString(status, "unknown"),
+		LastObservedAt: observedAt,
 		Message:        message,
 	}
+}
+
+func liveClusterNodeStatuses(ctx context.Context, cluster models.Cluster, config models.JSONB) map[string]observedNodeStatus {
+	dataSource, _, ok, err := clusterMetricProfile(cluster)
+	if err != nil || !ok {
+		return map[string]observedNodeStatus{}
+	}
+
+	query := prometheusClusterQuery(config, cluster.Code)
+	if strings.TrimSpace(query) == "" {
+		return map[string]observedNodeStatus{}
+	}
+
+	result, err := queryPrometheus(ctx, dataSource, query)
+	if err != nil {
+		return map[string]observedNodeStatus{}
+	}
+
+	now := time.Now()
+	staleAfter, offlineAfter := freshnessDurations(config)
+	instanceLabel := metricLabelName(config, "instance", "instance")
+	values := map[string]observedNodeStatus{}
+	for _, item := range result.Data.Result {
+		hostname := hostnameFromInstance(item.Metric[instanceLabel])
+		if hostname == "" {
+			hostname = strings.TrimSpace(item.Metric["hostname"])
+		}
+		if hostname == "" {
+			continue
+		}
+
+		status := observedTargetStatus(prometheusSampleValue(item), prometheusSampleTimestamp(item), now, staleAfter, offlineAfter)
+		observedAt := prometheusSampleTimestamp(item)
+		current, exists := values[hostname]
+		if !exists || statusRank(status) > statusRank(current.Status) {
+			values[hostname] = observedNodeStatus{Status: status, ObservedAt: observedAt}
+			continue
+		}
+		if exists && current.ObservedAt == nil && observedAt != nil {
+			current.ObservedAt = observedAt
+			values[hostname] = current
+		}
+	}
+	return values
 }
 
 func limitMonitoringNodes(nodes []ClusterMonitoringNode, limit int) []ClusterMonitoringNode {
