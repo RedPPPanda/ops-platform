@@ -6,6 +6,11 @@
         <p class="page-subtitle">{{ selectedCluster?.name || '选择集群查看运行状态' }}</p>
       </div>
       <el-space>
+        <el-select v-model="trendRange" class="range-select" @change="loadTrends">
+          <el-option label="1 小时" value="1h" />
+          <el-option label="6 小时" value="6h" />
+          <el-option label="24 小时" value="24h" />
+        </el-select>
         <el-select v-model="selectedClusterID" placeholder="选择集群" filterable class="cluster-select" @change="loadMonitoring">
           <el-option v-for="cluster in clusters" :key="cluster.id" :label="cluster.name" :value="cluster.id" />
         </el-select>
@@ -64,6 +69,19 @@
           </div>
         </div>
 
+        <div class="trend-grid">
+          <MetricLineChart
+            v-for="item in trendCards"
+            :key="item.key"
+            :title="item.title"
+            :unit="item.unit"
+            :points="item.points"
+            :loading="trendsLoading"
+            :status="item.status"
+            :message="item.message"
+          />
+        </div>
+
         <el-tabs class="monitor-tabs">
           <el-tab-pane label="异常节点">
             <el-table :data="monitorNodes" size="small" border>
@@ -113,6 +131,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
+import MetricLineChart from '../components/MetricLineChart.vue'
 import {
   getClusters,
   getClusterMonitoring,
@@ -120,14 +139,65 @@ import {
   type ClusterMonitoringNode,
   type ClusterMonitoringSummary,
 } from '../api/assets'
+import { queryMonitoringRange, type MonitoringRangePoint } from '../api/monitoring'
 
 const pageSize = 100
 const clustersLoading = ref(false)
 const loading = ref(false)
+const trendsLoading = ref(false)
 const keyword = ref('')
+const trendRange = ref('1h')
 const clusters = ref<ClusterItem[]>([])
 const selectedClusterID = ref<number>()
 const monitoring = ref<ClusterMonitoringSummary | null>(null)
+
+interface TrendDefinition {
+  key: string
+  title: string
+  unit: string
+  query: string
+}
+
+interface TrendCard extends TrendDefinition {
+  points: MonitoringRangePoint[]
+  status: string
+  message: string
+}
+
+const trendDefinitions: TrendDefinition[] = [
+  {
+    key: 'cpu',
+    title: 'CPU 使用率',
+    unit: '%',
+    query: '(1 - avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100',
+  },
+  {
+    key: 'memory',
+    title: '内存使用率',
+    unit: '%',
+    query:
+      '(1 - sum by (cluster) (node_memory_MemAvailable_bytes{cluster="$cluster"}) / sum by (cluster) (node_memory_MemTotal_bytes{cluster="$cluster"})) * 100',
+  },
+  {
+    key: 'load',
+    title: '平均 Load1',
+    unit: '',
+    query: 'avg by (cluster) (ce_node_load1{cluster="$cluster"})',
+  },
+  {
+    key: 'network_rx',
+    title: '网络接收',
+    unit: 'B/s',
+    query: 'sum by (cluster) (rate(node_network_receive_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
+  },
+  {
+    key: 'network_tx',
+    title: '网络发送',
+    unit: 'B/s',
+    query: 'sum by (cluster) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
+  },
+]
+const trendCards = ref<TrendCard[]>(defaultTrendCards())
 
 const selectedCluster = computed(() => clusters.value.find((item) => item.id === selectedClusterID.value))
 const monitorNodes = computed<ClusterMonitoringNode[]>(() => {
@@ -172,15 +242,50 @@ async function loadClusters() {
 async function loadMonitoring() {
   if (!selectedClusterID.value) {
     monitoring.value = null
+    trendCards.value = defaultTrendCards()
     return
   }
   loading.value = true
   try {
     monitoring.value = await getClusterMonitoring(selectedClusterID.value)
+    await loadTrends()
   } catch (error) {
     ElMessage.error('加载监控数据失败')
   } finally {
     loading.value = false
+  }
+}
+
+async function loadTrends() {
+  if (!selectedClusterID.value) return
+  const clusterID = selectedClusterID.value
+  trendsLoading.value = true
+  const { start, end, step } = trendWindow(trendRange.value)
+  try {
+    const results = await Promise.all(
+      trendDefinitions.map(async (definition) => {
+        const response = await queryMonitoringRange({
+          cluster_id: clusterID,
+          query: definition.query,
+          start,
+          end,
+          step,
+          unit: definition.unit,
+        })
+        return {
+          ...definition,
+          points: response.series[0]?.points || [],
+          status: response.status,
+          message: response.message,
+        }
+      }),
+    )
+    trendCards.value = results
+  } catch (error) {
+    ElMessage.error('加载趋势数据失败')
+    trendCards.value = defaultTrendCards('error', '查询失败')
+  } finally {
+    trendsLoading.value = false
   }
 }
 
@@ -208,6 +313,22 @@ function formatTime(value?: string | null) {
   return new Date(value).toLocaleString()
 }
 
+function defaultTrendCards(status = 'normal', message = ''): TrendCard[] {
+  return trendDefinitions.map((definition) => ({ ...definition, points: [], status, message }))
+}
+
+function trendWindow(value: string) {
+  const now = new Date()
+  const hours = value === '24h' ? 24 : value === '6h' ? 6 : 1
+  const start = new Date(now.getTime() - hours * 60 * 60 * 1000)
+  const step = hours >= 24 ? '15m' : hours >= 6 ? '5m' : '1m'
+  return {
+    start: start.toISOString(),
+    end: now.toISOString(),
+    step,
+  }
+}
+
 watch(keyword, () => {
   loadClusters()
 })
@@ -218,6 +339,10 @@ onMounted(loadClusters)
 <style scoped>
 .cluster-select {
   width: 240px;
+}
+
+.range-select {
+  width: 110px;
 }
 
 .monitor-layout {
@@ -290,6 +415,13 @@ onMounted(loadClusters)
   margin-top: 14px;
 }
 
+.trend-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
 .summary-meta {
   margin-top: 12px;
   display: flex;
@@ -308,6 +440,10 @@ onMounted(loadClusters)
 
   .monitor-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .trend-grid {
+    grid-template-columns: 1fr;
   }
 }
 </style>

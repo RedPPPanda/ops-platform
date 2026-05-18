@@ -168,6 +168,17 @@ func SetupRouter() *gin.Engine {
 			)
 		}
 
+		monitoringRoutes := apiV1.Group("/monitoring")
+		monitoringRoutes.Use(middleware.AuthRequired())
+		{
+			monitoringRoutes.GET(
+				"/query-range",
+				middleware.RequirePermission("system_read_overview"),
+				middleware.Audit("monitoring.query_range", "monitoring"),
+				api.QueryMonitoringRange,
+			)
+		}
+
 		dataSourceRoutes := apiV1.Group("/datasources")
 		dataSourceRoutes.Use(middleware.AuthRequired())
 		{

@@ -1,0 +1,35 @@
+import request from './request'
+
+export interface MonitoringRangePoint {
+  timestamp: string
+  value: number
+}
+
+export interface MonitoringRangeSeries {
+  metric: Record<string, string>
+  points: MonitoringRangePoint[]
+}
+
+export interface MonitoringRangeResponse {
+  data_source_id: number
+  cluster_id?: number
+  rendered_query: string
+  result_type: string
+  series: MonitoringRangeSeries[]
+  status: string
+  message: string
+}
+
+export interface MonitoringRangeParams {
+  data_source_id?: number
+  cluster_id?: number
+  query: string
+  start: string
+  end: string
+  step: string
+  unit?: string
+}
+
+export async function queryMonitoringRange(params: MonitoringRangeParams): Promise<MonitoringRangeResponse> {
+  return request.get('/api/v1/monitoring/query-range', { params })
+}

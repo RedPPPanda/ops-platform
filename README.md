@@ -56,6 +56,10 @@
 - 集群详情运行概览：
   - 根据 MetricProfile `cluster_panels` 配置查询 Prometheus
   - 当前已验证 Exporter 目标、在线目标、CPU 平均使用率、内存平均使用率
+- 监控页：
+  - 支持 Prometheus `query_range` 时序查询
+  - 当前展示 CPU 使用率、内存使用率、Load1、网络接收/发送趋势
+  - 查询通过集群绑定的 MetricProfile 自动选择 Prometheus 数据源
 - 缓存观测：
   - 只读展示 `ops:*` 缓存键、用途、TTL、大小和脱敏预览
   - 接口需要 JWT 和 `system_read_cache` 权限
@@ -101,8 +105,9 @@ pnpm dev
 7. 已完成：集群详情读取 MetricProfile 指标面板并展示运行概览
 8. 已完成：Redis 缓存观测页
 9. 已完成：节点列表显示模板 `node_table_columns`
-10. 进行中：异常节点 Top N 和 exporter 异常分析
-11. 后续：告警分析、Slurm/GPFS 查询、用户侧资源/作业查询
+10. 已完成：告警规则配置和告警事件闭环
+11. 已完成：监控页 Prometheus 时序查询和系统资源趋势图
+12. 进行中：异常节点 Top N、exporter 异常分析、Slurm/GPFS 查询、用户侧资源/作业查询
 
 ## 资产与数据源设计
 
@@ -123,12 +128,26 @@ pnpm dev
 
 ## 下一步技术重点
 
-- 把 `ce_node_exporter` / `node_exporter` 的 GPU、磁盘、文件系统指标补成可复用模板。
+- 把 `ce_node_exporter` / `node_exporter` / `nvidia_smi` / `gpfs` 指标补成可复用模板。
 - 在集群详情页展示异常节点 Top N 和 exporter 异常。
-- 增加指标配置的测试查询/预览能力。
+- 增加监控面板模板管理，把系统资源、GPU、硬件、GPFS、Slurm 作业按模板配置。
 - 增加定时同步任务，而不是只靠手动点击同步。
+- 增加 node_exporter textfile 用户采集脚本，用于活跃用户、长期未登录用户和用户侧资源视图。
 - 审计留存策略：数据库保留周期、是否需要归档到对象存储或日志系统。
 - Slurm/GPFS 接入方式：优先只读查询，避免平台直接具备集群管理节点命令执行能力。
+
+## 用户监控采集建议
+
+用户登录和账号状态不建议由平台登录节点执行命令获取。推荐在登录节点使用 `node_exporter` textfile collector 暴露只读指标，再由 Prometheus 汇总：
+
+```text
+hpc_user_login_session_active{cluster="hanhai20",node="login01",user="alice"} 1
+hpc_user_last_login_timestamp_seconds{cluster="hanhai20",user="alice"} 1716000000
+hpc_user_zombie_processes{cluster="hanhai20",node="login01",user="alice"} 0
+hpc_user_account_locked{cluster="hanhai20",user="alice"} 0
+```
+
+采集脚本建议 5 到 15 分钟执行一次，写入临时文件后原子替换 `.prom` 文件。平台只查询 Prometheus，不直接登录节点。
 
 ## 权限命名规范
 

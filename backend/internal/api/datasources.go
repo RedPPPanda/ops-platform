@@ -67,6 +67,7 @@ type PrometheusQueryResponse struct {
 type PrometheusQueryResult struct {
 	Metric map[string]string `json:"metric"`
 	Value  []any             `json:"value"`
+	Values [][]any           `json:"values"`
 }
 
 type DataSourceSyncResult struct {
@@ -589,6 +590,53 @@ func queryPrometheus(ctx context.Context, dataSource models.DataSource, query st
 			return decoded, errors.New(decoded.Error)
 		}
 		return decoded, fmt.Errorf("prometheus query failed")
+	}
+
+	return decoded, nil
+}
+
+func queryPrometheusRange(ctx context.Context, dataSource models.DataSource, query string, start string, end string, step string) (PrometheusQueryResponse, error) {
+	var decoded PrometheusQueryResponse
+
+	timeout := time.Duration(dataSource.TimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	values := url.Values{}
+	values.Set("query", query)
+	values.Set("start", start)
+	values.Set("end", end)
+	values.Set("step", step)
+
+	endpoint := dataSource.URL + "/api/v1/query_range?" + values.Encode()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return decoded, err
+	}
+	applyDataSourceAuth(req, dataSource)
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return decoded, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return decoded, fmt.Errorf("prometheus returned status %d", resp.StatusCode)
+	}
+
+	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
+		return decoded, err
+	}
+	if decoded.Status != "success" {
+		if decoded.Error != "" {
+			return decoded, errors.New(decoded.Error)
+		}
+		return decoded, fmt.Errorf("prometheus query_range failed")
 	}
 
 	return decoded, nil

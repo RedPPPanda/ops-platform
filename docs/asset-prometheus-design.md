@@ -199,6 +199,48 @@ Redis 缓存适合做前端可视化观测，但不建议做成可随意编辑�
 - 节点指标查询支持 `$cluster`、`$hostname`、`$node`、`$instance` 变量；`$instance` 优先选择 node_exporter 常用的 `:9100` 实例。
 - 后续可增加“待确认节点”流程，避免自动导入不符合规则的目标。
 
+## 时序查询
+
+平台新增通用 Prometheus `query_range` 查询能力，用于趋势图和容量分析：
+
+- 接口：`GET /api/v1/monitoring/query-range`
+- 权限：JWT + `system_read_overview`
+- 参数：
+  - `cluster_id`：优先使用集群绑定的 MetricProfile 查找 Prometheus 数据源
+  - `data_source_id`：也可直接指定 Prometheus 数据源
+  - `query`：PromQL，支持 `$cluster`、`$cluster_code` 等变量
+  - `start` / `end`：RFC3339 时间
+  - `step`：采样间隔，例如 `1m`、`5m`、`15m`
+  - `unit`：用于结果归一化，例如 `%` 会把负值修正为 0
+
+监控页当前第一版使用该接口展示：
+
+- CPU 使用率
+- 内存使用率
+- 平均 Load1
+- 网络接收速率
+- 网络发送速率
+
+后续 GPU、硬件、GPFS、Slurm 作业趋势图都应复用这个接口，不再为每类指标单独写查询接口。
+
+## 用户监控 textfile 采集
+
+用户登录、长期未登录、账号锁定和僵尸进程不适合由平台主动登录节点获取。推荐在登录节点通过 `node_exporter` textfile collector 暴露只读指标：
+
+```text
+hpc_user_login_session_active{cluster="hanhai20",node="login01",user="alice"} 1
+hpc_user_last_login_timestamp_seconds{cluster="hanhai20",user="alice"} 1716000000
+hpc_user_zombie_processes{cluster="hanhai20",node="login01",user="alice"} 0
+hpc_user_account_locked{cluster="hanhai20",user="alice"} 0
+```
+
+脚本规范：
+
+- 定时周期建议 5 到 15 分钟。
+- 避免暴露命令行、PID 等高基数字段。
+- 写入临时文件后原子替换最终 `.prom` 文件。
+- 平台只从 Prometheus 查询，不直接登录登录节点或管理节点。
+
 ## 查询与分析设计
 
 1000 节点规模不要默认全量展示。建议接口分层：
