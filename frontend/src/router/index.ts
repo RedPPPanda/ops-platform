@@ -51,6 +51,10 @@ const routes = [
         component: () => import('../views/MetricProfiles.vue'),
       },
       {
+        path: '/alert-rules',
+        component: () => import('../views/AlertRules.vue'),
+      },
+      {
         path: '/security',
         component: () => import('../views/Security.vue'),
       },
@@ -75,7 +79,7 @@ const router = createRouter({
   routes,
 })
 
-const adminPathPrefixes = ['/admin', '/dashboard', '/assets', '/monitoring', '/datasources', '/metric-profiles', '/security', '/users', '/audit', '/cache']
+const adminPathPrefixes = ['/admin', '/dashboard', '/assets', '/monitoring', '/datasources', '/metric-profiles', '/alert-rules', '/security', '/users', '/audit', '/cache']
 
 router.beforeEach((to) => {
   const token = localStorage.getItem('token')

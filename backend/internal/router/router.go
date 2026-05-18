@@ -256,6 +256,35 @@ func SetupRouter() *gin.Engine {
 			)
 		}
 
+		alertRuleRoutes := apiV1.Group("/alert-rules")
+		alertRuleRoutes.Use(middleware.AuthRequired())
+		{
+			alertRuleRoutes.GET(
+				"",
+				middleware.RequirePermission("metric_profile_read_list"),
+				middleware.Audit("alert_rule.read", "alert_rule"),
+				api.ListAlertRules,
+			)
+			alertRuleRoutes.POST(
+				"",
+				middleware.RequirePermission("metric_profile_write_create"),
+				middleware.Audit("alert_rule.create", "alert_rule"),
+				api.CreateAlertRule,
+			)
+			alertRuleRoutes.PUT(
+				"/:id",
+				middleware.RequirePermission("metric_profile_write_update"),
+				middleware.Audit("alert_rule.update", "alert_rule"),
+				api.UpdateAlertRule,
+			)
+			alertRuleRoutes.DELETE(
+				"/:id",
+				middleware.RequirePermission("metric_profile_write_delete"),
+				middleware.Audit("alert_rule.delete", "alert_rule"),
+				api.DeleteAlertRule,
+			)
+		}
+
 		assetRoutes := apiV1.Group("/assets")
 		assetRoutes.Use(middleware.AuthRequired())
 		{

@@ -33,6 +33,10 @@
           <el-icon><Operation /></el-icon>
           <span>指标模板</span>
         </el-menu-item>
+        <el-menu-item index="/alert-rules">
+          <el-icon><Bell /></el-icon>
+          <span>告警规则</span>
+        </el-menu-item>
         <el-menu-item index="/security">
           <el-icon><Lock /></el-icon>
           <span>权限与安全</span>
@@ -71,7 +75,7 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import { useRoute } from 'vue-router'
-import { Coin, Connection, DataAnalysis, Lock, Monitor, Operation, SwitchButton, Tickets, User } from '@element-plus/icons-vue'
+import { Bell, Coin, Connection, DataAnalysis, Lock, Monitor, Operation, SwitchButton, Tickets, User } from '@element-plus/icons-vue'
 import { useAuthStore } from '../stores/auth'
 
 const route = useRoute()

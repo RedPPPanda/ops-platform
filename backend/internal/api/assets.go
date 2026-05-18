@@ -212,6 +212,7 @@ type monitoringRuleConfig struct {
 	Threshold float64
 	Severity  string
 	Limit     int
+	Hostnames map[string]struct{}
 }
 
 type observedNodeStatus struct {
@@ -565,7 +566,7 @@ func GetClusterNodeTableMetrics(c *gin.Context) {
 			if !ok {
 				continue
 			}
-			value := prometheusSampleValue(result)
+			value := normalizeMetricValue(column.Unit, prometheusSampleValue(result))
 			response.Rows[index].Values[column.Key] = NodeTableMetricValue{
 				Value:      &value,
 				Status:     "normal",
@@ -1268,10 +1269,17 @@ func queryMetricPanel(ctx context.Context, dataSource models.DataSource, panel m
 		return item
 	}
 
-	value := prometheusSampleValue(queryResult.Data.Result[0])
+	value := normalizeMetricValue(panel.Unit, prometheusSampleValue(queryResult.Data.Result[0]))
 	item.Value = &value
 	item.ObservedAt = prometheusSampleTimestamp(queryResult.Data.Result[0])
 	return item
+}
+
+func normalizeMetricValue(unit string, value float64) float64 {
+	if strings.TrimSpace(unit) == "%" && value < 0 {
+		return 0
+	}
+	return value
 }
 
 func normalizeMetricResponsePanels(panels []NodeMetricPanel) {
@@ -1474,7 +1482,7 @@ func clusterMetricAlerts(ctx context.Context, cluster models.Cluster, config mod
 	if err != nil || !ok {
 		return []ClusterMetricAlert{}
 	}
-	rules := monitoringRulesFrom(config)
+	rules := monitoringRulesForCluster(cluster, config)
 	if len(rules) == 0 {
 		return []ClusterMetricAlert{}
 	}
@@ -1498,13 +1506,18 @@ func clusterMetricAlerts(ctx context.Context, cluster models.Cluster, config mod
 		}
 		matches := make([]ClusterMetricAlert, 0)
 		for _, result := range queryResult.Data.Result {
-			value := prometheusSampleValue(result)
+			value := normalizeMetricValue(rule.Unit, prometheusSampleValue(result))
 			if !monitoringRuleMatched(value, rule.Operator, rule.Threshold) {
 				continue
 			}
 			hostname := hostnameFromInstance(result.Metric[instanceLabel])
 			if hostname == "" {
 				hostname = result.Metric["hostname"]
+			}
+			if len(rule.Hostnames) > 0 {
+				if _, ok := rule.Hostnames[hostname]; !ok {
+					continue
+				}
 			}
 			valueCopy := value
 			matches = append(matches, ClusterMetricAlert{
@@ -1572,6 +1585,129 @@ func monitoringRulesFrom(config models.JSONB) []monitoringRuleConfig {
 		})
 	}
 	return rules
+}
+
+func monitoringRulesForCluster(cluster models.Cluster, config models.JSONB) []monitoringRuleConfig {
+	rules := monitoringRulesFrom(config)
+
+	var dbRules []models.AlertRule
+	if err := database.DB.Where("enabled = ? AND data_source_id IN (?)", true, clusterAlertDataSourceIDs(cluster.ID)).
+		Order("priority ASC, id ASC").
+		Find(&dbRules).Error; err != nil {
+		return rules
+	}
+
+	var nodes []models.Node
+	_ = database.DB.Where("cluster_id = ?", cluster.ID).Find(&nodes).Error
+
+	for _, item := range dbRules {
+		rule, ok := alertRuleForCluster(item, cluster, nodes)
+		if ok {
+			rules = append(rules, rule)
+		}
+	}
+	return rules
+}
+
+func clusterAlertDataSourceIDs(clusterID uint) []uint {
+	var ids []uint
+	_ = database.DB.Table("data_sources").
+		Select("data_sources.id").
+		Joins("JOIN data_source_clusters ON data_source_clusters.data_source_id = data_sources.id").
+		Where("data_source_clusters.cluster_id = ?", clusterID).
+		Pluck("data_sources.id", &ids).Error
+	return ids
+}
+
+func alertRuleForCluster(rule models.AlertRule, cluster models.Cluster, nodes []models.Node) (monitoringRuleConfig, bool) {
+	hostnames := map[string]struct{}{}
+	switch rule.ScopeType {
+	case "global":
+	case "cluster":
+		if rule.ClusterID == nil || *rule.ClusterID != cluster.ID {
+			return monitoringRuleConfig{}, false
+		}
+	case "node":
+		if rule.NodeID == nil {
+			return monitoringRuleConfig{}, false
+		}
+		found := false
+		for _, node := range nodes {
+			if node.ID == *rule.NodeID {
+				hostnames[node.Hostname] = struct{}{}
+				found = true
+				break
+			}
+		}
+		if !found {
+			return monitoringRuleConfig{}, false
+		}
+	case "label":
+		if selectorMatchesCluster(rule.Selector, cluster) {
+			break
+		}
+		for _, node := range nodes {
+			if selectorMatchesNode(rule.Selector, node) {
+				hostnames[node.Hostname] = struct{}{}
+			}
+		}
+		if len(hostnames) == 0 {
+			return monitoringRuleConfig{}, false
+		}
+	default:
+		return monitoringRuleConfig{}, false
+	}
+
+	limit := rule.Limit
+	if limit <= 0 {
+		limit = 10
+	}
+	return monitoringRuleConfig{
+		Key:       rule.Key,
+		Title:     rule.Name,
+		Query:     rule.Query,
+		Unit:      rule.Unit,
+		Operator:  defaultString(rule.Operator, ">"),
+		Threshold: rule.Threshold,
+		Severity:  defaultString(rule.Severity, "warning"),
+		Limit:     limit,
+		Hostnames: hostnames,
+	}, true
+}
+
+func selectorMatchesCluster(selector models.JSONB, cluster models.Cluster) bool {
+	if len(selector) == 0 {
+		return false
+	}
+	values := mergeJSONB(cluster.Labels, cluster.Metadata)
+	values["code"] = cluster.Code
+	values["name"] = cluster.Name
+	values["environment"] = cluster.Environment
+	values["type"] = cluster.Type
+	values["status"] = cluster.Status
+	return selectorMatchesValues(selector, values)
+}
+
+func selectorMatchesNode(selector models.JSONB, node models.Node) bool {
+	if len(selector) == 0 {
+		return false
+	}
+	values := mergeJSONB(node.Labels, node.Metadata)
+	values["hostname"] = node.Hostname
+	values["role"] = node.Role
+	values["status"] = node.Status
+	values["management_ip"] = node.ManagementIP
+	return selectorMatchesValues(selector, values)
+}
+
+func selectorMatchesValues(selector models.JSONB, values models.JSONB) bool {
+	for key, expected := range selector {
+		actual, ok := values[key]
+		if !ok || fmt.Sprint(actual) != fmt.Sprint(expected) {
+			return false
+		}
+	}
+	return true
 }
 
 func monitoringRuleMatched(value float64, operator string, threshold float64) bool {
