@@ -267,6 +267,59 @@ func SetupRouter() *gin.Engine {
 			)
 		}
 
+		metricTemplateRoutes := apiV1.Group("/metric-templates")
+		metricTemplateRoutes.Use(middleware.AuthRequired())
+		{
+			metricTemplateRoutes.GET(
+				"",
+				middleware.RequirePermission("metric_profile_read_list"),
+				middleware.Audit("metric_template.read", "metric_template"),
+				api.ListMetricTemplates,
+			)
+			metricTemplateRoutes.POST(
+				"",
+				middleware.RequirePermission("metric_profile_write_create"),
+				middleware.Audit("metric_template.create", "metric_template"),
+				api.CreateMetricTemplate,
+			)
+			metricTemplateRoutes.PUT(
+				"/:id",
+				middleware.RequirePermission("metric_profile_write_update"),
+				middleware.Audit("metric_template.update", "metric_template"),
+				api.UpdateMetricTemplate,
+			)
+			metricTemplateRoutes.DELETE(
+				"/:id",
+				middleware.RequirePermission("metric_profile_write_delete"),
+				middleware.Audit("metric_template.delete", "metric_template"),
+				api.DeleteMetricTemplate,
+			)
+			metricTemplateRoutes.GET(
+				"/bindings",
+				middleware.RequirePermission("metric_profile_read_list"),
+				middleware.Audit("metric_template_binding.read", "metric_template_binding"),
+				api.ListMetricTemplateBindings,
+			)
+			metricTemplateRoutes.POST(
+				"/bindings",
+				middleware.RequirePermission("metric_profile_write_create"),
+				middleware.Audit("metric_template_binding.create", "metric_template_binding"),
+				api.CreateMetricTemplateBinding,
+			)
+			metricTemplateRoutes.PUT(
+				"/bindings/:id",
+				middleware.RequirePermission("metric_profile_write_update"),
+				middleware.Audit("metric_template_binding.update", "metric_template_binding"),
+				api.UpdateMetricTemplateBinding,
+			)
+			metricTemplateRoutes.DELETE(
+				"/bindings/:id",
+				middleware.RequirePermission("metric_profile_write_delete"),
+				middleware.Audit("metric_template_binding.delete", "metric_template_binding"),
+				api.DeleteMetricTemplateBinding,
+			)
+		}
+
 		alertRuleRoutes := apiV1.Group("/alert-rules")
 		alertRuleRoutes.Use(middleware.AuthRequired())
 		{

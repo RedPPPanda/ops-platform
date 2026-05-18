@@ -47,6 +47,34 @@ type MetricProfile struct {
 	UpdatedAt    time.Time  `json:"updated_at"`
 }
 
+type MetricTemplate struct {
+	ID          uint      `gorm:"primaryKey" json:"id"`
+	Name        string    `gorm:"size:128;not null" json:"name"`
+	Type        string    `gorm:"size:64;not null;index" json:"type"`
+	Enabled     bool      `gorm:"default:true;index" json:"enabled"`
+	Config      JSONB     `gorm:"type:jsonb;default:'{}'" json:"config"`
+	Description string    `gorm:"size:255" json:"description"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+type MetricTemplateBinding struct {
+	ID         uint           `gorm:"primaryKey" json:"id"`
+	TemplateID uint           `gorm:"index;not null" json:"template_id"`
+	Template   MetricTemplate `json:"template,omitempty"`
+	TargetType string         `gorm:"size:32;default:global;index" json:"target_type"`
+	ClusterID  *uint          `gorm:"index" json:"cluster_id"`
+	Cluster    *Cluster       `json:"cluster,omitempty"`
+	NodeID     *uint          `gorm:"index" json:"node_id"`
+	Node       *Node          `json:"node,omitempty"`
+	Role       string         `gorm:"size:64;index" json:"role"`
+	Selector   JSONB          `gorm:"type:jsonb;default:'{}'" json:"selector"`
+	Priority   int            `gorm:"default:100;index" json:"priority"`
+	Enabled    bool           `gorm:"default:true;index" json:"enabled"`
+	CreatedAt  time.Time      `json:"created_at"`
+	UpdatedAt  time.Time      `json:"updated_at"`
+}
+
 type AlertRule struct {
 	ID           uint       `gorm:"primaryKey" json:"id"`
 	Name         string     `gorm:"size:128;not null" json:"name"`

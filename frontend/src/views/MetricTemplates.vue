@@ -1,0 +1,437 @@
+<template>
+  <div class="page">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">监控模板</h1>
+        <p class="page-subtitle">按用途创建模板，再绑定到全局、集群、角色或节点</p>
+      </div>
+      <el-space>
+        <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
+        <el-button type="primary" @click="openTemplateCreate">新建模板</el-button>
+        <el-button @click="openBindingCreate">新建绑定</el-button>
+      </el-space>
+    </div>
+
+    <el-tabs v-model="activeTab">
+      <el-tab-pane label="模板" name="templates">
+        <section class="panel">
+          <div class="table-toolbar">
+            <el-input v-model="keyword" placeholder="搜索模板" clearable class="search-input" @change="loadData" />
+            <el-select v-model="templateType" placeholder="类型" clearable class="filter-select" @change="loadData">
+              <el-option v-for="item in templateTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
+            </el-select>
+          </div>
+          <div class="panel-body">
+            <el-table :data="templates" v-loading="loading" border>
+              <el-table-column prop="name" label="名称" min-width="170" />
+              <el-table-column label="类型" width="140">
+                <template #default="{ row }">{{ templateTypeLabel(row.type) }}</template>
+              </el-table-column>
+              <el-table-column label="配置项" width="100">
+                <template #default="{ row }">{{ templateColumnCount(row.config) }}</template>
+              </el-table-column>
+              <el-table-column prop="description" label="说明" min-width="180" />
+              <el-table-column label="状态" width="90">
+                <template #default="{ row }">
+                  <el-tag :type="row.enabled ? 'success' : 'info'">{{ row.enabled ? '启用' : '停用' }}</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="170" fixed="right">
+                <template #default="{ row }">
+                  <el-button size="small" @click="openTemplateEdit(row)">编辑</el-button>
+                  <el-button size="small" type="danger" @click="removeTemplate(row)">删除</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </div>
+        </section>
+      </el-tab-pane>
+
+      <el-tab-pane label="绑定" name="bindings">
+        <section class="panel">
+          <div class="panel-body">
+            <el-table :data="bindings" v-loading="loading" border>
+              <el-table-column label="模板" min-width="170">
+                <template #default="{ row }">{{ row.template?.name || row.template_id }}</template>
+              </el-table-column>
+              <el-table-column label="类型" width="140">
+                <template #default="{ row }">{{ templateTypeLabel(row.template?.type) }}</template>
+              </el-table-column>
+              <el-table-column prop="target_type" label="绑定范围" width="110" />
+              <el-table-column label="目标" min-width="170">
+                <template #default="{ row }">{{ bindingTarget(row) }}</template>
+              </el-table-column>
+              <el-table-column prop="priority" label="优先级" width="90" />
+              <el-table-column label="状态" width="90">
+                <template #default="{ row }">
+                  <el-tag :type="row.enabled ? 'success' : 'info'">{{ row.enabled ? '启用' : '停用' }}</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="170" fixed="right">
+                <template #default="{ row }">
+                  <el-button size="small" @click="openBindingEdit(row)">编辑</el-button>
+                  <el-button size="small" type="danger" @click="removeBinding(row)">删除</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+          </div>
+        </section>
+      </el-tab-pane>
+    </el-tabs>
+
+    <el-dialog v-model="templateDialogVisible" :title="editingTemplate ? '编辑模板' : '新建模板'" width="820px">
+      <el-form label-width="100px" class="template-form">
+        <div class="form-grid">
+          <el-form-item label="名称"><el-input v-model="templateForm.name" /></el-form-item>
+          <el-form-item label="类型">
+            <el-select v-model="templateForm.type" class="full-width">
+              <el-option v-for="item in templateTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="启用"><el-switch v-model="templateForm.enabled" /></el-form-item>
+        </div>
+        <el-form-item label="说明"><el-input v-model="templateForm.description" /></el-form-item>
+        <el-form-item label="模板配置">
+          <el-input v-model="templateConfigText" type="textarea" :rows="14" :placeholder="templatePlaceholder" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="templateDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="saveTemplate">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="bindingDialogVisible" :title="editingBinding ? '编辑绑定' : '新建绑定'" width="760px">
+      <el-form label-width="100px" class="template-form">
+        <div class="form-grid">
+          <el-form-item label="模板">
+            <el-select v-model="bindingForm.template_id" class="full-width" filterable>
+              <el-option v-for="item in templates" :key="item.id" :label="`${item.name} / ${templateTypeLabel(item.type)}`" :value="item.id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="范围">
+            <el-select v-model="bindingForm.target_type" class="full-width">
+              <el-option label="全局" value="global" />
+              <el-option label="集群" value="cluster" />
+              <el-option label="角色" value="role" />
+              <el-option label="节点" value="node" />
+              <el-option label="标签选择器" value="label" />
+            </el-select>
+          </el-form-item>
+          <el-form-item v-if="bindingForm.target_type === 'cluster' || bindingForm.target_type === 'label'" label="集群">
+            <el-select v-model="bindingForm.cluster_id" class="full-width" clearable>
+              <el-option v-for="cluster in clusters" :key="cluster.id" :label="cluster.name" :value="cluster.id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item v-if="bindingForm.target_type === 'role'" label="角色">
+            <el-input v-model="bindingForm.role" placeholder="例如 gnode / cnode / io" />
+          </el-form-item>
+          <el-form-item v-if="bindingForm.target_type === 'node'" label="节点">
+            <el-select v-model="bindingForm.node_id" class="full-width" filterable remote clearable :remote-method="searchNodes" :loading="nodesLoading">
+              <el-option v-for="node in nodes" :key="node.id" :label="`${node.cluster?.name || node.cluster_id} / ${node.hostname}`" :value="node.id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="优先级">
+            <el-input-number v-model="bindingForm.priority" :min="1" :max="10000" controls-position="right" />
+          </el-form-item>
+          <el-form-item label="启用"><el-switch v-model="bindingForm.enabled" /></el-form-item>
+        </div>
+        <el-form-item v-if="bindingForm.target_type === 'label'" label="选择器">
+          <el-input v-model="selectorText" type="textarea" :rows="5" placeholder='{"role":"gnode","gpu_vendor":"nvidia"}' />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="bindingDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="saveBinding">保存</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Refresh } from '@element-plus/icons-vue'
+import { getClusters, getNodes, type ClusterItem, type NodeItem } from '../api/assets'
+import {
+  createMetricTemplate,
+  createMetricTemplateBinding,
+  deleteMetricTemplate,
+  deleteMetricTemplateBinding,
+  getMetricTemplateBindings,
+  getMetricTemplates,
+  updateMetricTemplate,
+  updateMetricTemplateBinding,
+  type MetricTemplateBindingItem,
+  type MetricTemplateBindingPayload,
+  type MetricTemplateItem,
+  type MetricTemplatePayload,
+} from '../api/metricTemplates'
+
+const loading = ref(false)
+const saving = ref(false)
+const activeTab = ref('templates')
+const keyword = ref('')
+const templateType = ref('')
+const templates = ref<MetricTemplateItem[]>([])
+const bindings = ref<MetricTemplateBindingItem[]>([])
+const clusters = ref<ClusterItem[]>([])
+const nodes = ref<NodeItem[]>([])
+const nodesLoading = ref(false)
+const templateDialogVisible = ref(false)
+const bindingDialogVisible = ref(false)
+const editingTemplate = ref<MetricTemplateItem | null>(null)
+const editingBinding = ref<MetricTemplateBindingItem | null>(null)
+const templateConfigText = ref('{}')
+const selectorText = ref('{}')
+
+const templateTypeOptions = [
+  { label: '节点健康列表', value: 'node_health_table' },
+  { label: '集群面板', value: 'cluster_panel' },
+  { label: '节点面板', value: 'node_panel' },
+  { label: 'GPU/加速卡', value: 'gpu_panel' },
+  { label: '硬件/IPMI', value: 'hardware_panel' },
+  { label: '存储/文件系统', value: 'storage_panel' },
+  { label: '作业调度', value: 'job_panel' },
+  { label: '用户监控', value: 'user_panel' },
+  { label: '自定义', value: 'custom' },
+]
+
+const templateForm = reactive<MetricTemplatePayload>({
+  name: '',
+  type: 'node_health_table',
+  enabled: true,
+  config: {},
+  description: '',
+})
+
+const bindingForm = reactive<MetricTemplateBindingPayload>({
+  template_id: 0,
+  target_type: 'global',
+  cluster_id: undefined,
+  node_id: undefined,
+  role: '',
+  selector: {},
+  priority: 100,
+  enabled: true,
+})
+
+const templatePlaceholder = computed(() => {
+  if (templateForm.type === 'node_health_table') {
+    return '{\n  "columns": [\n    {"key":"node_up","title":"在线","type":"status","query":"up{cluster=\\"$cluster\\"}"},\n    {"key":"load1","title":"Load1","type":"stat","query":"ce_node_load1{cluster=\\"$cluster\\"}"}\n  ]\n}'
+  }
+  return '{\n  "panels": []\n}'
+})
+
+async function loadData() {
+  loading.value = true
+  try {
+    const [templateRes, bindingRes, clusterRes, nodeRes] = await Promise.all([
+      getMetricTemplates({ page: 1, page_size: 100, keyword: keyword.value, type: templateType.value }),
+      getMetricTemplateBindings({ page: 1, page_size: 100, type: templateType.value }),
+      getClusters({ page: 1, page_size: 100 }),
+      getNodes({ page: 1, page_size: 100, sort_by: 'hostname', sort_order: 'asc' }),
+    ])
+    templates.value = templateRes.items
+    bindings.value = bindingRes.items
+    clusters.value = clusterRes.items
+    nodes.value = nodeRes.items
+  } catch (error) {
+    ElMessage.error('加载监控模板失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+function openTemplateCreate() {
+  editingTemplate.value = null
+  Object.assign(templateForm, { name: '', type: 'node_health_table', enabled: true, config: {}, description: '' })
+  templateConfigText.value = JSON.stringify(defaultTemplateConfig('node_health_table'), null, 2)
+  templateDialogVisible.value = true
+}
+
+function openTemplateEdit(item: MetricTemplateItem) {
+  editingTemplate.value = item
+  Object.assign(templateForm, {
+    name: item.name,
+    type: item.type,
+    enabled: item.enabled,
+    config: item.config || {},
+    description: item.description,
+  })
+  templateConfigText.value = JSON.stringify(item.config || {}, null, 2)
+  templateDialogVisible.value = true
+}
+
+async function saveTemplate() {
+  let config: Record<string, unknown>
+  try {
+    config = JSON.parse(templateConfigText.value || '{}')
+  } catch (error) {
+    ElMessage.error('模板配置必须是合法 JSON')
+    return
+  }
+  saving.value = true
+  try {
+    const payload = { ...templateForm, config }
+    if (editingTemplate.value) await updateMetricTemplate(editingTemplate.value.id, payload)
+    else await createMetricTemplate(payload)
+    ElMessage.success('模板已保存')
+    templateDialogVisible.value = false
+    await loadData()
+  } catch (error) {
+    ElMessage.error('保存模板失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function removeTemplate(item: MetricTemplateItem) {
+  try {
+    await ElMessageBox.confirm(`确认删除模板 ${item.name}？`, '删除模板', { type: 'warning' })
+    await deleteMetricTemplate(item.id)
+    ElMessage.success('模板已删除')
+    await loadData()
+  } catch (error) {
+    if (error !== 'cancel') ElMessage.error('删除模板失败')
+  }
+}
+
+function openBindingCreate() {
+  editingBinding.value = null
+  Object.assign(bindingForm, {
+    template_id: templates.value[0]?.id || 0,
+    target_type: 'global',
+    cluster_id: undefined,
+    node_id: undefined,
+    role: '',
+    selector: {},
+    priority: 100,
+    enabled: true,
+  })
+  selectorText.value = '{}'
+  bindingDialogVisible.value = true
+}
+
+function openBindingEdit(item: MetricTemplateBindingItem) {
+  editingBinding.value = item
+  Object.assign(bindingForm, {
+    template_id: item.template_id,
+    target_type: item.target_type,
+    cluster_id: item.cluster_id,
+    node_id: item.node_id,
+    role: item.role,
+    selector: item.selector || {},
+    priority: item.priority,
+    enabled: item.enabled,
+  })
+  selectorText.value = JSON.stringify(item.selector || {}, null, 2)
+  bindingDialogVisible.value = true
+}
+
+async function saveBinding() {
+  let selector: Record<string, unknown> = {}
+  if (bindingForm.target_type === 'label') {
+    try {
+      selector = JSON.parse(selectorText.value || '{}')
+    } catch (error) {
+      ElMessage.error('选择器必须是合法 JSON')
+      return
+    }
+  }
+  const payload = { ...bindingForm, selector }
+  if (payload.target_type !== 'cluster' && payload.target_type !== 'label') payload.cluster_id = undefined
+  if (payload.target_type !== 'node') payload.node_id = undefined
+  if (payload.target_type !== 'role') payload.role = ''
+  saving.value = true
+  try {
+    if (editingBinding.value) await updateMetricTemplateBinding(editingBinding.value.id, payload)
+    else await createMetricTemplateBinding(payload)
+    ElMessage.success('绑定已保存')
+    bindingDialogVisible.value = false
+    await loadData()
+  } catch (error) {
+    ElMessage.error('保存绑定失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function removeBinding(item: MetricTemplateBindingItem) {
+  try {
+    await ElMessageBox.confirm('确认删除该模板绑定？', '删除绑定', { type: 'warning' })
+    await deleteMetricTemplateBinding(item.id)
+    ElMessage.success('绑定已删除')
+    await loadData()
+  } catch (error) {
+    if (error !== 'cancel') ElMessage.error('删除绑定失败')
+  }
+}
+
+async function searchNodes(keyword: string) {
+  nodesLoading.value = true
+  try {
+    const res = await getNodes({ page: 1, page_size: 100, keyword, sort_by: 'hostname', sort_order: 'asc' })
+    nodes.value = res.items
+  } catch (error) {
+    ElMessage.error('搜索节点失败')
+  } finally {
+    nodesLoading.value = false
+  }
+}
+
+function templateTypeLabel(value?: string) {
+  const text = value || 'custom'
+  return templateTypeOptions.find((item) => item.value === text)?.label || text
+}
+
+function templateColumnCount(config: Record<string, unknown>) {
+  const columns = Array.isArray(config?.columns) ? config.columns : Array.isArray(config?.node_table_columns) ? config.node_table_columns : []
+  return columns.length
+}
+
+function bindingTarget(item: MetricTemplateBindingItem) {
+  if (item.target_type === 'global') return '全局'
+  if (item.target_type === 'cluster') return item.cluster?.name || item.cluster_id || '-'
+  if (item.target_type === 'node') return item.node?.hostname || item.node_id || '-'
+  if (item.target_type === 'role') return item.role || '-'
+  if (item.target_type === 'label') return JSON.stringify(item.selector || {})
+  return '-'
+}
+
+function defaultTemplateConfig(type: string) {
+  if (type === 'node_health_table') {
+    return {
+      columns: [
+        { key: 'node_up', title: '在线', type: 'status', query: 'up{cluster="$cluster"}' },
+        { key: 'load1', title: 'Load1', type: 'stat', query: 'ce_node_load1{cluster="$cluster"}' },
+      ],
+    }
+  }
+  return { panels: [] }
+}
+
+onMounted(loadData)
+</script>
+
+<style scoped>
+.filter-select {
+  width: 180px;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 14px;
+}
+
+.full-width {
+  width: 100%;
+}
+
+@media (max-width: 760px) {
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

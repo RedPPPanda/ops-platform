@@ -70,6 +70,8 @@ func autoMigrate() error {
 		&models.DataSource{},
 		&models.DataSourceCluster{},
 		&models.MetricProfile{},
+		&models.MetricTemplate{},
+		&models.MetricTemplateBinding{},
 		&models.AlertRule{},
 		&models.AlertEvent{},
 	)

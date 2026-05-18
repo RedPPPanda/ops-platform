@@ -159,12 +159,52 @@ Redis 是优化层，不是唯一数据源。读取缓存失败应降级为数�
 
 Redis 缓存适合做前端可视化观测，但不建议做成可随意编辑的配置源。当前缓存观测页只读展示 `ops:*` 缓存键、用途、TTL、大小和脱敏后的 JSON 预览；接口需要 JWT 和 `system_read_cache` 权限。配置变更仍应落在 MetricProfile、数据源和调度任务中。
 
-平台仪表盘不展示人工登记的 CPU / 内存 / GPU 容量。节点列表和节点详情优先从 Prometheus 获取当前运行状态；`node_table_columns` 用于配置列表列，`node_panels` 用于配置详情页指标面板。这样 GPU 节点、IO 节点、计算节点可以绑定不同 MetricProfile，展示不同指标。
+平台仪表盘不展示人工登记的 CPU / 内存 / GPU 容量。节点列表和节点详情优先从 Prometheus 获取当前运行状态；`node_table_columns` 用于兼容配置列表列，`node_panels` 用于兼容配置详情页指标面板。这样 GPU 节点、IO 节点、计算节点可以绑定不同 MetricProfile，展示不同指标。
+
+### 监控模板
+
+`MetricTemplate` 是新的可复用展示模板，避免把集群面板、节点面板、节点健康列表列都塞进同一个 `MetricProfile`。
+
+当前已实现：
+
+- 模板表：`metric_templates`
+- 绑定表：`metric_template_bindings`
+- 后端接口：`/api/v1/metric-templates`
+- 前端页面：`/metric-templates`
+- 已接入模板类型：`node_health_table`
+
+节点健康列表读取顺序：
+
+1. 查找启用的 `node_health_table` 模板绑定。
+2. 按绑定优先级合并列，列 `key` 去重。
+3. 支持绑定范围：`global`、`cluster`、`role`、`node`、`label`。
+4. 没有命中新模板时，回退到兼容配置 `MetricProfile.node_table_columns`。
+
+模板配置示例：
+
+```json
+{
+  "columns": [
+    {
+      "key": "node_up",
+      "title": "在线",
+      "type": "status",
+      "query": "up{cluster=\"$cluster\"}"
+    },
+    {
+      "key": "load1",
+      "title": "Load1",
+      "type": "stat",
+      "query": "ce_node_load1{cluster=\"$cluster\"}"
+    }
+  ]
+}
+```
 
 监控页拆分为：
 
 - 集群监控：展示集群级状态、异常节点、告警和资源趋势。
-- 节点健康：以分页列表展示节点状态，动态指标列复用 `node_table_columns`。页面只保留主机名、状态、观测时间等最小基础字段，CPU、Load、GPU、IO、文件系统等健康指标必须通过模板列配置。
+- 节点健康：以分页列表展示节点状态，动态指标列优先复用 `node_health_table` 模板。页面只保留主机名、状态、观测时间等最小基础字段，CPU、Load、GPU、IO、文件系统等健康指标必须通过模板列配置。
 
 `MetricProfile.config.template_type` 用于模板分类，当前建议值包括 `system`、`node_table`、`gpu`、`hardware`、`storage`、`job`、`user` 和 `custom`。
 

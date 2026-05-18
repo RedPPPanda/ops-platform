@@ -22,7 +22,8 @@
   - 仪表盘
   - 资产管理
   - 数据源
-  - 指标配置
+  - 兼容指标配置
+  - 监控模板
   - 权限与安全
   - 用户
   - 审计日志
@@ -39,6 +40,11 @@
   - 从数据源中拆出 Prometheus / exporter 解析规则
   - 支持全局、集群、节点范围绑定
   - 支持优先级、启用状态、自定义标签映射、状态时效和 PromQL 面板模板
+- 监控模板 `MetricTemplate`：
+  - 独立于兼容指标配置，按用途创建模板
+  - 当前已支持 `node_health_table` 节点健康列表模板
+  - 支持全局、集群、角色、节点、标签选择器绑定
+  - 节点健康列表优先使用新模板绑定，未命中时回退 `MetricProfile.node_table_columns`
 - Prometheus 状态同步到 Redis：
   - `ops:cluster:summary:{cluster_id}`
   - `ops:cluster:metrics:{cluster_id}`
@@ -61,7 +67,7 @@
   - 拆分为集群监控和节点监控
   - 顶部下拉选择集群，不再使用左侧集群表占用主内容空间
   - 当前展示 CPU 使用率、内存使用率、Load1、网络接收/发送趋势
-  - 节点健康以分页列表展示，并复用 `node_table_columns` 动态列模板
+  - 节点健康以分页列表展示，优先复用 `MetricTemplate node_health_table`，未配置时回退 `node_table_columns`
   - 查询通过集群或节点绑定的 MetricProfile 自动选择 Prometheus 数据源
   - 折线图支持图例、最小/最大值和鼠标 hover 查看具体时间点
 - 缓存观测：
@@ -111,7 +117,8 @@ pnpm dev
 9. 已完成：节点列表显示模板 `node_table_columns`
 10. 已完成：告警规则配置和告警事件闭环
 11. 已完成：监控页 Prometheus 时序查询和系统资源趋势图
-12. 进行中：异常节点 Top N、exporter 异常分析、Slurm/GPFS 查询、用户侧资源/作业查询
+12. 已完成：监控模板与节点健康列表模板绑定
+13. 进行中：异常节点 Top N、exporter 异常分析、Slurm/GPFS 查询、用户侧资源/作业查询
 
 ## 资产与数据源设计
 
@@ -122,7 +129,8 @@ pnpm dev
 ## 当前 Prometheus 接入方式
 
 - 数据源只负责连接信息，例如 `http://127.0.0.1:19090`。
-- 指标配置负责解析规则、状态时效和指标面板模板，可以绑定到全局、集群或节点。
+- 兼容指标配置负责解析规则、状态时效和旧面板模板，可以绑定到全局、集群或节点。
+- 监控模板负责可复用展示配置，当前节点健康列表优先读取模板绑定。
 - 多集群汇总 Prometheus 场景下，一个数据源可以绑定多个集群。
 - 当前开发环境已验证汇总 Prometheus：
   - `hanhai20`
