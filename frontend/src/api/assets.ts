@@ -146,8 +146,48 @@ export interface ClusterStatusSummary {
   metrics: Record<string, unknown>
 }
 
+export interface ClusterMonitoringNode {
+  id: number
+  hostname: string
+  management_ip: string
+  role: string
+  status: string
+  last_observed_at?: string
+  message: string
+}
+
+export interface ClusterMetricAlert {
+  key: string
+  title: string
+  hostname: string
+  value?: number
+  unit: string
+  severity: string
+  observed_at?: string
+  message: string
+}
+
+export interface ClusterMonitoringSummary {
+  cluster_id: number
+  source: string
+  observed_at?: string
+  status_counts: ClusterStatusCount[]
+  offline_nodes: ClusterMonitoringNode[]
+  stale_nodes: ClusterMonitoringNode[]
+  unknown_nodes: ClusterMonitoringNode[]
+  old_observed_nodes: ClusterMonitoringNode[]
+  metric_alerts: ClusterMetricAlert[]
+}
+
 export type ClusterPayload = Omit<ClusterItem, 'id' | 'created_at' | 'updated_at'>
 export type NodePayload = Omit<NodeItem, 'id' | 'cluster' | 'last_observed_at' | 'created_at' | 'updated_at'>
+
+export interface NodeImportReport {
+  created: number
+  updated: number
+  skipped: number
+  errors: string[]
+}
 
 export async function getClusters(params: {
   page: number
@@ -168,6 +208,10 @@ export async function getClusterStatus(id: number): Promise<ClusterStatusSummary
 
 export async function getClusterMetrics(id: number): Promise<ClusterMetricsResponse> {
   return request.get(`/api/v1/assets/clusters/${id}/metrics`)
+}
+
+export async function getClusterMonitoring(id: number): Promise<ClusterMonitoringSummary> {
+  return request.get(`/api/v1/assets/clusters/${id}/monitoring`)
 }
 
 export async function getClusterNodeTableMetrics(id: number, nodeIds: number[]): Promise<NodeTableMetricsResponse> {
@@ -238,4 +282,20 @@ export async function updateNode(id: number, data: NodePayload): Promise<NodeIte
 
 export async function deleteNode(id: number): Promise<{ deleted: boolean }> {
   return request.delete(`/api/v1/assets/nodes/${id}`)
+}
+
+export async function exportNodes(params: {
+  cluster_id?: number
+  status?: string
+  keyword?: string
+  sort_by?: string
+  sort_order?: string
+}): Promise<Blob> {
+  return request.get('/api/v1/assets/nodes/export', { params, responseType: 'blob' })
+}
+
+export async function importNodes(file: File): Promise<NodeImportReport> {
+  const data = new FormData()
+  data.append('file', file)
+  return request.post('/api/v1/assets/nodes/import', data)
 }

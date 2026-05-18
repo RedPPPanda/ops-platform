@@ -2,9 +2,12 @@ package api
 
 import (
 	"context"
+	"encoding/csv"
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -46,6 +49,13 @@ type NodeRequest struct {
 	Description  string       `json:"description"`
 	Labels       models.JSONB `json:"labels"`
 	Metadata     models.JSONB `json:"metadata"`
+}
+
+type NodeImportReport struct {
+	Created int64    `json:"created"`
+	Updated int64    `json:"updated"`
+	Skipped int64    `json:"skipped"`
+	Errors  []string `json:"errors"`
 }
 
 type ClusterStatusCount struct {
@@ -148,6 +158,39 @@ type NodeTableMetricsResponse struct {
 	Rows       []NodeTableMetricRow    `json:"rows"`
 }
 
+type ClusterMonitoringSummary struct {
+	ClusterID        uint                    `json:"cluster_id"`
+	Source           string                  `json:"source"`
+	ObservedAt       *time.Time              `json:"observed_at"`
+	StatusCounts     []ClusterStatusCount    `json:"status_counts"`
+	OfflineNodes     []ClusterMonitoringNode `json:"offline_nodes"`
+	StaleNodes       []ClusterMonitoringNode `json:"stale_nodes"`
+	UnknownNodes     []ClusterMonitoringNode `json:"unknown_nodes"`
+	OldObservedNodes []ClusterMonitoringNode `json:"old_observed_nodes"`
+	MetricAlerts     []ClusterMetricAlert    `json:"metric_alerts"`
+}
+
+type ClusterMonitoringNode struct {
+	ID             uint       `json:"id"`
+	Hostname       string     `json:"hostname"`
+	ManagementIP   string     `json:"management_ip"`
+	Role           string     `json:"role"`
+	Status         string     `json:"status"`
+	LastObservedAt *time.Time `json:"last_observed_at"`
+	Message        string     `json:"message"`
+}
+
+type ClusterMetricAlert struct {
+	Key        string     `json:"key"`
+	Title      string     `json:"title"`
+	Hostname   string     `json:"hostname"`
+	Value      *float64   `json:"value"`
+	Unit       string     `json:"unit"`
+	Severity   string     `json:"severity"`
+	ObservedAt *time.Time `json:"observed_at"`
+	Message    string     `json:"message"`
+}
+
 type metricPanelConfig struct {
 	Key        string
 	Title      string
@@ -155,6 +198,17 @@ type metricPanelConfig struct {
 	Unit       string
 	Query      string
 	TTLSeconds int
+}
+
+type monitoringRuleConfig struct {
+	Key       string
+	Title     string
+	Query     string
+	Unit      string
+	Operator  string
+	Threshold float64
+	Severity  string
+	Limit     int
 }
 
 func ListClusters(c *gin.Context) {
@@ -327,6 +381,70 @@ func GetClusterMetrics(c *gin.Context) {
 		return
 	}
 
+	c.JSON(http.StatusOK, response)
+}
+
+func GetClusterMonitoring(c *gin.Context) {
+	var cluster models.Cluster
+	if err := database.DB.Where("id = ?", c.Param("id")).First(&cluster).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "cluster not found"})
+		return
+	}
+
+	var nodes []models.Node
+	if err := database.DB.Where("cluster_id = ?", cluster.ID).Order("hostname ASC").Find(&nodes).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster nodes failed"})
+		return
+	}
+
+	now := time.Now()
+	response := ClusterMonitoringSummary{
+		ClusterID:        cluster.ID,
+		Source:           "database",
+		ObservedAt:       &now,
+		StatusCounts:     monitoringStatusCounts(nodes),
+		OfflineNodes:     []ClusterMonitoringNode{},
+		StaleNodes:       []ClusterMonitoringNode{},
+		UnknownNodes:     []ClusterMonitoringNode{},
+		OldObservedNodes: []ClusterMonitoringNode{},
+		MetricAlerts:     []ClusterMetricAlert{},
+	}
+
+	_, config, ok, err := clusterMetricProfile(cluster)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster metric profile failed"})
+		return
+	}
+	_, offlineAfter := freshnessDurations(config)
+	observedAfter := offlineAfter
+	if !ok {
+		observedAfter = 30 * time.Minute
+	}
+
+	for _, node := range nodes {
+		item := monitoringNode(node, now, observedAfter)
+		switch node.Status {
+		case "offline":
+			response.OfflineNodes = append(response.OfflineNodes, item)
+		case "stale":
+			response.StaleNodes = append(response.StaleNodes, item)
+		case "", "unknown":
+			response.UnknownNodes = append(response.UnknownNodes, item)
+		}
+		if node.LastObservedAt == nil || now.Sub(*node.LastObservedAt) > observedAfter {
+			response.OldObservedNodes = append(response.OldObservedNodes, item)
+		}
+	}
+
+	response.OfflineNodes = limitMonitoringNodes(response.OfflineNodes, 10)
+	response.StaleNodes = limitMonitoringNodes(response.StaleNodes, 10)
+	response.UnknownNodes = limitMonitoringNodes(response.UnknownNodes, 10)
+	response.OldObservedNodes = limitMonitoringNodes(response.OldObservedNodes, 10)
+
+	if ok {
+		response.Source = "prometheus"
+		response.MetricAlerts = clusterMetricAlerts(c.Request.Context(), cluster, config)
+	}
 	c.JSON(http.StatusOK, response)
 }
 
@@ -713,6 +831,76 @@ func DeleteNode(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"deleted": true})
 }
 
+func ExportNodes(c *gin.Context) {
+	query := database.DB.Model(&models.Node{}).Preload("Cluster").Joins("LEFT JOIN clusters ON clusters.id = nodes.cluster_id")
+	if clusterID := strings.TrimSpace(c.Query("cluster_id")); clusterID != "" {
+		query = query.Where("cluster_id = ?", clusterID)
+	}
+	if status := strings.TrimSpace(c.Query("status")); status != "" {
+		query = query.Where("nodes.status = ?", status)
+	}
+	if keyword := strings.TrimSpace(c.Query("keyword")); keyword != "" {
+		like := "%" + keyword + "%"
+		query = query.Where("hostname ILIKE ? OR management_ip ILIKE ? OR service_ip ILIKE ?", like, like, like)
+	}
+
+	var nodes []models.Node
+	if err := query.Order(nodeOrder(c, true)).Find(&nodes).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "export nodes failed"})
+		return
+	}
+
+	c.Header("Content-Disposition", `attachment; filename="nodes.csv"`)
+	c.Header("Content-Type", "text/csv; charset=utf-8")
+	writer := csv.NewWriter(c.Writer)
+	_ = writer.Write([]string{"cluster_code", "hostname", "management_ip", "service_ip", "role", "status", "cpu_core_count", "memory_gb", "gpu_count", "os", "kernel", "arch", "description"})
+	for _, node := range nodes {
+		_ = writer.Write([]string{
+			node.Cluster.Code,
+			node.Hostname,
+			node.ManagementIP,
+			node.ServiceIP,
+			node.Role,
+			node.Status,
+			strconv.Itoa(node.CPUCoreCount),
+			strconv.Itoa(node.MemoryGB),
+			strconv.Itoa(node.GPUCount),
+			node.OS,
+			node.Kernel,
+			node.Arch,
+			node.Description,
+		})
+	}
+	writer.Flush()
+	if err := writer.Error(); err != nil {
+		c.Status(http.StatusInternalServerError)
+	}
+}
+
+func ImportNodes(c *gin.Context) {
+	file, err := c.FormFile("file")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "file is required"})
+		return
+	}
+	handle, err := file.Open()
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "open file failed"})
+		return
+	}
+	defer handle.Close()
+
+	reader := csv.NewReader(handle)
+	reader.FieldsPerRecord = -1
+	rows, err := reader.ReadAll()
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid csv"})
+		return
+	}
+	report := importNodeRows(rows)
+	c.JSON(http.StatusOK, report)
+}
+
 func clusterFromRequest(req ClusterRequest) models.Cluster {
 	return models.Cluster{
 		Name:           strings.TrimSpace(req.Name),
@@ -746,6 +934,101 @@ func nodeFromRequest(req NodeRequest) models.Node {
 		Labels:       ensureJSONB(req.Labels),
 		Metadata:     ensureJSONB(req.Metadata),
 	}
+}
+
+func importNodeRows(rows [][]string) NodeImportReport {
+	report := NodeImportReport{Errors: []string{}}
+	if len(rows) == 0 {
+		return report
+	}
+
+	header := map[string]int{}
+	for index, name := range rows[0] {
+		header[strings.TrimSpace(name)] = index
+	}
+	required := []string{"cluster_code", "hostname"}
+	for _, name := range required {
+		if _, ok := header[name]; !ok {
+			report.Errors = append(report.Errors, fmt.Sprintf("missing column %s", name))
+			return report
+		}
+	}
+
+	for rowIndex, row := range rows[1:] {
+		line := rowIndex + 2
+		clusterCode := csvValue(row, header, "cluster_code")
+		hostname := csvValue(row, header, "hostname")
+		if clusterCode == "" || hostname == "" {
+			report.Skipped++
+			report.Errors = append(report.Errors, fmt.Sprintf("line %d: cluster_code and hostname are required", line))
+			continue
+		}
+
+		var cluster models.Cluster
+		if err := database.DB.Where("code = ?", clusterCode).First(&cluster).Error; err != nil {
+			report.Skipped++
+			report.Errors = append(report.Errors, fmt.Sprintf("line %d: cluster %s not found", line, clusterCode))
+			continue
+		}
+
+		var node models.Node
+		err := database.DB.Where("cluster_id = ? AND hostname = ?", cluster.ID, hostname).First(&node).Error
+		isCreate := errors.Is(err, gorm.ErrRecordNotFound)
+		if err != nil && !isCreate {
+			report.Skipped++
+			report.Errors = append(report.Errors, fmt.Sprintf("line %d: load node failed", line))
+			continue
+		}
+
+		node.ClusterID = cluster.ID
+		node.Hostname = hostname
+		node.ManagementIP = csvValue(row, header, "management_ip")
+		node.ServiceIP = csvValue(row, header, "service_ip")
+		node.Role = csvValue(row, header, "role")
+		node.Status = defaultString(csvValue(row, header, "status"), "unknown")
+		node.CPUCoreCount = csvInt(row, header, "cpu_core_count")
+		node.MemoryGB = csvInt(row, header, "memory_gb")
+		node.GPUCount = csvInt(row, header, "gpu_count")
+		node.OS = csvValue(row, header, "os")
+		node.Kernel = csvValue(row, header, "kernel")
+		node.Arch = csvValue(row, header, "arch")
+		node.Description = csvValue(row, header, "description")
+		node.Labels = ensureJSONB(node.Labels)
+		node.Metadata = ensureJSONB(node.Metadata)
+
+		if err := database.DB.Save(&node).Error; err != nil {
+			report.Skipped++
+			report.Errors = append(report.Errors, fmt.Sprintf("line %d: save node failed", line))
+			continue
+		}
+		if isCreate {
+			report.Created++
+		} else {
+			report.Updated++
+		}
+	}
+
+	return report
+}
+
+func csvValue(row []string, header map[string]int, name string) string {
+	index, ok := header[name]
+	if !ok || index >= len(row) {
+		return ""
+	}
+	return strings.TrimSpace(row[index])
+}
+
+func csvInt(row []string, header map[string]int, name string) int {
+	value := csvValue(row, header, name)
+	if value == "" {
+		return 0
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil {
+		return 0
+	}
+	return parsed
 }
 
 func clusterExists(id uint) bool {
@@ -960,14 +1243,26 @@ func firstNodeInstance(node models.Node) string {
 	return node.Hostname
 }
 
+var metricVariablePattern = regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?`)
+
 func renderMetricQuery(query string, clusterCode string, hostname string, instance string) string {
-	replacer := strings.NewReplacer(
-		"$cluster", clusterCode,
-		"$hostname", hostname,
-		"$node", hostname,
-		"$instance", instance,
-	)
-	return replacer.Replace(query)
+	return renderMetricQueryWithVariables(query, map[string]string{
+		"cluster":  clusterCode,
+		"hostname": hostname,
+		"node":     hostname,
+		"instance": instance,
+	})
+}
+
+func renderMetricQueryWithVariables(query string, variables map[string]string) string {
+	return metricVariablePattern.ReplaceAllStringFunc(query, func(match string) string {
+		name := strings.TrimPrefix(match, "$")
+		name = strings.TrimPrefix(strings.TrimSuffix(name, "}"), "{")
+		if value, ok := variables[name]; ok {
+			return value
+		}
+		return match
+	})
 }
 
 func nodeTableEmptyResponse(clusterID uint, nodes []models.Node, source string) NodeTableMetricsResponse {
@@ -997,6 +1292,218 @@ func fillTableColumnError(rows []NodeTableMetricRow, key string, message string)
 			Status:  "error",
 			Message: message,
 		}
+	}
+}
+
+func monitoringStatusCounts(nodes []models.Node) []ClusterStatusCount {
+	counts := map[string]int64{"online": 0, "stale": 0, "offline": 0, "unknown": 0, "maintenance": 0}
+	for _, node := range nodes {
+		status := defaultString(node.Status, "unknown")
+		if _, ok := counts[status]; !ok {
+			counts[status] = 0
+		}
+		counts[status]++
+	}
+	statuses := []string{"online", "stale", "offline", "unknown", "maintenance"}
+	result := make([]ClusterStatusCount, 0, len(statuses))
+	for _, status := range statuses {
+		result = append(result, ClusterStatusCount{Status: status, Count: counts[status]})
+	}
+	return result
+}
+
+func monitoringNode(node models.Node, now time.Time, observedAfter time.Duration) ClusterMonitoringNode {
+	message := ""
+	if node.LastObservedAt == nil {
+		message = "无观测时间"
+	} else {
+		age := now.Sub(*node.LastObservedAt)
+		if age > observedAfter {
+			message = fmt.Sprintf("超过 %.0f 分钟未观测", age.Minutes())
+		}
+	}
+	return ClusterMonitoringNode{
+		ID:             node.ID,
+		Hostname:       node.Hostname,
+		ManagementIP:   node.ManagementIP,
+		Role:           node.Role,
+		Status:         defaultString(node.Status, "unknown"),
+		LastObservedAt: node.LastObservedAt,
+		Message:        message,
+	}
+}
+
+func limitMonitoringNodes(nodes []ClusterMonitoringNode, limit int) []ClusterMonitoringNode {
+	if len(nodes) <= limit {
+		return nodes
+	}
+	return nodes[:limit]
+}
+
+func clusterMetricAlerts(ctx context.Context, cluster models.Cluster, config models.JSONB) []ClusterMetricAlert {
+	dataSource, _, ok, err := clusterMetricProfile(cluster)
+	if err != nil || !ok {
+		return []ClusterMetricAlert{}
+	}
+	rules := monitoringRulesFrom(config)
+	if len(rules) == 0 {
+		return []ClusterMetricAlert{}
+	}
+
+	instanceLabel := metricLabelName(config, "instance", "instance")
+	alerts := make([]ClusterMetricAlert, 0)
+	for _, rule := range rules {
+		query := renderMetricQuery(rule.Query, cluster.Code, "", "")
+		if strings.TrimSpace(query) == "" {
+			continue
+		}
+		queryResult, err := queryPrometheus(ctx, dataSource, query)
+		if err != nil {
+			alerts = append(alerts, ClusterMetricAlert{
+				Key:      rule.Key,
+				Title:    rule.Title,
+				Severity: defaultString(rule.Severity, "warning"),
+				Message:  err.Error(),
+			})
+			continue
+		}
+		matches := make([]ClusterMetricAlert, 0)
+		for _, result := range queryResult.Data.Result {
+			value := prometheusSampleValue(result)
+			if !monitoringRuleMatched(value, rule.Operator, rule.Threshold) {
+				continue
+			}
+			hostname := hostnameFromInstance(result.Metric[instanceLabel])
+			if hostname == "" {
+				hostname = result.Metric["hostname"]
+			}
+			valueCopy := value
+			matches = append(matches, ClusterMetricAlert{
+				Key:        rule.Key,
+				Title:      rule.Title,
+				Hostname:   hostname,
+				Value:      &valueCopy,
+				Unit:       rule.Unit,
+				Severity:   defaultString(rule.Severity, "warning"),
+				ObservedAt: prometheusSampleTimestamp(result),
+			})
+		}
+		sortMetricAlerts(matches, rule.Operator)
+		limit := rule.Limit
+		if limit <= 0 {
+			limit = 10
+		}
+		if len(matches) > limit {
+			matches = matches[:limit]
+		}
+		alerts = append(alerts, matches...)
+	}
+	return alerts
+}
+
+func monitoringRulesFrom(config models.JSONB) []monitoringRuleConfig {
+	raw, ok := config["monitoring_rules"]
+	if !ok || raw == nil {
+		return []monitoringRuleConfig{}
+	}
+	values, ok := raw.([]any)
+	if !ok {
+		return []monitoringRuleConfig{}
+	}
+	rules := make([]monitoringRuleConfig, 0, len(values))
+	for index, value := range values {
+		item, ok := value.(map[string]any)
+		if !ok {
+			continue
+		}
+		query, _ := item["query"].(string)
+		if strings.TrimSpace(query) == "" {
+			continue
+		}
+		key, _ := item["key"].(string)
+		if strings.TrimSpace(key) == "" {
+			key = fmt.Sprintf("rule_%d", index+1)
+		}
+		title, _ := item["title"].(string)
+		if strings.TrimSpace(title) == "" {
+			title = key
+		}
+		operator, _ := item["operator"].(string)
+		unit, _ := item["unit"].(string)
+		severity, _ := item["severity"].(string)
+		rules = append(rules, monitoringRuleConfig{
+			Key:       strings.TrimSpace(key),
+			Title:     strings.TrimSpace(title),
+			Query:     strings.TrimSpace(query),
+			Unit:      strings.TrimSpace(unit),
+			Operator:  defaultString(operator, ">"),
+			Threshold: configFloat(models.JSONB(item), "threshold", 0),
+			Severity:  defaultString(severity, "warning"),
+			Limit:     configInt(models.JSONB(item), "limit", 10),
+		})
+	}
+	return rules
+}
+
+func monitoringRuleMatched(value float64, operator string, threshold float64) bool {
+	switch strings.TrimSpace(operator) {
+	case ">":
+		return value > threshold
+	case ">=":
+		return value >= threshold
+	case "<":
+		return value < threshold
+	case "<=":
+		return value <= threshold
+	case "==", "=":
+		return value == threshold
+	case "!=":
+		return value != threshold
+	default:
+		return value > threshold
+	}
+}
+
+func sortMetricAlerts(alerts []ClusterMetricAlert, operator string) {
+	desc := operator == ">" || operator == ">="
+	sort.SliceStable(alerts, func(i, j int) bool {
+		left, right := 0.0, 0.0
+		if alerts[i].Value != nil {
+			left = *alerts[i].Value
+		}
+		if alerts[j].Value != nil {
+			right = *alerts[j].Value
+		}
+		if desc {
+			return left > right
+		}
+		return left < right
+	})
+}
+
+func configFloat(config models.JSONB, key string, fallback float64) float64 {
+	if config == nil {
+		return fallback
+	}
+	value, ok := config[key]
+	if !ok {
+		return fallback
+	}
+	switch typed := value.(type) {
+	case float64:
+		return typed
+	case int:
+		return float64(typed)
+	case int64:
+		return float64(typed)
+	case string:
+		parsed, err := strconv.ParseFloat(typed, 64)
+		if err != nil {
+			return fallback
+		}
+		return parsed
+	default:
+		return fallback
 	}
 }
 

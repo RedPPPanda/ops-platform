@@ -22,6 +22,33 @@ export interface MetricProfileItem {
 
 export type MetricProfilePayload = Omit<MetricProfileItem, 'id' | 'data_source' | 'cluster' | 'node' | 'created_at' | 'updated_at'>
 
+export interface MetricProfilePreviewPayload {
+  data_source_id: number
+  cluster_id?: number
+  node_id?: number
+  config: Record<string, unknown>
+  query: string
+  variables?: Record<string, string>
+}
+
+export interface MetricProfilePreviewSample {
+  metric: Record<string, string>
+  value?: number
+  observed_at?: string
+}
+
+export interface MetricProfilePreviewResponse {
+  data_source_id: number
+  rendered_query: string
+  variables: Record<string, string>
+  label_mapping: Record<string, string>
+  result_type: string
+  result_count: number
+  samples: MetricProfilePreviewSample[]
+  status: string
+  message: string
+}
+
 export async function getMetricProfiles(params: {
   page: number
   page_size: number
@@ -42,4 +69,8 @@ export async function updateMetricProfile(id: number, data: MetricProfilePayload
 
 export async function deleteMetricProfile(id: number): Promise<{ deleted: boolean }> {
   return request.delete(`/api/v1/metric-profiles/${id}`)
+}
+
+export async function previewMetricProfile(data: MetricProfilePreviewPayload): Promise<MetricProfilePreviewResponse> {
+  return request.post('/api/v1/metric-profiles/preview', data)
 }

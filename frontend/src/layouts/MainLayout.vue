@@ -1,13 +1,16 @@
 <template>
   <el-container class="layout">
     <el-aside width="220px" class="aside">
-      <div class="logo">Ops Platform</div>
+      <div class="logo">
+        <span class="logo-mark">OP</span>
+        <span>Ops Platform</span>
+      </div>
 
       <el-menu
         :default-active="route.path"
         router
-        background-color="#1f2937"
-        text-color="#d1d5db"
+        background-color="#111827"
+        text-color="#cbd5e1"
         active-text-color="#ffffff"
       >
         <el-menu-item index="/dashboard">
@@ -47,7 +50,7 @@
 
     <el-container>
       <el-header class="header">
-        <div>运维管理平台</div>
+        <div class="header-title">运维管理平台</div>
         <div class="user-area">
           <span>{{ authStore.user?.username || 'admin' }}</span>
           <el-button :icon="SwitchButton" size="small" @click="authStore.logout()">退出</el-button>
@@ -84,15 +87,31 @@ onMounted(() => {
 
 .aside {
   background: var(--ops-sidebar);
+  border-right: 1px solid #1f2937;
 }
 
 .logo {
-  height: 56px;
-  line-height: 56px;
+  height: 60px;
+  padding: 0 16px;
   color: #ffffff;
-  text-align: center;
-  font-weight: bold;
-  border-bottom: 1px solid #374151;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700;
+  border-bottom: 1px solid #273244;
+}
+
+.logo-mark {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #1f6feb;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 800;
 }
 
 .header {
@@ -101,6 +120,13 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  height: 60px;
+  padding: 0 22px;
+}
+
+.header-title {
+  color: var(--ops-text);
+  font-weight: 700;
 }
 
 .user-area {
@@ -111,6 +137,21 @@ onMounted(() => {
 
 .main {
   background: var(--ops-bg);
-  padding: 20px;
+  padding: 22px;
+}
+
+:deep(.el-menu) {
+  border-right: 0;
+  padding: 10px;
+}
+
+:deep(.el-menu-item) {
+  height: 42px;
+  margin: 4px 0;
+  border-radius: 7px;
+}
+
+:deep(.el-menu-item.is-active) {
+  background: var(--ops-sidebar-active);
 }
 </style>

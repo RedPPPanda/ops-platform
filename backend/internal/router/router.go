@@ -236,6 +236,12 @@ func SetupRouter() *gin.Engine {
 				middleware.Audit("metric_profile.create", "metric_profile"),
 				api.CreateMetricProfile,
 			)
+			metricProfileRoutes.POST(
+				"/preview",
+				middleware.RequirePermission("metric_profile_read_list"),
+				middleware.Audit("metric_profile.preview", "metric_profile"),
+				api.PreviewMetricProfile,
+			)
 			metricProfileRoutes.PUT(
 				"/:id",
 				middleware.RequirePermission("metric_profile_write_update"),
@@ -278,6 +284,12 @@ func SetupRouter() *gin.Engine {
 				api.GetClusterMetrics,
 			)
 			assetRoutes.GET(
+				"/clusters/:id/monitoring",
+				middleware.RequirePermission("asset_read_cluster"),
+				middleware.Audit("asset.cluster.monitoring", "cluster"),
+				api.GetClusterMonitoring,
+			)
+			assetRoutes.GET(
 				"/clusters/:id/node-table-metrics",
 				middleware.RequirePermission("asset_read_node"),
 				middleware.Audit("asset.cluster.node_table_metrics", "node"),
@@ -312,6 +324,18 @@ func SetupRouter() *gin.Engine {
 				middleware.RequirePermission("asset_read_node"),
 				middleware.Audit("asset.node.read", "node"),
 				api.ListNodes,
+			)
+			assetRoutes.GET(
+				"/nodes/export",
+				middleware.RequirePermission("asset_read_node"),
+				middleware.Audit("asset.node.export", "node"),
+				api.ExportNodes,
+			)
+			assetRoutes.POST(
+				"/nodes/import",
+				middleware.RequirePermission("asset_write_node"),
+				middleware.Audit("asset.node.import", "node"),
+				api.ImportNodes,
 			)
 			assetRoutes.GET(
 				"/nodes/:id",

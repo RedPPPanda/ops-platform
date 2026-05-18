@@ -53,6 +53,83 @@
       </div>
     </section>
 
+    <section class="panel panel-body">
+      <div class="panel-heading">
+        <div>
+          <div class="panel-title compact-title">监控异常</div>
+          <div class="panel-subtitle">基于节点状态、观测时效和可配置监控规则</div>
+        </div>
+        <el-tag :type="monitoringLevel.type">{{ monitoringLevel.text }}</el-tag>
+      </div>
+      <div class="monitor-grid">
+        <div class="monitor-card danger">
+          <span>离线节点</span>
+          <strong>{{ monitoring?.offline_nodes.length ?? 0 }}</strong>
+        </div>
+        <div class="monitor-card warning">
+          <span>疑似异常</span>
+          <strong>{{ monitoring?.stale_nodes.length ?? 0 }}</strong>
+        </div>
+        <div class="monitor-card neutral">
+          <span>状态未知</span>
+          <strong>{{ monitoring?.unknown_nodes.length ?? 0 }}</strong>
+        </div>
+        <div class="monitor-card warning">
+          <span>观测过旧</span>
+          <strong>{{ monitoring?.old_observed_nodes.length ?? 0 }}</strong>
+        </div>
+        <div class="monitor-card danger">
+          <span>指标告警</span>
+          <strong>{{ monitoring?.metric_alerts.length ?? 0 }}</strong>
+        </div>
+      </div>
+
+      <el-tabs class="monitor-tabs">
+        <el-tab-pane label="异常节点">
+          <el-table :data="monitorNodes" size="small" border>
+            <el-table-column prop="hostname" label="主机名" min-width="170" />
+            <el-table-column prop="role" label="角色" width="110" />
+            <el-table-column prop="status" label="状态" width="110">
+              <template #default="{ row }">
+                <el-tag :type="nodeStatusType(row.status)" size="small">{{ row.status }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="观测时间" min-width="170">
+              <template #default="{ row }">{{ formatTime(row.last_observed_at) }}</template>
+            </el-table-column>
+            <el-table-column prop="message" label="说明" min-width="180" />
+            <el-table-column label="操作" width="90">
+              <template #default="{ row }">
+                <el-button size="small" @click="router.push(`/assets/nodes/${row.id}`)">详情</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+        <el-tab-pane label="指标告警">
+          <el-table :data="monitoring?.metric_alerts || []" size="small" border>
+            <el-table-column prop="title" label="规则" min-width="150" />
+            <el-table-column prop="hostname" label="主机名" min-width="160" />
+            <el-table-column label="值" width="120">
+              <template #default="{ row }">{{ formatMetricValue(row.value) }}{{ row.unit || '' }}</template>
+            </el-table-column>
+            <el-table-column prop="severity" label="等级" width="100">
+              <template #default="{ row }">
+                <el-tag :type="row.severity === 'critical' ? 'danger' : 'warning'" size="small">{{ row.severity }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="观测时间" min-width="170">
+              <template #default="{ row }">{{ formatTime(row.observed_at) }}</template>
+            </el-table-column>
+            <el-table-column prop="message" label="说明" min-width="180" />
+          </el-table>
+        </el-tab-pane>
+      </el-tabs>
+      <div class="summary-meta">
+        <span>来源：{{ monitoring?.source || '-' }}</span>
+        <span>观测时间：{{ formatTime(monitoring?.observed_at) }}</span>
+      </div>
+    </section>
+
     <div class="detail-grid">
       <section class="panel panel-body">
         <div class="panel-title">基础信息</div>
@@ -140,8 +217,11 @@ import {
   getClusterMetrics,
   getClusterNodes,
   getClusterNodeTableMetrics,
+  getClusterMonitoring,
   getClusterStatus,
   type ClusterDetail,
+  type ClusterMonitoringNode,
+  type ClusterMonitoringSummary,
   type ClusterMetricsResponse,
   type ClusterStatusSummary,
   type NodeMetricPanel,
@@ -159,6 +239,7 @@ const loading = ref(false)
 const detail = ref<ClusterDetail | null>(null)
 const statusSummary = ref<ClusterStatusSummary | null>(null)
 const metricsSummary = ref<ClusterMetricsResponse | null>(null)
+const monitoring = ref<ClusterMonitoringSummary | null>(null)
 const metricPanels = ref<NodeMetricPanel[]>([])
 const tableMetricColumns = ref<NodeTableMetricColumn[]>([])
 const tableMetricRows = ref<Record<number, NodeTableMetricRow>>({})
@@ -170,19 +251,43 @@ const status = ref('')
 const sortBy = ref('hostname')
 const sortOrder = ref<'asc' | 'desc'>('asc')
 const statusItems = computed(() => statusSummary.value?.status_counts || detail.value?.status_counts || [])
+const monitorNodes = computed<ClusterMonitoringNode[]>(() => {
+  const current = monitoring.value
+  if (!current) return []
+  const items = [...current.offline_nodes, ...current.stale_nodes, ...current.unknown_nodes, ...current.old_observed_nodes]
+  const seen = new Set<number>()
+  return items.filter((item) => {
+    if (seen.has(item.id)) return false
+    seen.add(item.id)
+    return true
+  })
+})
+const monitoringLevel = computed(() => {
+  const current = monitoring.value
+  if (!current) return { text: '无数据', type: 'info' as const }
+  if (current.offline_nodes.length || current.metric_alerts.some((item) => item.severity === 'critical')) {
+    return { text: '需要关注', type: 'danger' as const }
+  }
+  if (current.stale_nodes.length || current.unknown_nodes.length || current.old_observed_nodes.length || current.metric_alerts.length) {
+    return { text: '存在波动', type: 'warning' as const }
+  }
+  return { text: '正常', type: 'success' as const }
+})
 
 async function loadData() {
   loading.value = true
   try {
-    const [clusterRes, statusRes, metricsRes] = await Promise.all([
+    const [clusterRes, statusRes, metricsRes, monitoringRes] = await Promise.all([
       getCluster(clusterID),
       getClusterStatus(clusterID),
       getClusterMetrics(clusterID),
+      getClusterMonitoring(clusterID),
       loadNodes(),
     ])
     detail.value = clusterRes
     statusSummary.value = statusRes
     metricsSummary.value = metricsRes
+    monitoring.value = monitoringRes
     metricPanels.value = metricsRes.panels || []
   } catch (error) {
     ElMessage.error('加载集群详情失败')
@@ -296,6 +401,23 @@ onMounted(loadData)
   margin-bottom: 14px;
 }
 
+.compact-title {
+  margin-bottom: 4px;
+}
+
+.panel-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.panel-subtitle {
+  color: var(--ops-text-muted);
+  font-size: 13px;
+}
+
 .info-list {
   margin: 0;
   display: grid;
@@ -386,6 +508,49 @@ onMounted(loadData)
   white-space: nowrap;
 }
 
+.monitor-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.monitor-card {
+  border: 1px solid var(--ops-border);
+  border-radius: var(--ops-radius);
+  padding: 14px;
+  background: var(--ops-surface-muted);
+}
+
+.monitor-card span {
+  display: block;
+  color: var(--ops-text-muted);
+  font-size: 13px;
+}
+
+.monitor-card strong {
+  display: block;
+  margin-top: 8px;
+  color: var(--ops-text);
+  font-size: 26px;
+  line-height: 1;
+}
+
+.monitor-card.danger strong {
+  color: var(--ops-danger);
+}
+
+.monitor-card.warning strong {
+  color: var(--ops-warning);
+}
+
+.monitor-card.neutral strong {
+  color: var(--ops-text-muted);
+}
+
+.monitor-tabs {
+  margin-top: 14px;
+}
+
 .role-list div {
   display: flex;
   align-items: center;
@@ -424,6 +589,10 @@ onMounted(loadData)
 
   .metric-grid {
     grid-template-columns: 1fr;
+  }
+
+  .monitor-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>

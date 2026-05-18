@@ -63,6 +63,9 @@
               <el-option label="unknown" value="unknown" />
               <el-option label="maintenance" value="maintenance" />
             </el-select>
+            <input ref="nodeImportInput" type="file" accept=".csv,text/csv" class="hidden-file" @change="handleNodeImport" />
+            <el-button :icon="Download" @click="downloadNodes">导出节点</el-button>
+            <el-button :icon="Upload" @click="nodeImportInput?.click()">导入节点</el-button>
             <el-button type="primary" @click="openNodeCreate">新建节点</el-button>
           </div>
           <div class="panel-body">
@@ -184,14 +187,16 @@
 import { onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Refresh } from '@element-plus/icons-vue'
+import { Download, Refresh, Upload } from '@element-plus/icons-vue'
 import {
   createCluster,
   createNode,
   deleteCluster,
   deleteNode,
+  exportNodes,
   getClusters,
   getNodes,
+  importNodes,
   updateCluster,
   updateNode,
   type ClusterItem,
@@ -219,6 +224,7 @@ const nodeSortBy = ref('hostname')
 const nodeSortOrder = ref<'asc' | 'desc'>('asc')
 const clusterDialogVisible = ref(false)
 const nodeDialogVisible = ref(false)
+const nodeImportInput = ref<HTMLInputElement | null>(null)
 const editingCluster = ref<ClusterItem | null>(null)
 const editingNode = ref<NodeItem | null>(null)
 
@@ -399,6 +405,44 @@ async function removeNode(node: NodeItem) {
   }
 }
 
+async function downloadNodes() {
+  try {
+    const blob = await exportNodes({
+      keyword: nodeKeyword.value,
+      cluster_id: nodeClusterID.value,
+      status: nodeStatus.value,
+      sort_by: nodeSortBy.value,
+      sort_order: nodeSortOrder.value,
+    })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = 'nodes.csv'
+    link.click()
+    URL.revokeObjectURL(url)
+  } catch (error) {
+    ElMessage.error('导出节点失败')
+  }
+}
+
+async function handleNodeImport(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  try {
+    const report = await importNodes(file)
+    ElMessage.success(`导入完成：新增 ${report.created}，更新 ${report.updated}，跳过 ${report.skipped}`)
+    if (report.errors?.length) {
+      ElMessage.warning(report.errors.slice(0, 3).join('；'))
+    }
+    await loadNodes()
+  } catch (error) {
+    ElMessage.error('导入节点失败')
+  } finally {
+    input.value = ''
+  }
+}
+
 function nodeStatusType(status: string) {
   if (status === 'online') return 'success'
   if (status === 'offline') return 'danger'
@@ -464,5 +508,9 @@ onMounted(loadData)
 
 .full-width {
   width: 100%;
+}
+
+.hidden-file {
+  display: none;
 }
 </style>
