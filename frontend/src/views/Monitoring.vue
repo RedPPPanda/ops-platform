@@ -71,8 +71,8 @@
 
         <div class="trend-toolbar">
           <el-radio-group v-model="trendScope" @change="handleTrendScopeChange">
-            <el-radio-button label="cluster">集群趋势</el-radio-button>
-            <el-radio-button label="node">节点趋势</el-radio-button>
+            <el-radio-button value="cluster">集群趋势</el-radio-button>
+            <el-radio-button value="node">节点趋势</el-radio-button>
           </el-radio-group>
           <el-select
             v-if="trendScope === 'node'"
