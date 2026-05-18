@@ -212,7 +212,6 @@ import {
 
 interface AssetNodeMetricColumn extends NodeTableMetricColumn {
   id: string
-  cluster_id: number
 }
 
 const router = useRouter()
@@ -320,9 +319,9 @@ async function loadNodeMetricColumns() {
     const rows: Record<number, NodeTableMetricRow> = {}
     for (const response of responses) {
       for (const column of response.columns || []) {
-        const id = `${response.cluster_id}:${column.key}`
+        const id = column.key
         if (!columns.some((item) => item.id === id)) {
-          columns.push({ ...column, id, cluster_id: response.cluster_id })
+          columns.push({ ...column, id })
         }
       }
       for (const row of response.rows || []) {
@@ -505,15 +504,18 @@ function formatTime(value?: string | null) {
 }
 
 function formatNodeMetric(node: NodeItem, column: AssetNodeMetricColumn) {
-  if (node.cluster_id !== column.cluster_id) return '-'
   const item = nodeMetricRows.value[node.id]?.values[column.key]
   if (!item || item.status === 'no_data') return '-'
   if (item.message) return item.message
   const value = item.value
   if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
-  if (column.type === 'status') return value > 0 ? '在线' : '离线'
+  if (isStatusColumn(column)) return value > 0 ? '在线' : '离线'
   const formatted = Math.abs(value) >= 100 ? value.toFixed(0) : Math.abs(value) >= 10 ? value.toFixed(1) : value.toFixed(2)
   return `${formatted}${column.unit || ''}`
+}
+
+function isStatusColumn(column: NodeTableMetricColumn) {
+  return column.type === 'status' || (!column.unit && (column.key === 'node_up' || column.key === 'up' || column.title === '在线' || column.title === '状态'))
 }
 
 function handleNodeSortChange(event: { prop?: string; order?: string | null }) {

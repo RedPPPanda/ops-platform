@@ -348,6 +348,7 @@ func GetClusterMetrics(c *gin.Context) {
 		}
 		cached.CacheKey = cacheKey
 		cached.CacheHit = true
+		normalizeMetricResponsePanels(cached.Panels)
 		c.JSON(http.StatusOK, cached)
 		return
 	}
@@ -767,6 +768,7 @@ func GetNodeMetrics(c *gin.Context) {
 		}
 		cached.CacheKey = cacheKey
 		cached.CacheHit = true
+		normalizeMetricResponsePanels(cached.Panels)
 		c.JSON(http.StatusOK, cached)
 		return
 	}
@@ -1214,7 +1216,7 @@ func metricPanelsFrom(config models.JSONB, key string) []metricPanelConfig {
 		panels = append(panels, metricPanelConfig{
 			Key:        strings.TrimSpace(key),
 			Title:      strings.TrimSpace(title),
-			Type:       defaultString(panelType, "stat"),
+			Type:       normalizeMetricPanelType(panelType, key, title, query, unit),
 			Unit:       strings.TrimSpace(unit),
 			Query:      strings.TrimSpace(query),
 			TTLSeconds: configInt(models.JSONB(panelMap), "ttl_seconds", 0),
@@ -1222,6 +1224,22 @@ func metricPanelsFrom(config models.JSONB, key string) []metricPanelConfig {
 	}
 
 	return panels
+}
+
+func normalizeMetricPanelType(panelType string, key string, title string, query string, unit string) string {
+	panelType = strings.TrimSpace(panelType)
+	if panelType != "" && panelType != "stat" {
+		return panelType
+	}
+
+	key = strings.ToLower(strings.TrimSpace(key))
+	title = strings.TrimSpace(title)
+	query = strings.TrimSpace(query)
+	unit = strings.TrimSpace(unit)
+	if unit == "" && (key == "node_up" || key == "up" || title == "在线" || title == "状态" || query == "up" || strings.HasPrefix(query, "up{")) {
+		return "status"
+	}
+	return defaultString(panelType, "stat")
 }
 
 func queryMetricPanel(ctx context.Context, dataSource models.DataSource, panel metricPanelConfig, renderedQuery string) NodeMetricPanel {
@@ -1254,6 +1272,12 @@ func queryMetricPanel(ctx context.Context, dataSource models.DataSource, panel m
 	item.Value = &value
 	item.ObservedAt = prometheusSampleTimestamp(queryResult.Data.Result[0])
 	return item
+}
+
+func normalizeMetricResponsePanels(panels []NodeMetricPanel) {
+	for index := range panels {
+		panels[index].Type = normalizeMetricPanelType(panels[index].Type, panels[index].Key, panels[index].Title, "", panels[index].Unit)
+	}
 }
 
 func firstNodeInstance(node models.Node) string {
@@ -1345,7 +1369,7 @@ func nodeTableMetricsSignature(nodes []models.Node, columns []metricPanelConfig)
 		parts = append(parts, fmt.Sprintf("node:%d:%s", node.ID, node.Hostname))
 	}
 	for _, column := range columns {
-		parts = append(parts, "column:"+column.Key+":"+column.Query)
+		parts = append(parts, "column:"+column.Key+":"+column.Title+":"+column.Type+":"+column.Unit+":"+column.Query)
 	}
 	sort.Strings(parts)
 	sum := sha1.Sum([]byte(strings.Join(parts, "|")))

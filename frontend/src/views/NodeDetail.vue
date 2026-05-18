@@ -67,7 +67,7 @@
             <el-tag size="small" :type="metricStatusType(panel.status)">{{ panel.status }}</el-tag>
           </div>
           <div class="metric-value">
-            {{ formatMetricValue(panel.value) }}<span v-if="panel.unit" class="metric-unit">{{ panel.unit }}</span>
+            {{ formatMetricPanelValue(panel) }}<span v-if="panel.unit && !isStatusPanel(panel)" class="metric-unit">{{ panel.unit }}</span>
           </div>
           <div class="metric-meta">{{ panel.message || formatTime(panel.observed_at) }}</div>
         </div>
@@ -149,6 +149,18 @@ function formatMetricValue(value?: number) {
   if (Math.abs(value) >= 100) return value.toFixed(0)
   if (Math.abs(value) >= 10) return value.toFixed(1)
   return value.toFixed(2)
+}
+
+function isStatusPanel(panel: NodeMetricPanel) {
+  return panel.type === 'status' || (!panel.unit && (panel.key === 'node_up' || panel.key === 'up' || panel.title === '在线' || panel.title === '状态'))
+}
+
+function formatMetricPanelValue(panel: NodeMetricPanel) {
+  if (isStatusPanel(panel)) {
+    if (typeof panel.value !== 'number' || !Number.isFinite(panel.value)) return '-'
+    return panel.value > 0 ? '在线' : '离线'
+  }
+  return formatMetricValue(panel.value)
 }
 
 function formatTime(value?: string | null) {
