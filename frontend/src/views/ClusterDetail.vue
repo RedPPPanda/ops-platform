@@ -17,16 +17,16 @@
         <div class="stat-value">{{ detail?.capacity.node_count ?? 0 }}</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">CPU 核数</div>
-        <div class="stat-value">{{ detail?.capacity.cpu_core ?? 0 }}</div>
+        <div class="stat-label">在线节点</div>
+        <div class="stat-value">{{ statusCount('online') }}</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">内存 GB</div>
-        <div class="stat-value">{{ detail?.capacity.memory_gb ?? 0 }}</div>
+        <div class="stat-label">异常节点</div>
+        <div class="stat-value">{{ abnormalNodeCount }}</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">GPU</div>
-        <div class="stat-value">{{ detail?.capacity.gpu_count ?? 0 }}</div>
+        <div class="stat-label">指标告警</div>
+        <div class="stat-value">{{ monitoring?.metric_alerts.length ?? 0 }}</div>
       </div>
     </div>
 
@@ -251,6 +251,11 @@ const status = ref('')
 const sortBy = ref('hostname')
 const sortOrder = ref<'asc' | 'desc'>('asc')
 const statusItems = computed(() => statusSummary.value?.status_counts || detail.value?.status_counts || [])
+const abnormalNodeCount = computed(() => {
+  const current = monitoring.value
+  if (!current) return 0
+  return current.offline_nodes.length + current.stale_nodes.length + current.unknown_nodes.length + current.old_observed_nodes.length
+})
 const monitorNodes = computed<ClusterMonitoringNode[]>(() => {
   const current = monitoring.value
   if (!current) return []
@@ -262,6 +267,10 @@ const monitorNodes = computed<ClusterMonitoringNode[]>(() => {
     return true
   })
 })
+
+function statusCount(statusName: string) {
+  return statusItems.value.find((item) => item.status === statusName)?.count || 0
+}
 const monitoringLevel = computed(() => {
   const current = monitoring.value
   if (!current) return { text: '无数据', type: 'info' as const }

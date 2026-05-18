@@ -19,16 +19,16 @@
         </div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">CPU 核数</div>
-        <div class="stat-value">{{ node?.cpu_core_count ?? 0 }}</div>
+        <div class="stat-label">最近观测</div>
+        <div class="stat-text">{{ formatTime(statusSnapshot?.observed_at || node?.last_observed_at) }}</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">内存 GB</div>
-        <div class="stat-value">{{ node?.memory_gb ?? 0 }}</div>
+        <div class="stat-label">角色</div>
+        <div class="stat-text">{{ node?.role || '-' }}</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">GPU</div>
-        <div class="stat-value">{{ node?.gpu_count ?? 0 }}</div>
+        <div class="stat-label">来源</div>
+        <div class="stat-text">{{ statusSnapshot?.source || '-' }}</div>
       </div>
     </div>
 
@@ -43,6 +43,9 @@
         <div><dt>系统</dt><dd>{{ node?.os || '-' }}</dd></div>
         <div><dt>内核</dt><dd>{{ node?.kernel || '-' }}</dd></div>
         <div><dt>架构</dt><dd>{{ node?.arch || '-' }}</dd></div>
+        <div><dt>CPU 核数</dt><dd>{{ node?.cpu_core_count || '-' }}</dd></div>
+        <div><dt>内存 GB</dt><dd>{{ node?.memory_gb || '-' }}</dd></div>
+        <div><dt>GPU</dt><dd>{{ node?.gpu_count || '-' }}</dd></div>
         <div><dt>最近观测</dt><dd>{{ formatTime(node?.last_observed_at) }}</dd></div>
         <div><dt>说明</dt><dd>{{ node?.description || '-' }}</dd></div>
       </dl>
@@ -174,6 +177,15 @@ onMounted(loadData)
 <style scoped>
 .status-value {
   margin-top: 12px;
+}
+
+.stat-text {
+  margin-top: 12px;
+  color: var(--ops-text);
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.35;
+  word-break: break-word;
 }
 
 .panel-title {

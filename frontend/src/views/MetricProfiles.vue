@@ -119,7 +119,35 @@
               <div><strong>{{ parsePanelArray(clusterPanelsText).length }}</strong><span>集群面板</span></div>
               <div><strong>{{ parsePanelArray(nodePanelsText).length }}</strong><span>节点面板</span></div>
               <div><strong>{{ parsePanelArray(nodeTableColumnsText).length }}</strong><span>节点列表列</span></div>
+              <div><strong>{{ alertRules.length }}</strong><span>告警规则</span></div>
             </div>
+
+            <div class="section-title">告警规则</div>
+            <div class="alert-rule-list">
+              <div v-for="(rule, index) in alertRules" :key="index" class="alert-rule-row">
+                <el-input v-model="rule.key" placeholder="规则标识" />
+                <el-input v-model="rule.title" placeholder="规则名称" />
+                <el-select v-model="rule.severity" placeholder="等级">
+                  <el-option label="warning" value="warning" />
+                  <el-option label="critical" value="critical" />
+                </el-select>
+                <el-select v-model="rule.operator" placeholder="条件">
+                  <el-option label=">" value=">" />
+                  <el-option label=">=" value=">=" />
+                  <el-option label="<" value="<" />
+                  <el-option label="<=" value="<=" />
+                  <el-option label="==" value="==" />
+                  <el-option label="!=" value="!=" />
+                </el-select>
+                <el-input-number v-model="rule.threshold" controls-position="right" />
+                <el-input v-model="rule.unit" placeholder="单位" />
+                <el-input-number v-model="rule.limit" :min="1" :max="100" controls-position="right" />
+                <el-button @click="removeAlertRule(index)">删除</el-button>
+                <el-input v-model="rule.query" class="alert-query" type="textarea" :rows="2" placeholder="PromQL" />
+              </div>
+              <el-button @click="addAlertRule">新增告警规则</el-button>
+            </div>
+
             <el-collapse v-model="templateSections" class="template-collapse">
               <el-collapse-item title="集群面板 JSON" name="cluster">
                 <el-input v-model="clusterPanelsText" type="textarea" :rows="8" placeholder="[]" />
@@ -244,6 +272,7 @@ const configText = ref('{}')
 const nodePanelsText = ref('[]')
 const nodeTableColumnsText = ref('[]')
 const clusterPanelsText = ref('[]')
+const alertRules = ref<AlertRuleForm[]>([])
 const previewSource = ref('status')
 const previewQuery = ref('up')
 const previewClusterID = ref<number | undefined>()
@@ -271,6 +300,17 @@ const form = reactive<MetricProfilePayload>({
 
 const labelMappings = ref<Array<{ key: string; value: string }>>([])
 
+interface AlertRuleForm {
+  key: string
+  title: string
+  query: string
+  operator: string
+  threshold: number
+  severity: string
+  unit: string
+  limit: number
+}
+
 const statusForm = reactive({
   query: 'up',
   stale_after_seconds: 300,
@@ -284,12 +324,17 @@ const previewPanelOptions = computed(() => {
     { prefix: 'node', label: '节点面板', text: nodePanelsText.value },
     { prefix: 'table', label: '节点列表列', text: nodeTableColumnsText.value },
   ]
-  return groups.flatMap((group) =>
+  const panelOptions = groups.flatMap((group) =>
     parsePanelArray(group.text).map((item, index) => ({
       value: `${group.prefix}:${index}`,
       label: `${group.label} / ${panelTitle(item, index)}`,
     })),
   )
+  const alertOptions = alertRules.value.map((rule, index) => ({
+    value: `alert:${index}`,
+    label: `告警规则 / ${rule.title || rule.key || `第 ${index + 1} 项`}`,
+  }))
+  return [...panelOptions, ...alertOptions]
 })
 
 async function loadData() {
@@ -330,6 +375,7 @@ function openCreate() {
   nodePanelsText.value = '[]'
   nodeTableColumnsText.value = '[]'
   clusterPanelsText.value = '[]'
+  alertRules.value = []
   previewSource.value = 'status'
   previewQuery.value = statusForm.query
   previewClusterID.value = form.cluster_id || clusters.value[0]?.id
@@ -357,6 +403,7 @@ function openEdit(item: MetricProfileItem) {
   nodePanelsText.value = JSON.stringify(configPanels(item.config || {}, 'node_panels'), null, 2)
   nodeTableColumnsText.value = JSON.stringify(configPanels(item.config || {}, 'node_table_columns'), null, 2)
   clusterPanelsText.value = JSON.stringify(configPanels(item.config || {}, 'cluster_panels'), null, 2)
+  alertRules.value = configAlertRules(item.config || {})
   previewSource.value = 'status'
   previewQuery.value = statusForm.query
   previewClusterID.value = item.cluster_id || item.cluster?.id || clusters.value[0]?.id
@@ -472,6 +519,7 @@ function buildConfig(extra: Record<string, unknown>, nodePanels: unknown[], node
     node_panels: nodePanels,
     node_table_columns: nodeTableColumns,
     cluster_panels: clusterPanels,
+    monitoring_rules: buildAlertRules(),
   }
 }
 
@@ -483,6 +531,7 @@ function advancedConfig(config: Record<string, unknown>) {
   delete result.node_panels
   delete result.node_table_columns
   delete result.cluster_panels
+  delete result.monitoring_rules
   delete result.cluster_label
   delete result.instance_label
   delete result.role_label
@@ -492,6 +541,55 @@ function advancedConfig(config: Record<string, unknown>) {
   delete result.offline_after_seconds
   delete result.cache_ttl_seconds
   return result
+}
+
+function configAlertRules(config: Record<string, unknown>): AlertRuleForm[] {
+  const raw = Array.isArray(config.monitoring_rules) ? config.monitoring_rules : []
+  return raw.filter((item) => item && typeof item === 'object').map((item, index) => {
+    const rule = item as Record<string, unknown>
+    return {
+      key: stringConfig(rule, 'key', `rule_${index + 1}`),
+      title: stringConfig(rule, 'title', stringConfig(rule, 'key', `规则 ${index + 1}`)),
+      query: stringConfig(rule, 'query', ''),
+      operator: stringConfig(rule, 'operator', '>'),
+      threshold: numberConfig(rule, 'threshold', 0),
+      severity: stringConfig(rule, 'severity', 'warning'),
+      unit: stringConfig(rule, 'unit', ''),
+      limit: numberConfig(rule, 'limit', 10),
+    }
+  })
+}
+
+function buildAlertRules() {
+  return alertRules.value
+    .map((rule) => ({
+      key: rule.key.trim(),
+      title: rule.title.trim(),
+      query: rule.query.trim(),
+      operator: rule.operator || '>',
+      threshold: Number(rule.threshold) || 0,
+      severity: rule.severity || 'warning',
+      unit: rule.unit.trim(),
+      limit: Number(rule.limit) || 10,
+    }))
+    .filter((rule) => rule.key && rule.title && rule.query)
+}
+
+function addAlertRule() {
+  alertRules.value.push({
+    key: `rule_${alertRules.value.length + 1}`,
+    title: '',
+    query: '',
+    operator: '>',
+    threshold: 0,
+    severity: 'warning',
+    unit: '',
+    limit: 10,
+  })
+}
+
+function removeAlertRule(index: number) {
+  alertRules.value.splice(index, 1)
 }
 
 function configPanels(config: Record<string, unknown>, key: 'node_panels' | 'node_table_columns' | 'cluster_panels') {
@@ -575,6 +673,12 @@ function syncPreviewQuery() {
 
   const [group, indexText] = previewSource.value.split(':')
   const index = Number(indexText)
+  if (group === 'alert') {
+    const query = alertRules.value[index]?.query
+    if (query) previewQuery.value = query
+    return
+  }
+
   const sourceText = group === 'cluster' ? clusterPanelsText.value : group === 'node' ? nodePanelsText.value : nodeTableColumnsText.value
   const panel = parsePanelArray(sourceText)[index]
   const query = panel?.query
@@ -714,7 +818,7 @@ onMounted(loadData)
 
 .template-summary {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
   margin: 12px 0;
 }
@@ -740,6 +844,37 @@ onMounted(loadData)
 
 .template-collapse {
   border-top: 1px solid var(--ops-border);
+  margin-top: 14px;
+}
+
+.alert-rule-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.alert-rule-row {
+  display: grid;
+  grid-template-columns:
+    minmax(120px, 0.9fr)
+    minmax(140px, 1fr)
+    120px
+    96px
+    130px
+    90px
+    120px
+    auto;
+  gap: 10px;
+  align-items: start;
+  padding: 12px;
+  border: 1px solid var(--ops-border);
+  border-radius: var(--ops-radius);
+  background: var(--ops-surface-muted);
+}
+
+.alert-query {
+  grid-column: 1 / -1;
 }
 
 .preview-picker {
@@ -777,8 +912,13 @@ onMounted(loadData)
 
 @media (max-width: 760px) {
   .form-grid,
-  .template-summary {
+  .template-summary,
+  .alert-rule-row {
     grid-template-columns: 1fr;
+  }
+
+  .alert-query {
+    grid-column: auto;
   }
 
   .compact-list {
