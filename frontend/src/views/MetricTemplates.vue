@@ -7,6 +7,7 @@
       </div>
       <el-space>
         <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
+        <el-button @click="openImportDialog">导入集群监控</el-button>
         <el-button type="primary" @click="openTemplateCreate">新建模板</el-button>
         <el-button @click="openBindingCreate">新建绑定</el-button>
       </el-space>
@@ -145,6 +146,20 @@
         <el-button type="primary" :loading="saving" @click="saveBinding">保存</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog v-model="importDialogVisible" title="导入集群监控模板" width="520px">
+      <el-form label-width="90px">
+        <el-form-item label="集群">
+          <el-select v-model="importClusterID" class="full-width" filterable>
+            <el-option v-for="cluster in clusters" :key="cluster.id" :label="`${cluster.name} / ${cluster.code}`" :value="cluster.id" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="importDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="importMonitoringTemplates">导入</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -160,6 +175,7 @@ import {
   deleteMetricTemplateBinding,
   getMetricTemplateBindings,
   getMetricTemplates,
+  importMonitoringPanelTemplates,
   updateMetricTemplate,
   updateMetricTemplateBinding,
   type MetricTemplateBindingItem,
@@ -180,10 +196,12 @@ const nodes = ref<NodeItem[]>([])
 const nodesLoading = ref(false)
 const templateDialogVisible = ref(false)
 const bindingDialogVisible = ref(false)
+const importDialogVisible = ref(false)
 const editingTemplate = ref<MetricTemplateItem | null>(null)
 const editingBinding = ref<MetricTemplateBindingItem | null>(null)
 const templateConfigText = ref('{}')
 const selectorText = ref('{}')
+const importClusterID = ref<number>()
 
 const templateTypeOptions = [
   { label: '节点健康列表', value: 'node_health_table' },
@@ -245,6 +263,29 @@ function openTemplateCreate() {
   Object.assign(templateForm, { name: '', type: 'node_health_table', enabled: true, config: {}, description: '' })
   templateConfigText.value = JSON.stringify(defaultTemplateConfig('node_health_table'), null, 2)
   templateDialogVisible.value = true
+}
+
+function openImportDialog() {
+  importClusterID.value = clusters.value[0]?.id
+  importDialogVisible.value = true
+}
+
+async function importMonitoringTemplates() {
+  if (!importClusterID.value) {
+    ElMessage.warning('请选择集群')
+    return
+  }
+  saving.value = true
+  try {
+    const res = await importMonitoringPanelTemplates(importClusterID.value)
+    ElMessage.success(`已导入 ${res.created_templates} 个模板，新增 ${res.created_bindings} 个绑定`)
+    importDialogVisible.value = false
+    await loadData()
+  } catch {
+    ElMessage.error('导入集群监控模板失败')
+  } finally {
+    saving.value = false
+  }
 }
 
 function openTemplateEdit(item: MetricTemplateItem) {

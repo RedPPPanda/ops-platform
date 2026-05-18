@@ -30,6 +30,19 @@ type MetricTemplateBindingRequest struct {
 	Enabled    bool         `json:"enabled"`
 }
 
+type ImportMonitoringTemplatesRequest struct {
+	ClusterID uint `json:"cluster_id" binding:"required"`
+}
+
+type ImportMonitoringTemplatesResponse struct {
+	ClusterID        uint     `json:"cluster_id"`
+	CreatedTemplates int      `json:"created_templates"`
+	CreatedBindings  int      `json:"created_bindings"`
+	SkippedTemplates int      `json:"skipped_templates"`
+	TemplateIDs      []uint   `json:"template_ids"`
+	Messages         []string `json:"messages"`
+}
+
 type MonitoringPanelGroup struct {
 	Type        string                    `json:"type"`
 	Title       string                    `json:"title"`
@@ -102,6 +115,75 @@ func ListMonitoringPanelGroups(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"groups": groups})
+}
+
+func ImportMonitoringTemplates(c *gin.Context) {
+	var req ImportMonitoringTemplatesRequest
+	if err := c.ShouldBindJSON(&req); err != nil || req.ClusterID == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		return
+	}
+
+	var cluster models.Cluster
+	if err := database.DB.Where("id = ?", req.ClusterID).First(&cluster).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "cluster not found"})
+		return
+	}
+
+	response := ImportMonitoringTemplatesResponse{
+		ClusterID:   cluster.ID,
+		TemplateIDs: []uint{},
+		Messages:    []string{},
+	}
+	for _, item := range monitoringTemplateImportItems(cluster) {
+		var template models.MetricTemplate
+		err := database.DB.Where("name = ? AND type = ?", item.Name, item.Type).First(&template).Error
+		if err != nil {
+			template = models.MetricTemplate{
+				Name:        item.Name,
+				Type:        item.Type,
+				Enabled:     true,
+				Config:      item.Config,
+				Description: item.Description,
+			}
+			if err := database.DB.Create(&template).Error; err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "create monitoring template failed"})
+				return
+			}
+			response.CreatedTemplates += 1
+		} else {
+			response.SkippedTemplates += 1
+		}
+		response.TemplateIDs = append(response.TemplateIDs, template.ID)
+
+		var count int64
+		if err := database.DB.Model(&models.MetricTemplateBinding{}).
+			Where("template_id = ? AND target_type = ? AND cluster_id = ?", template.ID, "cluster", cluster.ID).
+			Count(&count).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "count monitoring template bindings failed"})
+			return
+		}
+		if count > 0 {
+			continue
+		}
+
+		clusterID := cluster.ID
+		binding := models.MetricTemplateBinding{
+			TemplateID: template.ID,
+			TargetType: "cluster",
+			ClusterID:  &clusterID,
+			Selector:   models.JSONB{},
+			Priority:   item.Priority,
+			Enabled:    true,
+		}
+		if err := database.DB.Create(&binding).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "create monitoring template binding failed"})
+			return
+		}
+		response.CreatedBindings += 1
+	}
+
+	c.JSON(http.StatusOK, response)
 }
 
 func CreateMetricTemplate(c *gin.Context) {
@@ -249,6 +331,108 @@ func DeleteMetricTemplateBinding(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"deleted": true})
+}
+
+type monitoringTemplateImportItem struct {
+	Name        string
+	Type        string
+	Description string
+	Priority    int
+	Config      models.JSONB
+}
+
+func monitoringTemplateImportItems(cluster models.Cluster) []monitoringTemplateImportItem {
+	prefix := cluster.Code
+	if prefix == "" {
+		prefix = cluster.Name
+	}
+	return []monitoringTemplateImportItem{
+		{
+			Name:        prefix + " 性能监控",
+			Type:        "cluster_panel",
+			Description: "当前集群 CPU、内存和负载趋势，用于容量规划和性能分析",
+			Priority:    100,
+			Config: models.JSONB{
+				"title": "性能监控",
+				"panels": []any{
+					monitoringImportPanel("cpu_usage", "CPU 使用率", "line", "%", `(1 - avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100`),
+					monitoringImportPanel("memory_usage", "内存使用率", "line", "%", `(1 - sum by (cluster) (node_memory_MemAvailable_bytes{cluster="$cluster"}) / sum by (cluster) (node_memory_MemTotal_bytes{cluster="$cluster"})) * 100`),
+					monitoringImportPanel("load1", "平均 Load1", "line", "", `avg by (cluster) (ce_node_load1{cluster="$cluster"}) or avg by (cluster) (node_load1{cluster="$cluster"})`),
+				},
+			},
+		},
+		{
+			Name:        prefix + " 加速卡监控",
+			Type:        "gpu_panel",
+			Description: "当前集群 GPU/加速卡利用率、温度、功率和显存使用率趋势",
+			Priority:    120,
+			Config: models.JSONB{
+				"title": "加速卡监控",
+				"panels": []any{
+					monitoringImportPanel("gpu_utilization", "GPU 利用率", "line", "%", `avg by (cluster) (DCGM_FI_DEV_GPU_UTIL{cluster="$cluster"}) or avg by (cluster) (nvidia_smi_utilization_gpu_ratio{cluster="$cluster"} * 100)`),
+					monitoringImportPanel("gpu_memory_usage", "显存使用率", "line", "%", `(sum by (cluster) (DCGM_FI_DEV_FB_USED{cluster="$cluster"}) / sum by (cluster) (DCGM_FI_DEV_FB_USED{cluster="$cluster"} + DCGM_FI_DEV_FB_FREE{cluster="$cluster"})) * 100`),
+					monitoringImportPanel("gpu_temperature", "GPU 温度", "line", "C", `avg by (cluster) (DCGM_FI_DEV_GPU_TEMP{cluster="$cluster"}) or avg by (cluster) (nvidia_smi_temperature_gpu{cluster="$cluster"})`),
+					monitoringImportPanel("gpu_power", "GPU 功率", "line", "W", `avg by (cluster) (DCGM_FI_DEV_POWER_USAGE{cluster="$cluster"}) or avg by (cluster) (nvidia_smi_power_draw_watts{cluster="$cluster"})`),
+				},
+			},
+		},
+		{
+			Name:        prefix + " 硬件监控",
+			Type:        "hardware_panel",
+			Description: "当前集群电压、温度、风扇转速等硬件传感器趋势",
+			Priority:    130,
+			Config: models.JSONB{
+				"title": "硬件监控",
+				"panels": []any{
+					monitoringImportPanel("hardware_temperature", "硬件温度", "line", "C", `avg by (cluster) (ipmi_temperature_celsius{cluster="$cluster"})`),
+					monitoringImportPanel("fan_speed", "风扇转速", "line", "RPM", `avg by (cluster) (ipmi_fan_speed_rpm{cluster="$cluster"})`),
+					monitoringImportPanel("voltage", "电压", "line", "V", `avg by (cluster) (ipmi_voltage_volts{cluster="$cluster"})`),
+				},
+			},
+		},
+		{
+			Name:        prefix + " 存储监控",
+			Type:        "storage_panel",
+			Description: "当前集群文件系统容量、inode、磁盘吞吐和 IO wait 趋势；不包含 Lustre 专用指标",
+			Priority:    140,
+			Config: models.JSONB{
+				"title": "存储和文件系统监控",
+				"panels": []any{
+					monitoringImportPanel("filesystem_usage", "文件系统使用率", "line", "%", `(1 - sum by (cluster) (node_filesystem_avail_bytes{cluster="$cluster",fstype!~"tmpfs|overlay"}) / sum by (cluster) (node_filesystem_size_bytes{cluster="$cluster",fstype!~"tmpfs|overlay"})) * 100`),
+					monitoringImportPanel("inode_usage", "Inode 使用率", "line", "%", `(1 - sum by (cluster) (node_filesystem_files_free{cluster="$cluster",fstype!~"tmpfs|overlay"}) / sum by (cluster) (node_filesystem_files{cluster="$cluster",fstype!~"tmpfs|overlay"})) * 100`),
+					monitoringImportPanel("disk_read", "磁盘读取", "line", "B/s", `sum by (cluster) (rate(node_disk_read_bytes_total{cluster="$cluster"}[5m]))`),
+					monitoringImportPanel("disk_write", "磁盘写入", "line", "B/s", `sum by (cluster) (rate(node_disk_written_bytes_total{cluster="$cluster"}[5m]))`),
+					monitoringImportPanel("io_wait", "IO Wait", "line", "%", `avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="iowait"}[5m])) * 100`),
+				},
+			},
+		},
+		{
+			Name:        prefix + " 作业调度监控",
+			Type:        "job_panel",
+			Description: "当前集群 Slurm 作业数量、排队时间、核数分配和核心小时趋势",
+			Priority:    150,
+			Config: models.JSONB{
+				"title": "作业调度监控",
+				"panels": []any{
+					monitoringImportPanel("running_jobs", "运行作业数", "line", "", `sum by (cluster) (slurm_jobs_running{cluster="$cluster"})`),
+					monitoringImportPanel("pending_jobs", "排队作业数", "line", "", `sum by (cluster) (slurm_jobs_pending{cluster="$cluster"})`),
+					monitoringImportPanel("avg_pending_seconds", "平均排队时间", "line", "s", `avg by (cluster) (slurm_job_pending_seconds{cluster="$cluster"})`),
+					monitoringImportPanel("allocated_cores", "已分配核数", "line", "", `sum by (cluster) (slurm_cpus_allocated{cluster="$cluster"})`),
+					monitoringImportPanel("core_hours", "核心小时", "line", "h", `sum by (cluster) (increase(slurm_job_core_seconds_total{cluster="$cluster"}[1h])) / 3600`),
+				},
+			},
+		},
+	}
+}
+
+func monitoringImportPanel(key string, title string, panelType string, unit string, query string) models.JSONB {
+	return models.JSONB{
+		"key":   key,
+		"title": title,
+		"type":  panelType,
+		"unit":  unit,
+		"query": query,
+	}
 }
 
 func defaultMonitoringPanelGroups() []MonitoringPanelGroup {
