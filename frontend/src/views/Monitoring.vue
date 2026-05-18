@@ -256,7 +256,6 @@ const nodeTrendDefinitions: TrendDefinition[] = [
     query: 'sum by (instance) (rate(node_network_transmit_bytes_total{instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
   },
 ]
-const trendCards = ref<TrendCard[]>(defaultTrendCards())
 
 const selectedCluster = computed(() => clusters.value.find((item) => item.id === selectedClusterID.value))
 const selectedNode = computed(() => nodes.value.find((item) => item.id === selectedNodeID.value))
@@ -265,6 +264,7 @@ const trendLegend = computed(() => {
   if (trendScope.value === 'node') return selectedNode.value?.hostname || '节点'
   return selectedCluster.value?.name || '集群'
 })
+const trendCards = ref<TrendCard[]>(defaultTrendCards())
 const monitorNodes = computed<ClusterMonitoringNode[]>(() => {
   const current = monitoring.value
   if (!current) return []

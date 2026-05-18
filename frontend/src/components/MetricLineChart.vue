@@ -25,7 +25,7 @@
         </g>
       </svg>
       <div v-if="hoverPoint && hoverValue" class="metric-chart__tooltip" :style="tooltipStyle">
-        <strong>{{ formatValueWithUnit(hoverValue.value, unit || '') }}</strong>
+        <strong>{{ formatValueWithUnit(hoverValue.value, props.unit || '') }}</strong>
         <span>{{ new Date(hoverValue.timestamp).toLocaleString() }}</span>
       </div>
       <div v-if="!path" class="metric-chart__empty">{{ emptyText }}</div>
