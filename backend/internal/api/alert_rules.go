@@ -266,7 +266,7 @@ func alertRuleFromRequest(req AlertRuleRequest) (models.AlertRule, error) {
 
 func evaluateClusterAlertRules(ctx context.Context, cluster models.Cluster, now time.Time, activeFingerprints map[string]struct{}, evaluatedRuleIDs map[uint]struct{}) AlertEvaluationResult {
 	result := AlertEvaluationResult{}
-	dataSource, config, ok, err := clusterMetricProfile(cluster)
+	dataSource, config, ok, err := clusterMonitoringDataSource(cluster)
 	if err != nil || !ok {
 		result.Errors++
 		return result

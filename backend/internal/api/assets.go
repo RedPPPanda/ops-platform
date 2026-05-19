@@ -354,9 +354,9 @@ func GetClusterMetrics(c *gin.Context) {
 		return
 	}
 
-	dataSource, config, ok, err := clusterMetricProfile(cluster)
+	dataSource, config, ok, err := clusterMonitoringDataSource(cluster)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster metric profile failed"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster monitoring data source failed"})
 		return
 	}
 	if !ok {
@@ -378,7 +378,7 @@ func GetClusterMetrics(c *gin.Context) {
 		CacheKey:   cacheKey,
 		Panels:     make([]NodeMetricPanel, 0, len(panels)),
 	}
-	ttl := profileCacheTTL(config, 60)
+	ttl := monitoringConfigCacheTTL(config, 60)
 
 	for _, panel := range panels {
 		renderedQuery := renderMetricQuery(panel.Query, cluster.Code, "", "")
@@ -420,9 +420,9 @@ func GetClusterMonitoring(c *gin.Context) {
 		MetricAlerts:     []ClusterMetricAlert{},
 	}
 
-	_, config, ok, err := clusterMetricProfile(cluster)
+	_, config, ok, err := clusterMonitoringDataSource(cluster)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster metric profile failed"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster monitoring data source failed"})
 		return
 	}
 	_, offlineAfter := freshnessDurations(config)
@@ -494,9 +494,9 @@ func GetClusterNodeTableMetrics(c *gin.Context) {
 		return
 	}
 
-	dataSource, config, ok, err := clusterMetricProfile(cluster)
+	dataSource, config, ok, err := clusterMonitoringDataSource(cluster)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "load node table metric profile failed"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load node table monitoring data source failed"})
 		return
 	}
 	columns, templateSource := nodeHealthTableColumns(cluster, nodes, config)
@@ -529,7 +529,7 @@ func GetClusterNodeTableMetrics(c *gin.Context) {
 		Columns:    make([]NodeTableMetricColumn, 0, len(columns)),
 		Rows:       nodeTableRows(nodes),
 	}
-	ttl := profileCacheTTL(config, 60)
+	ttl := monitoringConfigCacheTTL(config, 60)
 
 	rowIndex := make(map[string]int, len(nodes))
 	for index, row := range response.Rows {
@@ -803,9 +803,9 @@ func GetNodeMetrics(c *gin.Context) {
 		return
 	}
 
-	dataSource, config, ok, err := nodeMetricProfile(node)
+	dataSource, config, ok, err := nodeMonitoringDataSource(node)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "load node metric profile failed"})
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load node monitoring data source failed"})
 		return
 	}
 	if !ok {
@@ -828,7 +828,7 @@ func GetNodeMetrics(c *gin.Context) {
 		CacheKey:   cacheKey,
 		Panels:     make([]NodeMetricPanel, 0, len(panels)),
 	}
-	ttl := profileCacheTTL(config, 60)
+	ttl := monitoringConfigCacheTTL(config, 60)
 
 	for _, panel := range panels {
 		renderedQuery := renderMetricQuery(panel.Query, node.Cluster.Code, node.Hostname, instance)
@@ -1125,19 +1125,7 @@ func dataSourceExists(id uint) bool {
 	return err == nil && count > 0
 }
 
-func clusterMetricProfile(cluster models.Cluster) (models.DataSource, models.JSONB, bool, error) {
-	var profile models.MetricProfile
-	baseQuery := func() *gorm.DB {
-		return database.DB.Where("enabled = ?", true).Order("priority ASC, id ASC")
-	}
-
-	if err := baseQuery().Where("scope_type = ? AND cluster_id = ?", "cluster", cluster.ID).First(&profile).Error; err == nil {
-		return dataSourceWithClusterProfile(profile, cluster)
-	}
-	if err := baseQuery().Where("scope_type = ?", "global").First(&profile).Error; err == nil {
-		return dataSourceWithClusterProfile(profile, cluster)
-	}
-
+func clusterMonitoringDataSource(cluster models.Cluster) (models.DataSource, models.JSONB, bool, error) {
 	var dataSource models.DataSource
 	err := database.DB.Joins("JOIN data_source_clusters ON data_source_clusters.data_source_id = data_sources.id").
 		Where("data_sources.type = ? AND data_source_clusters.cluster_id = ?", "prometheus", cluster.ID).
@@ -1153,31 +1141,7 @@ func clusterMetricProfile(cluster models.Cluster) (models.DataSource, models.JSO
 	return dataSource, ensureJSONB(dataSource.Config), true, nil
 }
 
-func dataSourceWithClusterProfile(profile models.MetricProfile, cluster models.Cluster) (models.DataSource, models.JSONB, bool, error) {
-	var dataSource models.DataSource
-	if err := database.DB.Where("id = ?", profile.DataSourceID).First(&dataSource).Error; err != nil {
-		return models.DataSource{}, nil, false, err
-	}
-	config := metricProfileConfig(dataSource.ID, cluster.ID, 0, dataSource.Config)
-	return dataSource, config, true, nil
-}
-
-func nodeMetricProfile(node models.Node) (models.DataSource, models.JSONB, bool, error) {
-	var profile models.MetricProfile
-	baseQuery := func() *gorm.DB {
-		return database.DB.Where("enabled = ?", true).Order("priority ASC, id ASC")
-	}
-
-	if err := baseQuery().Where("scope_type = ? AND node_id = ?", "node", node.ID).First(&profile).Error; err == nil {
-		return dataSourceWithProfile(profile, node)
-	}
-	if err := baseQuery().Where("scope_type = ? AND cluster_id = ?", "cluster", node.ClusterID).First(&profile).Error; err == nil {
-		return dataSourceWithProfile(profile, node)
-	}
-	if err := baseQuery().Where("scope_type = ?", "global").First(&profile).Error; err == nil {
-		return dataSourceWithProfile(profile, node)
-	}
-
+func nodeMonitoringDataSource(node models.Node) (models.DataSource, models.JSONB, bool, error) {
 	var dataSource models.DataSource
 	err := database.DB.Joins("JOIN data_source_clusters ON data_source_clusters.data_source_id = data_sources.id").
 		Where("data_sources.type = ? AND data_source_clusters.cluster_id = ?", "prometheus", node.ClusterID).
@@ -1191,15 +1155,6 @@ func nodeMetricProfile(node models.Node) (models.DataSource, models.JSONB, bool,
 	}
 
 	return dataSource, ensureJSONB(dataSource.Config), true, nil
-}
-
-func dataSourceWithProfile(profile models.MetricProfile, node models.Node) (models.DataSource, models.JSONB, bool, error) {
-	var dataSource models.DataSource
-	if err := database.DB.Where("id = ?", profile.DataSourceID).First(&dataSource).Error; err != nil {
-		return models.DataSource{}, nil, false, err
-	}
-	config := metricProfileConfig(dataSource.ID, node.ClusterID, node.ID, dataSource.Config)
-	return dataSource, config, true, nil
 }
 
 func metricPanels(config models.JSONB) []metricPanelConfig {
@@ -1261,7 +1216,7 @@ func nodeHealthTableColumns(cluster models.Cluster, nodes []models.Node, fallbac
 	if len(templateColumns) > 0 {
 		return templateColumns, "metric_template"
 	}
-	return metricPanelsFrom(fallbackConfig, "node_table_columns"), "prometheus"
+	return []metricPanelConfig{}, "metric_template"
 }
 
 func nodeHealthColumnsFromBindings(cluster models.Cluster, nodes []models.Node) []metricPanelConfig {
@@ -1568,7 +1523,7 @@ func monitoringNode(node models.Node, status string, observedAt *time.Time, now 
 }
 
 func liveClusterNodeStatuses(ctx context.Context, cluster models.Cluster, config models.JSONB) map[string]observedNodeStatus {
-	dataSource, _, ok, err := clusterMetricProfile(cluster)
+	dataSource, _, ok, err := clusterMonitoringDataSource(cluster)
 	if err != nil || !ok {
 		return map[string]observedNodeStatus{}
 	}
@@ -1619,7 +1574,7 @@ func limitMonitoringNodes(nodes []ClusterMonitoringNode, limit int) []ClusterMon
 }
 
 func clusterMetricAlerts(ctx context.Context, cluster models.Cluster, config models.JSONB) []ClusterMetricAlert {
-	dataSource, _, ok, err := clusterMetricProfile(cluster)
+	dataSource, _, ok, err := clusterMonitoringDataSource(cluster)
 	if err != nil || !ok {
 		return []ClusterMetricAlert{}
 	}

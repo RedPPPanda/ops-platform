@@ -8,7 +8,6 @@
       <el-space v-if="activeTab !== 'node-health'">
         <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
         <el-button @click="openImportDialog">导入集群监控</el-button>
-        <el-button :loading="migrating" @click="migrateProfiles">迁移兼容配置</el-button>
         <el-button type="primary" @click="openTemplateCreate">新建模板</el-button>
         <el-button @click="openBindingCreate">新建绑定</el-button>
       </el-space>
@@ -197,7 +196,6 @@ import {
   getMetricTemplateBindings,
   getMetricTemplates,
   importMonitoringPanelTemplates,
-  migrateMetricProfilesToTemplates,
   updateMetricTemplate,
   updateMetricTemplateBinding,
   type MetricTemplateBindingItem,
@@ -208,7 +206,6 @@ import {
 
 const loading = ref(false)
 const saving = ref(false)
-const migrating = ref(false)
 const activeTab = ref('node-health')
 const keyword = ref('')
 const templateType = ref('')
@@ -318,24 +315,6 @@ async function importMonitoringTemplates() {
     ElMessage.error('导入集群监控模板失败')
   } finally {
     saving.value = false
-  }
-}
-
-async function migrateProfiles() {
-  try {
-    await ElMessageBox.confirm('确认将旧兼容配置中的面板和节点健康列迁移到监控模板？该操作可重复执行，会更新已迁移模板。', '迁移兼容配置', { type: 'warning' })
-  } catch (error) {
-    return
-  }
-  migrating.value = true
-  try {
-    const res = await migrateMetricProfilesToTemplates()
-    ElMessage.success(`迁移完成：扫描 ${res.scanned_profiles}，新建模板 ${res.created_templates}，更新模板 ${res.updated_templates}，新建绑定 ${res.created_bindings}`)
-    await loadData()
-  } catch {
-    ElMessage.error('迁移兼容配置失败')
-  } finally {
-    migrating.value = false
   }
 }
 

@@ -54,18 +54,6 @@ export interface ImportMonitoringTemplatesResponse {
   messages: string[]
 }
 
-export interface MigrateMetricProfilesResponse {
-  scanned_profiles: number
-  created_templates: number
-  updated_templates: number
-  created_bindings: number
-  updated_bindings: number
-  skipped_configs: number
-  template_ids: number[]
-  messages: string[]
-  dry_run: boolean
-}
-
 export type MetricTemplatePayload = Omit<MetricTemplateItem, 'id' | 'created_at' | 'updated_at'>
 export type MetricTemplateBindingPayload = Omit<MetricTemplateBindingItem, 'id' | 'template' | 'cluster' | 'node' | 'created_at' | 'updated_at'>
 
@@ -84,10 +72,6 @@ export async function getMonitoringPanelGroups(clusterID: number): Promise<{ gro
 
 export async function importMonitoringPanelTemplates(clusterID: number): Promise<ImportMonitoringTemplatesResponse> {
   return request.post('/api/v1/metric-templates/import-monitoring-panels', { cluster_id: clusterID })
-}
-
-export async function migrateMetricProfilesToTemplates(): Promise<MigrateMetricProfilesResponse> {
-  return request.post('/api/v1/metric-templates/migrate-profiles', {})
 }
 
 export async function createMetricTemplate(data: MetricTemplatePayload): Promise<MetricTemplateItem> {

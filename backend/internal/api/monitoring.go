@@ -212,12 +212,12 @@ func monitoringRangeDataSource(c *gin.Context) (models.DataSource, models.JSONB,
 		if err := database.DB.Preload("Cluster").Where("id = ?", uint(id)).First(&node).Error; err != nil {
 			return models.DataSource{}, models.JSONB{}, nil, nil, errInvalidQuery("node not found")
 		}
-		dataSource, config, ok, err := nodeMetricProfile(node)
+		dataSource, config, ok, err := nodeMonitoringDataSource(node)
 		if err != nil {
 			return models.DataSource{}, models.JSONB{}, nil, nil, err
 		}
 		if !ok {
-			return models.DataSource{}, models.JSONB{}, nil, nil, errInvalidQuery("node metric profile not found")
+			return models.DataSource{}, models.JSONB{}, nil, nil, errInvalidQuery("node monitoring data source not found")
 		}
 		clusterID := node.ClusterID
 		nodeID := node.ID
@@ -249,12 +249,12 @@ func monitoringRangeDataSource(c *gin.Context) (models.DataSource, models.JSONB,
 	if err := database.DB.Where("id = ?", uint(id)).First(&cluster).Error; err != nil {
 		return models.DataSource{}, models.JSONB{}, nil, nil, errInvalidQuery("cluster not found")
 	}
-	dataSource, config, ok, err := clusterMetricProfile(cluster)
+	dataSource, config, ok, err := clusterMonitoringDataSource(cluster)
 	if err != nil {
 		return models.DataSource{}, models.JSONB{}, nil, nil, err
 	}
 	if !ok {
-		return models.DataSource{}, models.JSONB{}, nil, nil, errInvalidQuery("cluster metric profile not found")
+		return models.DataSource{}, models.JSONB{}, nil, nil, errInvalidQuery("cluster monitoring data source not found")
 	}
 
 	clusterID := cluster.ID

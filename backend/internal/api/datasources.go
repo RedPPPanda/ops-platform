@@ -280,7 +280,7 @@ func SyncDataSourceStatus(c *gin.Context) {
 	now := time.Now()
 
 	for _, cluster := range dataSource.Clusters {
-		config := metricProfileConfig(dataSource.ID, cluster.ID, 0, dataSource.Config)
+		config := ensureJSONB(dataSource.Config)
 		query := prometheusClusterQuery(config, cluster.Code)
 		queryResult, err := queryPrometheus(c.Request.Context(), dataSource, query)
 		if err != nil {
@@ -297,7 +297,7 @@ func SyncDataSourceStatus(c *gin.Context) {
 
 		counts := clusterStatusCounts(statusCounts)
 		total := statusCounts["online"] + statusCounts["stale"] + statusCounts["offline"]
-		ttl := profileCacheTTL(config, 120)
+		ttl := monitoringConfigCacheTTL(config, 120)
 		summary := ClusterStatusSummary{
 			ClusterID:    cluster.ID,
 			Source:       "prometheus",
@@ -356,7 +356,7 @@ func DiscoverDataSourceNodes(c *gin.Context) {
 	now := time.Now()
 
 	for _, cluster := range dataSource.Clusters {
-		config := metricProfileConfig(dataSource.ID, cluster.ID, 0, dataSource.Config)
+		config := ensureJSONB(dataSource.Config)
 		query := prometheusClusterQuery(config, cluster.Code)
 		queryResult, err := queryPrometheus(c.Request.Context(), dataSource, query)
 		if err != nil {
@@ -369,7 +369,7 @@ func DiscoverDataSourceNodes(c *gin.Context) {
 		var created int64
 		var updated int64
 
-		ttl := profileCacheTTL(config, 120)
+		ttl := monitoringConfigCacheTTL(config, 120)
 		err = database.DB.Transaction(func(tx *gorm.DB) error {
 			for _, item := range discovered {
 				node, isCreated, err := upsertDiscoveredNode(tx, cluster.ID, item, now)
@@ -474,33 +474,6 @@ func dataSourceFromRequest(req DataSourceRequest, existing *models.DataSource) (
 		Description:    strings.TrimSpace(req.Description),
 		Config:         ensureJSONB(req.Config),
 	}, nil
-}
-
-func metricProfileConfig(dataSourceID uint, clusterID uint, nodeID uint, fallback models.JSONB) models.JSONB {
-	var profile models.MetricProfile
-	baseQuery := func() *gorm.DB {
-		return database.DB.Where("data_source_id = ? AND enabled = ?", dataSourceID, true)
-	}
-	if nodeID > 0 {
-		if err := baseQuery().Where("scope_type = ? AND node_id = ?", "node", nodeID).
-			Order("priority ASC, id ASC").
-			First(&profile).Error; err == nil {
-			return mergeJSONB(fallback, profile.Config)
-		}
-	}
-	if clusterID > 0 {
-		if err := baseQuery().Where("scope_type = ? AND cluster_id = ?", "cluster", clusterID).
-			Order("priority ASC, id ASC").
-			First(&profile).Error; err == nil {
-			return mergeJSONB(fallback, profile.Config)
-		}
-	}
-	if err := baseQuery().Where("scope_type = ?", "global").
-		Order("priority ASC, id ASC").
-		First(&profile).Error; err == nil {
-		return mergeJSONB(fallback, profile.Config)
-	}
-	return ensureJSONB(fallback)
 }
 
 func replaceDataSourceClusters(tx *gorm.DB, dataSourceID uint, clusterIDs []uint) error {
@@ -880,6 +853,85 @@ func metricLabelName(config models.JSONB, semantic string, fallback string) stri
 	return configString(config, semantic+"_label", fallback)
 }
 
+func mergeMetricLabelAliasVariables(variables map[string]string, config models.JSONB, hostname string, instance string) {
+	mapping := metricLabelMapping(config)
+	for semantic, labelName := range mapping {
+		switch semantic {
+		case "node", "hostname":
+			if labelName != "" {
+				variables[labelName] = hostname
+			}
+		case "instance":
+			if labelName != "" {
+				variables[labelName] = instance
+			}
+		}
+	}
+}
+
+func metricLabelMapping(config models.JSONB) map[string]string {
+	result := map[string]string{
+		"cluster":  metricLabelName(config, "cluster", "cluster"),
+		"instance": metricLabelName(config, "instance", "instance"),
+		"role":     metricLabelName(config, "role", "role"),
+		"job":      metricLabelName(config, "job", "job"),
+	}
+	for key, value := range configStringMap(configObjectFromJSONB(config, "label_mapping")) {
+		result[key] = value
+	}
+	return result
+}
+
+func configObjectFromJSONB(config models.JSONB, key string) models.JSONB {
+	value, ok := config[key]
+	if !ok || value == nil {
+		return models.JSONB{}
+	}
+	switch typed := value.(type) {
+	case map[string]any:
+		return models.JSONB(typed)
+	case models.JSONB:
+		return typed
+	default:
+		return models.JSONB{}
+	}
+}
+
+func configStringMap(config models.JSONB) map[string]string {
+	result := map[string]string{}
+	for key, value := range config {
+		if text, ok := value.(string); ok && strings.TrimSpace(key) != "" && strings.TrimSpace(text) != "" {
+			result[strings.TrimSpace(key)] = strings.TrimSpace(text)
+		}
+	}
+	return result
+}
+
+func mergeMetricVariables(variables map[string]string, values models.JSONB) {
+	for key, value := range ensureJSONB(values) {
+		key = strings.TrimSpace(key)
+		if key == "" {
+			continue
+		}
+		switch typed := value.(type) {
+		case string:
+			if strings.TrimSpace(typed) != "" {
+				variables[key] = strings.TrimSpace(typed)
+			}
+		case float64:
+			variables[key] = fmt.Sprintf("%g", typed)
+		case int:
+			variables[key] = fmt.Sprintf("%d", typed)
+		case int64:
+			variables[key] = fmt.Sprintf("%d", typed)
+		case uint:
+			variables[key] = fmt.Sprintf("%d", typed)
+		case bool:
+			variables[key] = fmt.Sprintf("%t", typed)
+		}
+	}
+}
+
 func statusQuery(config models.JSONB) string {
 	if status, ok := configMap(config, "status"); ok {
 		if value, ok := status["query"].(string); ok && strings.TrimSpace(value) != "" {
@@ -890,7 +942,7 @@ func statusQuery(config models.JSONB) string {
 	return configString(config, "status_query", "up")
 }
 
-func profileCacheTTL(config models.JSONB, fallbackSeconds int) time.Duration {
+func monitoringConfigCacheTTL(config models.JSONB, fallbackSeconds int) time.Duration {
 	seconds := nestedConfigInt(config, "status", "cache_ttl_seconds", configInt(config, "cache_ttl_seconds", fallbackSeconds))
 	if seconds < 10 {
 		seconds = 10

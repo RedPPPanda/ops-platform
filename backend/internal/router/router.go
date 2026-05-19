@@ -232,41 +232,6 @@ func SetupRouter() *gin.Engine {
 			)
 		}
 
-		metricProfileRoutes := apiV1.Group("/metric-profiles")
-		metricProfileRoutes.Use(middleware.AuthRequired())
-		{
-			metricProfileRoutes.GET(
-				"",
-				middleware.RequirePermission("metric_profile_read_list"),
-				middleware.Audit("metric_profile.read", "metric_profile"),
-				api.ListMetricProfiles,
-			)
-			metricProfileRoutes.POST(
-				"",
-				middleware.RequirePermission("metric_profile_write_create"),
-				middleware.Audit("metric_profile.create", "metric_profile"),
-				api.CreateMetricProfile,
-			)
-			metricProfileRoutes.POST(
-				"/preview",
-				middleware.RequirePermission("metric_profile_read_list"),
-				middleware.Audit("metric_profile.preview", "metric_profile"),
-				api.PreviewMetricProfile,
-			)
-			metricProfileRoutes.PUT(
-				"/:id",
-				middleware.RequirePermission("metric_profile_write_update"),
-				middleware.Audit("metric_profile.update", "metric_profile"),
-				api.UpdateMetricProfile,
-			)
-			metricProfileRoutes.DELETE(
-				"/:id",
-				middleware.RequirePermission("metric_profile_write_delete"),
-				middleware.Audit("metric_profile.delete", "metric_profile"),
-				api.DeleteMetricProfile,
-			)
-		}
-
 		metricTemplateRoutes := apiV1.Group("/metric-templates")
 		metricTemplateRoutes.Use(middleware.AuthRequired())
 		{
@@ -287,12 +252,6 @@ func SetupRouter() *gin.Engine {
 				middleware.RequirePermission("metric_profile_write_create"),
 				middleware.Audit("metric_template.import_monitoring_panels", "metric_template"),
 				api.ImportMonitoringTemplates,
-			)
-			metricTemplateRoutes.POST(
-				"/migrate-profiles",
-				middleware.RequirePermission("metric_profile_write_create"),
-				middleware.Audit("metric_template.migrate_profiles", "metric_template"),
-				api.MigrateMetricProfilesToTemplates,
 			)
 			metricTemplateRoutes.POST(
 				"",

@@ -29,24 +29,6 @@ type DataSourceCluster struct {
 	CreatedAt    time.Time `json:"created_at"`
 }
 
-type MetricProfile struct {
-	ID           uint       `gorm:"primaryKey" json:"id"`
-	Name         string     `gorm:"size:128;not null" json:"name"`
-	DataSourceID uint       `gorm:"index;not null" json:"data_source_id"`
-	DataSource   DataSource `json:"data_source,omitempty"`
-	ScopeType    string     `gorm:"size:32;default:global;index" json:"scope_type"`
-	ClusterID    *uint      `gorm:"index" json:"cluster_id"`
-	Cluster      *Cluster   `json:"cluster,omitempty"`
-	NodeID       *uint      `gorm:"index" json:"node_id"`
-	Node         *Node      `json:"node,omitempty"`
-	Priority     int        `gorm:"default:100" json:"priority"`
-	Enabled      bool       `gorm:"default:true" json:"enabled"`
-	Config       JSONB      `gorm:"type:jsonb;default:'{}'" json:"config"`
-	Description  string     `gorm:"size:255" json:"description"`
-	CreatedAt    time.Time  `json:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
-}
-
 type MetricTemplate struct {
 	ID          uint      `gorm:"primaryKey" json:"id"`
 	Name        string    `gorm:"size:128;not null" json:"name"`
