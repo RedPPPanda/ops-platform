@@ -5,6 +5,12 @@
         <h1 class="page-title">监控</h1>
         <p class="page-subtitle">{{ selectedCluster?.name || '选择集群查看运行状态' }}</p>
       </div>
+      <div class="monitor-context">
+        <span>集群</span>
+        <el-select v-model="selectedClusterID" placeholder="选择集群" filterable class="cluster-select" :loading="clustersLoading" @change="handleClusterChange">
+          <el-option v-for="cluster in clusters" :key="cluster.id" :label="cluster.name" :value="cluster.id" />
+        </el-select>
+      </div>
     </div>
 
     <section class="panel panel-body">
@@ -23,9 +29,6 @@
                 <el-option label="1 小时" value="1h" />
                 <el-option label="6 小时" value="6h" />
                 <el-option label="24 小时" value="24h" />
-              </el-select>
-              <el-select v-model="selectedClusterID" placeholder="选择集群" filterable class="cluster-select" :loading="clustersLoading" @change="handleClusterChange">
-                <el-option v-for="cluster in clusters" :key="cluster.id" :label="cluster.name" :value="cluster.id" />
               </el-select>
               <el-button :icon="Refresh" :loading="loading" @click="loadMonitoring">刷新</el-button>
             </div>
@@ -598,6 +601,14 @@ onMounted(loadClusters)
   width: 240px;
 }
 
+.monitor-context {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ops-text-muted);
+  font-size: 13px;
+}
+
 .range-select {
   width: 110px;
 }
@@ -689,6 +700,18 @@ onMounted(loadClusters)
   flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 14px;
+}
+
+@media (max-width: 768px) {
+  .monitor-context {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .cluster-select {
+    flex: 1;
+    min-width: 0;
+  }
 }
 
 .node-monitor-table {
