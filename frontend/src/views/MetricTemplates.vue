@@ -5,7 +5,7 @@
         <h1 class="page-title">监控模板</h1>
         <p class="page-subtitle">按用途创建模板，再绑定到全局、集群、角色或节点</p>
       </div>
-      <el-space>
+      <el-space v-if="activeTab !== 'node-health'">
         <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
         <el-button @click="openImportDialog">导入集群监控</el-button>
         <el-button type="primary" @click="openTemplateCreate">新建模板</el-button>
@@ -14,6 +14,10 @@
     </div>
 
     <el-tabs v-model="activeTab">
+      <el-tab-pane label="节点健康配置" name="node-health">
+        <NodeHealthTemplates />
+      </el-tab-pane>
+
       <el-tab-pane label="模板" name="templates">
         <section class="panel">
           <div class="table-toolbar">
@@ -183,6 +187,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { getClusters, getNodes, type ClusterItem, type NodeItem } from '../api/assets'
+import NodeHealthTemplates from './NodeHealthTemplates.vue'
 import {
   createMetricTemplate,
   createMetricTemplateBinding,
@@ -201,7 +206,7 @@ import {
 
 const loading = ref(false)
 const saving = ref(false)
-const activeTab = ref('templates')
+const activeTab = ref('node-health')
 const keyword = ref('')
 const templateType = ref('')
 const templates = ref<MetricTemplateItem[]>([])

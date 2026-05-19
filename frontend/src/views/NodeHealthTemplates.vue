@@ -1,10 +1,7 @@
 <template>
-  <div class="page">
-    <div class="page-header">
-      <div>
-        <h1 class="page-title">节点健康配置</h1>
-        <p class="page-subtitle">配置节点健康列表的列、PromQL、缓存时间和应用范围</p>
-      </div>
+  <div class="node-health-manager">
+    <div class="table-toolbar node-health-toolbar">
+      <el-input v-model="keyword" placeholder="搜索配置" clearable class="search-input" @change="loadData" />
       <el-space>
         <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
         <el-button type="primary" @click="openTemplateCreate">新建配置</el-button>
@@ -15,9 +12,6 @@
     <el-tabs v-model="activeTab">
       <el-tab-pane label="列表配置" name="templates">
         <section class="panel">
-          <div class="table-toolbar">
-            <el-input v-model="keyword" placeholder="搜索配置" clearable class="search-input" @change="loadData" />
-          </div>
           <div class="panel-body">
             <el-table :data="templates" v-loading="loading" border>
               <el-table-column type="expand" width="42">
@@ -519,5 +513,10 @@ onMounted(loadData)
 
 .search-input {
   width: 260px;
+}
+
+.node-health-toolbar {
+  margin-bottom: 12px;
+  justify-content: space-between;
 }
 </style>
