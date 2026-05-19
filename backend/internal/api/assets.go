@@ -165,6 +165,9 @@ type ClusterMonitoringSummary struct {
 	ClusterID        uint                    `json:"cluster_id"`
 	Source           string                  `json:"source"`
 	ObservedAt       *time.Time              `json:"observed_at"`
+	CacheKey         string                  `json:"cache_key"`
+	CacheHit         bool                    `json:"cache_hit"`
+	CachedAt         *time.Time              `json:"cached_at"`
 	StatusCounts     []ClusterStatusCount    `json:"status_counts"`
 	OfflineNodes     []ClusterMonitoringNode `json:"offline_nodes"`
 	StaleNodes       []ClusterMonitoringNode `json:"stale_nodes"`
@@ -401,10 +404,42 @@ func GetClusterMonitoring(c *gin.Context) {
 		return
 	}
 
+	cacheKey := cache.ClusterMonitoringKey(cluster.ID)
+	var cached ClusterMonitoringSummary
+	if ok, err := cache.GetJSON(c.Request.Context(), cacheKey, &cached); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster monitoring cache failed"})
+		return
+	} else if ok {
+		cached.CacheKey = cacheKey
+		cached.CacheHit = true
+		if cached.Source == "" {
+			cached.Source = "redis"
+		}
+		maybeRefreshClusterMonitoringAhead(c.Request.Context(), cluster, cacheKey, false)
+		c.JSON(http.StatusOK, cached)
+		return
+	}
+
+	response, ttl, err := buildClusterMonitoringSummary(c.Request.Context(), cluster)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	response.CacheKey = cacheKey
+	cachedAt := time.Now()
+	response.CachedAt = &cachedAt
+	if err := cache.SetJSON(c.Request.Context(), cacheKey, response, ttl); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "cache cluster monitoring failed"})
+		return
+	}
+	maybeRefreshClusterMonitoringAhead(c.Request.Context(), cluster, cacheKey, true)
+	c.JSON(http.StatusOK, response)
+}
+
+func buildClusterMonitoringSummary(ctx context.Context, cluster models.Cluster) (ClusterMonitoringSummary, time.Duration, error) {
 	var nodes []models.Node
 	if err := database.DB.Where("cluster_id = ?", cluster.ID).Order("hostname ASC").Find(&nodes).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster nodes failed"})
-		return
+		return ClusterMonitoringSummary{}, 0, err
 	}
 
 	now := time.Now()
@@ -422,9 +457,9 @@ func GetClusterMonitoring(c *gin.Context) {
 
 	_, config, ok, err := clusterMonitoringDataSource(cluster)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster monitoring data source failed"})
-		return
+		return ClusterMonitoringSummary{}, 0, err
 	}
+	ttl := monitoringConfigCacheTTL(config, 60)
 	_, offlineAfter := freshnessDurations(config)
 	observedAfter := offlineAfter
 	if !ok {
@@ -434,7 +469,7 @@ func GetClusterMonitoring(c *gin.Context) {
 	liveNodes := map[string]observedNodeStatus{}
 	if ok {
 		response.Source = "prometheus"
-		liveNodes = liveClusterNodeStatuses(c.Request.Context(), cluster, config)
+		liveNodes = liveClusterNodeStatuses(ctx, cluster, config)
 	}
 
 	statusCounts := map[string]int64{"online": 0, "stale": 0, "offline": 0, "unknown": 0, "maintenance": 0}
@@ -467,9 +502,53 @@ func GetClusterMonitoring(c *gin.Context) {
 	response.StatusCounts = monitoringStatusCountsFromMap(statusCounts)
 
 	if ok {
-		response.MetricAlerts = clusterMetricAlerts(c.Request.Context(), cluster, config)
+		response.MetricAlerts = clusterMetricAlerts(ctx, cluster, config)
 	}
-	c.JSON(http.StatusOK, response)
+	return response, ttl, nil
+}
+
+func maybeRefreshClusterMonitoringAhead(ctx context.Context, cluster models.Cluster, cacheKey string, cacheMiss bool) {
+	_, config, ok, err := clusterMonitoringDataSource(cluster)
+	if err != nil || !ok {
+		return
+	}
+	refreshSeconds := monitoringConfigAutoRefreshSeconds(config)
+	if refreshSeconds <= 0 {
+		return
+	}
+
+	lead := monitoringRefreshAheadLead(refreshSeconds)
+	if !cacheMiss {
+		ttl, ok, err := cache.TTL(ctx, cacheKey)
+		if err != nil || !ok || ttl > lead {
+			return
+		}
+	}
+
+	lockKey := cache.RefreshAheadLockKey(cacheKey)
+	lockTTL := time.Duration(refreshSeconds)*time.Second + 2*time.Minute
+	if !cache.TryLock(ctx, lockKey, lockTTL) {
+		return
+	}
+
+	delay := time.Duration(refreshSeconds)*time.Second - lead
+	if delay < 0 {
+		delay = 0
+	}
+	time.AfterFunc(delay, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		defer cache.Delete(ctx, lockKey)
+
+		response, ttl, err := buildClusterMonitoringSummary(ctx, cluster)
+		if err != nil {
+			return
+		}
+		response.CacheKey = cacheKey
+		cachedAt := time.Now()
+		response.CachedAt = &cachedAt
+		_ = cache.SetJSON(ctx, cacheKey, response, ttl)
+	})
 }
 
 func GetClusterNodeTableMetrics(c *gin.Context) {
@@ -516,10 +595,22 @@ func GetClusterNodeTableMetrics(c *gin.Context) {
 		if cached.Source == "" {
 			cached.Source = "redis"
 		}
+		maybeRefreshNodeTableMetricsAhead(c.Request.Context(), cluster, nodes, dataSource, config, columns, templateSource, cacheKey, false)
 		c.JSON(http.StatusOK, cached)
 		return
 	}
 
+	response, ttl := buildNodeTableMetricsResponse(c.Request.Context(), cluster, nodes, dataSource, config, columns, templateSource, cacheKey)
+	if err := cache.SetJSON(c.Request.Context(), cacheKey, response, ttl); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "cache node table metrics failed"})
+		return
+	}
+	maybeRefreshNodeTableMetricsAhead(c.Request.Context(), cluster, nodes, dataSource, config, columns, templateSource, cacheKey, true)
+
+	c.JSON(http.StatusOK, response)
+}
+
+func buildNodeTableMetricsResponse(ctx context.Context, cluster models.Cluster, nodes []models.Node, dataSource models.DataSource, config models.JSONB, columns []metricPanelConfig, templateSource string, cacheKey string) (NodeTableMetricsResponse, time.Duration) {
 	now := time.Now()
 	response := NodeTableMetricsResponse{
 		ClusterID:  cluster.ID,
@@ -556,7 +647,7 @@ func GetClusterNodeTableMetrics(c *gin.Context) {
 			continue
 		}
 
-		queryResult, err := queryPrometheus(c.Request.Context(), dataSource, renderedQuery)
+		queryResult, err := queryPrometheus(ctx, dataSource, renderedQuery)
 		if err != nil {
 			fillTableColumnError(response.Rows, column.Key, err.Error())
 			continue
@@ -583,7 +674,7 @@ func GetClusterNodeTableMetrics(c *gin.Context) {
 			response.Rows[index].Values[column.Key] = item
 			if column.TTLSeconds > 0 {
 				if node, ok := nodeByHostname[hostname]; ok {
-					_ = cache.SetJSON(c.Request.Context(), cache.ClusterNodeTableMetricValueKey(cluster.ID, node.ID, column.Key), item, time.Duration(column.TTLSeconds)*time.Second)
+					_ = cache.SetJSON(ctx, cache.ClusterNodeTableMetricValueKey(cluster.ID, node.ID, column.Key), item, time.Duration(column.TTLSeconds)*time.Second)
 				}
 			}
 		}
@@ -594,7 +685,7 @@ func GetClusterNodeTableMetrics(c *gin.Context) {
 					continue
 				}
 				var cached NodeTableMetricValue
-				if ok, err := cache.GetJSON(c.Request.Context(), cache.ClusterNodeTableMetricValueKey(cluster.ID, row.NodeID, column.Key), &cached); err == nil && ok {
+				if ok, err := cache.GetJSON(ctx, cache.ClusterNodeTableMetricValueKey(cluster.ID, row.NodeID, column.Key), &cached); err == nil && ok {
 					if cached.Status == "" {
 						cached.Status = "normal"
 					}
@@ -604,12 +695,43 @@ func GetClusterNodeTableMetrics(c *gin.Context) {
 		}
 	}
 
-	if err := cache.SetJSON(c.Request.Context(), cacheKey, response, ttl); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "cache node table metrics failed"})
+	return response, ttl
+}
+
+func maybeRefreshNodeTableMetricsAhead(ctx context.Context, cluster models.Cluster, nodes []models.Node, dataSource models.DataSource, config models.JSONB, columns []metricPanelConfig, templateSource string, cacheKey string, cacheMiss bool) {
+	refreshSeconds := monitoringConfigAutoRefreshSeconds(config)
+	if refreshSeconds <= 0 {
 		return
 	}
 
-	c.JSON(http.StatusOK, response)
+	lead := monitoringRefreshAheadLead(refreshSeconds)
+	if !cacheMiss {
+		ttl, ok, err := cache.TTL(ctx, cacheKey)
+		if err != nil || !ok || ttl > lead {
+			return
+		}
+	}
+
+	lockKey := cache.RefreshAheadLockKey(cacheKey)
+	lockTTL := time.Duration(refreshSeconds)*time.Second + 2*time.Minute
+	if !cache.TryLock(ctx, lockKey, lockTTL) {
+		return
+	}
+
+	delay := time.Duration(refreshSeconds)*time.Second - lead
+	if delay < 0 {
+		delay = 0
+	}
+	time.AfterFunc(delay, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		defer cache.Delete(ctx, lockKey)
+
+		response, ttl := buildNodeTableMetricsResponse(ctx, cluster, nodes, dataSource, config, columns, templateSource, cacheKey)
+		cachedAt := time.Now()
+		response.ObservedAt = &cachedAt
+		_ = cache.SetJSON(ctx, cacheKey, response, ttl)
+	})
 }
 
 func ListClusterNodes(c *gin.Context) {

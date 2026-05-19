@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
@@ -89,26 +90,44 @@ func QueryMonitoringRange(c *gin.Context) {
 	} else if ok {
 		cached.CacheKey = cacheKey
 		cached.CacheHit = true
+		maybeRefreshMonitoringRangeAhead(c.Request.Context(), dataSource, config, clusterID, nodeID, renderedQuery, start, end, step, unit, cacheKey, false)
 		c.JSON(http.StatusOK, cached)
 		return
 	}
 
-	result, err := queryPrometheusRange(c.Request.Context(), dataSource, renderedQuery, start, end, step)
 	response := MonitoringRangeResponse{
 		DataSourceID:  dataSource.ID,
 		ClusterID:     clusterID,
 		NodeID:        nodeID,
 		RenderedQuery: renderedQuery,
-		ResultType:    result.Data.ResultType,
 		Status:        "normal",
 		Series:        []MonitoringRangeSeries{},
 		CacheKey:      cacheKey,
 	}
-	if err != nil {
+	if err := fillMonitoringRangeResponse(c.Request.Context(), dataSource, renderedQuery, start, end, step, unit, &response); err != nil {
 		response.Status = "error"
 		response.Message = err.Error()
 		c.JSON(http.StatusOK, response)
 		return
+	}
+
+	cachedAt := time.Now()
+	response.CachedAt = &cachedAt
+	if err := cache.SetJSON(c.Request.Context(), cacheKey, response, monitoringRangeCacheTTL(start, end)); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "cache monitoring range failed"})
+		return
+	}
+	maybeRefreshMonitoringRangeAhead(c.Request.Context(), dataSource, config, clusterID, nodeID, renderedQuery, start, end, step, unit, cacheKey, true)
+	response.CacheHit = false
+	c.JSON(http.StatusOK, response)
+}
+
+func fillMonitoringRangeResponse(ctx context.Context, dataSource models.DataSource, renderedQuery string, start string, end string, step string, unit string, response *MonitoringRangeResponse) error {
+	result, err := queryPrometheusRange(ctx, dataSource, renderedQuery, start, end, step)
+	response.ResultType = result.Data.ResultType
+	response.Series = []MonitoringRangeSeries{}
+	if err != nil {
+		return err
 	}
 
 	for _, item := range result.Data.Result {
@@ -134,14 +153,103 @@ func QueryMonitoringRange(c *gin.Context) {
 		response.Series = append(response.Series, series)
 	}
 
-	cachedAt := time.Now()
-	response.CachedAt = &cachedAt
-	if err := cache.SetJSON(c.Request.Context(), cacheKey, response, monitoringRangeCacheTTL(start, end)); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "cache monitoring range failed"})
+	return nil
+}
+
+func maybeRefreshMonitoringRangeAhead(ctx context.Context, dataSource models.DataSource, config models.JSONB, clusterID *uint, nodeID *uint, renderedQuery string, start string, end string, step string, unit string, currentCacheKey string, cacheMiss bool) {
+	refreshSeconds := monitoringConfigAutoRefreshSeconds(config)
+	if refreshSeconds <= 0 {
 		return
 	}
-	response.CacheHit = false
-	c.JSON(http.StatusOK, response)
+
+	lead := monitoringRefreshAheadLead(refreshSeconds)
+	if !cacheMiss {
+		ttl, ok, err := cache.TTL(ctx, currentCacheKey)
+		if err != nil || !ok || ttl > lead {
+			return
+		}
+	}
+
+	nextStart, nextEnd, ok := nextMonitoringRangeWindow(start, end, step, time.Duration(refreshSeconds)*time.Second)
+	if !ok {
+		return
+	}
+	nextCacheKey := cache.MonitoringRangeKey(
+		dataSource.ID,
+		monitoringRangeScope(clusterID, nodeID),
+		monitoringRangeQueryHash(renderedQuery),
+		nextStart,
+		nextEnd,
+		step,
+		unit,
+	)
+	lockTTL := time.Duration(refreshSeconds)*time.Second + 2*time.Minute
+	lockKey := cache.RefreshAheadLockKey(nextCacheKey)
+	if !cache.TryLock(ctx, lockKey, lockTTL) {
+		return
+	}
+
+	delay := time.Duration(refreshSeconds)*time.Second - lead
+	if delay < 0 {
+		delay = 0
+	}
+	time.AfterFunc(delay, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		defer cache.Delete(ctx, lockKey)
+
+		var existing MonitoringRangeResponse
+		if ok, _ := cache.GetJSON(ctx, nextCacheKey, &existing); ok {
+			return
+		}
+
+		response := MonitoringRangeResponse{
+			DataSourceID:  dataSource.ID,
+			ClusterID:     clusterID,
+			NodeID:        nodeID,
+			RenderedQuery: renderedQuery,
+			Status:        "normal",
+			Series:        []MonitoringRangeSeries{},
+			CacheKey:      nextCacheKey,
+		}
+		if err := fillMonitoringRangeResponse(ctx, dataSource, renderedQuery, nextStart, nextEnd, step, unit, &response); err != nil {
+			return
+		}
+		cachedAt := time.Now()
+		response.CachedAt = &cachedAt
+		_ = cache.SetJSON(ctx, nextCacheKey, response, monitoringRangeCacheTTL(nextStart, nextEnd))
+	})
+}
+
+func monitoringConfigAutoRefreshSeconds(config models.JSONB) int {
+	seconds := nestedConfigInt(config, "monitoring", "auto_refresh_seconds", configInt(config, "auto_refresh_seconds", 0))
+	if seconds < 0 {
+		return 0
+	}
+	return seconds
+}
+
+func monitoringRefreshAheadLead(refreshSeconds int) time.Duration {
+	if refreshSeconds <= 10 {
+		return time.Duration(refreshSeconds/2) * time.Second
+	}
+	if refreshSeconds <= 60 {
+		return 10 * time.Second
+	}
+	return 30 * time.Second
+}
+
+func nextMonitoringRangeWindow(start string, end string, step string, interval time.Duration) (string, string, bool) {
+	startTime, startErr := time.Parse(time.RFC3339Nano, start)
+	endTime, endErr := time.Parse(time.RFC3339Nano, end)
+	if startErr != nil || endErr != nil || !endTime.After(startTime) || interval <= 0 {
+		return "", "", false
+	}
+	window := endTime.Sub(startTime)
+	nextEnd := endTime.Add(interval)
+	nextStart := nextEnd.Add(-window)
+	alignedStart, alignedEnd := alignedMonitoringRange(nextStart.UTC().Format(time.RFC3339), nextEnd.UTC().Format(time.RFC3339), step)
+	return alignedStart, alignedEnd, true
 }
 
 func alignedMonitoringRange(start string, end string, step string) (string, string) {

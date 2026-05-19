@@ -47,6 +47,30 @@ func SetJSON(ctx context.Context, key string, value any, ttl time.Duration) erro
 	return nil
 }
 
+func TTL(ctx context.Context, key string) (time.Duration, bool, error) {
+	if database.RDB == nil {
+		return 0, false, nil
+	}
+
+	ttl, err := database.RDB.TTL(ctx, key).Result()
+	if err != nil {
+		return 0, false, err
+	}
+	if ttl < 0 {
+		return ttl, false, nil
+	}
+	return ttl, true, nil
+}
+
+func TryLock(ctx context.Context, key string, ttl time.Duration) bool {
+	if database.RDB == nil {
+		return true
+	}
+
+	ok, err := database.RDB.SetNX(ctx, key, "1", ttl).Result()
+	return err == nil && ok
+}
+
 func Delete(ctx context.Context, key string) error {
 	if database.RDB == nil {
 		return nil
@@ -74,6 +98,10 @@ func ClusterMetricsKey(id uint) string {
 	return fmt.Sprintf("ops:cluster:metrics:%d", id)
 }
 
+func ClusterMonitoringKey(id uint) string {
+	return fmt.Sprintf("ops:cluster:monitoring:%d", id)
+}
+
 func ClusterNodeTableMetricsKey(clusterID uint, signature string) string {
 	return fmt.Sprintf("ops:cluster:node-table-metrics:%d:%s", clusterID, signature)
 }
@@ -84,4 +112,8 @@ func ClusterNodeTableMetricValueKey(clusterID uint, nodeID uint, columnKey strin
 
 func MonitoringRangeKey(dataSourceID uint, scope string, queryHash string, start string, end string, step string, unit string) string {
 	return fmt.Sprintf("ops:monitoring:range:%d:%s:%s:%s:%s:%s:%s", dataSourceID, scope, queryHash, start, end, step, unit)
+}
+
+func RefreshAheadLockKey(key string) string {
+	return fmt.Sprintf("ops:refresh-ahead-lock:%s", key)
 }
