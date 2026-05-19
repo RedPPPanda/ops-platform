@@ -604,6 +604,20 @@ function defaultTemplateConfig(type: string) {
           unit: 'W',
           query: 'avg by (node, instance) (ipmi_power_watts{cluster="$cluster",sensor="Power2"})',
         },
+        {
+          key: 'local_disk_read_iops',
+          title: '本地盘读 IOPS',
+          type: 'stat',
+          unit: 'IOPS',
+          query: 'sum by (instance) (rate(node_disk_reads_completed_total{cluster="$cluster",device!~"loop.*|dm-.*|ram.*"}[5m]))',
+        },
+        {
+          key: 'local_disk_write_iops',
+          title: '本地盘写 IOPS',
+          type: 'stat',
+          unit: 'IOPS',
+          query: 'sum by (instance) (rate(node_disk_writes_completed_total{cluster="$cluster",device!~"loop.*|dm-.*|ram.*"}[5m]))',
+        },
       ],
     }
   }

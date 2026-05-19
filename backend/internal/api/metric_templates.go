@@ -458,6 +458,8 @@ func monitoringTemplateImportItems(cluster models.Cluster) []monitoringTemplateI
 					monitoringImportPanel("psu2_power", "PSU2 功耗", "stat", "W", `avg by (node, instance) (ipmi_power_watts{cluster="$cluster",sensor="Power2"})`, ``),
 					monitoringImportPanel("node_io_read", "节点 IO 读", "stat", "B/s", `sum by (node, instance) (gpfs_api_node_read_bps{cluster="$cluster"}) or sum by (node, instance) (gpfs_api_node_read_bytes_per_second{cluster="$cluster"}) or sum by (instance) (rate(node_disk_read_bytes_total{cluster="$cluster"}[5m]))`, ``),
 					monitoringImportPanel("node_io_write", "节点 IO 写", "stat", "B/s", `sum by (node, instance) (gpfs_api_node_write_bps{cluster="$cluster"}) or sum by (node, instance) (gpfs_api_node_write_bytes_per_second{cluster="$cluster"}) or sum by (instance) (rate(node_disk_written_bytes_total{cluster="$cluster"}[5m]))`, ``),
+					monitoringImportPanel("local_disk_read_iops", "本地盘读 IOPS", "stat", "IOPS", `sum by (instance) (rate(node_disk_reads_completed_total{cluster="$cluster",device!~"loop.*|dm-.*|ram.*"}[5m]))`, ``),
+					monitoringImportPanel("local_disk_write_iops", "本地盘写 IOPS", "stat", "IOPS", `sum by (instance) (rate(node_disk_writes_completed_total{cluster="$cluster",device!~"loop.*|dm-.*|ram.*"}[5m]))`, ``),
 				},
 			},
 		},
