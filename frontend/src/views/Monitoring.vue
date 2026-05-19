@@ -222,6 +222,11 @@ const nodePageSize = 50
 const nodeTotal = ref(0)
 let autoRefreshTimer: ReturnType<typeof setInterval> | undefined
 let autoRefreshing = false
+let monitoringRequestSeq = 0
+let nodesRequestSeq = 0
+let nodeMetricsRequestSeq = 0
+let trendGroupsRequestSeq = 0
+let trendsRequestSeq = 0
 
 interface TrendDefinition {
   key: string
@@ -304,6 +309,7 @@ async function loadClusters() {
 
 async function loadMonitoring() {
   if (!selectedClusterID.value) {
+    invalidateMonitorRequests()
     monitoring.value = null
     nodes.value = []
     nodeMetricColumns.value = []
@@ -314,80 +320,107 @@ async function loadMonitoring() {
     trendCards.value = defaultTrendCards()
     return
   }
+  const requestSeq = ++monitoringRequestSeq
+  const clusterID = selectedClusterID.value
   loading.value = true
   try {
-    const [monitoringRes, detailRes] = await Promise.all([getClusterMonitoring(selectedClusterID.value), getCluster(selectedClusterID.value), loadNodes()])
+    const [monitoringRes, detailRes] = await Promise.all([getClusterMonitoring(clusterID), getCluster(clusterID), loadNodes()])
+    if (requestSeq !== monitoringRequestSeq || selectedClusterID.value !== clusterID) return
     monitoring.value = monitoringRes
     nodeRoleCounts.value = detailRes.role_counts || []
     await loadTrendGroups()
     await loadTrends()
   } catch (error) {
-    ElMessage.error('加载监控数据失败')
+    if (requestSeq === monitoringRequestSeq) ElMessage.error('加载监控数据失败')
   } finally {
-    loading.value = false
+    if (requestSeq === monitoringRequestSeq) loading.value = false
   }
 }
 
 async function loadNodes() {
   if (!selectedClusterID.value) {
+    nodesRequestSeq += 1
+    nodeMetricsRequestSeq += 1
     nodes.value = []
     nodeMetricColumns.value = []
     nodeMetricRows.value = {}
     return
   }
+  const requestSeq = ++nodesRequestSeq
+  const clusterID = selectedClusterID.value
+  const page = nodePage.value
+  const keyword = nodeKeyword.value
+  const status = nodeStatus.value
+  const role = activeNodeRole.value
   nodesLoading.value = true
   try {
-    const res = await getClusterNodes(selectedClusterID.value, {
-      page: nodePage.value,
+    const res = await getClusterNodes(clusterID, {
+      page,
       page_size: nodePageSize,
-      keyword: nodeKeyword.value,
-      status: nodeStatus.value,
-      role: activeNodeRole.value === 'all' ? undefined : activeNodeRole.value,
+      keyword,
+      status,
+      role: role === 'all' ? undefined : role,
       sort_by: 'hostname',
       sort_order: 'asc',
     })
+    if (requestSeq !== nodesRequestSeq || selectedClusterID.value !== clusterID || nodePage.value !== page || nodeKeyword.value !== keyword || nodeStatus.value !== status || activeNodeRole.value !== role) {
+      return
+    }
     nodes.value = res.items
     nodeTotal.value = res.total
     await loadNodeMetricColumns()
   } catch (error) {
-    ElMessage.error('加载节点列表失败')
+    if (requestSeq === nodesRequestSeq) ElMessage.error('加载节点列表失败')
   } finally {
-    nodesLoading.value = false
+    if (requestSeq === nodesRequestSeq) nodesLoading.value = false
   }
 }
 
 async function loadTrendGroups() {
   if (!selectedClusterID.value) {
+    trendGroupsRequestSeq += 1
     trendGroups.value = defaultTrendGroups()
     activeTrendGroup.value = 'system_resource'
     return
   }
+  const requestSeq = ++trendGroupsRequestSeq
+  const clusterID = selectedClusterID.value
   try {
-    const response = await getMonitoringPanelGroups(selectedClusterID.value)
+    const response = await getMonitoringPanelGroups(clusterID)
+    if (requestSeq !== trendGroupsRequestSeq || selectedClusterID.value !== clusterID) return
     const groups = normalizeTrendGroups(response.groups || [])
     trendGroups.value = groups.length ? groups : defaultTrendGroups()
     if (!trendGroups.value.some((group) => group.type === activeTrendGroup.value)) {
       activeTrendGroup.value = trendGroups.value[0]?.type || 'system_resource'
     }
   } catch {
-    trendGroups.value = defaultTrendGroups()
-    activeTrendGroup.value = 'system_resource'
+    if (requestSeq === trendGroupsRequestSeq) {
+      trendGroups.value = defaultTrendGroups()
+      activeTrendGroup.value = 'system_resource'
+    }
   }
 }
 
 async function loadTrends() {
   if (!selectedClusterID.value) {
+    trendsRequestSeq += 1
     trendCards.value = defaultTrendCards()
     return
   }
   const clusterID = selectedClusterID.value
   if (monitorMode.value !== 'cluster') {
+    trendsRequestSeq += 1
     trendCards.value = []
+    trendsLoading.value = false
     return
   }
+  const requestSeq = ++trendsRequestSeq
+  const group = activeTrendGroup.value
+  const range = trendRange.value
   trendsLoading.value = true
-  const { start, end, step } = trendWindow(trendRange.value)
-  const definitions = activeTrendDefinitions.value
+  const { start, end, step } = trendWindow(range)
+  const definitions = [...activeTrendDefinitions.value]
+  trendCards.value = definitions.map((definition) => ({ ...definition, points: [], status: 'loading', message: '' }))
   try {
     const results = await Promise.all(
       definitions.map(async (definition) => {
@@ -416,12 +449,15 @@ async function loadTrends() {
         }
       }),
     )
+    if (!isCurrentTrendRequest(requestSeq, clusterID, group, range)) return
     trendCards.value = results
   } catch (error) {
-    ElMessage.error('加载趋势数据失败')
-    trendCards.value = defaultTrendCards('error', '查询失败')
+    if (isCurrentTrendRequest(requestSeq, clusterID, group, range)) {
+      ElMessage.error('加载趋势数据失败')
+      trendCards.value = defaultTrendCards('error', '查询失败')
+    }
   } finally {
-    trendsLoading.value = false
+    if (requestSeq === trendsRequestSeq) trendsLoading.value = false
   }
 }
 
@@ -504,17 +540,24 @@ function formatBytesPerSecond(value: number) {
 async function loadNodeMetricColumns() {
   const nodeIds = nodes.value.map((node) => node.id)
   if (!selectedClusterID.value || !nodeIds.length) {
+    nodeMetricsRequestSeq += 1
     nodeMetricColumns.value = []
     nodeMetricRows.value = {}
     return
   }
+  const requestSeq = ++nodeMetricsRequestSeq
+  const clusterID = selectedClusterID.value
+  const requestedNodeIds = nodeIds.join(',')
   try {
-    const res = await getClusterNodeTableMetrics(selectedClusterID.value, nodeIds)
+    const res = await getClusterNodeTableMetrics(clusterID, nodeIds)
+    if (requestSeq !== nodeMetricsRequestSeq || selectedClusterID.value !== clusterID || nodes.value.map((node) => node.id).join(',') !== requestedNodeIds) return
     nodeMetricColumns.value = res.columns || []
     nodeMetricRows.value = Object.fromEntries((res.rows || []).map((row) => [row.node_id, row]))
   } catch (error) {
-    nodeMetricColumns.value = []
-    nodeMetricRows.value = {}
+    if (requestSeq === nodeMetricsRequestSeq) {
+      nodeMetricColumns.value = []
+      nodeMetricRows.value = {}
+    }
   }
 }
 
@@ -612,6 +655,18 @@ function trendWindow(value: string) {
     end: now.toISOString(),
     step,
   }
+}
+
+function isCurrentTrendRequest(requestSeq: number, clusterID: number, group: string, range: string) {
+  return requestSeq === trendsRequestSeq && selectedClusterID.value === clusterID && monitorMode.value === 'cluster' && activeTrendGroup.value === group && trendRange.value === range
+}
+
+function invalidateMonitorRequests() {
+  monitoringRequestSeq += 1
+  nodesRequestSeq += 1
+  nodeMetricsRequestSeq += 1
+  trendGroupsRequestSeq += 1
+  trendsRequestSeq += 1
 }
 
 async function refreshCurrentMonitorView() {
