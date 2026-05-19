@@ -107,43 +107,6 @@
           <el-form-item label="启用"><el-switch v-model="templateForm.enabled" /></el-form-item>
         </div>
         <el-form-item label="说明"><el-input v-model="templateForm.description" /></el-form-item>
-        <el-form-item v-if="templateForm.type === 'node_health_table'" label="节点列">
-          <div class="column-editor">
-            <el-table :data="nodeColumnEditor" size="small" border>
-              <el-table-column label="Key" width="150">
-                <template #default="{ row }"><el-input v-model="row.key" /></template>
-              </el-table-column>
-              <el-table-column label="名称" width="130">
-                <template #default="{ row }"><el-input v-model="row.title" /></template>
-              </el-table-column>
-              <el-table-column label="类型" width="110">
-                <template #default="{ row }">
-                  <el-select v-model="row.type">
-                    <el-option label="stat" value="stat" />
-                    <el-option label="status" value="status" />
-                  </el-select>
-                </template>
-              </el-table-column>
-              <el-table-column label="单位" width="100">
-                <template #default="{ row }"><el-input v-model="row.unit" placeholder="%, B/s, C" /></template>
-              </el-table-column>
-              <el-table-column label="缓存(秒)" width="120">
-                <template #default="{ row }"><el-input-number v-model="row.ttl_seconds" :min="0" :max="86400" controls-position="right" /></template>
-              </el-table-column>
-              <el-table-column label="PromQL" min-width="360">
-                <template #default="{ row }"><el-input v-model="row.query" type="textarea" :rows="2" /></template>
-              </el-table-column>
-              <el-table-column label="操作" width="90" fixed="right">
-                <template #default="{ $index }">
-                  <el-button size="small" type="danger" :icon="Delete" @click="removeNodeColumn($index)" />
-                </template>
-              </el-table-column>
-            </el-table>
-            <div class="column-editor-actions">
-              <el-button size="small" :icon="Plus" @click="addNodeColumn">添加列</el-button>
-            </div>
-          </div>
-        </el-form-item>
         <el-form-item label="模板配置">
           <el-input v-model="templateConfigText" type="textarea" :rows="14" :placeholder="templatePlaceholder" />
         </el-form-item>
@@ -218,7 +181,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Plus, Refresh } from '@element-plus/icons-vue'
+import { Refresh } from '@element-plus/icons-vue'
 import { getClusters, getNodes, type ClusterItem, type NodeItem } from '../api/assets'
 import {
   createMetricTemplate,
@@ -254,7 +217,6 @@ const editingBinding = ref<MetricTemplateBindingItem | null>(null)
 const templateConfigText = ref('{}')
 const selectorText = ref('{}')
 const importClusterID = ref<number>()
-const nodeColumnEditor = ref<TemplateConfigItem[]>([])
 
 interface TemplateConfigItem {
   key: string
@@ -267,7 +229,6 @@ interface TemplateConfigItem {
 }
 
 const templateTypeOptions = [
-  { label: '节点健康列表', value: 'node_health_table' },
   { label: '集群面板', value: 'cluster_panel' },
   { label: '节点面板', value: 'node_panel' },
   { label: 'GPU/加速卡', value: 'gpu_panel' },
@@ -280,7 +241,7 @@ const templateTypeOptions = [
 
 const templateForm = reactive<MetricTemplatePayload>({
   name: '',
-  type: 'node_health_table',
+  type: 'cluster_panel',
   enabled: true,
   config: {},
   description: '',
@@ -310,8 +271,8 @@ async function loadData() {
       getClusters({ page: 1, page_size: 100 }),
       getNodes({ page: 1, page_size: 100, sort_by: 'hostname', sort_order: 'asc' }),
     ])
-    templates.value = templateRes.items
-    bindings.value = bindingRes.items
+    templates.value = templateRes.items.filter((item) => item.type !== 'node_health_table')
+    bindings.value = bindingRes.items.filter((item) => item.template?.type !== 'node_health_table')
     clusters.value = clusterRes.items
     nodes.value = nodeRes.items
   } catch (error) {
@@ -323,10 +284,9 @@ async function loadData() {
 
 function openTemplateCreate() {
   editingTemplate.value = null
-  Object.assign(templateForm, { name: '', type: 'node_health_table', enabled: true, config: {}, description: '' })
-  const config = defaultTemplateConfig('node_health_table')
+  Object.assign(templateForm, { name: '', type: 'cluster_panel', enabled: true, config: {}, description: '' })
+  const config = defaultTemplateConfig('cluster_panel')
   templateConfigText.value = JSON.stringify(config, null, 2)
-  nodeColumnEditor.value = configItemsFromConfig(config)
   templateDialogVisible.value = true
 }
 
@@ -363,7 +323,6 @@ function openTemplateEdit(item: MetricTemplateItem) {
     description: item.description,
   })
   templateConfigText.value = JSON.stringify(item.config || {}, null, 2)
-  nodeColumnEditor.value = configItemsFromConfig(item.config || {})
   templateDialogVisible.value = true
 }
 
@@ -371,7 +330,6 @@ function handleTemplateTypeChange(type: string) {
   if (!editingTemplate.value) {
     const config = defaultTemplateConfig(type)
     templateConfigText.value = JSON.stringify(config, null, 2)
-    nodeColumnEditor.value = configItemsFromConfig(config)
   }
 }
 
@@ -382,19 +340,6 @@ async function saveTemplate() {
   } catch (error) {
     ElMessage.error('模板配置必须是合法 JSON')
     return
-  }
-  if (templateForm.type === 'node_health_table') {
-    config.columns = nodeColumnEditor.value
-      .map((item) => ({
-        key: item.key.trim(),
-        title: item.title.trim(),
-        type: item.type.trim() || 'stat',
-        unit: item.unit.trim(),
-        query: item.query.trim(),
-        ttl_seconds: item.ttl_seconds || 0,
-      }))
-      .filter((item) => item.key && item.query)
-    templateConfigText.value = JSON.stringify(config, null, 2)
   }
   saving.value = true
   try {
@@ -507,6 +452,7 @@ async function searchNodes(keyword: string) {
 
 function templateTypeLabel(value?: string) {
   const text = value || 'custom'
+  if (text === 'node_health_table') return '节点健康列表'
   return templateTypeOptions.find((item) => item.value === text)?.label || text
 }
 
@@ -550,14 +496,6 @@ function normalizeConfigItem(raw: unknown): TemplateConfigItem {
     node_query: String(item.node_query || ''),
     ttl_seconds: Number(item.ttl_seconds || 0),
   }
-}
-
-function addNodeColumn() {
-  nodeColumnEditor.value.push({ key: '', title: '', type: 'stat', unit: '', query: '', ttl_seconds: 0 })
-}
-
-function removeNodeColumn(index: number) {
-  nodeColumnEditor.value.splice(index, 1)
 }
 
 function bindingTarget(item: MetricTemplateBindingItem) {
@@ -751,14 +689,6 @@ onMounted(loadData)
   margin-bottom: 8px;
   color: var(--ops-text-muted);
   font-size: 13px;
-}
-
-.column-editor {
-  width: 100%;
-}
-
-.column-editor-actions {
-  margin-top: 10px;
 }
 
 @media (max-width: 760px) {

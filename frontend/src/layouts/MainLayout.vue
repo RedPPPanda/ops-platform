@@ -37,6 +37,10 @@
           <el-icon><Operation /></el-icon>
           <span>监控模板</span>
         </el-menu-item>
+        <el-menu-item index="/node-health-templates">
+          <el-icon><Operation /></el-icon>
+          <span>节点健康配置</span>
+        </el-menu-item>
         <el-menu-item index="/alert-rules">
           <el-icon><Bell /></el-icon>
           <span>告警规则</span>
