@@ -29,10 +29,6 @@
           <el-icon><Connection /></el-icon>
           <span>数据源</span>
         </el-menu-item>
-        <el-menu-item index="/metric-profiles">
-          <el-icon><Operation /></el-icon>
-          <span>兼容配置</span>
-        </el-menu-item>
         <el-menu-item index="/metric-templates">
           <el-icon><Operation /></el-icon>
           <span>监控模板</span>

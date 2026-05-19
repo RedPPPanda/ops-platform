@@ -84,9 +84,6 @@
               <el-table-column label="最近观测" min-width="170">
                 <template #default="{ row }">{{ formatTime(row.last_observed_at) }}</template>
               </el-table-column>
-              <el-table-column v-for="column in nodeMetricColumns" :key="column.id" :label="column.title" min-width="120">
-                <template #default="{ row }">{{ formatNodeMetric(row, column) }}</template>
-              </el-table-column>
               <el-table-column label="操作" width="210" fixed="right">
                 <template #default="{ row }">
                   <el-button size="small" @click="goNodeDetail(row)">详情</el-button>
@@ -197,7 +194,6 @@ import {
   deleteNode,
   exportNodes,
   getClusters,
-  getClusterNodeTableMetrics,
   getNodes,
   importNodes,
   updateCluster,
@@ -205,14 +201,8 @@ import {
   type ClusterItem,
   type ClusterPayload,
   type NodeItem,
-  type NodeTableMetricColumn,
-  type NodeTableMetricRow,
   type NodePayload,
 } from '../api/assets'
-
-interface AssetNodeMetricColumn extends NodeTableMetricColumn {
-  id: string
-}
 
 const router = useRouter()
 const pageSize = 20
@@ -221,8 +211,6 @@ const loading = ref(false)
 const saving = ref(false)
 const clusters = ref<ClusterItem[]>([])
 const nodes = ref<NodeItem[]>([])
-const nodeMetricColumns = ref<AssetNodeMetricColumn[]>([])
-const nodeMetricRows = ref<Record<number, NodeTableMetricRow>>({})
 const clusterTotal = ref(0)
 const nodeTotal = ref(0)
 const clusterPage = ref(1)
@@ -297,43 +285,6 @@ async function loadNodes() {
   })
   nodes.value = res.items
   nodeTotal.value = res.total
-  await loadNodeMetricColumns()
-}
-
-async function loadNodeMetricColumns() {
-  const groups = nodes.value.reduce<Record<number, number[]>>((result, node) => {
-    if (!result[node.cluster_id]) result[node.cluster_id] = []
-    result[node.cluster_id].push(node.id)
-    return result
-  }, {})
-  const entries = Object.entries(groups)
-  if (!entries.length) {
-    nodeMetricColumns.value = []
-    nodeMetricRows.value = {}
-    return
-  }
-
-  try {
-    const responses = await Promise.all(entries.map(([clusterID, nodeIds]) => getClusterNodeTableMetrics(Number(clusterID), nodeIds)))
-    const columns: AssetNodeMetricColumn[] = []
-    const rows: Record<number, NodeTableMetricRow> = {}
-    for (const response of responses) {
-      for (const column of response.columns || []) {
-        const id = column.key
-        if (!columns.some((item) => item.id === id)) {
-          columns.push({ ...column, id })
-        }
-      }
-      for (const row of response.rows || []) {
-        rows[row.node_id] = row
-      }
-    }
-    nodeMetricColumns.value = columns
-    nodeMetricRows.value = rows
-  } catch (error) {
-    nodeMetricColumns.value = []
-    nodeMetricRows.value = {}
-  }
 }
 
 function openClusterCreate() {
@@ -501,21 +452,6 @@ function nodeStatusType(status: string) {
 function formatTime(value?: string | null) {
   if (!value) return '-'
   return new Date(value).toLocaleString()
-}
-
-function formatNodeMetric(node: NodeItem, column: AssetNodeMetricColumn) {
-  const item = nodeMetricRows.value[node.id]?.values[column.key]
-  if (!item || item.status === 'no_data') return '-'
-  if (item.message) return item.message
-  const value = item.value
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
-  if (isStatusColumn(column)) return value > 0 ? '在线' : '离线'
-  const formatted = Math.abs(value) >= 100 ? value.toFixed(0) : Math.abs(value) >= 10 ? value.toFixed(1) : value.toFixed(2)
-  return `${formatted}${column.unit || ''}`
-}
-
-function isStatusColumn(column: NodeTableMetricColumn) {
-  return column.type === 'status' || (!column.unit && (column.key === 'node_up' || column.key === 'up' || column.title === '在线' || column.title === '状态'))
 }
 
 function handleNodeSortChange(event: { prop?: string; order?: string | null }) {
