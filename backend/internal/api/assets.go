@@ -535,6 +535,10 @@ func GetClusterNodeTableMetrics(c *gin.Context) {
 	for index, row := range response.Rows {
 		rowIndex[row.Hostname] = index
 	}
+	nodeByHostname := make(map[string]models.Node, len(nodes))
+	for _, node := range nodes {
+		nodeByHostname[node.Hostname] = node
+	}
 	instanceLabel := metricLabelName(config, "instance", "instance")
 	nodeLabel := metricLabelName(config, "node", "node")
 
@@ -571,10 +575,31 @@ func GetClusterNodeTableMetrics(c *gin.Context) {
 				continue
 			}
 			value := normalizeMetricValue(column.Unit, prometheusSampleValue(result))
-			response.Rows[index].Values[column.Key] = NodeTableMetricValue{
+			item := NodeTableMetricValue{
 				Value:      &value,
 				Status:     "normal",
 				ObservedAt: prometheusSampleTimestamp(result),
+			}
+			response.Rows[index].Values[column.Key] = item
+			if column.TTLSeconds > 0 {
+				if node, ok := nodeByHostname[hostname]; ok {
+					_ = cache.SetJSON(c.Request.Context(), cache.ClusterNodeTableMetricValueKey(cluster.ID, node.ID, column.Key), item, time.Duration(column.TTLSeconds)*time.Second)
+				}
+			}
+		}
+
+		if column.TTLSeconds > 0 {
+			for index, row := range response.Rows {
+				if _, ok := row.Values[column.Key]; ok {
+					continue
+				}
+				var cached NodeTableMetricValue
+				if ok, err := cache.GetJSON(c.Request.Context(), cache.ClusterNodeTableMetricValueKey(cluster.ID, row.NodeID, column.Key), &cached); err == nil && ok {
+					if cached.Status == "" {
+						cached.Status = "normal"
+					}
+					response.Rows[index].Values[column.Key] = cached
+				}
 			}
 		}
 	}
@@ -1493,7 +1518,7 @@ func nodeTableMetricsSignature(nodes []models.Node, columns []metricPanelConfig)
 		parts = append(parts, fmt.Sprintf("node:%d:%s", node.ID, node.Hostname))
 	}
 	for _, column := range columns {
-		parts = append(parts, "column:"+column.Key+":"+column.Title+":"+column.Type+":"+column.Unit+":"+column.Query)
+		parts = append(parts, fmt.Sprintf("column:%s:%s:%s:%s:%s:%d", column.Key, column.Title, column.Type, column.Unit, column.Query, column.TTLSeconds))
 	}
 	sort.Strings(parts)
 	sum := sha1.Sum([]byte(strings.Join(parts, "|")))

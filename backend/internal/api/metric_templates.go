@@ -452,13 +452,13 @@ func monitoringTemplateImportItems(cluster models.Cluster) []monitoringTemplateI
 					monitoringImportPanel("network_tx", "出站带宽", "stat", "B/s", `sum by (instance) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))`, ``),
 					monitoringImportPanel("gpu_utilization", "GPU", "stat", "%", `avg by (instance) (nvidia_smi_utilization_gpu_ratio{cluster="$cluster"} * 100)`, ``),
 					monitoringImportPanel("gpu_temperature", "GPU 温度", "stat", "C", `avg by (instance) (nvidia_smi_temperature_gpu{cluster="$cluster"})`, ``),
-					monitoringImportPanel("ipmi_inlet_temperature", "进风温度", "stat", "C", `avg by (node, instance) (ipmi_inlet_temp_celsius{cluster="$cluster"}) or avg by (node, instance) (ipmi_temperature_celsius{cluster="$cluster",sensor=~".*Inlet Temp"})`, ``),
-					monitoringImportPanel("ipmi_outlet_temperature", "出风温度", "stat", "C", `avg by (node, instance) (ipmi_outlet_temp_celsius{cluster="$cluster"}) or avg by (node, instance) (ipmi_temperature_celsius{cluster="$cluster",sensor=~".*Outlet.*Temp"})`, ``),
-					monitoringImportPanel("ipmi_cpu_temperature", "CPU 温度", "stat", "C", `avg by (node, instance) (ipmi_temperature_celsius{cluster="$cluster",sensor=~"CPU.*(DTS|MEM Temp|VRD Temp|VDDQ Temp|Core Rem)"})`, ``),
-					monitoringImportPanel("ipmi_gpu_temperature", "GPU IPMI 温度", "stat", "C", `avg by (node, instance) (ipmi_gpu_temp_celsius{cluster="$cluster"}) or avg by (node, instance) (ipmi_temperature_celsius{cluster="$cluster",sensor=~"GPU.*Temp"})`, ``),
-					monitoringImportPanel("ipmi_power", "整机功耗", "stat", "W", `avg by (node, instance) (ipmi_power_watts{cluster="$cluster",sensor="Power"}) or avg by (node, instance) (ipmi_total_power_watts{cluster="$cluster"})`, ``),
-					monitoringImportPanel("psu1_power", "PSU1 功耗", "stat", "W", `avg by (node, instance) (ipmi_power_watts{cluster="$cluster",sensor="Power1"})`, ``),
-					monitoringImportPanel("psu2_power", "PSU2 功耗", "stat", "W", `avg by (node, instance) (ipmi_power_watts{cluster="$cluster",sensor="Power2"})`, ``),
+					monitoringImportPanelWithTTL("ipmi_inlet_temperature", "进风温度", "stat", "C", `avg by (node, instance) (ipmi_inlet_temp_celsius{cluster="$cluster"}) or avg by (node, instance) (ipmi_temperature_celsius{cluster="$cluster",sensor=~".*Inlet Temp"})`, ``, 1800),
+					monitoringImportPanelWithTTL("ipmi_outlet_temperature", "出风温度", "stat", "C", `avg by (node, instance) (ipmi_outlet_temp_celsius{cluster="$cluster"}) or avg by (node, instance) (ipmi_temperature_celsius{cluster="$cluster",sensor=~".*Outlet.*Temp"})`, ``, 1800),
+					monitoringImportPanelWithTTL("ipmi_cpu_temperature", "CPU 温度", "stat", "C", `avg by (node, instance) (ipmi_temperature_celsius{cluster="$cluster",sensor=~"CPU.*(DTS|MEM Temp|VRD Temp|VDDQ Temp|Core Rem)"})`, ``, 1800),
+					monitoringImportPanelWithTTL("ipmi_gpu_temperature", "GPU IPMI 温度", "stat", "C", `avg by (node, instance) (ipmi_gpu_temp_celsius{cluster="$cluster"}) or avg by (node, instance) (ipmi_temperature_celsius{cluster="$cluster",sensor=~"GPU.*Temp"})`, ``, 1800),
+					monitoringImportPanelWithTTL("ipmi_power", "整机功耗", "stat", "W", `avg by (node, instance) (ipmi_power_watts{cluster="$cluster",sensor="Power"}) or avg by (node, instance) (ipmi_total_power_watts{cluster="$cluster"})`, ``, 1800),
+					monitoringImportPanelWithTTL("psu1_power", "PSU1 功耗", "stat", "W", `avg by (node, instance) (ipmi_power_watts{cluster="$cluster",sensor="Power1"})`, ``, 1800),
+					monitoringImportPanelWithTTL("psu2_power", "PSU2 功耗", "stat", "W", `avg by (node, instance) (ipmi_power_watts{cluster="$cluster",sensor="Power2"})`, ``, 1800),
 					monitoringImportPanel("local_disk_read_iops", "本地盘读 IOPS", "stat", "IOPS", `sum by (instance) (rate(node_disk_reads_completed_total{cluster="$cluster",device!~"loop.*|dm-.*|ram.*"}[5m]))`, ``),
 					monitoringImportPanel("local_disk_write_iops", "本地盘写 IOPS", "stat", "IOPS", `sum by (instance) (rate(node_disk_writes_completed_total{cluster="$cluster",device!~"loop.*|dm-.*|ram.*"}[5m]))`, ``),
 				},
@@ -476,6 +476,12 @@ func monitoringImportPanel(key string, title string, panelType string, unit stri
 		"query":      query,
 		"node_query": nodeQuery,
 	}
+}
+
+func monitoringImportPanelWithTTL(key string, title string, panelType string, unit string, query string, nodeQuery string, ttlSeconds int) models.JSONB {
+	panel := monitoringImportPanel(key, title, panelType, unit, query, nodeQuery)
+	panel["ttl_seconds"] = ttlSeconds
+	return panel
 }
 
 func defaultMonitoringPanelGroups() []MonitoringPanelGroup {

@@ -127,6 +127,9 @@
               <el-table-column label="单位" width="100">
                 <template #default="{ row }"><el-input v-model="row.unit" placeholder="%, B/s, C" /></template>
               </el-table-column>
+              <el-table-column label="缓存(秒)" width="120">
+                <template #default="{ row }"><el-input-number v-model="row.ttl_seconds" :min="0" :max="86400" controls-position="right" /></template>
+              </el-table-column>
               <el-table-column label="PromQL" min-width="360">
                 <template #default="{ row }"><el-input v-model="row.query" type="textarea" :rows="2" /></template>
               </el-table-column>
@@ -260,6 +263,7 @@ interface TemplateConfigItem {
   unit: string
   query: string
   node_query?: string
+  ttl_seconds?: number
 }
 
 const templateTypeOptions = [
@@ -387,6 +391,7 @@ async function saveTemplate() {
         type: item.type.trim() || 'stat',
         unit: item.unit.trim(),
         query: item.query.trim(),
+        ttl_seconds: item.ttl_seconds || 0,
       }))
       .filter((item) => item.key && item.query)
     templateConfigText.value = JSON.stringify(config, null, 2)
@@ -543,11 +548,12 @@ function normalizeConfigItem(raw: unknown): TemplateConfigItem {
     unit: String(item.unit || ''),
     query: String(item.query || ''),
     node_query: String(item.node_query || ''),
+    ttl_seconds: Number(item.ttl_seconds || 0),
   }
 }
 
 function addNodeColumn() {
-  nodeColumnEditor.value.push({ key: '', title: '', type: 'stat', unit: '', query: '' })
+  nodeColumnEditor.value.push({ key: '', title: '', type: 'stat', unit: '', query: '', ttl_seconds: 0 })
 }
 
 function removeNodeColumn(index: number) {
@@ -588,6 +594,7 @@ function defaultTemplateConfig(type: string) {
           title: '进风温度',
           type: 'stat',
           unit: 'C',
+          ttl_seconds: 1800,
           query: 'avg by (node, instance) (ipmi_inlet_temp_celsius{cluster="$cluster"}) or avg by (node, instance) (ipmi_temperature_celsius{cluster="$cluster",sensor=~".*Inlet Temp"})',
         },
         {
@@ -595,6 +602,7 @@ function defaultTemplateConfig(type: string) {
           title: '出风温度',
           type: 'stat',
           unit: 'C',
+          ttl_seconds: 1800,
           query: 'avg by (node, instance) (ipmi_outlet_temp_celsius{cluster="$cluster"}) or avg by (node, instance) (ipmi_temperature_celsius{cluster="$cluster",sensor=~".*Outlet.*Temp"})',
         },
         {
@@ -602,6 +610,7 @@ function defaultTemplateConfig(type: string) {
           title: 'CPU 温度',
           type: 'stat',
           unit: 'C',
+          ttl_seconds: 1800,
           query: 'avg by (node, instance) (ipmi_temperature_celsius{cluster="$cluster",sensor=~"CPU.*(DTS|MEM Temp|VRD Temp|VDDQ Temp|Core Rem)"})',
         },
         {
@@ -609,6 +618,7 @@ function defaultTemplateConfig(type: string) {
           title: 'GPU IPMI 温度',
           type: 'stat',
           unit: 'C',
+          ttl_seconds: 1800,
           query: 'avg by (node, instance) (ipmi_gpu_temp_celsius{cluster="$cluster"}) or avg by (node, instance) (ipmi_temperature_celsius{cluster="$cluster",sensor=~"GPU.*Temp"})',
         },
         {
@@ -616,6 +626,7 @@ function defaultTemplateConfig(type: string) {
           title: '整机功耗',
           type: 'stat',
           unit: 'W',
+          ttl_seconds: 1800,
           query: 'avg by (node, instance) (ipmi_power_watts{cluster="$cluster",sensor="Power"})',
         },
         {
@@ -623,6 +634,7 @@ function defaultTemplateConfig(type: string) {
           title: 'PSU1 功耗',
           type: 'stat',
           unit: 'W',
+          ttl_seconds: 1800,
           query: 'avg by (node, instance) (ipmi_power_watts{cluster="$cluster",sensor="Power1"})',
         },
         {
@@ -630,6 +642,7 @@ function defaultTemplateConfig(type: string) {
           title: 'PSU2 功耗',
           type: 'stat',
           unit: 'W',
+          ttl_seconds: 1800,
           query: 'avg by (node, instance) (ipmi_power_watts{cluster="$cluster",sensor="Power2"})',
         },
         {
