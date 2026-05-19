@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"ops-platform/backend/internal/models"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 type MetricTemplateRequest struct {
@@ -34,6 +36,11 @@ type ImportMonitoringTemplatesRequest struct {
 	ClusterID uint `json:"cluster_id" binding:"required"`
 }
 
+type MigrateMetricProfilesRequest struct {
+	ProfileID *uint `json:"profile_id"`
+	DryRun    bool  `json:"dry_run"`
+}
+
 type ImportMonitoringTemplatesResponse struct {
 	ClusterID        uint     `json:"cluster_id"`
 	CreatedTemplates int      `json:"created_templates"`
@@ -41,6 +48,18 @@ type ImportMonitoringTemplatesResponse struct {
 	SkippedTemplates int      `json:"skipped_templates"`
 	TemplateIDs      []uint   `json:"template_ids"`
 	Messages         []string `json:"messages"`
+}
+
+type MigrateMetricProfilesResponse struct {
+	ScannedProfiles  int      `json:"scanned_profiles"`
+	CreatedTemplates int      `json:"created_templates"`
+	UpdatedTemplates int      `json:"updated_templates"`
+	CreatedBindings  int      `json:"created_bindings"`
+	UpdatedBindings  int      `json:"updated_bindings"`
+	SkippedConfigs   int      `json:"skipped_configs"`
+	TemplateIDs      []uint   `json:"template_ids"`
+	Messages         []string `json:"messages"`
+	DryRun           bool     `json:"dry_run"`
 }
 
 type MonitoringPanelGroup struct {
@@ -189,6 +208,71 @@ func ImportMonitoringTemplates(c *gin.Context) {
 			return
 		}
 		response.CreatedBindings += 1
+	}
+
+	c.JSON(http.StatusOK, response)
+}
+
+func MigrateMetricProfilesToTemplates(c *gin.Context) {
+	var req MigrateMetricProfilesRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		return
+	}
+
+	query := database.DB.Model(&models.MetricProfile{}).Preload("Cluster").Preload("Node").Order("priority ASC, id ASC")
+	if req.ProfileID != nil && *req.ProfileID > 0 {
+		query = query.Where("id = ?", *req.ProfileID)
+	}
+
+	var profiles []models.MetricProfile
+	if err := query.Find(&profiles).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "list metric profiles failed"})
+		return
+	}
+
+	response := MigrateMetricProfilesResponse{
+		TemplateIDs: []uint{},
+		Messages:    []string{},
+		DryRun:      req.DryRun,
+	}
+	for _, profile := range profiles {
+		response.ScannedProfiles += 1
+		items := metricTemplateMigrationItems(profile)
+		if len(items) == 0 {
+			response.Messages = append(response.Messages, "兼容配置 "+profile.Name+" 没有可迁移的面板或节点健康列")
+			continue
+		}
+		for _, item := range items {
+			if req.DryRun {
+				response.SkippedConfigs += 1
+				response.Messages = append(response.Messages, "预览迁移："+item.Name)
+				continue
+			}
+
+			template, created, err := upsertMigratedMetricTemplate(item)
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "migrate metric template failed"})
+				return
+			}
+			if created {
+				response.CreatedTemplates += 1
+			} else {
+				response.UpdatedTemplates += 1
+			}
+			response.TemplateIDs = append(response.TemplateIDs, template.ID)
+
+			binding, bindingCreated, err := upsertMigratedMetricTemplateBinding(profile, template.ID)
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "migrate metric template binding failed"})
+				return
+			}
+			if bindingCreated {
+				response.CreatedBindings += 1
+			} else if binding.ID > 0 {
+				response.UpdatedBindings += 1
+			}
+		}
 	}
 
 	c.JSON(http.StatusOK, response)
@@ -347,6 +431,174 @@ type monitoringTemplateImportItem struct {
 	Description string
 	Priority    int
 	Config      models.JSONB
+}
+
+func metricTemplateMigrationItems(profile models.MetricProfile) []monitoringTemplateImportItem {
+	config := ensureJSONB(profile.Config)
+	items := []monitoringTemplateImportItem{}
+	for _, spec := range []struct {
+		ConfigKey string
+		Type      string
+		Suffix    string
+		Title     string
+		Field     string
+	}{
+		{ConfigKey: "cluster_panels", Type: "cluster_panel", Suffix: "集群面板", Title: "集群监控", Field: "panels"},
+		{ConfigKey: "node_panels", Type: "node_panel", Suffix: "节点面板", Title: "节点监控", Field: "panels"},
+		{ConfigKey: "panels", Type: "node_panel", Suffix: "通用面板", Title: "节点监控", Field: "panels"},
+		{ConfigKey: "node_table_columns", Type: "node_health_table", Suffix: "节点健康配置", Title: "节点健康列表", Field: "columns"},
+	} {
+		rawItems := metricTemplateRawItems(config, spec.ConfigKey)
+		if len(rawItems) == 0 {
+			continue
+		}
+		templateConfig := models.JSONB{
+			"title":                    spec.Title,
+			spec.Field:                 rawItems,
+			"migrated_from":            "metric_profile",
+			"migrated_from_profile_id": profile.ID,
+			"source_config_key":        spec.ConfigKey,
+		}
+		items = append(items, monitoringTemplateImportItem{
+			Name:        migratedMetricTemplateName(profile, spec.Suffix),
+			Type:        spec.Type,
+			Description: migratedMetricTemplateDescription(profile, spec.ConfigKey),
+			Priority:    profile.Priority,
+			Config:      templateConfig,
+		})
+	}
+	return items
+}
+
+func metricTemplateRawItems(config models.JSONB, key string) []any {
+	raw, ok := config[key]
+	if !ok || raw == nil {
+		return []any{}
+	}
+	values, ok := raw.([]any)
+	if !ok {
+		return []any{}
+	}
+	result := make([]any, 0, len(values))
+	for _, value := range values {
+		item, ok := value.(map[string]any)
+		if !ok {
+			continue
+		}
+		query, _ := item["query"].(string)
+		if strings.TrimSpace(query) == "" {
+			continue
+		}
+		key, _ := item["key"].(string)
+		if strings.TrimSpace(key) == "" {
+			continue
+		}
+		result = append(result, models.JSONB(item))
+	}
+	return result
+}
+
+func migratedMetricTemplateName(profile models.MetricProfile, suffix string) string {
+	name := strings.TrimSpace(profile.Name)
+	if name == "" {
+		name = "兼容配置"
+	}
+	return name + " " + suffix
+}
+
+func migratedMetricTemplateDescription(profile models.MetricProfile, configKey string) string {
+	description := strings.TrimSpace(profile.Description)
+	if description == "" {
+		description = "由兼容配置迁移"
+	} else {
+		description = "由兼容配置迁移：" + description
+	}
+	return description + "；来源字段：" + configKey
+}
+
+func upsertMigratedMetricTemplate(item monitoringTemplateImportItem) (models.MetricTemplate, bool, error) {
+	var template models.MetricTemplate
+	err := database.DB.Where("name = ? AND type = ?", item.Name, item.Type).First(&template).Error
+	if err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return models.MetricTemplate{}, false, err
+		}
+		template = models.MetricTemplate{
+			Name:        item.Name,
+			Type:        item.Type,
+			Enabled:     true,
+			Config:      item.Config,
+			Description: item.Description,
+		}
+		return template, true, database.DB.Create(&template).Error
+	}
+	template.Enabled = true
+	template.Config = item.Config
+	template.Description = item.Description
+	return template, false, database.DB.Save(&template).Error
+}
+
+func upsertMigratedMetricTemplateBinding(profile models.MetricProfile, templateID uint) (models.MetricTemplateBinding, bool, error) {
+	targetType := defaultString(profile.ScopeType, "global")
+	if targetType != "global" && targetType != "cluster" && targetType != "node" {
+		targetType = "global"
+	}
+	var bindings []models.MetricTemplateBinding
+	if err := database.DB.Where("template_id = ? AND target_type = ?", templateID, targetType).Find(&bindings).Error; err != nil {
+		return models.MetricTemplateBinding{}, false, err
+	}
+	for _, binding := range bindings {
+		if migratedBindingMatchesProfile(binding, profile, targetType) {
+			binding.ClusterID = nil
+			binding.NodeID = nil
+			if targetType == "cluster" {
+				binding.ClusterID = profile.ClusterID
+			}
+			if targetType == "node" {
+				binding.NodeID = profile.NodeID
+			}
+			binding.Priority = migratedMetricTemplateBindingPriority(profile.Priority)
+			binding.Enabled = profile.Enabled
+			binding.Selector = models.JSONB{}
+			binding.Role = ""
+			return binding, false, database.DB.Save(&binding).Error
+		}
+	}
+
+	binding := models.MetricTemplateBinding{
+		TemplateID: templateID,
+		TargetType: targetType,
+		Selector:   models.JSONB{},
+		Priority:   migratedMetricTemplateBindingPriority(profile.Priority),
+		Enabled:    profile.Enabled,
+	}
+	if targetType == "cluster" {
+		binding.ClusterID = profile.ClusterID
+	}
+	if targetType == "node" {
+		binding.NodeID = profile.NodeID
+	}
+	return binding, true, database.DB.Create(&binding).Error
+}
+
+func migratedMetricTemplateBindingPriority(priority int) int {
+	if priority <= 0 {
+		priority = 100
+	}
+	return priority + 1000
+}
+
+func migratedBindingMatchesProfile(binding models.MetricTemplateBinding, profile models.MetricProfile, targetType string) bool {
+	switch targetType {
+	case "global":
+		return binding.ClusterID == nil && binding.NodeID == nil
+	case "cluster":
+		return binding.ClusterID != nil && profile.ClusterID != nil && *binding.ClusterID == *profile.ClusterID
+	case "node":
+		return binding.NodeID != nil && profile.NodeID != nil && *binding.NodeID == *profile.NodeID
+	default:
+		return false
+	}
 }
 
 func monitoringTemplateImportItems(cluster models.Cluster) []monitoringTemplateImportItem {
