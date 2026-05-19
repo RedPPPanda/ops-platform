@@ -665,7 +665,7 @@ func prometheusClusterQuery(config models.JSONB, clusterCode string) string {
 func defaultPrometheusDiscoveryQuery(clusterLabel string, clusterCode string) string {
 	selector := fmt.Sprintf(`%s="%s"`, clusterLabel, clusterCode)
 	return fmt.Sprintf(
-		`up{%[1]s} or (nvidia_smi_utilization_gpu_ratio{%[1]s} * 0 + 1) or (ipmi_inlet_temp_celsius{%[1]s} * 0 + 1) or (ipmi_total_power_watts{%[1]s} * 0 + 1) or (gpfs_api_node_read_bps{%[1]s} * 0 + 1) or (gpfs_api_node_write_bps{%[1]s} * 0 + 1)`,
+		`up{%[1]s} or (nvidia_smi_utilization_gpu_ratio{%[1]s} * 0 + 1) or (ipmi_inlet_temp_celsius{%[1]s} * 0 + 1) or (ipmi_power_watts{%[1]s} * 0 + 1) or (ipmi_total_power_watts{%[1]s} * 0 + 1) or (gpfs_api_node_read_bps{%[1]s} * 0 + 1) or (gpfs_api_node_write_bps{%[1]s} * 0 + 1)`,
 		selector,
 	)
 }

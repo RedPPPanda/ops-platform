@@ -583,6 +583,27 @@ function defaultTemplateConfig(type: string) {
           unit: 'B/s',
           query: 'sum by (instance) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
         },
+        {
+          key: 'ipmi_power',
+          title: '整机功耗',
+          type: 'stat',
+          unit: 'W',
+          query: 'avg by (node, instance) (ipmi_power_watts{cluster="$cluster",sensor="Power"})',
+        },
+        {
+          key: 'psu1_power',
+          title: 'PSU1 功耗',
+          type: 'stat',
+          unit: 'W',
+          query: 'avg by (node, instance) (ipmi_power_watts{cluster="$cluster",sensor="Power1"})',
+        },
+        {
+          key: 'psu2_power',
+          title: 'PSU2 功耗',
+          type: 'stat',
+          unit: 'W',
+          query: 'avg by (node, instance) (ipmi_power_watts{cluster="$cluster",sensor="Power2"})',
+        },
       ],
     }
   }
