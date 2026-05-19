@@ -527,19 +527,19 @@ function defaultTrendGroups(): TrendGroup[] {
   return [
     {
       type: 'system_resource',
-      title: '系统资源监控',
-      description: '操作系统资源总览、整体负载和网络传输趋势',
+      title: '集群资源监控',
+      description: '集群整体平均资源使用率、平均负载和总网络传输趋势',
       panels: [
         {
           key: 'cpu_usage',
-          title: 'CPU 使用率',
+          title: '集群平均 CPU 使用率',
           unit: '%',
           query: '(1 - avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100',
           nodeQuery: '(1 - avg (rate(node_cpu_seconds_total{cluster="$cluster",instance="$instance",mode="idle"}[5m]))) * 100',
         },
         {
           key: 'memory_usage',
-          title: '内存使用率',
+          title: '集群整体内存使用率',
           unit: '%',
           query:
             '(1 - sum by (cluster) (node_memory_MemAvailable_bytes{cluster="$cluster"}) / sum by (cluster) (node_memory_MemTotal_bytes{cluster="$cluster"})) * 100',
@@ -547,21 +547,21 @@ function defaultTrendGroups(): TrendGroup[] {
         },
         {
           key: 'load1',
-          title: '平均 Load1',
+          title: '集群平均 Load1',
           unit: '',
           query: 'avg by (cluster) (ce_node_load1{cluster="$cluster"})',
           nodeQuery: 'ce_node_load1{cluster="$cluster",instance=~"$hostname:.*"} or node_load1{cluster="$cluster",instance="$instance"}',
         },
         {
           key: 'network_rx',
-          title: '网络接收',
+          title: '集群总接收带宽',
           unit: 'B/s',
           query: 'sum by (cluster) (rate(node_network_receive_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
           nodeQuery: 'sum (rate(node_network_receive_bytes_total{cluster="$cluster",instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
         },
         {
           key: 'network_tx',
-          title: '网络发送',
+          title: '集群总发送带宽',
           unit: 'B/s',
           query: 'sum by (cluster) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
           nodeQuery: 'sum (rate(node_network_transmit_bytes_total{cluster="$cluster",instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))',

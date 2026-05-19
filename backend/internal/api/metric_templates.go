@@ -109,10 +109,10 @@ func ListMonitoringPanelGroups(c *gin.Context) {
 		return
 	}
 
-	groups := defaultMonitoringPanelGroups()
 	templateGroups := monitoringPanelGroupsFromBindings(cluster, nodes)
-	for _, group := range templateGroups {
-		groups = mergeMonitoringPanelGroup(groups, group)
+	groups := templateGroups
+	if len(groups) == 0 {
+		groups = defaultMonitoringPanelGroups()
 	}
 
 	c.JSON(http.StatusOK, gin.H{"groups": groups})
@@ -358,14 +358,16 @@ func monitoringTemplateImportItems(cluster models.Cluster) []monitoringTemplateI
 		{
 			Name:        prefix + " 性能监控",
 			Type:        "cluster_panel",
-			Description: "当前集群 CPU、内存和负载趋势，用于容量规划和性能分析",
+			Description: "当前集群整体平均 CPU、内存、负载和总网络传输趋势，用于容量规划和性能分析",
 			Priority:    100,
 			Config: models.JSONB{
 				"title": "性能监控",
 				"panels": []any{
-					monitoringImportPanel("cpu_usage", "CPU 使用率", "line", "%", `(1 - avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100`, `(1 - avg (rate(node_cpu_seconds_total{cluster="$cluster",instance="$instance",mode="idle"}[5m]))) * 100`),
-					monitoringImportPanel("memory_usage", "内存使用率", "line", "%", `(1 - sum by (cluster) (node_memory_MemAvailable_bytes{cluster="$cluster"}) / sum by (cluster) (node_memory_MemTotal_bytes{cluster="$cluster"})) * 100`, `(1 - node_memory_MemAvailable_bytes{cluster="$cluster",instance="$instance"} / node_memory_MemTotal_bytes{cluster="$cluster",instance="$instance"}) * 100`),
-					monitoringImportPanel("load1", "平均 Load1", "line", "", `avg by (cluster) (ce_node_load1{cluster="$cluster"}) or avg by (cluster) (node_load1{cluster="$cluster"})`, `ce_node_load1{cluster="$cluster",instance=~"$hostname:.*"} or node_load1{cluster="$cluster",instance="$instance"}`),
+					monitoringImportPanel("cpu_usage", "集群平均 CPU 使用率", "line", "%", `(1 - avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100`, `(1 - avg (rate(node_cpu_seconds_total{cluster="$cluster",instance="$instance",mode="idle"}[5m]))) * 100`),
+					monitoringImportPanel("memory_usage", "集群整体内存使用率", "line", "%", `(1 - sum by (cluster) (node_memory_MemAvailable_bytes{cluster="$cluster"}) / sum by (cluster) (node_memory_MemTotal_bytes{cluster="$cluster"})) * 100`, `(1 - node_memory_MemAvailable_bytes{cluster="$cluster",instance="$instance"} / node_memory_MemTotal_bytes{cluster="$cluster",instance="$instance"}) * 100`),
+					monitoringImportPanel("load1", "集群平均 Load1", "line", "", `avg by (cluster) (ce_node_load1{cluster="$cluster"}) or avg by (cluster) (node_load1{cluster="$cluster"})`, `ce_node_load1{cluster="$cluster",instance=~"$hostname:.*"} or node_load1{cluster="$cluster",instance="$instance"}`),
+					monitoringImportPanel("network_rx", "集群总接收带宽", "line", "B/s", `sum by (cluster) (rate(node_network_receive_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))`, `sum (rate(node_network_receive_bytes_total{cluster="$cluster",instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))`),
+					monitoringImportPanel("network_tx", "集群总发送带宽", "line", "B/s", `sum by (cluster) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))`, `sum (rate(node_network_transmit_bytes_total{cluster="$cluster",instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))`),
 				},
 			},
 		},
@@ -387,19 +389,15 @@ func monitoringTemplateImportItems(cluster models.Cluster) []monitoringTemplateI
 		{
 			Name:        prefix + " 硬件监控",
 			Type:        "hardware_panel",
-			Description: "当前集群电压、温度、风扇转速等硬件传感器趋势",
+			Description: "当前集群 IPMI 整机功耗、供电功耗和风扇转速趋势",
 			Priority:    130,
 			Config: models.JSONB{
 				"title": "硬件监控",
 				"panels": []any{
-					monitoringImportPanel("inlet_temperature", "进风温度", "line", "C", `avg by (cluster) (ipmi_inlet_temp_celsius{cluster="$cluster"})`, `avg (ipmi_inlet_temp_celsius{cluster="$cluster",node="$hostname"}) or avg (ipmi_inlet_temp_celsius{cluster="$cluster",instance=~"$hostname:.*"})`),
-					monitoringImportPanel("outlet_temperature", "出风温度", "line", "C", `avg by (cluster) (ipmi_outlet_temp_celsius{cluster="$cluster"})`, `avg (ipmi_outlet_temp_celsius{cluster="$cluster",node="$hostname"}) or avg (ipmi_outlet_temp_celsius{cluster="$cluster",instance=~"$hostname:.*"})`),
 					monitoringImportPanel("fan_speed", "风扇转速", "line", "RPM", `avg by (cluster) (ipmi_fan_speed_rpm{cluster="$cluster"})`, `avg (ipmi_fan_speed_rpm{cluster="$cluster",node="$hostname"}) or avg (ipmi_fan_speed_rpm{cluster="$cluster",instance=~"$hostname:.*"})`),
-					monitoringImportPanel("node_power", "整机功耗", "line", "W", `avg by (cluster) (ipmi_power_watts{cluster="$cluster",sensor="Power"}) or avg by (cluster) (ipmi_total_power_watts{cluster="$cluster"})`, `avg (ipmi_power_watts{cluster="$cluster",node="$hostname",sensor="Power"}) or avg (ipmi_power_watts{cluster="$cluster",instance=~"$hostname:.*",sensor="Power"}) or avg (ipmi_total_power_watts{cluster="$cluster",node="$hostname"}) or avg (ipmi_total_power_watts{cluster="$cluster",instance=~"$hostname:.*"})`),
-					monitoringImportPanel("psu1_power", "PSU1 功耗", "line", "W", `avg by (cluster) (ipmi_power_watts{cluster="$cluster",sensor="Power1"})`, `avg (ipmi_power_watts{cluster="$cluster",node="$hostname",sensor="Power1"}) or avg (ipmi_power_watts{cluster="$cluster",instance=~"$hostname:.*",sensor="Power1"})`),
-					monitoringImportPanel("psu2_power", "PSU2 功耗", "line", "W", `avg by (cluster) (ipmi_power_watts{cluster="$cluster",sensor="Power2"})`, `avg (ipmi_power_watts{cluster="$cluster",node="$hostname",sensor="Power2"}) or avg (ipmi_power_watts{cluster="$cluster",instance=~"$hostname:.*",sensor="Power2"})`),
-					monitoringImportPanel("gpu_ipmi_temperature", "IPMI GPU 温度", "line", "C", `avg by (cluster) (ipmi_gpu_temp_celsius{cluster="$cluster"})`, `avg (ipmi_gpu_temp_celsius{cluster="$cluster",node="$hostname"}) or avg (ipmi_gpu_temp_celsius{cluster="$cluster",instance=~"$hostname:.*"})`),
-					monitoringImportPanel("gpu_ipmi_power", "IPMI GPU 功率", "line", "W", `avg by (cluster) (ipmi_gpu_power_watts{cluster="$cluster"})`, `avg (ipmi_gpu_power_watts{cluster="$cluster",node="$hostname"}) or avg (ipmi_gpu_power_watts{cluster="$cluster",instance=~"$hostname:.*"})`),
+					monitoringImportPanel("node_power", "平均整机功耗", "line", "W", `avg by (cluster) (ipmi_power_watts{cluster="$cluster",sensor="Power"}) or avg by (cluster) (ipmi_total_power_watts{cluster="$cluster"})`, `avg (ipmi_power_watts{cluster="$cluster",node="$hostname",sensor="Power"}) or avg (ipmi_power_watts{cluster="$cluster",instance=~"$hostname:.*",sensor="Power"}) or avg (ipmi_total_power_watts{cluster="$cluster",node="$hostname"}) or avg (ipmi_total_power_watts{cluster="$cluster",instance=~"$hostname:.*"})`),
+					monitoringImportPanel("psu1_power", "平均 PSU1 功耗", "line", "W", `avg by (cluster) (ipmi_power_watts{cluster="$cluster",sensor="Power1"})`, `avg (ipmi_power_watts{cluster="$cluster",node="$hostname",sensor="Power1"}) or avg (ipmi_power_watts{cluster="$cluster",instance=~"$hostname:.*",sensor="Power1"})`),
+					monitoringImportPanel("psu2_power", "平均 PSU2 功耗", "line", "W", `avg by (cluster) (ipmi_power_watts{cluster="$cluster",sensor="Power2"})`, `avg (ipmi_power_watts{cluster="$cluster",node="$hostname",sensor="Power2"}) or avg (ipmi_power_watts{cluster="$cluster",instance=~"$hostname:.*",sensor="Power2"})`),
 				},
 			},
 		},
@@ -488,14 +486,14 @@ func defaultMonitoringPanelGroups() []MonitoringPanelGroup {
 	return []MonitoringPanelGroup{
 		{
 			Type:        "system_resource",
-			Title:       "系统资源监控",
-			Description: "操作系统资源总览、整体负载和网络传输趋势",
+			Title:       "集群资源监控",
+			Description: "集群整体平均资源使用率、平均负载和总网络传输趋势",
 			Panels: []MonitoringTemplatePanel{
-				{Key: "cpu_usage", Title: "CPU 使用率", Type: "line", Unit: "%", Query: `(1 - avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100`, NodeQuery: `(1 - avg (rate(node_cpu_seconds_total{cluster="$cluster",instance="$instance",mode="idle"}[5m]))) * 100`},
-				{Key: "memory_usage", Title: "内存使用率", Type: "line", Unit: "%", Query: `(1 - sum by (cluster) (node_memory_MemAvailable_bytes{cluster="$cluster"}) / sum by (cluster) (node_memory_MemTotal_bytes{cluster="$cluster"})) * 100`, NodeQuery: `(1 - node_memory_MemAvailable_bytes{cluster="$cluster",instance="$instance"} / node_memory_MemTotal_bytes{cluster="$cluster",instance="$instance"}) * 100`},
-				{Key: "load1", Title: "平均 Load1", Type: "line", Unit: "", Query: `avg by (cluster) (ce_node_load1{cluster="$cluster"})`, NodeQuery: `ce_node_load1{cluster="$cluster",instance=~"$hostname:.*"} or node_load1{cluster="$cluster",instance="$instance"}`},
-				{Key: "network_rx", Title: "网络接收", Type: "line", Unit: "B/s", Query: `sum by (cluster) (rate(node_network_receive_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))`, NodeQuery: `sum (rate(node_network_receive_bytes_total{cluster="$cluster",instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))`},
-				{Key: "network_tx", Title: "网络发送", Type: "line", Unit: "B/s", Query: `sum by (cluster) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))`, NodeQuery: `sum (rate(node_network_transmit_bytes_total{cluster="$cluster",instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))`},
+				{Key: "cpu_usage", Title: "集群平均 CPU 使用率", Type: "line", Unit: "%", Query: `(1 - avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100`, NodeQuery: `(1 - avg (rate(node_cpu_seconds_total{cluster="$cluster",instance="$instance",mode="idle"}[5m]))) * 100`},
+				{Key: "memory_usage", Title: "集群整体内存使用率", Type: "line", Unit: "%", Query: `(1 - sum by (cluster) (node_memory_MemAvailable_bytes{cluster="$cluster"}) / sum by (cluster) (node_memory_MemTotal_bytes{cluster="$cluster"})) * 100`, NodeQuery: `(1 - node_memory_MemAvailable_bytes{cluster="$cluster",instance="$instance"} / node_memory_MemTotal_bytes{cluster="$cluster",instance="$instance"}) * 100`},
+				{Key: "load1", Title: "集群平均 Load1", Type: "line", Unit: "", Query: `avg by (cluster) (ce_node_load1{cluster="$cluster"})`, NodeQuery: `ce_node_load1{cluster="$cluster",instance=~"$hostname:.*"} or node_load1{cluster="$cluster",instance="$instance"}`},
+				{Key: "network_rx", Title: "集群总接收带宽", Type: "line", Unit: "B/s", Query: `sum by (cluster) (rate(node_network_receive_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))`, NodeQuery: `sum (rate(node_network_receive_bytes_total{cluster="$cluster",instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))`},
+				{Key: "network_tx", Title: "集群总发送带宽", Type: "line", Unit: "B/s", Query: `sum by (cluster) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))`, NodeQuery: `sum (rate(node_network_transmit_bytes_total{cluster="$cluster",instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))`},
 			},
 		},
 	}

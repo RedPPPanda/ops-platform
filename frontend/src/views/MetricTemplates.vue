@@ -609,9 +609,11 @@ function defaultTemplateConfig(type: string) {
     return {
       title: '性能监控',
       panels: [
-        { key: 'cpu_usage', title: 'CPU 使用率', type: 'line', unit: '%', query: '(1 - avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100' },
-        { key: 'memory_usage', title: '内存使用率', type: 'line', unit: '%', query: '(1 - sum by (cluster) (node_memory_MemAvailable_bytes{cluster="$cluster"}) / sum by (cluster) (node_memory_MemTotal_bytes{cluster="$cluster"})) * 100' },
-        { key: 'load1', title: '平均 Load1', type: 'line', query: 'avg by (cluster) (ce_node_load1{cluster="$cluster"})' },
+        { key: 'cpu_usage', title: '集群平均 CPU 使用率', type: 'line', unit: '%', query: '(1 - avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100' },
+        { key: 'memory_usage', title: '集群整体内存使用率', type: 'line', unit: '%', query: '(1 - sum by (cluster) (node_memory_MemAvailable_bytes{cluster="$cluster"}) / sum by (cluster) (node_memory_MemTotal_bytes{cluster="$cluster"})) * 100' },
+        { key: 'load1', title: '集群平均 Load1', type: 'line', query: 'avg by (cluster) (ce_node_load1{cluster="$cluster"})' },
+        { key: 'network_rx', title: '集群总接收带宽', type: 'line', unit: 'B/s', query: 'sum by (cluster) (rate(node_network_receive_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))' },
+        { key: 'network_tx', title: '集群总发送带宽', type: 'line', unit: 'B/s', query: 'sum by (cluster) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))' },
       ],
     }
   }
@@ -629,9 +631,10 @@ function defaultTemplateConfig(type: string) {
     return {
       title: '硬件监控',
       panels: [
-        { key: 'inlet_temperature', title: '进风温度', type: 'line', unit: '℃', query: 'avg by (cluster) (ipmi_temperature_celsius{cluster="$cluster"})' },
         { key: 'fan_speed', title: '风扇转速', type: 'line', unit: 'RPM', query: 'avg by (cluster) (ipmi_fan_speed_rpm{cluster="$cluster"})' },
-        { key: 'voltage', title: '电压', type: 'line', unit: 'V', query: 'avg by (cluster) (ipmi_voltage_volts{cluster="$cluster"})' },
+        { key: 'node_power', title: '平均整机功耗', type: 'line', unit: 'W', query: 'avg by (cluster) (ipmi_power_watts{cluster="$cluster",sensor="Power"})' },
+        { key: 'psu1_power', title: '平均 PSU1 功耗', type: 'line', unit: 'W', query: 'avg by (cluster) (ipmi_power_watts{cluster="$cluster",sensor="Power1"})' },
+        { key: 'psu2_power', title: '平均 PSU2 功耗', type: 'line', unit: 'W', query: 'avg by (cluster) (ipmi_power_watts{cluster="$cluster",sensor="Power2"})' },
       ],
     }
   }
