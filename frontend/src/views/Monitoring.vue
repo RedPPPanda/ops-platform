@@ -194,6 +194,7 @@ import {
 } from '../api/assets'
 import { queryMonitoringRange, type MonitoringRangePoint } from '../api/monitoring'
 import { getMonitoringPanelGroups, type MonitoringPanelGroup } from '../api/metricTemplates'
+import { getDataSources, type DataSourceItem } from '../api/datasources'
 
 const pageSize = 100
 const clustersLoading = ref(false)
@@ -209,6 +210,7 @@ const nodes = ref<NodeItem[]>([])
 const nodeMetricColumns = ref<NodeTableMetricColumn[]>([])
 const nodeMetricRows = ref<Record<number, NodeTableMetricRow>>({})
 const trendGroups = ref<TrendGroup[]>(defaultTrendGroups())
+const dataSources = ref<DataSourceItem[]>([])
 const selectedClusterID = ref<number>()
 const monitoring = ref<ClusterMonitoringSummary | null>(null)
 const nodeKeyword = ref('')
@@ -282,10 +284,15 @@ const monitoringLevel = computed(() => {
 async function loadClusters() {
   clustersLoading.value = true
   try {
-    const res = await getClusters({ page: 1, page_size: pageSize })
-    clusters.value = res.items
+    const [clusterRes, dataSourceRes] = await Promise.all([
+      getClusters({ page: 1, page_size: pageSize }),
+      getDataSources({ page: 1, page_size: 100, type: 'prometheus' }),
+    ])
+    clusters.value = clusterRes.items
+    dataSources.value = dataSourceRes.items
     if (!selectedClusterID.value && clusters.value.length) {
       selectedClusterID.value = clusters.value[0].id
+      applyDataSourceAutoRefresh()
       await loadMonitoring()
     }
   } catch (error) {
@@ -421,6 +428,7 @@ async function loadTrends() {
 function handleClusterChange() {
   nodePage.value = 1
   activeNodeRole.value = 'all'
+  applyDataSourceAutoRefresh()
   loadMonitoring()
   resetAutoRefreshTimer()
 }
@@ -629,6 +637,33 @@ function resetAutoRefreshTimer() {
   }
   if (!autoRefreshSeconds.value || autoRefreshSeconds.value < 1) return
   autoRefreshTimer = setInterval(refreshCurrentMonitorView, autoRefreshSeconds.value * 1000)
+}
+
+function applyDataSourceAutoRefresh() {
+  autoRefreshSeconds.value = selectedDataSourceAutoRefreshSeconds()
+}
+
+function selectedDataSourceAutoRefreshSeconds() {
+  const clusterID = selectedClusterID.value
+  if (!clusterID) return 0
+  const dataSource = dataSources.value.find((item) => item.type === 'prometheus' && dataSourceIncludesCluster(item, clusterID))
+  if (!dataSource) return 0
+  return dataSourceAutoRefreshSeconds(dataSource.config || {})
+}
+
+function dataSourceIncludesCluster(dataSource: DataSourceItem, clusterID: number) {
+  if ((dataSource.cluster_ids || []).includes(clusterID)) return true
+  return (dataSource.clusters || []).some((cluster) => cluster.id === clusterID)
+}
+
+function dataSourceAutoRefreshSeconds(config: Record<string, unknown>) {
+  const monitoring = config.monitoring
+  if (monitoring && typeof monitoring === 'object' && !Array.isArray(monitoring)) {
+    const value = Number((monitoring as Record<string, unknown>).auto_refresh_seconds)
+    if (Number.isFinite(value) && value >= 0) return value
+  }
+  const fallback = Number(config.auto_refresh_seconds)
+  return Number.isFinite(fallback) && fallback >= 0 ? fallback : 0
 }
 
 watch(autoRefreshSeconds, resetAutoRefreshTimer)

@@ -104,6 +104,16 @@
         <el-form-item label="超时">
           <el-input-number v-model="form.timeout_seconds" :min="1" :max="60" controls-position="right" />
         </el-form-item>
+        <el-form-item label="监控刷新">
+          <el-select v-model="autoRefreshSeconds" class="full-width">
+            <el-option label="关闭" :value="0" />
+            <el-option label="30 秒" :value="30" />
+            <el-option label="1 分钟" :value="60" />
+            <el-option label="5 分钟" :value="300" />
+            <el-option label="15 分钟" :value="900" />
+          </el-select>
+          <div class="field-help">作为监控页默认自动刷新间隔，可在监控页临时切换。</div>
+        </el-form-item>
         <el-form-item label="状态">
           <el-select v-model="form.status" class="full-width">
             <el-option label="unknown" value="unknown" />
@@ -160,6 +170,7 @@ const status = ref('')
 const dialogVisible = ref(false)
 const editing = ref<DataSourceItem | null>(null)
 const configText = ref('{}')
+const autoRefreshSeconds = ref(0)
 
 const form = reactive<DataSourcePayload>({
   name: '',
@@ -209,6 +220,7 @@ function openCreate() {
     config: {},
     cluster_ids: [],
   })
+  autoRefreshSeconds.value = 0
   configText.value = '{}'
   dialogVisible.value = true
 }
@@ -230,6 +242,7 @@ function openEdit(item: DataSourceItem) {
     config,
     cluster_ids: item.cluster_ids || [],
   })
+  autoRefreshSeconds.value = configAutoRefreshSeconds(config)
   configText.value = JSON.stringify(config, null, 2)
   dialogVisible.value = true
 }
@@ -243,6 +256,7 @@ async function save() {
     return
   }
 
+  config = configWithAutoRefresh(config, autoRefreshSeconds.value)
   const payload = { ...form, config }
   saving.value = true
   try {
@@ -322,6 +336,24 @@ function statusType(value: string) {
 function formatTime(value?: string) {
   if (!value) return '-'
   return new Date(value).toLocaleString()
+}
+
+function configAutoRefreshSeconds(config: Record<string, unknown>) {
+  const monitoring = config.monitoring
+  if (monitoring && typeof monitoring === 'object' && !Array.isArray(monitoring)) {
+    const value = Number((monitoring as Record<string, unknown>).auto_refresh_seconds)
+    if (Number.isFinite(value) && value >= 0) return value
+  }
+  const fallback = Number(config.auto_refresh_seconds)
+  return Number.isFinite(fallback) && fallback >= 0 ? fallback : 0
+}
+
+function configWithAutoRefresh(config: Record<string, unknown>, seconds: number) {
+  const next = { ...config }
+  const monitoring = next.monitoring && typeof next.monitoring === 'object' && !Array.isArray(next.monitoring) ? { ...(next.monitoring as Record<string, unknown>) } : {}
+  monitoring.auto_refresh_seconds = seconds
+  next.monitoring = monitoring
+  return next
 }
 
 watch([keyword, status], () => {
