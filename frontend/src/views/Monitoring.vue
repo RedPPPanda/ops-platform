@@ -5,17 +5,6 @@
         <h1 class="page-title">监控</h1>
         <p class="page-subtitle">{{ selectedCluster?.name || '选择集群查看运行状态' }}</p>
       </div>
-      <el-space>
-        <el-select v-model="trendRange" class="range-select" @change="loadTrends">
-          <el-option label="1 小时" value="1h" />
-          <el-option label="6 小时" value="6h" />
-          <el-option label="24 小时" value="24h" />
-        </el-select>
-        <el-select v-model="selectedClusterID" placeholder="选择集群" filterable class="cluster-select" :loading="clustersLoading" @change="handleClusterChange">
-          <el-option v-for="cluster in clusters" :key="cluster.id" :label="cluster.name" :value="cluster.id" />
-        </el-select>
-        <el-button :icon="Refresh" :loading="loading" @click="loadMonitoring">刷新</el-button>
-      </el-space>
     </div>
 
     <section class="panel panel-body">
@@ -29,6 +18,17 @@
 
         <el-tabs v-model="monitorMode" class="monitor-tabs" @tab-change="handleMonitorModeChange">
           <el-tab-pane label="集群监控" name="cluster">
+            <div class="cluster-monitor-toolbar">
+              <el-select v-model="trendRange" class="range-select" @change="loadTrends">
+                <el-option label="1 小时" value="1h" />
+                <el-option label="6 小时" value="6h" />
+                <el-option label="24 小时" value="24h" />
+              </el-select>
+              <el-select v-model="selectedClusterID" placeholder="选择集群" filterable class="cluster-select" :loading="clustersLoading" @change="handleClusterChange">
+                <el-option v-for="cluster in clusters" :key="cluster.id" :label="cluster.name" :value="cluster.id" />
+              </el-select>
+              <el-button :icon="Refresh" :loading="loading" @click="loadMonitoring">刷新</el-button>
+            </div>
             <div class="monitor-grid">
               <div class="monitor-card danger">
                 <span>离线节点</span>
@@ -681,6 +681,14 @@ onMounted(loadClusters)
   flex-wrap: wrap;
   gap: 12px;
   margin-top: 14px;
+}
+
+.cluster-monitor-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 14px;
 }
 
 .node-monitor-table {
