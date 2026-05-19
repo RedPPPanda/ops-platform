@@ -24,6 +24,21 @@
           </div>
           <div class="panel-body">
             <el-table :data="templates" v-loading="loading" border>
+              <el-table-column type="expand" width="42">
+                <template #default="{ row }">
+                  <div class="template-config-preview">
+                    <div class="preview-heading">{{ configItemSource(row.config) }}</div>
+                    <el-table :data="templateConfigItems(row.config)" size="small" border>
+                      <el-table-column prop="key" label="Key" width="150" />
+                      <el-table-column prop="title" label="名称" width="150" />
+                      <el-table-column prop="type" label="类型" width="100" />
+                      <el-table-column prop="unit" label="单位" width="90" />
+                      <el-table-column prop="query" label="PromQL" min-width="360" show-overflow-tooltip />
+                      <el-table-column prop="node_query" label="节点 PromQL" min-width="360" show-overflow-tooltip />
+                    </el-table>
+                  </div>
+                </template>
+              </el-table-column>
               <el-table-column prop="name" label="名称" min-width="170" />
               <el-table-column label="类型" width="140">
                 <template #default="{ row }">{{ templateTypeLabel(row.type) }}</template>
@@ -92,6 +107,40 @@
           <el-form-item label="启用"><el-switch v-model="templateForm.enabled" /></el-form-item>
         </div>
         <el-form-item label="说明"><el-input v-model="templateForm.description" /></el-form-item>
+        <el-form-item v-if="templateForm.type === 'node_health_table'" label="节点列">
+          <div class="column-editor">
+            <el-table :data="nodeColumnEditor" size="small" border>
+              <el-table-column label="Key" width="150">
+                <template #default="{ row }"><el-input v-model="row.key" /></template>
+              </el-table-column>
+              <el-table-column label="名称" width="130">
+                <template #default="{ row }"><el-input v-model="row.title" /></template>
+              </el-table-column>
+              <el-table-column label="类型" width="110">
+                <template #default="{ row }">
+                  <el-select v-model="row.type">
+                    <el-option label="stat" value="stat" />
+                    <el-option label="status" value="status" />
+                  </el-select>
+                </template>
+              </el-table-column>
+              <el-table-column label="单位" width="100">
+                <template #default="{ row }"><el-input v-model="row.unit" placeholder="%, B/s, C" /></template>
+              </el-table-column>
+              <el-table-column label="PromQL" min-width="360">
+                <template #default="{ row }"><el-input v-model="row.query" type="textarea" :rows="2" /></template>
+              </el-table-column>
+              <el-table-column label="操作" width="90" fixed="right">
+                <template #default="{ $index }">
+                  <el-button size="small" type="danger" :icon="Delete" @click="removeNodeColumn($index)" />
+                </template>
+              </el-table-column>
+            </el-table>
+            <div class="column-editor-actions">
+              <el-button size="small" :icon="Plus" @click="addNodeColumn">添加列</el-button>
+            </div>
+          </div>
+        </el-form-item>
         <el-form-item label="模板配置">
           <el-input v-model="templateConfigText" type="textarea" :rows="14" :placeholder="templatePlaceholder" />
         </el-form-item>
@@ -166,7 +215,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Refresh } from '@element-plus/icons-vue'
+import { Delete, Plus, Refresh } from '@element-plus/icons-vue'
 import { getClusters, getNodes, type ClusterItem, type NodeItem } from '../api/assets'
 import {
   createMetricTemplate,
@@ -202,6 +251,16 @@ const editingBinding = ref<MetricTemplateBindingItem | null>(null)
 const templateConfigText = ref('{}')
 const selectorText = ref('{}')
 const importClusterID = ref<number>()
+const nodeColumnEditor = ref<TemplateConfigItem[]>([])
+
+interface TemplateConfigItem {
+  key: string
+  title: string
+  type: string
+  unit: string
+  query: string
+  node_query?: string
+}
 
 const templateTypeOptions = [
   { label: '节点健康列表', value: 'node_health_table' },
@@ -261,7 +320,9 @@ async function loadData() {
 function openTemplateCreate() {
   editingTemplate.value = null
   Object.assign(templateForm, { name: '', type: 'node_health_table', enabled: true, config: {}, description: '' })
-  templateConfigText.value = JSON.stringify(defaultTemplateConfig('node_health_table'), null, 2)
+  const config = defaultTemplateConfig('node_health_table')
+  templateConfigText.value = JSON.stringify(config, null, 2)
+  nodeColumnEditor.value = configItemsFromConfig(config)
   templateDialogVisible.value = true
 }
 
@@ -298,12 +359,15 @@ function openTemplateEdit(item: MetricTemplateItem) {
     description: item.description,
   })
   templateConfigText.value = JSON.stringify(item.config || {}, null, 2)
+  nodeColumnEditor.value = configItemsFromConfig(item.config || {})
   templateDialogVisible.value = true
 }
 
 function handleTemplateTypeChange(type: string) {
   if (!editingTemplate.value) {
-    templateConfigText.value = JSON.stringify(defaultTemplateConfig(type), null, 2)
+    const config = defaultTemplateConfig(type)
+    templateConfigText.value = JSON.stringify(config, null, 2)
+    nodeColumnEditor.value = configItemsFromConfig(config)
   }
 }
 
@@ -314,6 +378,18 @@ async function saveTemplate() {
   } catch (error) {
     ElMessage.error('模板配置必须是合法 JSON')
     return
+  }
+  if (templateForm.type === 'node_health_table') {
+    config.columns = nodeColumnEditor.value
+      .map((item) => ({
+        key: item.key.trim(),
+        title: item.title.trim(),
+        type: item.type.trim() || 'stat',
+        unit: item.unit.trim(),
+        query: item.query.trim(),
+      }))
+      .filter((item) => item.key && item.query)
+    templateConfigText.value = JSON.stringify(config, null, 2)
   }
   saving.value = true
   try {
@@ -430,7 +506,23 @@ function templateTypeLabel(value?: string) {
 }
 
 function templateColumnCount(config: Record<string, unknown>) {
-  const columns = Array.isArray(config?.columns)
+  return templateConfigItems(config).length
+}
+
+function configItemSource(config: Record<string, unknown>) {
+  if (Array.isArray(config?.columns)) return '节点健康列配置 columns'
+  if (Array.isArray(config?.node_table_columns)) return '节点健康列配置 node_table_columns'
+  if (Array.isArray(config?.panels)) return '监控面板 panels'
+  if (Array.isArray(config?.trends)) return '趋势配置 trends'
+  return '暂无配置项'
+}
+
+function templateConfigItems(config: Record<string, unknown>) {
+  return configItemsFromConfig(config)
+}
+
+function configItemsFromConfig(config: Record<string, unknown>) {
+  const rawItems = Array.isArray(config?.columns)
     ? config.columns
     : Array.isArray(config?.node_table_columns)
       ? config.node_table_columns
@@ -439,7 +531,27 @@ function templateColumnCount(config: Record<string, unknown>) {
         : Array.isArray(config?.trends)
           ? config.trends
           : []
-  return columns.length
+  return rawItems.map(normalizeConfigItem)
+}
+
+function normalizeConfigItem(raw: unknown): TemplateConfigItem {
+  const item = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+  return {
+    key: String(item.key || ''),
+    title: String(item.title || ''),
+    type: String(item.type || 'stat'),
+    unit: String(item.unit || ''),
+    query: String(item.query || ''),
+    node_query: String(item.node_query || ''),
+  }
+}
+
+function addNodeColumn() {
+  nodeColumnEditor.value.push({ key: '', title: '', type: 'stat', unit: '', query: '' })
+}
+
+function removeNodeColumn(index: number) {
+  nodeColumnEditor.value.splice(index, 1)
 }
 
 function bindingTarget(item: MetricTemplateBindingItem) {
@@ -552,6 +664,25 @@ onMounted(loadData)
 
 .full-width {
   width: 100%;
+}
+
+.template-config-preview {
+  padding: 10px 12px;
+  background: var(--ops-surface-muted);
+}
+
+.preview-heading {
+  margin-bottom: 8px;
+  color: var(--ops-text-muted);
+  font-size: 13px;
+}
+
+.column-editor {
+  width: 100%;
+}
+
+.column-editor-actions {
+  margin-top: 10px;
 }
 
 @media (max-width: 760px) {
