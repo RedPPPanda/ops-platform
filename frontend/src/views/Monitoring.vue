@@ -10,6 +10,14 @@
         <el-select v-model="selectedClusterID" placeholder="选择集群" filterable class="cluster-select" :loading="clustersLoading" @change="handleClusterChange">
           <el-option v-for="cluster in clusters" :key="cluster.id" :label="cluster.name" :value="cluster.id" />
         </el-select>
+        <span>自动刷新</span>
+        <el-select v-model="autoRefreshSeconds" class="refresh-select">
+          <el-option label="关闭" :value="0" />
+          <el-option label="30 秒" :value="30" />
+          <el-option label="1 分钟" :value="60" />
+          <el-option label="5 分钟" :value="300" />
+          <el-option label="15 分钟" :value="900" />
+        </el-select>
       </div>
     </div>
 
@@ -166,7 +174,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import MetricLineChart from '../components/MetricLineChart.vue'
@@ -194,6 +202,7 @@ const nodesLoading = ref(false)
 const trendsLoading = ref(false)
 const monitorMode = ref<'cluster' | 'node'>('cluster')
 const trendRange = ref('1h')
+const autoRefreshSeconds = ref(0)
 const activeTrendGroup = ref('system_resource')
 const clusters = ref<ClusterItem[]>([])
 const nodes = ref<NodeItem[]>([])
@@ -209,6 +218,8 @@ const nodeRoleCounts = ref<ClusterRoleCount[]>([])
 const nodePage = ref(1)
 const nodePageSize = 50
 const nodeTotal = ref(0)
+let autoRefreshTimer: ReturnType<typeof setInterval> | undefined
+let autoRefreshing = false
 
 interface TrendDefinition {
   key: string
@@ -411,12 +422,14 @@ function handleClusterChange() {
   nodePage.value = 1
   activeNodeRole.value = 'all'
   loadMonitoring()
+  resetAutoRefreshTimer()
 }
 
 function handleMonitorModeChange() {
   if (monitorMode.value === 'cluster') {
     loadTrends()
   }
+  resetAutoRefreshTimer()
 }
 
 async function reloadNodes() {
@@ -593,7 +606,41 @@ function trendWindow(value: string) {
   }
 }
 
-onMounted(loadClusters)
+async function refreshCurrentMonitorView() {
+  if (!selectedClusterID.value || autoRefreshing) return
+  autoRefreshing = true
+  try {
+    if (monitorMode.value === 'cluster') {
+      await loadMonitoring()
+      return
+    }
+    const detailRes = await getCluster(selectedClusterID.value)
+    nodeRoleCounts.value = detailRes.role_counts || []
+    await loadNodes()
+  } finally {
+    autoRefreshing = false
+  }
+}
+
+function resetAutoRefreshTimer() {
+  if (autoRefreshTimer) {
+    clearInterval(autoRefreshTimer)
+    autoRefreshTimer = undefined
+  }
+  if (!autoRefreshSeconds.value || autoRefreshSeconds.value < 1) return
+  autoRefreshTimer = setInterval(refreshCurrentMonitorView, autoRefreshSeconds.value * 1000)
+}
+
+watch(autoRefreshSeconds, resetAutoRefreshTimer)
+
+onMounted(async () => {
+  await loadClusters()
+  resetAutoRefreshTimer()
+})
+
+onUnmounted(() => {
+  if (autoRefreshTimer) clearInterval(autoRefreshTimer)
+})
 </script>
 
 <style scoped>
@@ -610,6 +657,10 @@ onMounted(loadClusters)
 }
 
 .range-select {
+  width: 110px;
+}
+
+.refresh-select {
   width: 110px;
 }
 
@@ -711,6 +762,10 @@ onMounted(loadClusters)
   .cluster-select {
     flex: 1;
     min-width: 0;
+  }
+
+  .refresh-select {
+    width: 120px;
   }
 }
 
