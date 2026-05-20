@@ -29,6 +29,26 @@ type DataSourceCluster struct {
 	CreatedAt    time.Time `json:"created_at"`
 }
 
+type ScheduledTask struct {
+	ID              uint       `gorm:"primaryKey" json:"id"`
+	Key             string     `gorm:"size:128;not null;uniqueIndex" json:"key"`
+	Name            string     `gorm:"size:128;not null" json:"name"`
+	Type            string     `gorm:"size:64;not null;index" json:"type"`
+	Enabled         bool       `gorm:"default:true;index" json:"enabled"`
+	IntervalSeconds int        `gorm:"default:60" json:"interval_seconds"`
+	Config          JSONB      `gorm:"type:jsonb;default:'{}'" json:"config"`
+	Status          string     `gorm:"size:32;default:idle;index" json:"status"`
+	LastStartedAt   *time.Time `json:"last_started_at"`
+	LastFinishedAt  *time.Time `json:"last_finished_at"`
+	LastDurationMS  int64      `json:"last_duration_ms"`
+	LastMessage     string     `gorm:"size:1024" json:"last_message"`
+	LastError       string     `gorm:"size:1024" json:"last_error"`
+	RunCount        int64      `json:"run_count"`
+	FailCount       int64      `json:"fail_count"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+}
+
 type MetricTemplate struct {
 	ID          uint      `gorm:"primaryKey" json:"id"`
 	Name        string    `gorm:"size:128;not null" json:"name"`

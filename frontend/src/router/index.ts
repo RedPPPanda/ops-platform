@@ -74,6 +74,10 @@ const routes = [
         path: '/cache',
         component: () => import('../views/CacheMonitor.vue'),
       },
+      {
+        path: '/scheduled-tasks',
+        component: () => import('../views/ScheduledTasks.vue'),
+      },
     ],
   },
 ]
@@ -83,7 +87,7 @@ const router = createRouter({
   routes,
 })
 
-const adminPathPrefixes = ['/admin', '/dashboard', '/assets', '/monitoring', '/datasources', '/metric-templates', '/alert-rules', '/alert-events', '/security', '/users', '/audit', '/cache']
+const adminPathPrefixes = ['/admin', '/dashboard', '/assets', '/monitoring', '/datasources', '/metric-templates', '/alert-rules', '/alert-events', '/security', '/users', '/audit', '/cache', '/scheduled-tasks']
 
 router.beforeEach((to) => {
   const token = localStorage.getItem('token')

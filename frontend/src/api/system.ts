@@ -48,6 +48,31 @@ export interface CacheEntriesResponse {
   status: string
 }
 
+export interface ScheduledTask {
+  id: number
+  key: string
+  name: string
+  type: string
+  enabled: boolean
+  interval_seconds: number
+  config: Record<string, unknown>
+  status: string
+  last_started_at?: string
+  last_finished_at?: string
+  last_duration_ms: number
+  last_message: string
+  last_error: string
+  run_count: number
+  fail_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface ScheduledTasksResponse {
+  items: ScheduledTask[]
+  total: number
+}
+
 export async function getHealth(): Promise<HealthStatus> {
   return request.get('/health')
 }
@@ -58,4 +83,16 @@ export async function getSystemOverview(): Promise<SystemOverview> {
 
 export async function getCacheEntries(params: { pattern?: string; limit?: number }): Promise<CacheEntriesResponse> {
   return request.get('/api/v1/system/cache', { params })
+}
+
+export async function getScheduledTasks(): Promise<ScheduledTasksResponse> {
+  return request.get('/api/v1/system/tasks')
+}
+
+export async function updateScheduledTask(id: number, data: Pick<ScheduledTask, 'enabled' | 'interval_seconds' | 'config'>): Promise<ScheduledTask> {
+  return request.put(`/api/v1/system/tasks/${id}`, data)
+}
+
+export async function runScheduledTask(id: number): Promise<{ status: string; message?: string; error?: string }> {
+  return request.post(`/api/v1/system/tasks/${id}/run`)
 }

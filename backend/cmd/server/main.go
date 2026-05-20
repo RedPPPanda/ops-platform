@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"log"
 
 	"ops-platform/backend/internal/config"
 	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/jobs"
 	"ops-platform/backend/internal/router"
 )
 
@@ -18,6 +20,11 @@ func main() {
 	if err := database.InitRedis(cfg); err != nil {
 		log.Fatalf("init redis failed: %v", err)
 	}
+
+	if err := jobs.EnsureDefaultTasks(); err != nil {
+		log.Fatalf("seed scheduled tasks failed: %v", err)
+	}
+	go jobs.StartScheduler(context.Background())
 
 	r := router.SetupRouter()
 

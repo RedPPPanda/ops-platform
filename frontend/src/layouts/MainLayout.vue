@@ -57,6 +57,10 @@
           <el-icon><Coin /></el-icon>
           <span>缓存观测</span>
         </el-menu-item>
+        <el-menu-item index="/scheduled-tasks">
+          <el-icon><Timer /></el-icon>
+          <span>调度任务</span>
+        </el-menu-item>
       </el-menu>
     </el-aside>
 
@@ -79,7 +83,7 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import { useRoute } from 'vue-router'
-import { Bell, Coin, Connection, DataAnalysis, Lock, Monitor, Operation, SwitchButton, Tickets, User, Warning } from '@element-plus/icons-vue'
+import { Bell, Coin, Connection, DataAnalysis, Lock, Monitor, Operation, SwitchButton, Tickets, Timer, User, Warning } from '@element-plus/icons-vue'
 import { useAuthStore } from '../stores/auth'
 
 const route = useRoute()

@@ -420,7 +420,7 @@ func GetClusterMonitoring(c *gin.Context) {
 		return
 	}
 
-	response, ttl, err := buildClusterMonitoringSummary(c.Request.Context(), cluster)
+	response, ttl, err := BuildClusterMonitoringSummary(c.Request.Context(), cluster)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -436,7 +436,7 @@ func GetClusterMonitoring(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
-func buildClusterMonitoringSummary(ctx context.Context, cluster models.Cluster) (ClusterMonitoringSummary, time.Duration, error) {
+func BuildClusterMonitoringSummary(ctx context.Context, cluster models.Cluster) (ClusterMonitoringSummary, time.Duration, error) {
 	var nodes []models.Node
 	if err := database.DB.Where("cluster_id = ?", cluster.ID).Order("hostname ASC").Find(&nodes).Error; err != nil {
 		return ClusterMonitoringSummary{}, 0, err
@@ -540,7 +540,7 @@ func maybeRefreshClusterMonitoringAhead(ctx context.Context, cluster models.Clus
 		defer cancel()
 		defer cache.Delete(ctx, lockKey)
 
-		response, ttl, err := buildClusterMonitoringSummary(ctx, cluster)
+		response, ttl, err := BuildClusterMonitoringSummary(ctx, cluster)
 		if err != nil {
 			return
 		}

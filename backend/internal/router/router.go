@@ -7,6 +7,7 @@ import (
 
 	"ops-platform/backend/internal/api"
 	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/jobs"
 	"ops-platform/backend/internal/middleware"
 
 	"github.com/gin-gonic/gin"
@@ -165,6 +166,24 @@ func SetupRouter() *gin.Engine {
 				middleware.RequirePermission("system_read_cache"),
 				middleware.Audit("system.cache.read", "system"),
 				api.ListCacheEntries,
+			)
+			systemRoutes.GET(
+				"/tasks",
+				middleware.RequirePermission("system_read_cache"),
+				middleware.Audit("system.tasks.read", "system"),
+				jobs.ListTasks,
+			)
+			systemRoutes.PUT(
+				"/tasks/:id",
+				middleware.RequirePermission("datasource_write_sync"),
+				middleware.Audit("system.tasks.update", "system"),
+				jobs.UpdateTask,
+			)
+			systemRoutes.POST(
+				"/tasks/:id/run",
+				middleware.RequirePermission("datasource_write_sync"),
+				middleware.Audit("system.tasks.run", "system"),
+				jobs.RunTaskNow,
 			)
 		}
 

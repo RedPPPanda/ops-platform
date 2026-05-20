@@ -1,0 +1,432 @@
+package jobs
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"ops-platform/backend/internal/api"
+	"ops-platform/backend/internal/cache"
+	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/models"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
+const (
+	TaskPrometheusStatusSync = "prometheus_status_sync"
+	TaskMonitoringCacheWarm  = "monitoring_cache_warmup"
+)
+
+var runningTasks sync.Map
+
+type TaskUpdateRequest struct {
+	Enabled         bool         `json:"enabled"`
+	IntervalSeconds int          `json:"interval_seconds"`
+	Config          models.JSONB `json:"config"`
+}
+
+type taskRunResult struct {
+	Message string
+}
+
+type prometheusQueryResponse struct {
+	Status string `json:"status"`
+	Data   struct {
+		Result []prometheusQueryResult `json:"result"`
+	} `json:"data"`
+	Error string `json:"error"`
+}
+
+type prometheusQueryResult struct {
+	Metric map[string]string `json:"metric"`
+	Value  []any             `json:"value"`
+}
+
+func EnsureDefaultTasks() error {
+	defaults := []models.ScheduledTask{
+		{
+			Key:             "prometheus_status_sync",
+			Name:            "Prometheus 状态同步",
+			Type:            TaskPrometheusStatusSync,
+			Enabled:         true,
+			IntervalSeconds: 60,
+			Config:          models.JSONB{},
+			Status:          "idle",
+		},
+		{
+			Key:             "monitoring_cache_warmup",
+			Name:            "监控缓存预热",
+			Type:            TaskMonitoringCacheWarm,
+			Enabled:         true,
+			IntervalSeconds: 60,
+			Config:          models.JSONB{},
+			Status:          "idle",
+		},
+	}
+
+	for _, item := range defaults {
+		var existing models.ScheduledTask
+		err := database.DB.Where("key = ?", item.Key).First(&existing).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			if err := database.DB.Create(&item).Error; err != nil {
+				return err
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		changed := false
+		if existing.Name == "" {
+			existing.Name = item.Name
+			changed = true
+		}
+		if existing.Type == "" {
+			existing.Type = item.Type
+			changed = true
+		}
+		if existing.IntervalSeconds <= 0 {
+			existing.IntervalSeconds = item.IntervalSeconds
+			changed = true
+		}
+		if existing.Status == "" || existing.Status == "running" {
+			existing.Status = "idle"
+			changed = true
+		}
+		if changed {
+			if err := database.DB.Save(&existing).Error; err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func StartScheduler(ctx context.Context) {
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	runDueTasks(ctx)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			runDueTasks(ctx)
+		}
+	}
+}
+
+func ListTasks(c *gin.Context) {
+	var items []models.ScheduledTask
+	if err := database.DB.Order("id ASC").Find(&items).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "list scheduled tasks failed"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items)})
+}
+
+func UpdateTask(c *gin.Context) {
+	var task models.ScheduledTask
+	if err := database.DB.Where("id = ?", c.Param("id")).First(&task).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "scheduled task not found"})
+		return
+	}
+	var req TaskUpdateRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		return
+	}
+	task.Enabled = req.Enabled
+	if req.IntervalSeconds < 30 {
+		req.IntervalSeconds = 30
+	}
+	task.IntervalSeconds = req.IntervalSeconds
+	if req.Config != nil {
+		task.Config = req.Config
+	}
+	if err := database.DB.Save(&task).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "update scheduled task failed"})
+		return
+	}
+	c.JSON(http.StatusOK, task)
+}
+
+func RunTaskNow(c *gin.Context) {
+	var task models.ScheduledTask
+	if err := database.DB.Where("id = ?", c.Param("id")).First(&task).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "scheduled task not found"})
+		return
+	}
+	result, err := RunTask(c.Request.Context(), task)
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"task": task, "status": "error", "error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"task": task, "status": "ok", "message": result.Message})
+}
+
+func runDueTasks(ctx context.Context) {
+	var tasks []models.ScheduledTask
+	if err := database.DB.Where("enabled = ?", true).Find(&tasks).Error; err != nil {
+		log.Printf("load scheduled tasks failed: %v", err)
+		return
+	}
+	now := time.Now()
+	for _, task := range tasks {
+		if task.IntervalSeconds < 30 {
+			task.IntervalSeconds = 30
+		}
+		if task.LastStartedAt != nil && now.Sub(*task.LastStartedAt) < time.Duration(task.IntervalSeconds)*time.Second {
+			continue
+		}
+		task := task
+		go func() {
+			if _, err := RunTask(ctx, task); err != nil {
+				log.Printf("scheduled task %s failed: %v", task.Key, err)
+			}
+		}()
+	}
+}
+
+func RunTask(ctx context.Context, task models.ScheduledTask) (taskRunResult, error) {
+	if _, loaded := runningTasks.LoadOrStore(task.ID, struct{}{}); loaded {
+		return taskRunResult{}, fmt.Errorf("task is already running")
+	}
+	defer runningTasks.Delete(task.ID)
+
+	startedAt := time.Now()
+	_ = database.DB.Model(&models.ScheduledTask{}).Where("id = ?", task.ID).Updates(map[string]any{
+		"status":          "running",
+		"last_started_at": &startedAt,
+		"last_error":      "",
+	}).Error
+
+	result, err := executeTask(ctx, task)
+	finishedAt := time.Now()
+	updates := map[string]any{
+		"status":           "success",
+		"last_finished_at": &finishedAt,
+		"last_duration_ms": finishedAt.Sub(startedAt).Milliseconds(),
+		"last_message":     truncateTaskMessage(result.Message),
+		"run_count":        gorm.Expr("run_count + 1"),
+	}
+	if err != nil {
+		updates["status"] = "failed"
+		updates["last_error"] = truncateTaskMessage(err.Error())
+		updates["fail_count"] = gorm.Expr("fail_count + 1")
+	}
+	_ = database.DB.Model(&models.ScheduledTask{}).Where("id = ?", task.ID).Updates(updates).Error
+	return result, err
+}
+
+func executeTask(ctx context.Context, task models.ScheduledTask) (taskRunResult, error) {
+	switch task.Type {
+	case TaskPrometheusStatusSync:
+		return syncPrometheusStatus(ctx)
+	case TaskMonitoringCacheWarm:
+		return warmMonitoringCache(ctx)
+	default:
+		return taskRunResult{}, fmt.Errorf("unsupported task type: %s", task.Type)
+	}
+}
+
+func syncPrometheusStatus(ctx context.Context) (taskRunResult, error) {
+	var dataSources []models.DataSource
+	if err := database.DB.Preload("Clusters").Where("type = ?", "prometheus").Find(&dataSources).Error; err != nil {
+		return taskRunResult{}, err
+	}
+
+	now := time.Now()
+	var clusters int
+	var targets int64
+	for _, dataSource := range dataSources {
+		for _, cluster := range dataSource.Clusters {
+			query := prometheusClusterQuery(dataSource.Config, cluster.Code)
+			result, err := queryPrometheus(ctx, dataSource, query)
+			if err != nil {
+				return taskRunResult{}, fmt.Errorf("%s: %w", cluster.Code, err)
+			}
+			statusCounts := map[string]int64{"online": 0, "stale": 0, "offline": 0}
+			for _, item := range result.Data.Result {
+				status := observedTargetStatus(sampleValue(item), sampleTimestamp(item), now, 300*time.Second, 900*time.Second)
+				statusCounts[status]++
+			}
+			total := statusCounts["online"] + statusCounts["stale"] + statusCounts["offline"]
+			targets += total
+			summary := map[string]any{
+				"cluster_id":    cluster.ID,
+				"source":        "scheduled",
+				"observed_at":   now,
+				"status_counts": clusterStatusCounts(statusCounts),
+				"metrics": map[string]any{
+					"target_count": total,
+					"query":        query,
+				},
+			}
+			_ = cache.SetJSON(ctx, cache.ClusterSummaryKey(cluster.ID), summary, 120*time.Second)
+			clusters++
+		}
+	}
+	return taskRunResult{Message: fmt.Sprintf("synced %d clusters, %d targets", clusters, targets)}, nil
+}
+
+func warmMonitoringCache(ctx context.Context) (taskRunResult, error) {
+	var clusters []models.Cluster
+	if err := database.DB.Find(&clusters).Error; err != nil {
+		return taskRunResult{}, err
+	}
+	for _, cluster := range clusters {
+		response, ttl, err := api.BuildClusterMonitoringSummary(ctx, cluster)
+		if err != nil {
+			return taskRunResult{}, err
+		}
+		response.CacheKey = cache.ClusterMonitoringKey(cluster.ID)
+		cachedAt := time.Now()
+		response.CachedAt = &cachedAt
+		_ = cache.SetJSON(ctx, cache.ClusterMonitoringKey(cluster.ID), response, ttl)
+	}
+	return taskRunResult{Message: fmt.Sprintf("warmed monitoring cache for %d clusters", len(clusters))}, nil
+}
+
+func queryPrometheus(ctx context.Context, dataSource models.DataSource, query string) (prometheusQueryResponse, error) {
+	var decoded prometheusQueryResponse
+	timeout := time.Duration(dataSource.TimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	endpoint := dataSource.URL + "/api/v1/query?query=" + url.QueryEscape(query)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return decoded, err
+	}
+	switch dataSource.AuthType {
+	case "basic":
+		req.SetBasicAuth(dataSource.Username, dataSource.Password)
+	case "bearer":
+		if dataSource.Token != "" {
+			req.Header.Set("Authorization", "Bearer "+dataSource.Token)
+		}
+	}
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return decoded, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return decoded, fmt.Errorf("prometheus returned status %d", resp.StatusCode)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil {
+		return decoded, err
+	}
+	if decoded.Status != "success" {
+		if decoded.Error != "" {
+			return decoded, errors.New(decoded.Error)
+		}
+		return decoded, fmt.Errorf("prometheus query failed")
+	}
+	return decoded, nil
+}
+
+func prometheusClusterQuery(config models.JSONB, clusterCode string) string {
+	if status, ok := configMap(config, "status"); ok {
+		if value, ok := status["query"].(string); ok && strings.TrimSpace(value) != "" {
+			return strings.ReplaceAll(strings.TrimSpace(value), "$cluster", clusterCode)
+		}
+	}
+	return fmt.Sprintf(`up{cluster="%s"} or up{site="%s"}`, clusterCode, clusterCode)
+}
+
+func configMap(config models.JSONB, key string) (models.JSONB, bool) {
+	if config == nil {
+		return nil, false
+	}
+	value, ok := config[key]
+	if !ok || value == nil {
+		return nil, false
+	}
+	switch typed := value.(type) {
+	case models.JSONB:
+		return typed, true
+	case map[string]any:
+		return models.JSONB(typed), true
+	default:
+		return nil, false
+	}
+}
+
+func observedTargetStatus(value float64, observedAt *time.Time, now time.Time, staleAfter time.Duration, offlineAfter time.Duration) string {
+	if value <= 0 {
+		return "offline"
+	}
+	if observedAt == nil {
+		return "stale"
+	}
+	age := now.Sub(*observedAt)
+	if age > offlineAfter {
+		return "offline"
+	}
+	if age > staleAfter {
+		return "stale"
+	}
+	return "online"
+}
+
+func sampleValue(item prometheusQueryResult) float64 {
+	if len(item.Value) < 2 {
+		return 0
+	}
+	switch value := item.Value[1].(type) {
+	case string:
+		var parsed float64
+		_, _ = fmt.Sscanf(value, "%f", &parsed)
+		return parsed
+	case float64:
+		return value
+	default:
+		return 0
+	}
+}
+
+func sampleTimestamp(item prometheusQueryResult) *time.Time {
+	if len(item.Value) < 1 {
+		return nil
+	}
+	var seconds float64
+	switch value := item.Value[0].(type) {
+	case float64:
+		seconds = value
+	default:
+		return nil
+	}
+	timestamp := time.Unix(int64(seconds), int64((seconds-float64(int64(seconds)))*1e9))
+	return &timestamp
+}
+
+func clusterStatusCounts(values map[string]int64) []map[string]any {
+	return []map[string]any{
+		{"status": "online", "count": values["online"]},
+		{"status": "stale", "count": values["stale"]},
+		{"status": "offline", "count": values["offline"]},
+	}
+}
+
+func truncateTaskMessage(value string) string {
+	value = strings.TrimSpace(value)
+	if len(value) <= 1000 {
+		return value
+	}
+	return value[:1000]
+}
