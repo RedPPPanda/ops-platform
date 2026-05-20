@@ -25,6 +25,10 @@
           <el-icon><DataAnalysis /></el-icon>
           <span>监控</span>
         </el-menu-item>
+        <el-menu-item index="/jobs">
+          <el-icon><List /></el-icon>
+          <span>作业监控</span>
+        </el-menu-item>
         <el-menu-item index="/datasources">
           <el-icon><Connection /></el-icon>
           <span>数据源</span>
@@ -83,7 +87,7 @@
 <script setup lang="ts">
 import { onMounted } from 'vue'
 import { useRoute } from 'vue-router'
-import { Bell, Coin, Connection, DataAnalysis, Lock, Monitor, Operation, SwitchButton, Tickets, Timer, User, Warning } from '@element-plus/icons-vue'
+import { Bell, Coin, Connection, DataAnalysis, List, Lock, Monitor, Operation, SwitchButton, Tickets, Timer, User, Warning } from '@element-plus/icons-vue'
 import { useAuthStore } from '../stores/auth'
 
 const route = useRoute()

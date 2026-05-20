@@ -591,16 +591,17 @@ func monitoringTemplateImportItems(cluster models.Cluster) []monitoringTemplateI
 		{
 			Name:        prefix + " 作业调度监控",
 			Type:        "job_panel",
-			Description: "当前集群 Slurm 作业数量、排队时间、核数分配和核心小时趋势",
+			Description: "当前集群 Job 级 CPU、内存、IO 和进程数趋势，优先适配 hpc_job_* 指标",
 			Priority:    150,
 			Config: models.JSONB{
 				"title": "作业调度监控",
 				"panels": []any{
-					monitoringImportPanel("running_jobs", "运行作业数", "line", "", `sum by (cluster) (slurm_queue_running{cluster="$cluster"}) or sum by (cluster) (slurm_account_jobs_running{cluster="$cluster"})`, `sum (slurm_real_program_local_job_present{cluster="$cluster",instance=~"$hostname:.*"})`),
-					monitoringImportPanel("pending_jobs", "排队作业数", "line", "", `sum by (cluster) (slurm_queue_pending{cluster="$cluster"}) or sum by (cluster) (slurm_account_jobs_pending{cluster="$cluster"})`, ``),
-					monitoringImportPanel("allocated_cores", "已分配核数", "line", "", `sum by (cluster) (slurm_cpus_alloc{cluster="$cluster"}) or sum by (cluster) (slurm_cores_running{cluster="$cluster"})`, `sum (slurm_node_cpu_alloc{cluster="$cluster",node="$hostname"})`),
-					monitoringImportPanel("allocated_gpus", "已分配 GPU", "line", "", `sum by (cluster) (slurm_gpus_alloc{cluster="$cluster"}) or sum by (cluster) (slurm:gpu:alloc{cluster="$cluster"})`, ``),
-					monitoringImportPanel("gpu_utilization_slurm", "Slurm GPU 利用率", "line", "%", `avg by (cluster) (slurm_gpus_utilization{cluster="$cluster"}) or avg by (cluster) (slurm:gpu:util_ratio{cluster="$cluster"} * 100)`, ``),
+					monitoringImportPanel("running_jobs", "运行作业数", "line", "", `count by (cluster) (sum by (cluster,jobid,user) (hpc_job_processes{cluster="$cluster"})) or sum by (cluster) (slurm_queue_running{cluster="$cluster"}) or sum by (cluster) (slurm_account_jobs_running{cluster="$cluster"})`, `count (sum by (jobid,user) (hpc_job_processes{cluster="$cluster",instance=~"$hostname:.*"}))`),
+					monitoringImportPanel("job_cpu_rate", "Job CPU 速率", "line", "cores", `sum by (cluster) (rate(hpc_job_cpu_seconds_total{cluster="$cluster"}[5m]))`, `sum (rate(hpc_job_cpu_seconds_total{cluster="$cluster",instance=~"$hostname:.*"}[5m]))`),
+					monitoringImportPanel("job_memory_rss", "Job RSS 内存", "line", "B", `sum by (cluster) (hpc_job_memory_rss_bytes{cluster="$cluster"})`, `sum (hpc_job_memory_rss_bytes{cluster="$cluster",instance=~"$hostname:.*"})`),
+					monitoringImportPanel("job_io_read", "Job 读取", "line", "B/s", `sum by (cluster) (rate(hpc_job_io_read_bytes_total{cluster="$cluster"}[5m]))`, `sum (rate(hpc_job_io_read_bytes_total{cluster="$cluster",instance=~"$hostname:.*"}[5m]))`),
+					monitoringImportPanel("job_io_write", "Job 写入", "line", "B/s", `sum by (cluster) (rate(hpc_job_io_write_bytes_total{cluster="$cluster"}[5m]))`, `sum (rate(hpc_job_io_write_bytes_total{cluster="$cluster",instance=~"$hostname:.*"}[5m]))`),
+					monitoringImportPanel("job_processes", "Job 进程数", "line", "", `sum by (cluster) (hpc_job_processes{cluster="$cluster"})`, `sum (hpc_job_processes{cluster="$cluster",instance=~"$hostname:.*"})`),
 				},
 			},
 		},

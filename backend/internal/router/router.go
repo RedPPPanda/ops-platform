@@ -210,6 +210,17 @@ func SetupRouter() *gin.Engine {
 			)
 		}
 
+		jobRoutes := apiV1.Group("/jobs")
+		jobRoutes.Use(middleware.AuthRequired())
+		{
+			jobRoutes.GET(
+				"/metrics",
+				middleware.RequirePermission("job_read_*"),
+				middleware.Audit("job.metrics", "job"),
+				api.GetJobMonitoring,
+			)
+		}
+
 		dataSourceRoutes := apiV1.Group("/datasources")
 		dataSourceRoutes.Use(middleware.AuthRequired())
 		{

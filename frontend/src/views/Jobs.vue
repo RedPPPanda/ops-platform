@@ -1,0 +1,337 @@
+<template>
+  <div class="page">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">作业监控</h1>
+        <p class="page-subtitle">基于 hpc_job_* 指标展示当前作业资源占用</p>
+      </div>
+      <el-space>
+        <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
+      </el-space>
+    </div>
+
+    <section class="panel">
+      <div class="table-toolbar job-toolbar">
+        <el-select v-model="clusterID" placeholder="选择集群" class="cluster-select" filterable>
+          <el-option v-for="cluster in clusters" :key="cluster.id" :label="cluster.name" :value="cluster.id">
+            <span>{{ cluster.name }}</span>
+            <span class="option-code">{{ cluster.code }}</span>
+          </el-option>
+        </el-select>
+        <el-input v-model="user" placeholder="用户" clearable class="filter-input" />
+        <el-input v-model="node" placeholder="节点" clearable class="filter-input" />
+        <el-select v-model="sortBy" placeholder="排序" class="filter-select">
+          <el-option label="CPU" value="cpu" />
+          <el-option label="内存" value="memory" />
+          <el-option label="IO 总量" value="io" />
+          <el-option label="读取" value="read" />
+          <el-option label="写入" value="write" />
+          <el-option label="进程数" value="processes" />
+        </el-select>
+      </div>
+      <div class="panel-body">
+        <el-alert
+          v-if="response?.message"
+          :title="response.message"
+          type="info"
+          show-icon
+          :closable="false"
+          class="message-alert"
+        />
+
+        <div class="summary-grid">
+          <div class="summary-item">
+            <span>运行作业</span>
+            <strong>{{ summary.running_jobs }}</strong>
+          </div>
+          <div class="summary-item">
+            <span>活跃用户</span>
+            <strong>{{ summary.active_users }}</strong>
+          </div>
+          <div class="summary-item">
+            <span>CPU 速率</span>
+            <strong>{{ formatNumber(summary.total_cpu) }}</strong>
+          </div>
+          <div class="summary-item">
+            <span>RSS 内存</span>
+            <strong>{{ formatBytes(summary.total_memory) }}</strong>
+          </div>
+          <div class="summary-item">
+            <span>IO 读取</span>
+            <strong>{{ formatRate(summary.total_read_bps) }}</strong>
+          </div>
+          <div class="summary-item">
+            <span>IO 写入</span>
+            <strong>{{ formatRate(summary.total_write_bps) }}</strong>
+          </div>
+        </div>
+
+        <div class="top-grid">
+          <div class="top-panel">
+            <div class="section-title">CPU TOP5</div>
+            <el-table :data="response?.top_cpu || []" size="small" border>
+              <el-table-column prop="job_id" label="Job ID" min-width="110" />
+              <el-table-column prop="user" label="用户" min-width="110" show-overflow-tooltip />
+              <el-table-column label="CPU" width="90">
+                <template #default="{ row }">{{ formatNumber(row.cpu) }}</template>
+              </el-table-column>
+            </el-table>
+          </div>
+          <div class="top-panel">
+            <div class="section-title">内存 TOP5</div>
+            <el-table :data="response?.top_memory || []" size="small" border>
+              <el-table-column prop="job_id" label="Job ID" min-width="110" />
+              <el-table-column prop="user" label="用户" min-width="110" show-overflow-tooltip />
+              <el-table-column label="内存" width="110">
+                <template #default="{ row }">{{ formatBytes(row.memory) }}</template>
+              </el-table-column>
+            </el-table>
+          </div>
+          <div class="top-panel">
+            <div class="section-title">IO TOP5</div>
+            <el-table :data="response?.top_io || []" size="small" border>
+              <el-table-column prop="job_id" label="Job ID" min-width="110" />
+              <el-table-column prop="user" label="用户" min-width="110" show-overflow-tooltip />
+              <el-table-column label="IO" width="120">
+                <template #default="{ row }">{{ formatRate(row.read_bps + row.write_bps) }}</template>
+              </el-table-column>
+            </el-table>
+          </div>
+        </div>
+
+        <el-table :data="response?.items || []" v-loading="loading" border class="job-table">
+          <el-table-column prop="job_id" label="Job ID" min-width="120" fixed />
+          <el-table-column prop="user" label="用户" min-width="130" show-overflow-tooltip />
+          <el-table-column label="节点" min-width="220" show-overflow-tooltip>
+            <template #default="{ row }">{{ compactList(row.nodes) }}</template>
+          </el-table-column>
+          <el-table-column label="类型" min-width="120">
+            <template #default="{ row }">{{ compactList(row.roles) }}</template>
+          </el-table-column>
+          <el-table-column label="CPU 速率" width="120" sortable>
+            <template #default="{ row }">{{ formatNumber(row.cpu) }}</template>
+          </el-table-column>
+          <el-table-column label="RSS 内存" width="130">
+            <template #default="{ row }">{{ formatBytes(row.memory) }}</template>
+          </el-table-column>
+          <el-table-column label="读取" width="120">
+            <template #default="{ row }">{{ formatRate(row.read_bps) }}</template>
+          </el-table-column>
+          <el-table-column label="写入" width="120">
+            <template #default="{ row }">{{ formatRate(row.write_bps) }}</template>
+          </el-table-column>
+          <el-table-column label="进程" width="90">
+            <template #default="{ row }">{{ formatNumber(row.processes) }}</template>
+          </el-table-column>
+          <el-table-column label="观测时间" min-width="170">
+            <template #default="{ row }">{{ formatTime(row.observed_at) }}</template>
+          </el-table-column>
+        </el-table>
+        <div class="meta-line">
+          <span>来源：{{ response?.source || '-' }}</span>
+          <span>窗口：{{ response?.rate_window || '5m' }}</span>
+          <span>{{ response?.cache_hit ? '缓存命中' : '实时查询' }}</span>
+          <span>观测时间：{{ formatTime(response?.observed_at) }}</span>
+        </div>
+      </div>
+    </section>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { Refresh } from '@element-plus/icons-vue'
+import { getClusters, type ClusterItem } from '../api/assets'
+import { getJobMonitoring, type JobMonitoringResponse } from '../api/jobs'
+
+const loading = ref(false)
+const clusters = ref<ClusterItem[]>([])
+const clusterID = ref<number>()
+const user = ref('')
+const node = ref('')
+const sortBy = ref('cpu')
+const response = ref<JobMonitoringResponse | null>(null)
+
+const summary = computed(() => response.value?.summary || {
+  running_jobs: 0,
+  active_users: 0,
+  total_cpu: 0,
+  total_memory: 0,
+  total_read_bps: 0,
+  total_write_bps: 0,
+  total_processes: 0,
+})
+
+async function loadClusters() {
+  const result = await getClusters({ page: 1, page_size: 100 })
+  clusters.value = result.items
+  if (!clusterID.value) {
+    const hanhai22 = result.items.find((item) => item.code === 'hanhai22')
+    clusterID.value = hanhai22?.id || result.items[0]?.id
+  }
+}
+
+async function loadData() {
+  if (!clusterID.value) return
+  loading.value = true
+  try {
+    response.value = await getJobMonitoring({
+      cluster_id: clusterID.value,
+      user: user.value || undefined,
+      node: node.value || undefined,
+      sort: sortBy.value,
+      limit: 100,
+    })
+  } catch (error) {
+    ElMessage.error('加载作业监控失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+function formatNumber(value?: number) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
+  if (Math.abs(value) >= 100) return value.toFixed(0)
+  if (Math.abs(value) >= 10) return value.toFixed(1)
+  return value.toFixed(2)
+}
+
+function formatBytes(value?: number) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB']
+  let next = value
+  let index = 0
+  while (Math.abs(next) >= 1024 && index < units.length - 1) {
+    next /= 1024
+    index += 1
+  }
+  return `${formatNumber(next)} ${units[index]}`
+}
+
+function formatRate(value?: number) {
+  const text = formatBytes(value)
+  return text === '-' ? text : `${text}/s`
+}
+
+function formatTime(value?: string | null) {
+  if (!value) return '-'
+  return new Date(value).toLocaleString()
+}
+
+function compactList(values?: string[]) {
+  if (!values || values.length === 0) return '-'
+  if (values.length <= 4) return values.join(', ')
+  return `${values.slice(0, 4).join(', ')} 等 ${values.length} 个`
+}
+
+watch([clusterID, user, node, sortBy], () => {
+  loadData()
+})
+
+onMounted(async () => {
+  try {
+    await loadClusters()
+    await loadData()
+  } catch (error) {
+    ElMessage.error('加载集群失败')
+  }
+})
+</script>
+
+<style scoped>
+.job-toolbar {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+
+.cluster-select {
+  width: 220px;
+}
+
+.filter-input {
+  width: 180px;
+}
+
+.filter-select {
+  width: 140px;
+}
+
+.option-code {
+  float: right;
+  color: var(--ops-text-muted);
+  font-size: 12px;
+  margin-left: 18px;
+}
+
+.message-alert {
+  margin-bottom: 14px;
+}
+
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.summary-item {
+  border: 1px solid var(--ops-border);
+  border-radius: 7px;
+  padding: 12px;
+  background: #ffffff;
+  min-width: 0;
+}
+
+.summary-item span {
+  display: block;
+  color: var(--ops-text-muted);
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+
+.summary-item strong {
+  color: var(--ops-text);
+  font-size: 20px;
+}
+
+.top-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.top-panel {
+  min-width: 0;
+}
+
+.section-title {
+  font-weight: 700;
+  margin-bottom: 8px;
+  color: var(--ops-text);
+}
+
+.job-table {
+  margin-top: 4px;
+}
+
+.meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  color: var(--ops-text-muted);
+  font-size: 12px;
+  margin-top: 12px;
+}
+
+@media (max-width: 1200px) {
+  .summary-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .top-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

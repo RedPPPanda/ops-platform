@@ -771,9 +771,12 @@ function defaultTemplateConfig(type: string) {
     return {
       title: '作业调度监控',
       panels: [
-        { key: 'pending_jobs', title: '排队作业数', type: 'line', query: 'sum by (cluster) (slurm_jobs_pending{cluster="$cluster"})' },
-        { key: 'running_jobs', title: '运行作业数', type: 'line', query: 'sum by (cluster) (slurm_jobs_running{cluster="$cluster"})' },
-        { key: 'allocated_cores', title: '已分配核数', type: 'line', query: 'sum by (cluster) (slurm_cpus_allocated{cluster="$cluster"})' },
+        { key: 'running_jobs', title: '运行作业数', type: 'line', query: 'count by (cluster) (sum by (cluster,jobid,user) (hpc_job_processes{cluster="$cluster"}))' },
+        { key: 'job_cpu_rate', title: 'Job CPU 速率', type: 'line', unit: 'cores', query: 'sum by (cluster) (rate(hpc_job_cpu_seconds_total{cluster="$cluster"}[5m]))' },
+        { key: 'job_memory_rss', title: 'Job RSS 内存', type: 'line', unit: 'B', query: 'sum by (cluster) (hpc_job_memory_rss_bytes{cluster="$cluster"})' },
+        { key: 'job_io_read', title: 'Job 读取', type: 'line', unit: 'B/s', query: 'sum by (cluster) (rate(hpc_job_io_read_bytes_total{cluster="$cluster"}[5m]))' },
+        { key: 'job_io_write', title: 'Job 写入', type: 'line', unit: 'B/s', query: 'sum by (cluster) (rate(hpc_job_io_write_bytes_total{cluster="$cluster"}[5m]))' },
+        { key: 'job_processes', title: 'Job 进程数', type: 'line', query: 'sum by (cluster) (hpc_job_processes{cluster="$cluster"})' },
       ],
     }
   }
