@@ -4,22 +4,39 @@ export interface JobMonitoringSummary {
   running_jobs: number
   active_users: number
   total_cpu: number
+  total_allocated_cpu: number
   total_memory: number
   total_read_bps: number
   total_write_bps: number
   total_processes: number
+  idle_jobs: number
+  overloaded_jobs: number
+  unbounded_memory_jobs: number
 }
 
 export interface JobMonitoringItem {
   job_id: string
   user: string
+  users: string[]
+  job_name: string
+  state: string
+  programs: string[]
+  sources: string[]
   nodes: string[]
   roles: string[]
   cpu: number
+  allocated_cpu?: number
+  cpu_usage_percent?: number
+  allocation_source: string
+  allocation_accuracy: string
   memory: number
+  allocated_memory?: number
+  memory_limit_set: boolean
   read_bps: number
   write_bps: number
   processes: number
+  health: string
+  health_message: string
   observed_at?: string
 }
 

@@ -78,7 +78,11 @@
   - 支持任务列表、启停、周期调整和手动执行
 - 作业监控：
   - 支持基于 `hpc_job_*` Prometheus 指标展示当前 Job 级 CPU、RSS 内存、IO 读写和进程数
-  - 作业按 `jobid + user` 聚合，支持集群、用户、节点筛选和 CPU/内存/IO TOP5
+  - 运行 Job 优先按 `slurm_real_program_local_job_info` 的 `jobid` 去重，缺少 Slurm job 信息时回退 `hpc_job_processes`
+  - 实际 CPU 使用按 `rate(hpc_job_cpu_seconds_total[5m])` 计算，可理解为 CPU 使用核数
+  - 当前未发现 Job 级申请 CPU 指标时，按 `slurm_cores_running / slurm_queue_running` 的用户平均值估算申请核数，并在接口中标记为 `user_average`
+  - 内存申请量缺失时显示为未设置，不计算内存申请使用率
+  - 支持集群、用户、节点筛选和 CPU/内存/IO TOP5，并初步标记疑似闲置/超用 Job
   - 当前已验证瀚海22，瀚海20/25 未采集 `hpc_job_*` 时显示为空数据
 - 仪表盘：
   - 读取真实集群数、节点数和节点状态分布

@@ -21,7 +21,8 @@
         <el-input v-model="user" placeholder="用户" clearable class="filter-input" />
         <el-input v-model="node" placeholder="节点" clearable class="filter-input" />
         <el-select v-model="sortBy" placeholder="排序" class="filter-select">
-          <el-option label="CPU" value="cpu" />
+          <el-option label="CPU 使用核数" value="cpu" />
+          <el-option label="CPU 使用率" value="cpu_usage" />
           <el-option label="内存" value="memory" />
           <el-option label="IO 总量" value="io" />
           <el-option label="读取" value="read" />
@@ -41,7 +42,7 @@
 
         <div class="summary-grid">
           <div class="summary-item">
-            <span>运行作业</span>
+            <span>运行 Job</span>
             <strong>{{ summary.running_jobs }}</strong>
           </div>
           <div class="summary-item">
@@ -49,8 +50,12 @@
             <strong>{{ summary.active_users }}</strong>
           </div>
           <div class="summary-item">
-            <span>CPU 速率</span>
-            <strong>{{ formatNumber(summary.total_cpu) }}</strong>
+            <span>CPU 使用核数</span>
+            <strong>{{ formatCores(summary.total_cpu) }}</strong>
+          </div>
+          <div class="summary-item">
+            <span>估算申请核数</span>
+            <strong>{{ formatCores(summary.total_allocated_cpu) }}</strong>
           </div>
           <div class="summary-item">
             <span>RSS 内存</span>
@@ -64,6 +69,18 @@
             <span>IO 写入</span>
             <strong>{{ formatRate(summary.total_write_bps) }}</strong>
           </div>
+          <div class="summary-item">
+            <span>疑似闲置</span>
+            <strong>{{ summary.idle_jobs }}</strong>
+          </div>
+          <div class="summary-item">
+            <span>疑似超用</span>
+            <strong>{{ summary.overloaded_jobs }}</strong>
+          </div>
+          <div class="summary-item">
+            <span>内存未限制</span>
+            <strong>{{ summary.unbounded_memory_jobs }}</strong>
+          </div>
         </div>
 
         <div class="top-grid">
@@ -72,8 +89,8 @@
             <el-table :data="response?.top_cpu || []" size="small" border>
               <el-table-column prop="job_id" label="Job ID" min-width="110" />
               <el-table-column prop="user" label="用户" min-width="110" show-overflow-tooltip />
-              <el-table-column label="CPU" width="90">
-                <template #default="{ row }">{{ formatNumber(row.cpu) }}</template>
+              <el-table-column label="使用核数" width="100">
+                <template #default="{ row }">{{ formatCores(row.cpu) }}</template>
               </el-table-column>
             </el-table>
           </div>
@@ -102,17 +119,46 @@
         <el-table :data="response?.items || []" v-loading="loading" border class="job-table">
           <el-table-column prop="job_id" label="Job ID" min-width="120" fixed />
           <el-table-column prop="user" label="用户" min-width="130" show-overflow-tooltip />
+          <el-table-column prop="job_name" label="名称" min-width="150" show-overflow-tooltip />
+          <el-table-column prop="state" label="状态" width="100">
+            <template #default="{ row }">
+              <el-tag size="small" type="success">{{ row.state || '-' }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="健康" width="120">
+            <template #default="{ row }">
+              <el-tooltip :content="row.health_message || '-'" placement="top">
+                <el-tag size="small" :type="healthTagType(row.health)">{{ healthText(row.health) }}</el-tag>
+              </el-tooltip>
+            </template>
+          </el-table-column>
           <el-table-column label="节点" min-width="220" show-overflow-tooltip>
             <template #default="{ row }">{{ compactList(row.nodes) }}</template>
           </el-table-column>
-          <el-table-column label="类型" min-width="120">
+          <el-table-column label="程序" min-width="140" show-overflow-tooltip>
+            <template #default="{ row }">{{ compactList(row.programs) }}</template>
+          </el-table-column>
+          <el-table-column label="类型" min-width="100">
             <template #default="{ row }">{{ compactList(row.roles) }}</template>
           </el-table-column>
-          <el-table-column label="CPU 速率" width="120" sortable>
-            <template #default="{ row }">{{ formatNumber(row.cpu) }}</template>
+          <el-table-column label="CPU 使用核数" width="130" sortable>
+            <template #default="{ row }">{{ formatCores(row.cpu) }}</template>
+          </el-table-column>
+          <el-table-column label="估算申请核数" width="130">
+            <template #default="{ row }">
+              <el-tooltip :content="allocationHelp(row.allocation_accuracy)" placement="top">
+                <span>{{ formatOptionalCores(row.allocated_cpu) }}</span>
+              </el-tooltip>
+            </template>
+          </el-table-column>
+          <el-table-column label="CPU 使用率" width="120">
+            <template #default="{ row }">{{ formatPercent(row.cpu_usage_percent) }}</template>
           </el-table-column>
           <el-table-column label="RSS 内存" width="130">
             <template #default="{ row }">{{ formatBytes(row.memory) }}</template>
+          </el-table-column>
+          <el-table-column label="内存申请" width="110">
+            <template #default="{ row }">{{ row.memory_limit_set ? formatBytes(row.allocated_memory) : '未设置' }}</template>
           </el-table-column>
           <el-table-column label="读取" width="120">
             <template #default="{ row }">{{ formatRate(row.read_bps) }}</template>
@@ -157,10 +203,14 @@ const summary = computed(() => response.value?.summary || {
   running_jobs: 0,
   active_users: 0,
   total_cpu: 0,
+  total_allocated_cpu: 0,
   total_memory: 0,
   total_read_bps: 0,
   total_write_bps: 0,
   total_processes: 0,
+  idle_jobs: 0,
+  overloaded_jobs: 0,
+  unbounded_memory_jobs: 0,
 })
 
 async function loadClusters() {
@@ -197,6 +247,21 @@ function formatNumber(value?: number) {
   return value.toFixed(2)
 }
 
+function formatCores(value?: number) {
+  const text = formatNumber(value)
+  return text === '-' ? text : `${text} cores`
+}
+
+function formatOptionalCores(value?: number) {
+  if (typeof value !== 'number') return '-'
+  return formatCores(value)
+}
+
+function formatPercent(value?: number) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
+  return `${formatNumber(value)}%`
+}
+
 function formatBytes(value?: number) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB']
@@ -223,6 +288,25 @@ function compactList(values?: string[]) {
   if (!values || values.length === 0) return '-'
   if (values.length <= 4) return values.join(', ')
   return `${values.slice(0, 4).join(', ')} 等 ${values.length} 个`
+}
+
+function healthTagType(value?: string) {
+  if (value === 'idle') return 'warning'
+  if (value === 'overloaded') return 'danger'
+  if (value === 'normal') return 'success'
+  return 'info'
+}
+
+function healthText(value?: string) {
+  if (value === 'idle') return '疑似闲置'
+  if (value === 'overloaded') return '疑似超用'
+  if (value === 'normal') return '正常'
+  return '未知'
+}
+
+function allocationHelp(value?: string) {
+  if (value === 'user_average') return '当前没有 Job 级申请 CPU，按该用户 Slurm 总运行核数 / 运行 Job 数估算。'
+  return '缺少 Slurm 申请量指标。'
 }
 
 watch([clusterID, user, node, sortBy], () => {
