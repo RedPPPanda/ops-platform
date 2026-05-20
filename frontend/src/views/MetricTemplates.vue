@@ -38,6 +38,11 @@
                       <el-table-column prop="unit" label="单位" width="90" />
                       <el-table-column prop="query" label="PromQL" min-width="360" show-overflow-tooltip />
                       <el-table-column prop="node_query" label="节点 PromQL" min-width="360" show-overflow-tooltip />
+                      <el-table-column label="诊断" width="90" fixed="right">
+                        <template #default="{ row: item }">
+                          <el-button size="small" @click="openDiagnose(row, item)">测试</el-button>
+                        </template>
+                      </el-table-column>
                     </el-table>
                   </div>
                 </template>
@@ -165,6 +170,59 @@
       </template>
     </el-dialog>
 
+    <el-dialog v-model="diagnoseDialogVisible" title="模板查询诊断" width="880px">
+      <el-form label-width="90px" class="template-form">
+        <div class="form-grid">
+          <el-form-item label="范围">
+            <el-segmented v-model="diagnoseForm.scope" :options="diagnoseScopeOptions" @change="diagnoseResult = null" />
+          </el-form-item>
+          <el-form-item label="集群">
+            <el-select v-model="diagnoseForm.cluster_id" class="full-width" filterable @change="handleDiagnoseClusterChange">
+              <el-option v-for="cluster in clusters" :key="cluster.id" :label="cluster.name" :value="cluster.id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item v-if="diagnoseForm.scope === 'node'" label="节点">
+            <el-select v-model="diagnoseForm.node_id" class="full-width" filterable remote :remote-method="searchNodes" :loading="nodesLoading" @change="diagnoseResult = null">
+              <el-option v-for="node in diagnoseNodes" :key="node.id" :label="`${node.cluster?.name || node.cluster_id} / ${node.hostname}`" :value="node.id" />
+            </el-select>
+          </el-form-item>
+        </div>
+        <el-form-item label="配置项">
+          <div class="diagnose-target">
+            <strong>{{ diagnosingItem?.title || diagnosingItem?.key || '-' }}</strong>
+            <span>{{ diagnosingTemplate?.name || '-' }}</span>
+          </div>
+        </el-form-item>
+      </el-form>
+      <div v-if="diagnoseResult" class="diagnose-result">
+        <div class="diagnose-summary">
+          <el-tag :type="diagnoseStatusType(diagnoseResult.status)">{{ diagnoseStatusText(diagnoseResult.status) }}</el-tag>
+          <span>样本数：{{ diagnoseResult.sample_count }}</span>
+          <span>数据源：{{ diagnoseResult.data_source || '-' }}</span>
+          <span>最近样本：{{ formatTime(diagnoseResult.latest_at) }}</span>
+        </div>
+        <el-alert v-if="diagnoseResult.message" :title="diagnoseResult.message" :type="diagnoseResult.status === 'error' ? 'error' : 'warning'" show-icon :closable="false" />
+        <div class="preview-heading">渲染后的 PromQL</div>
+        <el-input :model-value="diagnoseResult.rendered_query" type="textarea" :rows="3" readonly />
+        <div class="preview-heading">样本预览</div>
+        <el-table :data="diagnoseResult.samples || []" size="small" border>
+          <el-table-column label="指标标签" min-width="360">
+            <template #default="{ row }">{{ JSON.stringify(row.metric || {}) }}</template>
+          </el-table-column>
+          <el-table-column label="值" width="140">
+            <template #default="{ row }">{{ formatMetricValue(row.value) }}</template>
+          </el-table-column>
+          <el-table-column label="时间" width="190">
+            <template #default="{ row }">{{ formatTime(row.observed_at) }}</template>
+          </el-table-column>
+        </el-table>
+      </div>
+      <template #footer>
+        <el-button @click="diagnoseDialogVisible = false">关闭</el-button>
+        <el-button type="primary" :loading="diagnosing" @click="runDiagnose">执行测试</el-button>
+      </template>
+    </el-dialog>
+
   </div>
 </template>
 
@@ -179,10 +237,12 @@ import {
   createMetricTemplateBinding,
   deleteMetricTemplate,
   deleteMetricTemplateBinding,
+  diagnoseMetricTemplate,
   getMetricTemplateBindings,
   getMetricTemplates,
   updateMetricTemplate,
   updateMetricTemplateBinding,
+  type DiagnoseMetricTemplateResponse,
   type MetricTemplateBindingItem,
   type MetricTemplateBindingPayload,
   type MetricTemplateItem,
@@ -201,8 +261,13 @@ const nodes = ref<NodeItem[]>([])
 const nodesLoading = ref(false)
 const templateDialogVisible = ref(false)
 const bindingDialogVisible = ref(false)
+const diagnoseDialogVisible = ref(false)
+const diagnosing = ref(false)
 const editingTemplate = ref<MetricTemplateItem | null>(null)
 const editingBinding = ref<MetricTemplateBindingItem | null>(null)
+const diagnosingTemplate = ref<MetricTemplateItem | null>(null)
+const diagnosingItem = ref<TemplateConfigItem | null>(null)
+const diagnoseResult = ref<DiagnoseMetricTemplateResponse | null>(null)
 const templateConfigText = ref('{}')
 const selectorText = ref('{}')
 
@@ -244,6 +309,22 @@ const bindingForm = reactive<MetricTemplateBindingPayload>({
   selector: {},
   priority: 100,
   enabled: true,
+})
+
+const diagnoseForm = reactive({
+  scope: 'cluster' as 'cluster' | 'node',
+  cluster_id: undefined as number | undefined,
+  node_id: undefined as number | undefined,
+})
+
+const diagnoseScopeOptions = [
+  { label: '集群', value: 'cluster' },
+  { label: '节点', value: 'node' },
+]
+
+const diagnoseNodes = computed(() => {
+  if (!diagnoseForm.cluster_id) return nodes.value
+  return nodes.value.filter((node) => node.cluster_id === diagnoseForm.cluster_id)
 })
 
 const templatePlaceholder = computed(() => {
@@ -403,6 +484,60 @@ async function removeBinding(item: MetricTemplateBindingItem) {
   }
 }
 
+function openDiagnose(template: MetricTemplateItem, item: TemplateConfigItem) {
+  diagnosingTemplate.value = template
+  diagnosingItem.value = item
+  diagnoseResult.value = null
+  diagnoseForm.scope = item.node_query ? 'node' : 'cluster'
+  diagnoseForm.cluster_id = selectedDiagnoseClusterID(template)
+  diagnoseForm.node_id = diagnoseForm.scope === 'node' ? firstDiagnoseNodeID(diagnoseForm.cluster_id) : undefined
+  diagnoseDialogVisible.value = true
+}
+
+async function runDiagnose() {
+  if (!diagnosingTemplate.value || !diagnosingItem.value) return
+  if (!diagnoseForm.cluster_id) {
+    ElMessage.warning('请选择集群')
+    return
+  }
+  if (diagnoseForm.scope === 'node' && !diagnoseForm.node_id) {
+    ElMessage.warning('请选择节点')
+    return
+  }
+
+  diagnosing.value = true
+  try {
+    diagnoseResult.value = await diagnoseMetricTemplate({
+      template_id: diagnosingTemplate.value.id,
+      panel_key: diagnosingItem.value.key,
+      cluster_id: diagnoseForm.cluster_id,
+      node_id: diagnoseForm.scope === 'node' ? diagnoseForm.node_id : undefined,
+      scope: diagnoseForm.scope,
+    })
+  } catch (error) {
+    ElMessage.error('查询诊断失败')
+  } finally {
+    diagnosing.value = false
+  }
+}
+
+function handleDiagnoseClusterChange() {
+  diagnoseResult.value = null
+  if (diagnoseForm.scope === 'node') {
+    diagnoseForm.node_id = firstDiagnoseNodeID(diagnoseForm.cluster_id)
+  }
+}
+
+function selectedDiagnoseClusterID(template: MetricTemplateItem) {
+  const binding = bindings.value.find((item) => item.template_id === template.id && item.cluster_id)
+  return binding?.cluster_id || clusters.value[0]?.id
+}
+
+function firstDiagnoseNodeID(clusterID?: number) {
+  const node = nodes.value.find((item) => !clusterID || item.cluster_id === clusterID)
+  return node?.id
+}
+
 async function searchNodes(keyword: string) {
   nodesLoading.value = true
   try {
@@ -413,6 +548,30 @@ async function searchNodes(keyword: string) {
   } finally {
     nodesLoading.value = false
   }
+}
+
+function diagnoseStatusType(status: string) {
+  if (status === 'normal') return 'success'
+  if (status === 'no_data') return 'warning'
+  return 'danger'
+}
+
+function diagnoseStatusText(status: string) {
+  if (status === 'normal') return '有数据'
+  if (status === 'no_data') return '无数据'
+  return '错误'
+}
+
+function formatMetricValue(value?: number) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
+  if (Math.abs(value) >= 100) return value.toFixed(0)
+  if (Math.abs(value) >= 10) return value.toFixed(1)
+  return value.toFixed(2)
+}
+
+function formatTime(value?: string | null) {
+  if (!value) return '-'
+  return new Date(value).toLocaleString()
 }
 
 function templateTypeLabel(value?: string) {
@@ -654,9 +813,29 @@ onMounted(loadData)
 }
 
 .preview-heading {
+  margin-top: 12px;
   margin-bottom: 8px;
   color: var(--ops-text-muted);
   font-size: 13px;
+}
+
+.diagnose-target,
+.diagnose-summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.diagnose-target span,
+.diagnose-summary {
+  color: var(--ops-text-muted);
+  font-size: 13px;
+}
+
+.diagnose-result {
+  display: grid;
+  gap: 12px;
 }
 
 @media (max-width: 760px) {

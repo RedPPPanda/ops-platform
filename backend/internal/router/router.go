@@ -254,6 +254,12 @@ func SetupRouter() *gin.Engine {
 				api.ImportMonitoringTemplates,
 			)
 			metricTemplateRoutes.POST(
+				"/diagnose",
+				middleware.RequirePermission("metric_profile_read_list"),
+				middleware.Audit("metric_template.diagnose", "metric_template"),
+				api.DiagnoseMetricTemplate,
+			)
+			metricTemplateRoutes.POST(
 				"",
 				middleware.RequirePermission("metric_profile_write_create"),
 				middleware.Audit("metric_template.create", "metric_template"),

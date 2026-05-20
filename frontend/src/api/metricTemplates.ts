@@ -54,6 +54,36 @@ export interface ImportMonitoringTemplatesResponse {
   messages: string[]
 }
 
+export interface DiagnoseMetricTemplatePayload {
+  template_id: number
+  panel_key: string
+  cluster_id?: number
+  node_id?: number
+  scope: 'cluster' | 'node'
+}
+
+export interface DiagnoseMetricTemplateSample {
+  metric: Record<string, string>
+  value: number
+  observed_at?: string
+}
+
+export interface DiagnoseMetricTemplateResponse {
+  template_id: number
+  panel_key: string
+  panel_title: string
+  scope: string
+  data_source_id: number
+  data_source: string
+  rendered_query: string
+  result_type: string
+  sample_count: number
+  status: string
+  message: string
+  latest_at?: string
+  samples: DiagnoseMetricTemplateSample[]
+}
+
 export type MetricTemplatePayload = Omit<MetricTemplateItem, 'id' | 'created_at' | 'updated_at'>
 export type MetricTemplateBindingPayload = Omit<MetricTemplateBindingItem, 'id' | 'template' | 'cluster' | 'node' | 'created_at' | 'updated_at'>
 
@@ -72,6 +102,10 @@ export async function getMonitoringPanelGroups(clusterID: number): Promise<{ gro
 
 export async function importMonitoringPanelTemplates(clusterID: number): Promise<ImportMonitoringTemplatesResponse> {
   return request.post('/api/v1/metric-templates/import-monitoring-panels', { cluster_id: clusterID })
+}
+
+export async function diagnoseMetricTemplate(data: DiagnoseMetricTemplatePayload): Promise<DiagnoseMetricTemplateResponse> {
+  return request.post('/api/v1/metric-templates/diagnose', data)
 }
 
 export async function createMetricTemplate(data: MetricTemplatePayload): Promise<MetricTemplateItem> {
