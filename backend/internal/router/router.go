@@ -173,6 +173,12 @@ func SetupRouter() *gin.Engine {
 				middleware.Audit("system.tasks.read", "system"),
 				jobs.ListTasks,
 			)
+			systemRoutes.POST(
+				"/tasks",
+				middleware.RequirePermission("datasource_write_sync"),
+				middleware.Audit("system.tasks.create", "system"),
+				jobs.CreateTask,
+			)
 			systemRoutes.PUT(
 				"/tasks/:id",
 				middleware.RequirePermission("datasource_write_sync"),
@@ -184,6 +190,12 @@ func SetupRouter() *gin.Engine {
 				middleware.RequirePermission("datasource_write_sync"),
 				middleware.Audit("system.tasks.run", "system"),
 				jobs.RunTaskNow,
+			)
+			systemRoutes.DELETE(
+				"/tasks/:id",
+				middleware.RequirePermission("datasource_write_sync"),
+				middleware.Audit("system.tasks.delete", "system"),
+				jobs.DeleteTask,
 			)
 		}
 

@@ -73,6 +73,8 @@ export interface ScheduledTasksResponse {
   total: number
 }
 
+export type ScheduledTaskPayload = Pick<ScheduledTask, 'key' | 'name' | 'type' | 'enabled' | 'interval_seconds' | 'config'>
+
 export async function getHealth(): Promise<HealthStatus> {
   return request.get('/health')
 }
@@ -89,10 +91,18 @@ export async function getScheduledTasks(): Promise<ScheduledTasksResponse> {
   return request.get('/api/v1/system/tasks')
 }
 
-export async function updateScheduledTask(id: number, data: Pick<ScheduledTask, 'enabled' | 'interval_seconds' | 'config'>): Promise<ScheduledTask> {
+export async function createScheduledTask(data: ScheduledTaskPayload): Promise<ScheduledTask> {
+  return request.post('/api/v1/system/tasks', data)
+}
+
+export async function updateScheduledTask(id: number, data: ScheduledTaskPayload): Promise<ScheduledTask> {
   return request.put(`/api/v1/system/tasks/${id}`, data)
 }
 
 export async function runScheduledTask(id: number): Promise<{ status: string; message?: string; error?: string }> {
   return request.post(`/api/v1/system/tasks/${id}/run`)
+}
+
+export async function deleteScheduledTask(id: number): Promise<{ deleted: boolean }> {
+  return request.delete(`/api/v1/system/tasks/${id}`)
 }

@@ -29,6 +29,9 @@ const (
 var runningTasks sync.Map
 
 type TaskUpdateRequest struct {
+	Key             string       `json:"key"`
+	Name            string       `json:"name"`
+	Type            string       `json:"type"`
 	Enabled         bool         `json:"enabled"`
 	IntervalSeconds int          `json:"interval_seconds"`
 	Config          models.JSONB `json:"config"`
@@ -59,13 +62,8 @@ func EnsureDefaultTasks() error {
 			Type:            TaskPrometheusStatusSync,
 			Enabled:         true,
 			IntervalSeconds: 60,
-			Config: models.JSONB{
-				"data_source_ids":     []any{},
-				"cluster_ids":         []any{},
-				"sync_cluster_status": true,
-				"cache_ttl_seconds":   120,
-			},
-			Status: "idle",
+			Config:          defaultTaskConfig(TaskPrometheusStatusSync),
+			Status:          "idle",
 		},
 		{
 			Key:             "monitoring_cache_warmup",
@@ -73,14 +71,8 @@ func EnsureDefaultTasks() error {
 			Type:            TaskMonitoringCacheWarm,
 			Enabled:         true,
 			IntervalSeconds: 60,
-			Config: models.JSONB{
-				"cluster_ids":                []any{},
-				"warm_cluster_monitoring":    true,
-				"warm_node_table_metrics":    false,
-				"use_template_cache_ttl":     true,
-				"fallback_cache_ttl_seconds": 120,
-			},
-			Status: "idle",
+			Config:          defaultTaskConfig(TaskMonitoringCacheWarm),
+			Status:          "idle",
 		},
 	}
 
@@ -149,6 +141,32 @@ func ListTasks(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items)})
 }
 
+func CreateTask(c *gin.Context) {
+	var req TaskUpdateRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		return
+	}
+	task, err := taskFromRequest(req, nil)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	desiredEnabled := task.Enabled
+	if err := database.DB.Select("*").Create(&task).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "create scheduled task failed"})
+		return
+	}
+	if !desiredEnabled {
+		if err := database.DB.Model(&models.ScheduledTask{}).Where("id = ?", task.ID).UpdateColumn("enabled", false).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "create scheduled task failed"})
+			return
+		}
+		task.Enabled = false
+	}
+	c.JSON(http.StatusCreated, task)
+}
+
 func UpdateTask(c *gin.Context) {
 	var task models.ScheduledTask
 	if err := database.DB.Where("id = ?", c.Param("id")).First(&task).Error; err != nil {
@@ -160,19 +178,33 @@ func UpdateTask(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
 		return
 	}
-	task.Enabled = req.Enabled
-	if req.IntervalSeconds < 30 {
-		req.IntervalSeconds = 30
+	next, err := taskFromRequest(req, &task)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
 	}
-	task.IntervalSeconds = req.IntervalSeconds
-	if req.Config != nil {
-		task.Config = req.Config
-	}
-	if err := database.DB.Save(&task).Error; err != nil {
+	if err := database.DB.Save(&next).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "update scheduled task failed"})
 		return
 	}
-	c.JSON(http.StatusOK, task)
+	c.JSON(http.StatusOK, next)
+}
+
+func DeleteTask(c *gin.Context) {
+	var task models.ScheduledTask
+	if err := database.DB.Where("id = ?", c.Param("id")).First(&task).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "scheduled task not found"})
+		return
+	}
+	if _, running := runningTasks.Load(task.ID); running {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "scheduled task is running"})
+		return
+	}
+	if err := database.DB.Delete(&task).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "delete scheduled task failed"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"deleted": true})
 }
 
 func RunTaskNow(c *gin.Context) {
@@ -251,6 +283,87 @@ func executeTask(ctx context.Context, task models.ScheduledTask) (taskRunResult,
 		return warmMonitoringCache(ctx, task.Config)
 	default:
 		return taskRunResult{}, fmt.Errorf("unsupported task type: %s", task.Type)
+	}
+}
+
+func taskFromRequest(req TaskUpdateRequest, existing *models.ScheduledTask) (models.ScheduledTask, error) {
+	task := models.ScheduledTask{
+		Status: "idle",
+	}
+	if existing != nil {
+		task = *existing
+	}
+
+	key := strings.TrimSpace(req.Key)
+	if key == "" && existing != nil {
+		key = existing.Key
+	}
+	if key == "" {
+		return models.ScheduledTask{}, fmt.Errorf("task key is required")
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" && existing != nil {
+		name = existing.Name
+	}
+	if name == "" {
+		return models.ScheduledTask{}, fmt.Errorf("task name is required")
+	}
+	taskType := strings.TrimSpace(req.Type)
+	if taskType == "" && existing != nil {
+		taskType = existing.Type
+	}
+	if !supportedTaskType(taskType) {
+		return models.ScheduledTask{}, fmt.Errorf("unsupported task type")
+	}
+	interval := req.IntervalSeconds
+	if interval < 30 {
+		interval = 30
+	}
+	config := req.Config
+	if len(config) == 0 {
+		config = defaultTaskConfig(taskType)
+	}
+
+	task.Key = key
+	task.Name = name
+	task.Type = taskType
+	task.Enabled = req.Enabled
+	task.IntervalSeconds = interval
+	task.Config = config
+	if task.Status == "" || task.Status == "running" {
+		task.Status = "idle"
+	}
+	return task, nil
+}
+
+func supportedTaskType(taskType string) bool {
+	switch taskType {
+	case TaskPrometheusStatusSync, TaskMonitoringCacheWarm:
+		return true
+	default:
+		return false
+	}
+}
+
+func defaultTaskConfig(taskType string) models.JSONB {
+	switch taskType {
+	case TaskPrometheusStatusSync:
+		return models.JSONB{
+			"data_source_ids":     []any{},
+			"cluster_ids":         []any{},
+			"sync_cluster_status": true,
+			"cache_ttl_seconds":   120,
+		}
+	case TaskMonitoringCacheWarm:
+		return models.JSONB{
+			"cluster_ids":                []any{},
+			"warm_cluster_monitoring":    true,
+			"warm_node_table_metrics":    false,
+			"use_template_cache_ttl":     true,
+			"fallback_cache_ttl_seconds": 120,
+		}
+	default:
+		return models.JSONB{}
 	}
 }
 
