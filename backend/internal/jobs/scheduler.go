@@ -59,8 +59,13 @@ func EnsureDefaultTasks() error {
 			Type:            TaskPrometheusStatusSync,
 			Enabled:         true,
 			IntervalSeconds: 60,
-			Config:          models.JSONB{},
-			Status:          "idle",
+			Config: models.JSONB{
+				"data_source_ids":     []any{},
+				"cluster_ids":         []any{},
+				"sync_cluster_status": true,
+				"cache_ttl_seconds":   120,
+			},
+			Status: "idle",
 		},
 		{
 			Key:             "monitoring_cache_warmup",
@@ -68,8 +73,14 @@ func EnsureDefaultTasks() error {
 			Type:            TaskMonitoringCacheWarm,
 			Enabled:         true,
 			IntervalSeconds: 60,
-			Config:          models.JSONB{},
-			Status:          "idle",
+			Config: models.JSONB{
+				"cluster_ids":                []any{},
+				"warm_cluster_monitoring":    true,
+				"warm_node_table_metrics":    false,
+				"use_template_cache_ttl":     true,
+				"fallback_cache_ttl_seconds": 120,
+			},
+			Status: "idle",
 		},
 	}
 
@@ -100,6 +111,10 @@ func EnsureDefaultTasks() error {
 		}
 		if existing.Status == "" || existing.Status == "running" {
 			existing.Status = "idle"
+			changed = true
+		}
+		if len(existing.Config) == 0 {
+			existing.Config = item.Config
 			changed = true
 		}
 		if changed {
@@ -231,25 +246,42 @@ func RunTask(ctx context.Context, task models.ScheduledTask) (taskRunResult, err
 func executeTask(ctx context.Context, task models.ScheduledTask) (taskRunResult, error) {
 	switch task.Type {
 	case TaskPrometheusStatusSync:
-		return syncPrometheusStatus(ctx)
+		return syncPrometheusStatus(ctx, task.Config)
 	case TaskMonitoringCacheWarm:
-		return warmMonitoringCache(ctx)
+		return warmMonitoringCache(ctx, task.Config)
 	default:
 		return taskRunResult{}, fmt.Errorf("unsupported task type: %s", task.Type)
 	}
 }
 
-func syncPrometheusStatus(ctx context.Context) (taskRunResult, error) {
+func syncPrometheusStatus(ctx context.Context, config models.JSONB) (taskRunResult, error) {
+	if !configBool(config, "sync_cluster_status", true) {
+		return taskRunResult{Message: "cluster status sync disabled by config"}, nil
+	}
 	var dataSources []models.DataSource
-	if err := database.DB.Preload("Clusters").Where("type = ?", "prometheus").Find(&dataSources).Error; err != nil {
+	query := database.DB.Preload("Clusters").Where("type = ?", "prometheus")
+	if ids := configUintSet(config, "data_source_ids"); len(ids) > 0 {
+		query = query.Where("id IN ?", mapKeys(ids))
+	}
+	if err := query.Find(&dataSources).Error; err != nil {
 		return taskRunResult{}, err
 	}
 
 	now := time.Now()
+	clusterIDs := configUintSet(config, "cluster_ids")
+	cacheTTL := time.Duration(configInt(config, "cache_ttl_seconds", 120)) * time.Second
+	if cacheTTL < 30*time.Second {
+		cacheTTL = 30 * time.Second
+	}
 	var clusters int
 	var targets int64
 	for _, dataSource := range dataSources {
 		for _, cluster := range dataSource.Clusters {
+			if len(clusterIDs) > 0 {
+				if _, ok := clusterIDs[cluster.ID]; !ok {
+					continue
+				}
+			}
 			query := prometheusClusterQuery(dataSource.Config, cluster.Code)
 			result, err := queryPrometheus(ctx, dataSource, query)
 			if err != nil {
@@ -272,29 +304,47 @@ func syncPrometheusStatus(ctx context.Context) (taskRunResult, error) {
 					"query":        query,
 				},
 			}
-			_ = cache.SetJSON(ctx, cache.ClusterSummaryKey(cluster.ID), summary, 120*time.Second)
+			_ = cache.SetJSON(ctx, cache.ClusterSummaryKey(cluster.ID), summary, cacheTTL)
 			clusters++
 		}
 	}
-	return taskRunResult{Message: fmt.Sprintf("synced %d clusters, %d targets", clusters, targets)}, nil
+	return taskRunResult{Message: fmt.Sprintf("synced %d clusters, %d targets, ttl=%s", clusters, targets, cacheTTL)}, nil
 }
 
-func warmMonitoringCache(ctx context.Context) (taskRunResult, error) {
+func warmMonitoringCache(ctx context.Context, config models.JSONB) (taskRunResult, error) {
+	if !configBool(config, "warm_cluster_monitoring", true) && !configBool(config, "warm_node_table_metrics", false) {
+		return taskRunResult{Message: "cache warmup disabled by config"}, nil
+	}
 	var clusters []models.Cluster
-	if err := database.DB.Find(&clusters).Error; err != nil {
+	query := database.DB
+	if ids := configUintSet(config, "cluster_ids"); len(ids) > 0 {
+		query = query.Where("id IN ?", mapKeys(ids))
+	}
+	if err := query.Find(&clusters).Error; err != nil {
 		return taskRunResult{}, err
 	}
-	for _, cluster := range clusters {
-		response, ttl, err := api.BuildClusterMonitoringSummary(ctx, cluster)
-		if err != nil {
-			return taskRunResult{}, err
-		}
-		response.CacheKey = cache.ClusterMonitoringKey(cluster.ID)
-		cachedAt := time.Now()
-		response.CachedAt = &cachedAt
-		_ = cache.SetJSON(ctx, cache.ClusterMonitoringKey(cluster.ID), response, ttl)
+	fallbackTTL := time.Duration(configInt(config, "fallback_cache_ttl_seconds", 120)) * time.Second
+	if fallbackTTL < 30*time.Second {
+		fallbackTTL = 30 * time.Second
 	}
-	return taskRunResult{Message: fmt.Sprintf("warmed monitoring cache for %d clusters", len(clusters))}, nil
+	var warmedClusterMonitoring int
+	for _, cluster := range clusters {
+		if configBool(config, "warm_cluster_monitoring", true) {
+			response, ttl, err := api.BuildClusterMonitoringSummary(ctx, cluster)
+			if err != nil {
+				return taskRunResult{}, err
+			}
+			if !configBool(config, "use_template_cache_ttl", true) || ttl <= 0 {
+				ttl = fallbackTTL
+			}
+			response.CacheKey = cache.ClusterMonitoringKey(cluster.ID)
+			cachedAt := time.Now()
+			response.CachedAt = &cachedAt
+			_ = cache.SetJSON(ctx, cache.ClusterMonitoringKey(cluster.ID), response, ttl)
+			warmedClusterMonitoring++
+		}
+	}
+	return taskRunResult{Message: fmt.Sprintf("warmed cluster_monitoring=%d, node_table_metrics=%t", warmedClusterMonitoring, configBool(config, "warm_node_table_metrics", false))}, nil
 }
 
 func queryPrometheus(ctx context.Context, dataSource models.DataSource, query string) (prometheusQueryResponse, error) {
@@ -365,6 +415,99 @@ func configMap(config models.JSONB, key string) (models.JSONB, bool) {
 	default:
 		return nil, false
 	}
+}
+
+func configBool(config models.JSONB, key string, fallback bool) bool {
+	if config == nil {
+		return fallback
+	}
+	value, ok := config[key]
+	if !ok {
+		return fallback
+	}
+	switch typed := value.(type) {
+	case bool:
+		return typed
+	case string:
+		return strings.EqualFold(typed, "true") || typed == "1"
+	default:
+		return fallback
+	}
+}
+
+func configInt(config models.JSONB, key string, fallback int) int {
+	if config == nil {
+		return fallback
+	}
+	value, ok := config[key]
+	if !ok {
+		return fallback
+	}
+	switch typed := value.(type) {
+	case int:
+		return typed
+	case int64:
+		return int(typed)
+	case float64:
+		return int(typed)
+	case string:
+		var parsed int
+		if _, err := fmt.Sscanf(typed, "%d", &parsed); err == nil {
+			return parsed
+		}
+		return fallback
+	default:
+		return fallback
+	}
+}
+
+func configUintSet(config models.JSONB, key string) map[uint]struct{} {
+	result := map[uint]struct{}{}
+	if config == nil {
+		return result
+	}
+	value, ok := config[key]
+	if !ok || value == nil {
+		return result
+	}
+	switch typed := value.(type) {
+	case []any:
+		for _, item := range typed {
+			if id, ok := numberToUint(item); ok && id > 0 {
+				result[id] = struct{}{}
+			}
+		}
+	case []uint:
+		for _, id := range typed {
+			if id > 0 {
+				result[id] = struct{}{}
+			}
+		}
+	}
+	return result
+}
+
+func numberToUint(value any) (uint, bool) {
+	switch typed := value.(type) {
+	case uint:
+		return typed, true
+	case int:
+		return uint(typed), typed > 0
+	case int64:
+		return uint(typed), typed > 0
+	case float64:
+		return uint(typed), typed > 0
+	default:
+		return 0, false
+	}
+}
+
+func mapKeys(values map[uint]struct{}) []uint {
+	result := make([]uint, 0, len(values))
+	for value := range values {
+		result = append(result, value)
+	}
+	return result
 }
 
 func observedTargetStatus(value float64, observedAt *time.Time, now time.Time, staleAfter time.Duration, offlineAfter time.Duration) string {

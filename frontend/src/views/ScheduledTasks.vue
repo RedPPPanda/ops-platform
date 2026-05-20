@@ -32,6 +32,9 @@
         <el-table :data="tasks" v-loading="loading" border>
           <el-table-column prop="name" label="任务" min-width="170" />
           <el-table-column prop="type" label="类型" min-width="170" />
+          <el-table-column label="配置摘要" min-width="260">
+            <template #default="{ row }">{{ configSummary(row) }}</template>
+          </el-table-column>
           <el-table-column label="状态" width="110">
             <template #default="{ row }">
               <el-tag :type="statusType(row.status)">{{ statusText(row.status) }}</el-tag>
@@ -64,17 +67,51 @@
           </el-table-column>
           <el-table-column label="操作" width="110" fixed="right">
             <template #default="{ row }">
-              <el-button size="small" :loading="runningID === row.id" @click="runNow(row)">执行</el-button>
+              <el-space>
+                <el-button size="small" @click="openConfig(row)">配置</el-button>
+                <el-button size="small" :loading="runningID === row.id" @click="runNow(row)">执行</el-button>
+              </el-space>
             </template>
           </el-table-column>
         </el-table>
       </div>
     </section>
+
+    <el-dialog v-model="configDialogVisible" title="任务配置" width="820px">
+      <div v-if="editingTask" class="task-config">
+        <div class="config-header">
+          <div>
+            <div class="config-title">{{ editingTask.name }}</div>
+            <div class="config-subtitle">{{ taskDescription(editingTask) }}</div>
+          </div>
+          <el-tag>{{ editingTask.type }}</el-tag>
+        </div>
+        <div class="config-summary">{{ configSummary(editingTask) }}</div>
+        <el-form label-width="90px">
+          <el-form-item label="启用">
+            <el-switch v-model="configForm.enabled" />
+          </el-form-item>
+          <el-form-item label="周期">
+            <el-input-number v-model="configForm.interval_seconds" :min="30" :max="86400" :step="30" controls-position="right" />
+          </el-form-item>
+          <el-form-item label="配置 JSON">
+            <el-input v-model="configText" type="textarea" :rows="14" />
+          </el-form-item>
+        </el-form>
+        <div class="config-help">
+          <div v-for="item in configHelp(editingTask)" :key="item">{{ item }}</div>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="configDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="savingID === editingTask?.id" @click="saveConfig">保存配置</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { getScheduledTasks, runScheduledTask, updateScheduledTask, type ScheduledTask } from '../api/system'
@@ -83,6 +120,13 @@ const loading = ref(false)
 const savingID = ref<number>()
 const runningID = ref<number>()
 const tasks = ref<ScheduledTask[]>([])
+const configDialogVisible = ref(false)
+const editingTask = ref<ScheduledTask | null>(null)
+const configText = ref('{}')
+const configForm = reactive({
+  enabled: true,
+  interval_seconds: 60,
+})
 
 const enabledCount = computed(() => tasks.value.filter((item) => item.enabled).length)
 const runningCount = computed(() => tasks.value.filter((item) => item.status === 'running').length)
@@ -112,6 +156,40 @@ async function saveTask(row: ScheduledTask) {
     await loadData()
   } catch {
     ElMessage.error('更新任务失败')
+  } finally {
+    savingID.value = undefined
+  }
+}
+
+function openConfig(row: ScheduledTask) {
+  editingTask.value = row
+  configForm.enabled = row.enabled
+  configForm.interval_seconds = row.interval_seconds
+  configText.value = JSON.stringify(row.config || defaultTaskConfig(row.type), null, 2)
+  configDialogVisible.value = true
+}
+
+async function saveConfig() {
+  if (!editingTask.value) return
+  let config: Record<string, unknown>
+  try {
+    config = JSON.parse(configText.value || '{}')
+  } catch {
+    ElMessage.error('配置必须是合法 JSON')
+    return
+  }
+  savingID.value = editingTask.value.id
+  try {
+    await updateScheduledTask(editingTask.value.id, {
+      enabled: configForm.enabled,
+      interval_seconds: configForm.interval_seconds,
+      config,
+    })
+    ElMessage.success('任务配置已保存')
+    configDialogVisible.value = false
+    await loadData()
+  } catch {
+    ElMessage.error('保存任务配置失败')
   } finally {
     savingID.value = undefined
   }
@@ -159,5 +237,111 @@ function formatDuration(value: number) {
   return `${(value / 1000).toFixed(1)}s`
 }
 
+function configSummary(task: ScheduledTask) {
+  const config = task.config || {}
+  if (task.type === 'prometheus_status_sync') {
+    return `数据源：${scopeText(config.data_source_ids)}；集群：${scopeText(config.cluster_ids)}；状态同步：${booleanText(config.sync_cluster_status, true)}；TTL：${numberText(config.cache_ttl_seconds, 120)}s`
+  }
+  if (task.type === 'monitoring_cache_warmup') {
+    return `集群：${scopeText(config.cluster_ids)}；集群监控：${booleanText(config.warm_cluster_monitoring, true)}；节点表格：${booleanText(config.warm_node_table_metrics, false)}；TTL：${booleanText(config.use_template_cache_ttl, true) ? '模板配置' : `${numberText(config.fallback_cache_ttl_seconds, 120)}s`}`
+  }
+  return JSON.stringify(config)
+}
+
+function taskDescription(task: ScheduledTask) {
+  if (task.type === 'prometheus_status_sync') return '按配置的数据源和集群周期查询 Prometheus，刷新集群状态缓存。'
+  if (task.type === 'monitoring_cache_warmup') return '按配置的集群提前构建监控页缓存，减少用户打开页面时的等待。'
+  return '自定义后台任务。'
+}
+
+function configHelp(task: ScheduledTask) {
+  if (task.type === 'prometheus_status_sync') {
+    return [
+      'data_source_ids: 空数组表示全部 Prometheus 数据源，填写 ID 数组表示仅同步指定数据源。',
+      'cluster_ids: 空数组表示数据源绑定的全部集群，填写 ID 数组表示仅同步指定集群。',
+      'sync_cluster_status: 是否刷新集群状态缓存。',
+      'cache_ttl_seconds: 写入 Redis 的状态缓存 TTL。',
+    ]
+  }
+  if (task.type === 'monitoring_cache_warmup') {
+    return [
+      'cluster_ids: 空数组表示全部集群，填写 ID 数组表示仅预热指定集群。',
+      'warm_cluster_monitoring: 是否预热监控页集群健康缓存。',
+      'warm_node_table_metrics: 预留开关，后续用于节点健康表格缓存预热。',
+      'use_template_cache_ttl: 是否使用模板/数据源中的缓存 TTL。',
+      'fallback_cache_ttl_seconds: 不使用模板 TTL 时的兜底 TTL。',
+    ]
+  }
+  return ['配置 JSON 会原样传给任务执行器。']
+}
+
+function defaultTaskConfig(type: string) {
+  if (type === 'prometheus_status_sync') {
+    return {
+      data_source_ids: [],
+      cluster_ids: [],
+      sync_cluster_status: true,
+      cache_ttl_seconds: 120,
+    }
+  }
+  if (type === 'monitoring_cache_warmup') {
+    return {
+      cluster_ids: [],
+      warm_cluster_monitoring: true,
+      warm_node_table_metrics: false,
+      use_template_cache_ttl: true,
+      fallback_cache_ttl_seconds: 120,
+    }
+  }
+  return {}
+}
+
+function scopeText(value: unknown) {
+  return Array.isArray(value) && value.length ? value.join(', ') : '全部'
+}
+
+function booleanText(value: unknown, fallback: boolean) {
+  const next = typeof value === 'boolean' ? value : fallback
+  return next ? '开启' : '关闭'
+}
+
+function numberText(value: unknown, fallback: number) {
+  const next = Number(value)
+  return Number.isFinite(next) && next > 0 ? next : fallback
+}
+
 onMounted(loadData)
 </script>
+
+<style scoped>
+.task-config {
+  display: grid;
+  gap: 14px;
+}
+
+.config-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.config-title {
+  color: var(--ops-text);
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.config-subtitle,
+.config-summary,
+.config-help {
+  color: var(--ops-text-muted);
+  font-size: 13px;
+}
+
+.config-help {
+  border-top: 1px solid var(--ops-border);
+  padding-top: 10px;
+  display: grid;
+  gap: 4px;
+}
+</style>
