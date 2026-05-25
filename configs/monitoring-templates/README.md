@@ -46,6 +46,7 @@
 - 表格块可配置 `page_size` 和 `page_sizes`，前端会按模板决定默认每页条数和分页可选项。
 - 表格列支持 `format: "bytes"`、`ratio_percent`、`percent`、`number`、`status` 等前端格式化。
 - `job_panel.config.job_monitoring` 用于作业监控页配置，支持 `idle_cpu_usage_percent`、`overloaded_cpu_usage_percent`、`show_unbounded_memory`、`columns` 和 `queries`。
+- `job_monitoring.columns` 支持 `tooltip_template`，用于配置作业明细单元格悬浮提示，模板变量格式为 `{{job_id}}`、`{{nodes}}`、`{{health_message}}` 等。
 - `job_monitoring.queries` 定义作业明细聚合用的 PromQL，每项包含 `kind`、`title`、`query`、`enabled`、`description`；后端按 `kind` 将多条查询结果归并到同一个 Job。
 - 作业查询支持变量：`$cluster`、`$rate_window`、`$job_id_label`、`$user_label`、`$node_label`、`$role_label`、`$hpc_selector`、`$unified_selector`、`$unified_node_selector`。
 

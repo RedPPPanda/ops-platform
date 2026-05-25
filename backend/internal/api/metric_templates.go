@@ -1109,31 +1109,39 @@ func defaultJobMonitoringTemplateConfig() models.JSONB {
 		"overloaded_cpu_usage_percent": 120,
 		"show_unbounded_memory":        false,
 		"columns": []any{
-			models.JSONB{"key": "job_id", "title": "Job ID", "enabled": true},
-			models.JSONB{"key": "user", "title": "用户", "enabled": true},
-			models.JSONB{"key": "job_name", "title": "名称", "enabled": true},
-			models.JSONB{"key": "state", "title": "状态", "enabled": true},
-			models.JSONB{"key": "health", "title": "健康", "enabled": true},
-			models.JSONB{"key": "nodes", "title": "节点", "enabled": true},
-			models.JSONB{"key": "programs", "title": "程序", "enabled": true},
-			models.JSONB{"key": "partition", "title": "分区", "enabled": true},
-			models.JSONB{"key": "roles", "title": "节点类型", "enabled": true},
-			models.JSONB{"key": "cpu", "title": "CPU 使用核数", "enabled": true},
-			models.JSONB{"key": "allocated_cpu", "title": "申请核数", "enabled": true},
-			models.JSONB{"key": "cpu_usage_percent", "title": "CPU 利用率", "enabled": true},
-			models.JSONB{"key": "memory", "title": "作业内存", "enabled": true},
-			models.JSONB{"key": "read_bps", "title": "读取", "enabled": true},
-			models.JSONB{"key": "write_bps", "title": "写入", "enabled": true},
-			models.JSONB{"key": "processes", "title": "进程", "enabled": true},
-			models.JSONB{"key": "allocated_gpu", "title": "申请 GPU", "enabled": true},
-			models.JSONB{"key": "gpu_usage_percent", "title": "GPU 利用率", "enabled": true},
-			models.JSONB{"key": "gpu_memory", "title": "GPU 显存", "enabled": true},
-			models.JSONB{"key": "gpu_processes", "title": "GPU 进程", "enabled": true},
-			models.JSONB{"key": "gpu_identity", "title": "GPU 序号", "enabled": true},
-			models.JSONB{"key": "observed_at", "title": "观测时间", "enabled": true},
+			jobMonitoringTemplateColumn("job_id", "Job ID"),
+			jobMonitoringTemplateColumn("user", "用户"),
+			jobMonitoringTemplateColumn("job_name", "名称"),
+			jobMonitoringTemplateColumn("state", "状态"),
+			jobMonitoringTemplateColumn("health", "健康"),
+			jobMonitoringTemplateColumn("nodes", "节点"),
+			jobMonitoringTemplateColumn("programs", "程序"),
+			jobMonitoringTemplateColumn("partition", "分区"),
+			jobMonitoringTemplateColumn("roles", "节点类型"),
+			jobMonitoringTemplateColumn("cpu", "CPU 使用核数"),
+			jobMonitoringTemplateColumn("allocated_cpu", "申请核数"),
+			jobMonitoringTemplateColumn("cpu_usage_percent", "CPU 利用率"),
+			jobMonitoringTemplateColumn("memory", "作业内存"),
+			jobMonitoringTemplateColumn("read_bps", "读取"),
+			jobMonitoringTemplateColumn("write_bps", "写入"),
+			jobMonitoringTemplateColumn("processes", "进程"),
+			jobMonitoringTemplateColumn("allocated_gpu", "申请 GPU"),
+			jobMonitoringTemplateColumn("gpu_usage_percent", "GPU 利用率"),
+			jobMonitoringTemplateColumn("gpu_memory", "GPU 显存"),
+			jobMonitoringTemplateColumn("gpu_processes", "GPU 进程"),
+			jobMonitoringTemplateColumn("gpu_identity", "GPU 序号"),
+			jobMonitoringTemplateColumn("observed_at", "观测时间"),
 		},
 		"queries": defaultJobMonitoringTemplateQueries(),
 	}
+}
+
+func jobMonitoringTemplateColumn(key string, title string) models.JSONB {
+	column := models.JSONB{"key": key, "title": title, "enabled": true}
+	if tooltip := defaultJobMonitoringColumnTooltip(key); tooltip != "" {
+		column["tooltip_template"] = tooltip
+	}
+	return column
 }
 
 func defaultJobMonitoringTemplateQueries() []any {

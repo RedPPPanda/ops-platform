@@ -33,9 +33,10 @@ type JobMonitoringSummary struct {
 }
 
 type JobMonitoringColumn struct {
-	Key     string `json:"key"`
-	Title   string `json:"title"`
-	Enabled bool   `json:"enabled"`
+	Key             string `json:"key"`
+	Title           string `json:"title"`
+	Enabled         bool   `json:"enabled"`
+	TooltipTemplate string `json:"tooltip_template,omitempty"`
 }
 
 type JobMonitoringQuery struct {
@@ -584,9 +585,10 @@ func parseJobMonitoringColumns(raw any) []JobMonitoringColumn {
 			title = defaultJobMonitoringColumnTitle(key)
 		}
 		columns = append(columns, JobMonitoringColumn{
-			Key:     key,
-			Title:   title,
-			Enabled: configBool(item, "enabled", true),
+			Key:             key,
+			Title:           title,
+			Enabled:         configBool(item, "enabled", true),
+			TooltipTemplate: defaultString(configText(item, "tooltip_template"), defaultJobMonitoringColumnTooltip(key)),
 		})
 	}
 	if len(columns) == 0 {
@@ -603,7 +605,7 @@ func defaultJobMonitoringColumns() []JobMonitoringColumn {
 	}
 	columns := make([]JobMonitoringColumn, 0, len(keys))
 	for _, key := range keys {
-		columns = append(columns, JobMonitoringColumn{Key: key, Title: defaultJobMonitoringColumnTitle(key), Enabled: true})
+		columns = append(columns, JobMonitoringColumn{Key: key, Title: defaultJobMonitoringColumnTitle(key), Enabled: true, TooltipTemplate: defaultJobMonitoringColumnTooltip(key)})
 	}
 	return columns
 }
@@ -637,6 +639,21 @@ func defaultJobMonitoringColumnTitle(key string) string {
 		return title
 	}
 	return key
+}
+
+func defaultJobMonitoringColumnTooltip(key string) string {
+	tooltips := map[string]string{
+		"user":          "{{user}}",
+		"job_name":      "{{job_name}}",
+		"health":        "{{health_message}}",
+		"nodes":         "{{nodes}}",
+		"programs":      "{{programs}}",
+		"partition":     "{{partition}}",
+		"roles":         "{{roles}}",
+		"allocated_cpu": "{{allocation_help}}",
+		"gpu_identity":  "{{gpu_identity}}",
+	}
+	return tooltips[key]
 }
 
 func defaultJobMonitoringQueries() []JobMonitoringQuery {

@@ -131,8 +131,20 @@
       <div class="panel-body">
         <el-table :data="response?.items || []" v-loading="loading" border class="job-table" size="small" @sort-change="handleJobTableSort">
           <el-table-column v-if="columnEnabled('job_id')" prop="job_id" :label="columnTitle('job_id')" min-width="120" fixed sortable />
-          <el-table-column v-if="columnEnabled('user')" prop="user" :label="columnTitle('user')" min-width="130" show-overflow-tooltip sortable />
-          <el-table-column v-if="columnEnabled('job_name')" prop="job_name" :label="columnTitle('job_name')" min-width="150" show-overflow-tooltip sortable />
+          <el-table-column v-if="columnEnabled('user')" prop="user" :label="columnTitle('user')" min-width="130" sortable>
+            <template #default="{ row }">
+              <el-tooltip :content="columnTooltip('user', row)" placement="top" :disabled="!columnTooltip('user', row)">
+                <span class="list-value">{{ row.user || '-' }}</span>
+              </el-tooltip>
+            </template>
+          </el-table-column>
+          <el-table-column v-if="columnEnabled('job_name')" prop="job_name" :label="columnTitle('job_name')" min-width="150" sortable>
+            <template #default="{ row }">
+              <el-tooltip :content="columnTooltip('job_name', row)" placement="top" :disabled="!columnTooltip('job_name', row)">
+                <span class="list-value">{{ row.job_name || '-' }}</span>
+              </el-tooltip>
+            </template>
+          </el-table-column>
           <el-table-column v-if="columnEnabled('state')" prop="state" :label="columnTitle('state')" width="100" sortable>
             <template #default="{ row }">
               <el-tag size="small" type="success">{{ row.state || '-' }}</el-tag>
@@ -140,29 +152,35 @@
           </el-table-column>
           <el-table-column v-if="columnEnabled('health')" prop="health" :label="columnTitle('health')" width="120" sortable>
             <template #default="{ row }">
-              <el-tooltip :content="row.health_message || '-'" placement="top">
+              <el-tooltip :content="columnTooltip('health', row, row.health_message || '-')" placement="top">
                 <el-tag size="small" :type="healthTagType(row.health)">{{ healthText(row.health) }}</el-tag>
               </el-tooltip>
             </template>
           </el-table-column>
           <el-table-column v-if="columnEnabled('nodes')" :label="columnTitle('nodes')" min-width="220" sortable :sort-method="listSortMethod('nodes')">
             <template #default="{ row }">
-              <el-tooltip :content="fullList(row.nodes)" placement="top" :disabled="!hasHiddenListItems(row.nodes)">
+              <el-tooltip :content="columnTooltip('nodes', row, fullList(row.nodes))" placement="top" :disabled="!shouldShowListTooltip('nodes', row, row.nodes)">
                 <span class="list-value">{{ compactList(row.nodes) }}</span>
               </el-tooltip>
             </template>
           </el-table-column>
           <el-table-column v-if="columnEnabled('programs')" :label="columnTitle('programs')" min-width="140" sortable :sort-method="listSortMethod('programs')">
             <template #default="{ row }">
-              <el-tooltip :content="fullList(row.programs)" placement="top" :disabled="!hasHiddenListItems(row.programs)">
+              <el-tooltip :content="columnTooltip('programs', row, fullList(row.programs))" placement="top" :disabled="!shouldShowListTooltip('programs', row, row.programs)">
                 <span class="list-value">{{ compactList(row.programs) }}</span>
               </el-tooltip>
             </template>
           </el-table-column>
-          <el-table-column v-if="columnEnabled('partition')" prop="partition" :label="columnTitle('partition')" min-width="100" show-overflow-tooltip sortable />
+          <el-table-column v-if="columnEnabled('partition')" prop="partition" :label="columnTitle('partition')" min-width="100" sortable>
+            <template #default="{ row }">
+              <el-tooltip :content="columnTooltip('partition', row)" placement="top" :disabled="!columnTooltip('partition', row)">
+                <span class="list-value">{{ row.partition || '-' }}</span>
+              </el-tooltip>
+            </template>
+          </el-table-column>
           <el-table-column v-if="columnEnabled('roles')" :label="columnTitle('roles')" min-width="120" sortable :sort-method="listSortMethod('roles')">
             <template #default="{ row }">
-              <el-tooltip :content="fullList(row.roles)" placement="top" :disabled="!hasHiddenListItems(row.roles)">
+              <el-tooltip :content="columnTooltip('roles', row, fullList(row.roles))" placement="top" :disabled="!shouldShowListTooltip('roles', row, row.roles)">
                 <span class="list-value">{{ compactList(row.roles) }}</span>
               </el-tooltip>
             </template>
@@ -172,7 +190,7 @@
           </el-table-column>
           <el-table-column v-if="columnEnabled('allocated_cpu')" prop="allocated_cpu" :label="columnTitle('allocated_cpu')" width="120" sortable="custom">
             <template #default="{ row }">
-              <el-tooltip :content="allocationHelp(row.allocation_accuracy)" placement="top">
+              <el-tooltip :content="columnTooltip('allocated_cpu', row, allocationHelp(row.allocation_accuracy))" placement="top">
                 <span>{{ formatOptionalCores(row.allocated_cpu) }}</span>
               </el-tooltip>
             </template>
@@ -220,7 +238,7 @@
             :sort-method="listSortMethod(showGPUUUID ? 'gpu_uuids' : 'gpu_indexes')"
           >
             <template #default="{ row }">
-              <el-tooltip :content="fullList(gpuIdentityValues(row))" placement="top" :disabled="!hasHiddenListItems(gpuIdentityValues(row))">
+              <el-tooltip :content="columnTooltip('gpu_identity', row, fullList(gpuIdentityValues(row)))" placement="top" :disabled="!shouldShowListTooltip('gpu_identity', row, gpuIdentityValues(row))">
                 <span class="list-value">{{ compactList(gpuIdentityValues(row)) }}</span>
               </el-tooltip>
             </template>
@@ -330,12 +348,13 @@ const defaultJobColumns = [
   ['gpu_processes', 'GPU 进程'],
   ['gpu_identity', 'GPU 序号'],
   ['observed_at', '观测时间'],
-].map(([key, title]) => ({ key, title, enabled: true }))
+].map(([key, title]) => ({ key, title, enabled: true, tooltip_template: defaultColumnTooltip(key) }))
 const jobConfig = computed(() => response.value?.config || {
   idle_cpu_usage_percent: 10,
   overloaded_cpu_usage_percent: 120,
   show_unbounded_memory: false,
   columns: defaultJobColumns,
+  queries: [],
 })
 const jobColumnMap = computed(() => {
   const entries = (jobConfig.value.columns?.length ? jobConfig.value.columns : defaultJobColumns).map((item) => [item.key, item])
@@ -426,6 +445,18 @@ function columnTitle(key: string) {
   return jobColumnMap.value[key]?.title || defaultJobColumns.find((item) => item.key === key)?.title || key
 }
 
+function columnTooltip(key: string, row: JobMonitoringItem, fallback = '') {
+  const template = jobColumnMap.value[key]?.tooltip_template ?? defaultColumnTooltip(key)
+  const rendered = template ? renderJobTemplate(template, row) : fallback
+  return rendered || fallback
+}
+
+function shouldShowListTooltip(key: string, row: JobMonitoringItem, values?: string[]) {
+  const configured = jobColumnMap.value[key]?.tooltip_template
+  if (configured && configured !== defaultColumnTooltip(key)) return Boolean(columnTooltip(key, row))
+  return hasHiddenListItems(values)
+}
+
 function formatTime(value?: string | null) {
   if (!value) return '-'
   return new Date(value).toLocaleString()
@@ -440,6 +471,40 @@ function compactList(values?: string[]) {
 function fullList(values?: string[]) {
   if (!values || values.length === 0) return '-'
   return values.join(', ')
+}
+
+function renderJobTemplate(template: string, row: JobMonitoringItem) {
+  return template.replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g, (_, key: string) => stringifyJobTemplateValue(key, row))
+}
+
+function stringifyJobTemplateValue(key: string, row: JobMonitoringItem) {
+  const derived: Record<string, unknown> = {
+    allocation_help: allocationHelp(row.allocation_accuracy),
+    gpu_identity: gpuIdentityValues(row),
+    health_text: healthText(row.health),
+    observed_time: formatTime(row.observed_at),
+  }
+  const value = key in derived ? derived[key] : (row as unknown as Record<string, unknown>)[key]
+  if (Array.isArray(value)) return fullList(value.map((item) => String(item)))
+  if (typeof value === 'number') return String(value)
+  if (typeof value === 'boolean') return value ? 'true' : 'false'
+  if (value === null || value === undefined || value === '') return '-'
+  return String(value)
+}
+
+function defaultColumnTooltip(key: string) {
+  const tooltips: Record<string, string> = {
+    user: '{{user}}',
+    job_name: '{{job_name}}',
+    health: '{{health_message}}',
+    nodes: '{{nodes}}',
+    programs: '{{programs}}',
+    partition: '{{partition}}',
+    roles: '{{roles}}',
+    allocated_cpu: '{{allocation_help}}',
+    gpu_identity: '{{gpu_identity}}',
+  }
+  return tooltips[key] || ''
 }
 
 function hasHiddenListItems(values?: string[]) {

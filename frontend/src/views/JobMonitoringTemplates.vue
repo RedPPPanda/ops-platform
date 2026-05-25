@@ -45,6 +45,9 @@
               <el-table-column prop="title" label="显示名称" min-width="180">
                 <template #default="{ row }"><el-input v-model="row.title" @input="syncVisualToJSON" /></template>
               </el-table-column>
+              <el-table-column prop="tooltip_template" label="悬浮提示模板" min-width="260">
+                <template #default="{ row }"><el-input v-model="row.tooltip_template" placeholder="例如 {{nodes}}" @input="syncVisualToJSON" /></template>
+              </el-table-column>
               <el-table-column label="操作" width="90">
                 <template #default="{ $index }"><el-button size="small" type="danger" @click="removeColumn($index)">删除</el-button></template>
               </el-table-column>
@@ -101,6 +104,7 @@ interface JobColumnConfig {
   key: string
   title: string
   enabled: boolean
+  tooltip_template?: string
 }
 
 interface JobQueryConfig {
@@ -251,7 +255,7 @@ function serializedConfig() {
     idle_cpu_usage_percent: config.idle_cpu_usage_percent,
     overloaded_cpu_usage_percent: config.overloaded_cpu_usage_percent,
     show_unbounded_memory: config.show_unbounded_memory,
-    columns: config.columns.map((item) => ({ key: item.key, title: item.title, enabled: item.enabled })),
+    columns: config.columns.map((item) => ({ key: item.key, title: item.title, enabled: item.enabled, tooltip_template: item.tooltip_template || '' })),
     queries: config.queries.map((item) => ({
       kind: item.kind,
       title: item.title,
@@ -285,6 +289,7 @@ function normalizeColumns(rawColumns: unknown[]) {
       key,
       title: String(item.title || defaultColumnTitle(key)),
       enabled: item.enabled !== false,
+      tooltip_template: String(item.tooltip_template || defaultColumnTooltip(key)),
     })
   }
   return columns.length ? columns : defaultColumns()
@@ -306,11 +311,11 @@ function defaultConfig(): JobConfig {
 }
 
 function defaultColumns(): JobColumnConfig[] {
-  return knownColumnOptions.map((item) => ({ ...item, enabled: true }))
+  return knownColumnOptions.map((item) => ({ ...item, enabled: true, tooltip_template: defaultColumnTooltip(item.key) }))
 }
 
 function addColumn() {
-  config.columns.push({ key: 'custom_field', title: '自定义字段', enabled: true })
+  config.columns.push({ key: 'custom_field', title: '自定义字段', enabled: true, tooltip_template: '' })
   syncVisualToJSON()
 }
 
@@ -327,6 +332,9 @@ function restoreDefaultColumns() {
 function handleColumnKeyChange(row: JobColumnConfig) {
   if (!row.title || row.title === '自定义字段') {
     row.title = defaultColumnTitle(row.key)
+  }
+  if (!row.tooltip_template) {
+    row.tooltip_template = defaultColumnTooltip(row.key)
   }
   syncVisualToJSON()
 }
@@ -438,6 +446,21 @@ function defaultColumnTitle(key: string) {
     observed_at: '观测时间',
   }
   return titles[key] || key
+}
+
+function defaultColumnTooltip(key: string) {
+  const tooltips: Record<string, string> = {
+    user: '{{user}}',
+    job_name: '{{job_name}}',
+    health: '{{health_message}}',
+    nodes: '{{nodes}}',
+    programs: '{{programs}}',
+    partition: '{{partition}}',
+    roles: '{{roles}}',
+    allocated_cpu: '{{allocation_help}}',
+    gpu_identity: '{{gpu_identity}}',
+  }
+  return tooltips[key] || ''
 }
 
 onMounted(loadData)

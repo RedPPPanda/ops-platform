@@ -21,6 +21,7 @@ export interface JobMonitoringColumn {
   key: string
   title: string
   enabled: boolean
+  tooltip_template?: string
 }
 
 export interface JobMonitoringQuery {
