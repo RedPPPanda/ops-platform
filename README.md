@@ -79,12 +79,13 @@
   - 后台周期执行 Prometheus 状态同步和监控缓存预热
   - 支持任务列表、启停、周期调整和手动执行
 - 作业监控：
-  - 支持基于 `hpc_job_*` Prometheus 指标展示当前 Job 级 CPU、RSS 内存、IO 读写和进程数
-  - 运行 Job 优先按 `slurm_real_program_local_job_info` 的 `jobid` 去重，缺少 Slurm job 信息时回退 `hpc_job_processes`
-  - 实际 CPU 使用按 `rate(hpc_job_cpu_seconds_total[5m])` 计算，可理解为 CPU 使用核数
-  - 当前未发现 Job 级申请 CPU 指标时，按 `slurm_cores_running / slurm_queue_running` 的用户平均值估算申请核数，并在接口中标记为 `user_average`
+  - 支持基于 `cluster_ext_slurm_*`、`node_ext_slurm_*` 和 `hpc_job_*` Prometheus 指标展示当前 Job 级 CPU、RSS 内存、IO 读写和进程数
+  - 运行 Job 优先按 Slurm Job 信息指标的 `job_id` 去重，节点侧指标用于补充实际进程、节点、程序和资源消耗
+  - 实际 CPU 使用按 `rate(node_ext_slurm_job_cpu_seconds_total[5m])` 或 `rate(hpc_job_cpu_seconds_total[5m])` 计算，可理解为 CPU 使用核数
+  - 申请 CPU、内存和 GPU 只使用 Job 级 Slurm 申请量指标，不再使用用户平均值估算
   - 内存申请量缺失时显示为未设置，不计算内存申请使用率
-  - 支持集群、用户、节点筛选和 CPU/内存/IO TOP5，并初步标记疑似闲置/超用 Job
+  - 支持 Job GPU 申请数、GPU 显存、GPU 进程和 GPU UUID 展示，GPU 数据来自 `node_ext_slurm_job_gpu_*` 与 `node_ext_gpu_process_memory_used_bytes`
+  - 支持集群、用户、节点筛选和 CPU/内存/IO/GPU TOP5，并初步标记疑似闲置/超用 Job
   - 当前已验证瀚海22，瀚海20/25 未采集 `hpc_job_*` 时显示为空数据
 - 仪表盘：
   - 读取真实集群数、节点数和节点状态分布

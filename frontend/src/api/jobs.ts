@@ -9,6 +9,9 @@ export interface JobMonitoringSummary {
   total_read_bps: number
   total_write_bps: number
   total_processes: number
+  total_allocated_gpu: number
+  total_gpu_memory: number
+  total_gpu_processes: number
   idle_jobs: number
   overloaded_jobs: number
   unbounded_memory_jobs: number
@@ -36,6 +39,11 @@ export interface JobMonitoringItem {
   read_bps: number
   write_bps: number
   processes: number
+  allocated_gpu?: number
+  gpu_memory: number
+  gpu_processes: number
+  gpu_uuids: string[]
+  gpu_process_names: string[]
   health: string
   health_message: string
   observed_at?: string
@@ -53,6 +61,7 @@ export interface JobMonitoringResponse {
   top_cpu: JobMonitoringItem[]
   top_memory: JobMonitoringItem[]
   top_io: JobMonitoringItem[]
+  top_gpu: JobMonitoringItem[]
   message: string
 }
 

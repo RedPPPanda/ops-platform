@@ -27,6 +27,9 @@
           <el-option label="IO 总量" value="io" />
           <el-option label="读取" value="read" />
           <el-option label="写入" value="write" />
+          <el-option label="申请 GPU" value="allocated_gpu" />
+          <el-option label="GPU 显存" value="gpu_memory" />
+          <el-option label="GPU 进程" value="gpu_processes" />
           <el-option label="进程数" value="processes" />
         </el-select>
       </div>
@@ -70,6 +73,18 @@
             <strong>{{ formatRate(summary.total_write_bps) }}</strong>
           </div>
           <div class="summary-item">
+            <span>申请 GPU</span>
+            <strong>{{ formatGPUCount(summary.total_allocated_gpu) }}</strong>
+          </div>
+          <div class="summary-item">
+            <span>GPU 显存</span>
+            <strong>{{ formatBytes(summary.total_gpu_memory) }}</strong>
+          </div>
+          <div class="summary-item">
+            <span>GPU 进程</span>
+            <strong>{{ formatNumber(summary.total_gpu_processes) }}</strong>
+          </div>
+          <div class="summary-item">
             <span>疑似闲置</span>
             <strong>{{ summary.idle_jobs }}</strong>
           </div>
@@ -111,6 +126,16 @@
               <el-table-column prop="user" label="用户" min-width="110" show-overflow-tooltip sortable />
               <el-table-column prop="io_total_bps" label="IO" width="120" sortable :sort-method="ioSortMethod">
                 <template #default="{ row }">{{ formatRate(row.read_bps + row.write_bps) }}</template>
+              </el-table-column>
+            </el-table>
+          </div>
+          <div class="top-panel">
+            <div class="section-title">GPU 显存 TOP5</div>
+            <el-table :data="response?.top_gpu || []" size="small" border>
+              <el-table-column prop="job_id" label="Job ID" min-width="110" sortable />
+              <el-table-column prop="user" label="用户" min-width="110" show-overflow-tooltip sortable />
+              <el-table-column prop="gpu_memory" label="显存" width="110" sortable>
+                <template #default="{ row }">{{ formatBytes(row.gpu_memory) }}</template>
               </el-table-column>
             </el-table>
           </div>
@@ -170,6 +195,18 @@
           <el-table-column prop="processes" label="进程" width="90" sortable>
             <template #default="{ row }">{{ formatNumber(row.processes) }}</template>
           </el-table-column>
+          <el-table-column prop="allocated_gpu" label="申请 GPU" width="110" sortable>
+            <template #default="{ row }">{{ formatOptionalGPUCount(row.allocated_gpu) }}</template>
+          </el-table-column>
+          <el-table-column prop="gpu_memory" label="GPU 显存" width="120" sortable>
+            <template #default="{ row }">{{ formatBytes(row.gpu_memory) }}</template>
+          </el-table-column>
+          <el-table-column prop="gpu_processes" label="GPU 进程" width="110" sortable>
+            <template #default="{ row }">{{ formatNumber(row.gpu_processes) }}</template>
+          </el-table-column>
+          <el-table-column label="GPU UUID" min-width="180" show-overflow-tooltip sortable :sort-method="listSortMethod('gpu_uuids')">
+            <template #default="{ row }">{{ compactList(row.gpu_uuids) }}</template>
+          </el-table-column>
           <el-table-column prop="observed_at" label="观测时间" min-width="170" sortable>
             <template #default="{ row }">{{ formatTime(row.observed_at) }}</template>
           </el-table-column>
@@ -209,6 +246,9 @@ const summary = computed(() => response.value?.summary || {
   total_read_bps: 0,
   total_write_bps: 0,
   total_processes: 0,
+  total_allocated_gpu: 0,
+  total_gpu_memory: 0,
+  total_gpu_processes: 0,
   idle_jobs: 0,
   overloaded_jobs: 0,
   unbounded_memory_jobs: 0,
@@ -258,6 +298,16 @@ function formatOptionalCores(value?: number) {
   return formatCores(value)
 }
 
+function formatGPUCount(value?: number) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
+  return `${value.toFixed(0)} GPUs`
+}
+
+function formatOptionalGPUCount(value?: number) {
+  if (typeof value !== 'number') return '-'
+  return formatGPUCount(value)
+}
+
 function formatPercent(value?: number) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
   return `${formatNumber(value)}%`
@@ -295,7 +345,7 @@ function ioSortMethod(left: JobMonitoringItem, right: JobMonitoringItem) {
   return left.read_bps + left.write_bps - (right.read_bps + right.write_bps)
 }
 
-function listSortMethod(field: 'nodes' | 'programs' | 'roles') {
+function listSortMethod(field: 'nodes' | 'programs' | 'roles' | 'gpu_uuids') {
   return (left: JobMonitoringItem, right: JobMonitoringItem) => compactList(left[field]).localeCompare(compactList(right[field]))
 }
 
@@ -390,7 +440,7 @@ onMounted(async () => {
 
 .top-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
   gap: 14px;
   margin-bottom: 16px;
 }

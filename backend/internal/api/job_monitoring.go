@@ -24,6 +24,9 @@ type JobMonitoringSummary struct {
 	TotalReadBPS        float64 `json:"total_read_bps"`
 	TotalWriteBPS       float64 `json:"total_write_bps"`
 	TotalProcesses      float64 `json:"total_processes"`
+	TotalAllocatedGPU   float64 `json:"total_allocated_gpu"`
+	TotalGPUMemory      float64 `json:"total_gpu_memory"`
+	TotalGPUProcesses   float64 `json:"total_gpu_processes"`
 	IdleJobs            int     `json:"idle_jobs"`
 	OverloadedJobs      int     `json:"overloaded_jobs"`
 	UnboundedMemoryJobs int     `json:"unbounded_memory_jobs"`
@@ -51,6 +54,11 @@ type JobMonitoringItem struct {
 	ReadBPS            float64    `json:"read_bps"`
 	WriteBPS           float64    `json:"write_bps"`
 	Processes          float64    `json:"processes"`
+	AllocatedGPU       *float64   `json:"allocated_gpu,omitempty"`
+	GPUMemory          float64    `json:"gpu_memory"`
+	GPUProcesses       float64    `json:"gpu_processes"`
+	GPUUUIDs           []string   `json:"gpu_uuids"`
+	GPUProcessNames    []string   `json:"gpu_process_names"`
 	Health             string     `json:"health"`
 	HealthMessage      string     `json:"health_message"`
 	ObservedAt         *time.Time `json:"observed_at"`
@@ -68,6 +76,7 @@ type JobMonitoringResponse struct {
 	TopCPU     []JobMonitoringItem  `json:"top_cpu"`
 	TopMemory  []JobMonitoringItem  `json:"top_memory"`
 	TopIO      []JobMonitoringItem  `json:"top_io"`
+	TopGPU     []JobMonitoringItem  `json:"top_gpu"`
 	Message    string               `json:"message"`
 }
 
@@ -87,6 +96,8 @@ type jobAggregation struct {
 	roles    map[string]struct{}
 	programs map[string]struct{}
 	sources  map[string]struct{}
+	gpus     map[string]struct{}
+	gpuProcs map[string]struct{}
 	touched  bool
 }
 
@@ -141,6 +152,7 @@ func GetJobMonitoring(c *gin.Context) {
 		TopCPU:     []JobMonitoringItem{},
 		TopMemory:  []JobMonitoringItem{},
 		TopIO:      []JobMonitoringItem{},
+		TopGPU:     []JobMonitoringItem{},
 	}
 	if err := fillJobMonitoringResponse(c, dataSource, cluster, jobConfig, user, node, sortBy, limit, &response); err != nil {
 		response.Message = err.Error()
@@ -172,11 +184,16 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 		{"cluster_state", fmt.Sprintf("max by (job_id,user,state,partition) (cluster_ext_slurm_job_state{%s})", unifiedSelector)},
 		{"allocated_cpu", fmt.Sprintf("max by (job_id) (cluster_ext_slurm_job_cpus_requested{%s})", unifiedSelector)},
 		{"allocated_memory", fmt.Sprintf("max by (job_id) (cluster_ext_slurm_job_memory_requested_megabytes{%s}) * 1024 * 1024", unifiedSelector)},
+		{"allocated_gpu", fmt.Sprintf("max by (job_id) (cluster_ext_slurm_job_gpus_requested{%s})", unifiedSelector)},
 		{"cpu", fmt.Sprintf("sum by (job_id) (rate(node_ext_slurm_job_cpu_seconds_total{%s}[%s]))", unifiedNodeSelector, config.RateWindow)},
 		{"memory", fmt.Sprintf("sum by (job_id) (node_ext_slurm_job_memory_rss_bytes{%s})", unifiedNodeSelector)},
 		{"read", fmt.Sprintf("sum by (job_id) (rate(node_ext_slurm_job_read_bytes_total{%s}[%s]))", unifiedNodeSelector, config.RateWindow)},
 		{"write", fmt.Sprintf("sum by (job_id) (rate(node_ext_slurm_job_write_bytes_total{%s}[%s]))", unifiedNodeSelector, config.RateWindow)},
 		{"processes", fmt.Sprintf("sum by (job_id) (node_ext_slurm_job_processes{%s})", unifiedNodeSelector)},
+		{"gpu_memory", fmt.Sprintf("sum by (job_id) (node_ext_slurm_job_gpu_memory_used_bytes{%s})", unifiedNodeSelector)},
+		{"gpu_processes", fmt.Sprintf("sum by (job_id) (node_ext_slurm_job_gpu_processes{%s})", unifiedNodeSelector)},
+		{"gpu_process_memory", fmt.Sprintf("sum by (job_id) (node_ext_gpu_process_memory_used_bytes{%s})", unifiedNodeSelector)},
+		{"gpu_info", fmt.Sprintf("max by (job_id,user,uuid,process,instance,cuda_visible_devices,slurm_step_gpus,slurm_job_gpus) (node_ext_slurm_job_gpu_allocation_info{%s})", unifiedNodeSelector)},
 		{"program_info", fmt.Sprintf("max by (job_id,user,state,program) (node_ext_slurm_program_job_info{%s})", unifiedNodeSelector)},
 		{"cpu", fmt.Sprintf("sum by (%s) (rate(hpc_job_cpu_seconds_total{%s}[%s]))", config.JobIDLabel, selector, config.RateWindow)},
 		{"memory", fmt.Sprintf("sum by (%s) (hpc_job_memory_rss_bytes{%s})", config.JobIDLabel, selector)},
@@ -228,6 +245,8 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 		group.item.Roles = jobRolesForNodes(group.nodes, nodeRoles, group.roles)
 		group.item.Programs = sortedSet(group.programs)
 		group.item.Sources = sortedSet(group.sources)
+		group.item.GPUUUIDs = sortedSet(group.gpus)
+		group.item.GPUProcessNames = sortedSet(group.gpuProcs)
 		if group.item.User == "" && len(group.item.Users) > 0 {
 			group.item.User = group.item.Users[0]
 		}
@@ -247,6 +266,11 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 		response.Summary.TotalReadBPS += group.item.ReadBPS
 		response.Summary.TotalWriteBPS += group.item.WriteBPS
 		response.Summary.TotalProcesses += group.item.Processes
+		if group.item.AllocatedGPU != nil {
+			response.Summary.TotalAllocatedGPU += *group.item.AllocatedGPU
+		}
+		response.Summary.TotalGPUMemory += group.item.GPUMemory
+		response.Summary.TotalGPUProcesses += group.item.GPUProcesses
 		if group.item.Health == "idle" {
 			response.Summary.IdleJobs++
 		}
@@ -262,6 +286,7 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 	response.TopCPU = topJobs(items, "cpu", 5)
 	response.TopMemory = topJobs(items, "memory", 5)
 	response.TopIO = topJobs(items, "io", 5)
+	response.TopGPU = topJobs(items, "gpu_memory", 5)
 	response.Items = topJobs(items, sortBy, limit)
 	return nil
 }
@@ -292,6 +317,8 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 			roles:    map[string]struct{}{},
 			programs: map[string]struct{}{},
 			sources:  map[string]struct{}{},
+			gpus:     map[string]struct{}{},
+			gpuProcs: map[string]struct{}{},
 		}
 		groups[jobID] = group
 	}
@@ -319,6 +346,21 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 	case "processes":
 		group.item.Processes = value
 		group.touched = true
+	case "allocated_gpu":
+		allocatedGPU := value
+		group.item.AllocatedGPU = &allocatedGPU
+		group.touched = true
+	case "gpu_memory":
+		group.item.GPUMemory = value
+		group.touched = true
+	case "gpu_process_memory":
+		if group.item.GPUMemory <= 0 {
+			group.item.GPUMemory = value
+		}
+		group.touched = true
+	case "gpu_processes":
+		group.item.GPUProcesses = value
+		group.touched = true
 	case "allocated_cpu":
 		allocatedCPU := value
 		group.item.AllocatedCPU = &allocatedCPU
@@ -334,7 +376,7 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 		group.item.AllocatedMemory = &allocatedMemory
 		group.item.MemoryLimitSet = allocatedMemory > 0
 		group.touched = true
-	case "hpc_info", "slurm_info", "cluster_info", "cluster_state", "program_info":
+	case "hpc_info", "slurm_info", "cluster_info", "cluster_state", "program_info", "gpu_info":
 		if node := strings.TrimSpace(sample.Metric[config.NodeLabel]); node != "" {
 			group.nodes[node] = struct{}{}
 		}
@@ -364,6 +406,12 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 		if program := strings.TrimSpace(sample.Metric["program"]); program != "" {
 			group.programs[program] = struct{}{}
 		}
+		if uuid := strings.TrimSpace(sample.Metric["uuid"]); uuid != "" {
+			group.gpus[uuid] = struct{}{}
+		}
+		if process := strings.TrimSpace(sample.Metric["process"]); process != "" {
+			group.gpuProcs[process] = struct{}{}
+		}
 		if source := strings.TrimSpace(sample.Metric["source"]); source != "" {
 			group.sources[source] = struct{}{}
 		}
@@ -373,7 +421,10 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 		if kind == "program_info" {
 			group.sources["node_ext_slurm_program"] = struct{}{}
 		}
-		if kind == "slurm_info" || kind == "cluster_info" || kind == "cluster_state" || kind == "program_info" {
+		if kind == "gpu_info" {
+			group.sources["node_ext_gpu"] = struct{}{}
+		}
+		if kind == "slurm_info" || kind == "cluster_info" || kind == "cluster_state" || kind == "program_info" || kind == "gpu_info" {
 			group.touched = true
 		}
 		if observedAt := prometheusSampleTimestamp(sample); observedAt != nil {
@@ -609,6 +660,15 @@ func jobSortValue(item JobMonitoringItem, sortBy string) float64 {
 		return item.ReadBPS + item.WriteBPS
 	case "processes":
 		return item.Processes
+	case "allocated_gpu":
+		if item.AllocatedGPU == nil {
+			return -1
+		}
+		return *item.AllocatedGPU
+	case "gpu_memory":
+		return item.GPUMemory
+	case "gpu_processes":
+		return item.GPUProcesses
 	default:
 		return item.CPU
 	}
