@@ -1077,14 +1077,18 @@ func monitoringImportPanelWithTTL(key string, title string, panelType string, un
 
 func monitoringImportTableBlock(key string, title string, description string, rowKey []string, queries models.JSONB, columns []any) models.JSONB {
 	return models.JSONB{
-		"key":          key,
-		"title":        title,
-		"description":  description,
-		"type":         "table",
-		"display_type": "table",
-		"row_key":      rowKey,
-		"queries":      queries,
-		"columns":      columns,
+		"key":               key,
+		"title":             title,
+		"description":       description,
+		"type":              "table",
+		"display_type":      "table",
+		"row_key":           rowKey,
+		"queries":           queries,
+		"columns":           columns,
+		"cache_enabled":     true,
+		"cache_mode":        "prefer_cache",
+		"cache_ttl_seconds": 60,
+		"stale_ttl_seconds": 1800,
 	}
 }
 

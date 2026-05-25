@@ -260,6 +260,10 @@ interface TrendDefinition {
   unit: string
   query: string
   nodeQuery?: string
+  cache_enabled?: boolean
+  cache_mode?: 'prefer_cache' | 'cache_first'
+  cache_ttl_seconds?: number
+  stale_ttl_seconds?: number
 }
 
 interface TrendCard extends TrendDefinition {
@@ -288,6 +292,10 @@ const activeTrendDefinitions = computed<TrendDefinition[]>(() =>
       unit: block.unit || '',
       query: block.query || '',
       nodeQuery: block.node_query || block.query || '',
+      cache_enabled: block.cache_enabled,
+      cache_mode: block.cache_mode,
+      cache_ttl_seconds: block.cache_ttl_seconds,
+      stale_ttl_seconds: block.stale_ttl_seconds,
     })),
 )
 const activeTableBlocks = computed(() =>
@@ -488,6 +496,10 @@ async function loadTrends(options: { silent?: boolean } = {}) {
             end,
             step,
             unit: definition.unit,
+            cache_enabled: definition.cache_enabled,
+            cache_mode: definition.cache_mode,
+            cache_ttl_seconds: definition.cache_ttl_seconds,
+            stale_ttl_seconds: definition.stale_ttl_seconds,
           })
           return {
             ...definition,
@@ -530,17 +542,33 @@ async function loadTableBlock(block: MonitoringTemplateBlock, options: { silent?
   }
   try {
     const queries = block.queries || {}
+    let hasWarmingQuery = false
     const entries = await runWithConcurrency(
       Object.entries(queries),
       4,
       async ([key, query]) => {
-        const response = await queryMonitoringInstant({ cluster_id: clusterID, query })
+        const response = await queryMonitoringInstant({
+          cluster_id: clusterID,
+          query,
+          cache_enabled: block.cache_enabled,
+          cache_mode: block.cache_mode,
+          cache_ttl_seconds: block.cache_ttl_seconds,
+          stale_ttl_seconds: block.stale_ttl_seconds,
+        })
+        if (response.status === 'warming') hasWarmingQuery = true
         return [key, response.samples || []] as const
       },
     )
     if (selectedClusterID.value !== clusterID || monitorMode.value !== 'cluster' || activeTrendGroup.value !== group) return
     const rows = buildTableBlockRows(block, Object.fromEntries(entries))
     tableBlockRows.value = { ...tableBlockRows.value, [block.key]: rows }
+    if (hasWarmingQuery) {
+      window.setTimeout(() => {
+        if (selectedClusterID.value === clusterID && monitorMode.value === 'cluster' && activeTrendGroup.value === group) {
+          loadTableBlock(block, { silent: true })
+        }
+      }, 2000)
+    }
   } catch {
     if (selectedClusterID.value === clusterID) {
       tableBlockRows.value = { ...tableBlockRows.value, [block.key]: [] }

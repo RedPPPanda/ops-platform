@@ -149,6 +149,19 @@
                 <el-table-column prop="unit" label="单位" width="90">
                   <template #default="{ row }"><el-input v-model="row.unit" size="small" @input="syncVisualConfigToText" /></template>
                 </el-table-column>
+                <el-table-column label="缓存" width="220">
+                  <template #default="{ row }">
+                    <div class="cache-editor">
+                      <el-switch v-model="row.cache_enabled" size="small" @change="syncVisualConfigToText" />
+                      <el-select v-model="row.cache_mode" size="small" clearable placeholder="默认" @change="syncVisualConfigToText">
+                        <el-option label="优先缓存" value="prefer_cache" />
+                        <el-option label="缓存优先" value="cache_first" />
+                      </el-select>
+                      <el-input-number v-model="row.cache_ttl_seconds" size="small" :min="0" :controls="false" placeholder="新鲜期" @change="syncVisualConfigToText" />
+                      <el-input-number v-model="row.stale_ttl_seconds" size="small" :min="0" :controls="false" placeholder="保留期" @change="syncVisualConfigToText" />
+                    </div>
+                  </template>
+                </el-table-column>
                 <el-table-column label="PromQL / 查询配置" min-width="320">
                   <template #default="{ row }">
                     <el-input
@@ -385,6 +398,10 @@ interface TemplateBlockDraft {
   query: string
   node_query: string
   ttl_seconds?: number
+  cache_enabled?: boolean
+  cache_mode?: 'prefer_cache' | 'cache_first'
+  cache_ttl_seconds?: number
+  stale_ttl_seconds?: number
   row_key_text: string
   queries_text: string
   columns_text: string
@@ -546,6 +563,10 @@ function blockDraftFromConfig(raw: unknown): TemplateBlockDraft {
     query: String(block.query || ''),
     node_query: String(block.node_query || ''),
     ttl_seconds: typeof block.ttl_seconds === 'number' ? block.ttl_seconds : undefined,
+    cache_enabled: typeof block.cache_enabled === 'boolean' ? block.cache_enabled : undefined,
+    cache_mode: block.cache_mode === 'prefer_cache' || block.cache_mode === 'cache_first' ? block.cache_mode : undefined,
+    cache_ttl_seconds: typeof block.cache_ttl_seconds === 'number' ? block.cache_ttl_seconds : undefined,
+    stale_ttl_seconds: typeof block.stale_ttl_seconds === 'number' ? block.stale_ttl_seconds : undefined,
     row_key_text: JSON.stringify(Array.isArray(block.row_key) ? block.row_key : [], null, 2),
     queries_text: JSON.stringify(block.queries && typeof block.queries === 'object' ? block.queries : {}, null, 2),
     columns_text: JSON.stringify(Array.isArray(block.columns) ? block.columns : [], null, 2),
@@ -584,6 +605,10 @@ function blockConfigFromDraft(draft: TemplateBlockDraft) {
   if (draft.description.trim()) block.description = draft.description.trim()
   if (draft.unit.trim()) block.unit = draft.unit.trim()
   if (draft.ttl_seconds) block.ttl_seconds = draft.ttl_seconds
+  if (typeof draft.cache_enabled === 'boolean') block.cache_enabled = draft.cache_enabled
+  if (draft.cache_mode) block.cache_mode = draft.cache_mode
+  if (draft.cache_ttl_seconds) block.cache_ttl_seconds = draft.cache_ttl_seconds
+  if (draft.stale_ttl_seconds) block.stale_ttl_seconds = draft.stale_ttl_seconds
 
   if (displayType === 'table') {
     block.row_key = parseJSONField(draft.row_key_text, [])
@@ -614,6 +639,10 @@ function addTemplateBlock(type: 'line_chart' | 'table') {
       unit: '',
       query: '',
       node_query: '',
+      cache_enabled: true,
+      cache_mode: 'prefer_cache',
+      cache_ttl_seconds: 60,
+      stale_ttl_seconds: 1800,
       row_key_text: JSON.stringify(['name'], null, 2),
       queries_text: JSON.stringify({ value: 'metric_name{site="$cluster"}' }, null, 2),
       columns_text: JSON.stringify([{ key: 'name', title: '名称', source: 'label', label: 'name' }, { key: 'value', title: '值', source: 'metric', query: 'value', format: 'number' }], null, 2),
@@ -628,6 +657,10 @@ function addTemplateBlock(type: 'line_chart' | 'table') {
       unit: '',
       query: 'metric_name{site="$cluster"}',
       node_query: '',
+      cache_enabled: true,
+      cache_mode: undefined,
+      cache_ttl_seconds: undefined,
+      stale_ttl_seconds: undefined,
       row_key_text: '[]',
       queries_text: '{}',
       columns_text: '[]',
@@ -645,6 +678,10 @@ function removeTemplateBlock(index: number) {
 function handleBlockDisplayTypeChange(row: TemplateBlockDraft) {
   row.type = row.display_type
   if (row.display_type === 'table' && row.queries_text === '{}') {
+    row.cache_enabled = true
+    row.cache_mode = 'prefer_cache'
+    row.cache_ttl_seconds = row.cache_ttl_seconds || 60
+    row.stale_ttl_seconds = row.stale_ttl_seconds || 1800
     row.row_key_text = JSON.stringify(['name'], null, 2)
     row.queries_text = JSON.stringify({ value: 'metric_name{site="$cluster"}' }, null, 2)
     row.columns_text = JSON.stringify([{ key: 'name', title: '名称', source: 'label', label: 'name' }, { key: 'value', title: '值', source: 'metric', query: 'value', format: 'number' }], null, 2)
@@ -1127,6 +1164,17 @@ onMounted(loadData)
   display: flex;
   gap: 8px;
   justify-content: flex-end;
+}
+
+.cache-editor {
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
+}
+
+.cache-editor :deep(.el-input-number) {
+  width: 100%;
 }
 
 .preview-heading {

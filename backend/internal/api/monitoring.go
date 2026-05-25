@@ -37,7 +37,9 @@ type MonitoringRangeResponse struct {
 	Message       string                  `json:"message"`
 	CacheKey      string                  `json:"cache_key"`
 	CacheHit      bool                    `json:"cache_hit"`
+	CacheStale    bool                    `json:"cache_stale"`
 	CachedAt      *time.Time              `json:"cached_at"`
+	FreshUntil    *time.Time              `json:"fresh_until"`
 }
 
 type MonitoringInstantSample struct {
@@ -57,7 +59,16 @@ type MonitoringInstantResponse struct {
 	Message       string                    `json:"message"`
 	CacheKey      string                    `json:"cache_key"`
 	CacheHit      bool                      `json:"cache_hit"`
+	CacheStale    bool                      `json:"cache_stale"`
 	CachedAt      *time.Time                `json:"cached_at"`
+	FreshUntil    *time.Time                `json:"fresh_until"`
+}
+
+type monitoringQueryCachePolicy struct {
+	Enabled  bool
+	Prefer   bool
+	FreshTTL time.Duration
+	StoreTTL time.Duration
 }
 
 func QueryMonitoringInstant(c *gin.Context) {
@@ -80,6 +91,7 @@ func QueryMonitoringInstant(c *gin.Context) {
 	variables := monitoringRangeVariables(clusterID, nodeID, config)
 	renderedQuery := renderMetricQueryWithVariables(query, variables)
 	unit := strings.TrimSpace(c.Query("unit"))
+	cachePolicy := monitoringQueryCachePolicyFromRequest(c, monitoringInstantCacheTTL(config))
 	cacheKey := cache.MonitoringInstantKey(
 		dataSource.ID,
 		monitoringRangeScope(clusterID, nodeID),
@@ -87,16 +99,39 @@ func QueryMonitoringInstant(c *gin.Context) {
 		unit,
 	)
 
-	var cached MonitoringInstantResponse
-	if ok, err := cache.GetJSON(c.Request.Context(), cacheKey, &cached); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "load monitoring instant cache failed"})
-		return
-	} else if ok {
-		cached.CacheKey = cacheKey
-		cached.CacheHit = true
-		maybeRefreshMonitoringInstantAhead(c.Request.Context(), dataSource, config, clusterID, nodeID, renderedQuery, unit, cacheKey, false)
-		c.JSON(http.StatusOK, cached)
-		return
+	if cachePolicy.Enabled {
+		var cached MonitoringInstantResponse
+		if ok, err := cache.GetJSON(c.Request.Context(), cacheKey, &cached); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "load monitoring instant cache failed"})
+			return
+		} else if ok {
+			cached.CacheKey = cacheKey
+			cached.CacheHit = true
+			cached.CacheStale = monitoringResponseStale(cached.FreshUntil)
+			if cached.CacheStale {
+				refreshMonitoringInstantCache(c.Request.Context(), dataSource, clusterID, nodeID, renderedQuery, unit, cacheKey, cachePolicy, 0)
+			} else {
+				maybeRefreshMonitoringInstantAhead(c.Request.Context(), dataSource, config, clusterID, nodeID, renderedQuery, unit, cacheKey, false, cachePolicy)
+			}
+			if !cached.CacheStale || cachePolicy.Prefer {
+				c.JSON(http.StatusOK, cached)
+				return
+			}
+		}
+		if cachePolicy.Prefer {
+			refreshMonitoringInstantCache(c.Request.Context(), dataSource, clusterID, nodeID, renderedQuery, unit, cacheKey, cachePolicy, 0)
+			c.JSON(http.StatusOK, MonitoringInstantResponse{
+				DataSourceID:  dataSource.ID,
+				ClusterID:     clusterID,
+				NodeID:        nodeID,
+				RenderedQuery: renderedQuery,
+				Status:        "warming",
+				Message:       "cache warming",
+				Samples:       []MonitoringInstantSample{},
+				CacheKey:      cacheKey,
+			})
+			return
+		}
 	}
 
 	response := MonitoringInstantResponse{
@@ -122,11 +157,15 @@ func QueryMonitoringInstant(c *gin.Context) {
 
 	cachedAt := time.Now()
 	response.CachedAt = &cachedAt
-	if err := cache.SetJSON(c.Request.Context(), cacheKey, response, monitoringInstantCacheTTL(config)); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "cache monitoring instant failed"})
-		return
+	freshUntil := cachedAt.Add(cachePolicy.FreshTTL)
+	response.FreshUntil = &freshUntil
+	if cachePolicy.Enabled {
+		if err := cache.SetJSON(c.Request.Context(), cacheKey, response, cachePolicy.StoreTTL); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "cache monitoring instant failed"})
+			return
+		}
+		maybeRefreshMonitoringInstantAhead(c.Request.Context(), dataSource, config, clusterID, nodeID, renderedQuery, unit, cacheKey, true, cachePolicy)
 	}
-	maybeRefreshMonitoringInstantAhead(c.Request.Context(), dataSource, config, clusterID, nodeID, renderedQuery, unit, cacheKey, true)
 	response.CacheHit = false
 	c.JSON(http.StatusOK, response)
 }
@@ -181,6 +220,7 @@ func QueryMonitoringRange(c *gin.Context) {
 	renderedQuery := renderMetricQueryWithVariables(query, variables)
 	start, end = alignedMonitoringRange(start, end, step)
 	unit := strings.TrimSpace(c.Query("unit"))
+	cachePolicy := monitoringQueryCachePolicyFromRequest(c, monitoringRangeCacheTTL(start, end))
 	cacheKey := cache.MonitoringRangeKey(
 		dataSource.ID,
 		monitoringRangeScope(clusterID, nodeID),
@@ -191,16 +231,25 @@ func QueryMonitoringRange(c *gin.Context) {
 		unit,
 	)
 
-	var cached MonitoringRangeResponse
-	if ok, err := cache.GetJSON(c.Request.Context(), cacheKey, &cached); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "load monitoring range cache failed"})
-		return
-	} else if ok {
-		cached.CacheKey = cacheKey
-		cached.CacheHit = true
-		maybeRefreshMonitoringRangeAhead(c.Request.Context(), dataSource, config, clusterID, nodeID, renderedQuery, start, end, step, unit, cacheKey, false)
-		c.JSON(http.StatusOK, cached)
-		return
+	if cachePolicy.Enabled {
+		var cached MonitoringRangeResponse
+		if ok, err := cache.GetJSON(c.Request.Context(), cacheKey, &cached); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "load monitoring range cache failed"})
+			return
+		} else if ok {
+			cached.CacheKey = cacheKey
+			cached.CacheHit = true
+			cached.CacheStale = monitoringResponseStale(cached.FreshUntil)
+			if cached.CacheStale {
+				refreshMonitoringRangeCache(c.Request.Context(), dataSource, clusterID, nodeID, renderedQuery, start, end, step, unit, cacheKey, cachePolicy, 0)
+			} else {
+				maybeRefreshMonitoringRangeAhead(c.Request.Context(), dataSource, config, clusterID, nodeID, renderedQuery, start, end, step, unit, cacheKey, false, cachePolicy)
+			}
+			if !cached.CacheStale || cachePolicy.Prefer {
+				c.JSON(http.StatusOK, cached)
+				return
+			}
+		}
 	}
 
 	response := MonitoringRangeResponse{
@@ -221,11 +270,15 @@ func QueryMonitoringRange(c *gin.Context) {
 
 	cachedAt := time.Now()
 	response.CachedAt = &cachedAt
-	if err := cache.SetJSON(c.Request.Context(), cacheKey, response, monitoringRangeCacheTTL(start, end)); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "cache monitoring range failed"})
-		return
+	freshUntil := cachedAt.Add(cachePolicy.FreshTTL)
+	response.FreshUntil = &freshUntil
+	if cachePolicy.Enabled {
+		if err := cache.SetJSON(c.Request.Context(), cacheKey, response, cachePolicy.StoreTTL); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "cache monitoring range failed"})
+			return
+		}
+		maybeRefreshMonitoringRangeAhead(c.Request.Context(), dataSource, config, clusterID, nodeID, renderedQuery, start, end, step, unit, cacheKey, true, cachePolicy)
 	}
-	maybeRefreshMonitoringRangeAhead(c.Request.Context(), dataSource, config, clusterID, nodeID, renderedQuery, start, end, step, unit, cacheKey, true)
 	response.CacheHit = false
 	c.JSON(http.StatusOK, response)
 }
@@ -264,7 +317,7 @@ func fillMonitoringRangeResponse(ctx context.Context, dataSource models.DataSour
 	return nil
 }
 
-func maybeRefreshMonitoringRangeAhead(ctx context.Context, dataSource models.DataSource, config models.JSONB, clusterID *uint, nodeID *uint, renderedQuery string, start string, end string, step string, unit string, currentCacheKey string, cacheMiss bool) {
+func maybeRefreshMonitoringRangeAhead(ctx context.Context, dataSource models.DataSource, config models.JSONB, clusterID *uint, nodeID *uint, renderedQuery string, start string, end string, step string, unit string, currentCacheKey string, cacheMiss bool, cachePolicy monitoringQueryCachePolicy) {
 	refreshSeconds := monitoringConfigAutoRefreshSeconds(config)
 	if refreshSeconds <= 0 {
 		return
@@ -325,11 +378,13 @@ func maybeRefreshMonitoringRangeAhead(ctx context.Context, dataSource models.Dat
 		}
 		cachedAt := time.Now()
 		response.CachedAt = &cachedAt
-		_ = cache.SetJSON(ctx, nextCacheKey, response, monitoringRangeCacheTTL(nextStart, nextEnd))
+		freshUntil := cachedAt.Add(cachePolicy.FreshTTL)
+		response.FreshUntil = &freshUntil
+		_ = cache.SetJSON(ctx, nextCacheKey, response, cachePolicy.StoreTTL)
 	})
 }
 
-func maybeRefreshMonitoringInstantAhead(ctx context.Context, dataSource models.DataSource, config models.JSONB, clusterID *uint, nodeID *uint, renderedQuery string, unit string, currentCacheKey string, cacheMiss bool) {
+func maybeRefreshMonitoringInstantAhead(ctx context.Context, dataSource models.DataSource, config models.JSONB, clusterID *uint, nodeID *uint, renderedQuery string, unit string, currentCacheKey string, cacheMiss bool, cachePolicy monitoringQueryCachePolicy) {
 	refreshSeconds := monitoringConfigAutoRefreshSeconds(config)
 	if refreshSeconds <= 0 {
 		return
@@ -353,6 +408,18 @@ func maybeRefreshMonitoringInstantAhead(ctx context.Context, dataSource models.D
 	if delay < 0 {
 		delay = 0
 	}
+	refreshMonitoringInstantCacheLocked(dataSource, clusterID, nodeID, renderedQuery, unit, currentCacheKey, cachePolicy, delay, lockKey)
+}
+
+func refreshMonitoringInstantCache(ctx context.Context, dataSource models.DataSource, clusterID *uint, nodeID *uint, renderedQuery string, unit string, cacheKey string, cachePolicy monitoringQueryCachePolicy, delay time.Duration) {
+	lockKey := cache.RefreshAheadLockKey(cacheKey)
+	if !cache.TryLock(ctx, lockKey, cachePolicy.StoreTTL+time.Minute) {
+		return
+	}
+	refreshMonitoringInstantCacheLocked(dataSource, clusterID, nodeID, renderedQuery, unit, cacheKey, cachePolicy, delay, lockKey)
+}
+
+func refreshMonitoringInstantCacheLocked(dataSource models.DataSource, clusterID *uint, nodeID *uint, renderedQuery string, unit string, cacheKey string, cachePolicy monitoringQueryCachePolicy, delay time.Duration, lockKey string) {
 	time.AfterFunc(delay, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -365,7 +432,7 @@ func maybeRefreshMonitoringInstantAhead(ctx context.Context, dataSource models.D
 			RenderedQuery: renderedQuery,
 			Status:        "normal",
 			Samples:       []MonitoringInstantSample{},
-			CacheKey:      currentCacheKey,
+			CacheKey:      cacheKey,
 		}
 		if err := fillMonitoringInstantResponse(ctx, dataSource, renderedQuery, unit, &response); err != nil {
 			return
@@ -376,7 +443,39 @@ func maybeRefreshMonitoringInstantAhead(ctx context.Context, dataSource models.D
 		}
 		cachedAt := time.Now()
 		response.CachedAt = &cachedAt
-		_ = cache.SetJSON(ctx, currentCacheKey, response, monitoringInstantCacheTTL(config))
+		freshUntil := cachedAt.Add(cachePolicy.FreshTTL)
+		response.FreshUntil = &freshUntil
+		_ = cache.SetJSON(ctx, cacheKey, response, cachePolicy.StoreTTL)
+	})
+}
+
+func refreshMonitoringRangeCache(ctx context.Context, dataSource models.DataSource, clusterID *uint, nodeID *uint, renderedQuery string, start string, end string, step string, unit string, cacheKey string, cachePolicy monitoringQueryCachePolicy, delay time.Duration) {
+	lockKey := cache.RefreshAheadLockKey(cacheKey)
+	if !cache.TryLock(ctx, lockKey, cachePolicy.StoreTTL+time.Minute) {
+		return
+	}
+	time.AfterFunc(delay, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		defer cache.Delete(ctx, lockKey)
+
+		response := MonitoringRangeResponse{
+			DataSourceID:  dataSource.ID,
+			ClusterID:     clusterID,
+			NodeID:        nodeID,
+			RenderedQuery: renderedQuery,
+			Status:        "normal",
+			Series:        []MonitoringRangeSeries{},
+			CacheKey:      cacheKey,
+		}
+		if err := fillMonitoringRangeResponse(ctx, dataSource, renderedQuery, start, end, step, unit, &response); err != nil {
+			return
+		}
+		cachedAt := time.Now()
+		response.CachedAt = &cachedAt
+		freshUntil := cachedAt.Add(cachePolicy.FreshTTL)
+		response.FreshUntil = &freshUntil
+		_ = cache.SetJSON(ctx, cacheKey, response, cachePolicy.StoreTTL)
 	})
 }
 
@@ -401,6 +500,59 @@ func monitoringInstantCacheTTL(config models.JSONB) time.Duration {
 		return 5 * time.Minute
 	}
 	return ttl
+}
+
+func monitoringQueryCachePolicyFromRequest(c *gin.Context, defaultFreshTTL time.Duration) monitoringQueryCachePolicy {
+	if defaultFreshTTL <= 0 {
+		defaultFreshTTL = 60 * time.Second
+	}
+	enabled := queryBool(c, "cache_enabled", queryBool(c, "cache", true))
+	freshTTL := queryDurationSeconds(c, "cache_ttl_seconds", defaultFreshTTL)
+	if freshTTL <= 0 {
+		freshTTL = defaultFreshTTL
+	}
+	staleTTL := queryDurationSeconds(c, "stale_ttl_seconds", 30*time.Minute)
+	if staleTTL < freshTTL {
+		staleTTL = freshTTL
+	}
+	mode := strings.ToLower(strings.TrimSpace(c.Query("cache_mode")))
+	return monitoringQueryCachePolicy{
+		Enabled:  enabled,
+		Prefer:   mode == "prefer_cache" || mode == "cache_first",
+		FreshTTL: freshTTL,
+		StoreTTL: staleTTL,
+	}
+}
+
+func monitoringResponseStale(freshUntil *time.Time) bool {
+	if freshUntil == nil {
+		return false
+	}
+	return time.Now().After(*freshUntil)
+}
+
+func queryDurationSeconds(c *gin.Context, key string, fallback time.Duration) time.Duration {
+	value := strings.TrimSpace(c.Query(key))
+	if value == "" {
+		return fallback
+	}
+	seconds, err := strconv.Atoi(value)
+	if err != nil || seconds <= 0 {
+		return fallback
+	}
+	return time.Duration(seconds) * time.Second
+}
+
+func queryBool(c *gin.Context, key string, fallback bool) bool {
+	value := strings.TrimSpace(c.Query(key))
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return fallback
+	}
+	return parsed
 }
 
 func monitoringRefreshAheadLead(refreshSeconds int) time.Duration {

@@ -214,6 +214,13 @@ Redis 缓存适合做前端可视化观测，但不建议做成可随意编辑�
 
 表格块使用 Prometheus instant query，后端按数据源、范围、PromQL 和单位写入 `ops:monitoring:instant:*` 缓存；配置了自动刷新时，缓存接近过期会提前后台刷新。前端对表格块按块串行、块内限制并发查询，避免 GPFS 物理盘等大表在自动刷新时一次性打满浏览器和 Prometheus。
 
+监控查询块支持缓存策略字段：
+
+- `cache_enabled`: 是否写入 Redis，默认开启。
+- `cache_mode`: `prefer_cache` 表示页面优先读取 Redis；缓存缺失或过期时立即返回并后台预热，避免页面等待 Prometheus。
+- `cache_ttl_seconds`: 数据新鲜期。超过该时间会标记为 `cache_stale` 并触发后台刷新。
+- `stale_ttl_seconds`: Redis 保留旧值的时间。旧值可用于刷新期间继续展示上一次结果。
+
 `node_health_table.columns` 的 PromQL 应返回多个带 `instance` 标签的样本，平台会按 `instance` 去掉端口后的 hostname 回填到节点。例如 `ce_node_load1` 来自 ce_node_exporter 的 `:9199`，适合配置为：
 
 ```json

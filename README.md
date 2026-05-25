@@ -68,7 +68,7 @@
   - 拆分为集群监控和节点监控
   - 顶部下拉选择集群，不再使用左侧集群表占用主内容空间
   - 集群监控展示内容由绑定的监控模板 `blocks` 决定，不再在前端硬编码 GPFS Storage Pool、物理盘等表格
-  - GPFS 等表格块使用 instant query 缓存，前端限制表格查询并发，自动刷新时优先命中缓存并减少页面卡顿
+  - GPFS 等表格块使用 instant query 缓存，前端限制表格查询并发；模板块可配置 `cache_enabled`、`cache_mode`、`cache_ttl_seconds`、`stale_ttl_seconds`，支持优先读 Redis 并后台刷新
   - 节点健康以分页列表展示，优先复用 `MetricTemplate node_health_table`
   - 查询通过集群或节点绑定的 MetricProfile 自动选择 Prometheus 数据源
   - 折线图支持图例、最小/最大值和鼠标 hover 查看具体时间点

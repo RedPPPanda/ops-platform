@@ -36,6 +36,10 @@ export interface MonitoringTemplatePanel {
   unit: string
   query: string
   node_query: string
+  cache_enabled?: boolean
+  cache_mode?: 'prefer_cache' | 'cache_first'
+  cache_ttl_seconds?: number
+  stale_ttl_seconds?: number
 }
 
 export interface MonitoringTableColumn {
@@ -65,6 +69,10 @@ export interface MonitoringTemplateBlock {
   queries?: Record<string, string>
   columns?: MonitoringTableColumn[]
   height?: number | string
+  cache_enabled?: boolean
+  cache_mode?: 'prefer_cache' | 'cache_first'
+  cache_ttl_seconds?: number
+  stale_ttl_seconds?: number
 }
 
 export interface MonitoringPanelGroup {

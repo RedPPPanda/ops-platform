@@ -21,7 +21,9 @@ export interface MonitoringRangeResponse {
   message: string
   cache_key: string
   cache_hit: boolean
+  cache_stale?: boolean
   cached_at?: string
+  fresh_until?: string
 }
 
 export interface MonitoringRangeParams {
@@ -33,6 +35,10 @@ export interface MonitoringRangeParams {
   end: string
   step: string
   unit?: string
+  cache_enabled?: boolean
+  cache_mode?: 'prefer_cache' | 'cache_first'
+  cache_ttl_seconds?: number
+  stale_ttl_seconds?: number
 }
 
 export interface MonitoringInstantSample {
@@ -50,6 +56,11 @@ export interface MonitoringInstantResponse {
   samples: MonitoringInstantSample[]
   status: string
   message: string
+  cache_key?: string
+  cache_hit?: boolean
+  cache_stale?: boolean
+  cached_at?: string
+  fresh_until?: string
 }
 
 export interface MonitoringInstantParams {
@@ -58,6 +69,10 @@ export interface MonitoringInstantParams {
   node_id?: number
   query: string
   unit?: string
+  cache_enabled?: boolean
+  cache_mode?: 'prefer_cache' | 'cache_first'
+  cache_ttl_seconds?: number
+  stale_ttl_seconds?: number
 }
 
 export async function queryMonitoringRange(params: MonitoringRangeParams): Promise<MonitoringRangeResponse> {

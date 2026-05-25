@@ -81,6 +81,10 @@
             "description": "来自 cluster_ext_gpfs_api_storage_pool_*，按文件系统和 Pool 展示 Data/Meta 容量",
             "type": "table",
             "display_type": "table",
+            "cache_enabled": true,
+            "cache_mode": "prefer_cache",
+            "cache_ttl_seconds": 60,
+            "stale_ttl_seconds": 1800,
             "row_key": ["filesystem", "pool"],
             "queries": {
               "info": "cluster_ext_gpfs_api_storage_pool_info{site=\"$cluster\"}",
@@ -112,6 +116,10 @@
             "description": "来自 cluster_ext_gpfs_api_pdisk_*，按 Recovery Group 和 Pdisk 展示磁盘状态",
             "type": "table",
             "display_type": "table",
+            "cache_enabled": true,
+            "cache_mode": "prefer_cache",
+            "cache_ttl_seconds": 60,
+            "stale_ttl_seconds": 1800,
             "row_key": ["recovery_group", "pdisk"],
             "queries": {
               "state": "cluster_ext_gpfs_api_pdisk_state{site=\"$cluster\"}",
