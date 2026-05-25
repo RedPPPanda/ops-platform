@@ -202,7 +202,8 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 		{"allocated_memory", fmt.Sprintf("max by (job_id) (cluster_ext_slurm_job_memory_requested_megabytes{%s}) * 1024 * 1024", unifiedSelector)},
 		{"allocated_gpu", fmt.Sprintf("max by (job_id) (cluster_ext_slurm_job_gpus_requested{%s})", unifiedSelector)},
 		{"cpu", fmt.Sprintf("sum by (job_id) (rate(node_ext_slurm_job_cpu_seconds_total{%s}[%s]))", unifiedNodeSelector, config.RateWindow)},
-		{"memory", fmt.Sprintf("sum by (job_id) (node_ext_slurm_job_memory_rss_bytes{%s})", unifiedNodeSelector)},
+		{"memory_rss", fmt.Sprintf("sum by (job_id) (node_ext_slurm_job_memory_rss_bytes{%s})", unifiedNodeSelector)},
+		{"memory_cgroup", fmt.Sprintf("sum by (job_id) (node_ext_slurm_job_cgroup_memory_current_bytes{%s})", unifiedNodeSelector)},
 		{"read", fmt.Sprintf("sum by (job_id) (rate(node_ext_slurm_job_read_bytes_total{%s}[%s]))", unifiedNodeSelector, config.RateWindow)},
 		{"write", fmt.Sprintf("sum by (job_id) (rate(node_ext_slurm_job_write_bytes_total{%s}[%s]))", unifiedNodeSelector, config.RateWindow)},
 		{"processes", fmt.Sprintf("sum by (job_id) (node_ext_slurm_job_processes{%s})", unifiedNodeSelector)},
@@ -212,7 +213,7 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 		{"gpu_info", fmt.Sprintf("max by (job_id,user,uuid,process,instance,cuda_visible_devices,slurm_step_gpus,slurm_job_gpus) (node_ext_slurm_job_gpu_allocation_info{%s})", unifiedNodeSelector)},
 		{"program_info", fmt.Sprintf("max by (job_id,user,state,program) (node_ext_slurm_program_job_info{%s})", unifiedNodeSelector)},
 		{"cpu", fmt.Sprintf("sum by (%s) (rate(hpc_job_cpu_seconds_total{%s}[%s]))", config.JobIDLabel, selector, config.RateWindow)},
-		{"memory", fmt.Sprintf("sum by (%s) (hpc_job_memory_rss_bytes{%s})", config.JobIDLabel, selector)},
+		{"memory_rss", fmt.Sprintf("sum by (%s) (hpc_job_memory_rss_bytes{%s})", config.JobIDLabel, selector)},
 		{"read", fmt.Sprintf("sum by (%s) (rate(hpc_job_io_read_bytes_total{%s}[%s]))", config.JobIDLabel, selector, config.RateWindow)},
 		{"write", fmt.Sprintf("sum by (%s) (rate(hpc_job_io_write_bytes_total{%s}[%s]))", config.JobIDLabel, selector, config.RateWindow)},
 		{"processes", fmt.Sprintf("sum by (%s) (hpc_job_processes{%s})", config.JobIDLabel, selector)},
@@ -353,8 +354,13 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 	case "cpu":
 		group.item.CPU = value
 		group.touched = true
-	case "memory":
+	case "memory_cgroup":
 		group.item.Memory = value
+		group.touched = true
+	case "memory_rss":
+		if group.item.Memory <= 0 {
+			group.item.Memory = value
+		}
 		group.touched = true
 	case "read":
 		group.item.ReadBPS = value
@@ -682,7 +688,7 @@ func escapePrometheusLabelValue(value string) string {
 
 func jobMonitoringCacheKey(clusterID uint, user string, node string, sortBy string, sortOrder string, page int, pageSize int, rateWindow string) string {
 	parts := []string{
-		fmt.Sprintf("ops:jobs:monitoring:v2:%d", clusterID),
+		fmt.Sprintf("ops:jobs:monitoring:v3:%d", clusterID),
 		strings.ReplaceAll(user, ":", "_"),
 		strings.ReplaceAll(node, ":", "_"),
 		strings.ReplaceAll(sortBy, ":", "_"),

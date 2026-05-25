@@ -60,7 +60,7 @@
             <strong>{{ formatCores(summary.total_cpu) }}</strong>
           </div>
           <div class="summary-item primary">
-            <span>进程 RSS 汇总</span>
+            <span>作业内存</span>
             <strong>{{ formatBytes(summary.total_memory) }}</strong>
           </div>
           <div class="summary-item">
@@ -144,14 +144,14 @@
               </el-tooltip>
             </template>
           </el-table-column>
-          <el-table-column label="节点" min-width="220" show-overflow-tooltip sortable :sort-method="listSortMethod('nodes')">
+          <el-table-column label="节点" min-width="220" sortable :sort-method="listSortMethod('nodes')">
             <template #default="{ row }">
               <el-tooltip :content="fullList(row.nodes)" placement="top" :disabled="!hasHiddenListItems(row.nodes)">
                 <span class="list-value">{{ compactList(row.nodes) }}</span>
               </el-tooltip>
             </template>
           </el-table-column>
-          <el-table-column label="程序" min-width="140" show-overflow-tooltip sortable :sort-method="listSortMethod('programs')">
+          <el-table-column label="程序" min-width="140" sortable :sort-method="listSortMethod('programs')">
             <template #default="{ row }">
               <el-tooltip :content="fullList(row.programs)" placement="top" :disabled="!hasHiddenListItems(row.programs)">
                 <span class="list-value">{{ compactList(row.programs) }}</span>
@@ -181,8 +181,8 @@
           </el-table-column>
           <el-table-column prop="memory" width="140" sortable="custom">
             <template #header>
-              <el-tooltip content="按作业内进程 RSS 求和，可能重复计算共享内存页，不等同于独占内存。">
-                <span>进程 RSS 汇总</span>
+              <el-tooltip content="优先使用 cgroup memory.current；缺失时回退到进程 RSS 汇总，RSS 可能重复计算共享内存页。">
+                <span>作业内存</span>
               </el-tooltip>
             </template>
             <template #default="{ row }">{{ formatBytes(row.memory) }}</template>
@@ -211,7 +211,6 @@
           <el-table-column
             :label="showGPUUUID ? 'GPU UUID' : 'GPU 序号'"
             min-width="180"
-            show-overflow-tooltip
             sortable
             :sort-method="listSortMethod(showGPUUUID ? 'gpu_uuids' : 'gpu_indexes')"
           >

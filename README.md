@@ -79,9 +79,9 @@
   - 后台周期执行 Prometheus 状态同步和监控缓存预热
   - 支持任务列表、启停、周期调整和手动执行
 - 作业监控：
-  - 支持基于 `cluster_ext_slurm_*`、`node_ext_slurm_*` 和 `hpc_job_*` Prometheus 指标展示当前 Job 级 CPU、RSS 内存、IO 读写和进程数
+  - 支持基于 `cluster_ext_slurm_*`、`node_ext_slurm_*` 和 `hpc_job_*` Prometheus 指标展示当前 Job 级 CPU、内存、IO 读写和进程数
   - 运行 Job 优先按 Slurm Job 信息指标的 `job_id` 去重，节点侧指标用于补充实际进程、节点、程序和资源消耗
-  - 实际 CPU 使用按 `rate(node_ext_slurm_job_cpu_seconds_total[5m])` 或 `rate(hpc_job_cpu_seconds_total[5m])` 计算，可理解为 CPU 使用核数
+  - 实际 CPU 使用按 `rate(node_ext_slurm_job_cpu_seconds_total[5m])` 或 `rate(hpc_job_cpu_seconds_total[5m])` 计算，可理解为 CPU 使用核数；作业内存优先使用 `node_ext_slurm_job_cgroup_memory_current_bytes`，缺失时回退到 RSS 汇总
   - 申请 CPU、内存和 GPU 只使用 Job 级 Slurm 申请量指标，不再使用用户平均值估算
   - 内存申请量缺失时显示为未设置，不计算内存申请使用率
   - 支持 Job GPU 申请数、GPU 显存、GPU 进程和 GPU UUID 展示，GPU 数据来自 `node_ext_slurm_job_gpu_*` 与 `node_ext_gpu_process_memory_used_bytes`
