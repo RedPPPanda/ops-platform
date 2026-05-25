@@ -957,9 +957,11 @@ func unifiedExporterMonitoringTemplateImportItems(cluster models.Cluster) []moni
 					monitoringImportPanel("job_memory_rss", "Job RSS 内存", "line", "B", `sum by (site) (node_ext_slurm_job_memory_rss_bytes{site="$cluster"})`, `sum (node_ext_slurm_job_memory_rss_bytes{site="$cluster",instance=~"$hostname:.*"})`),
 					monitoringImportPanel("job_io_read", "Job 读取", "line", "B/s", `sum by (site) (rate(node_ext_slurm_job_read_bytes_total{site="$cluster"}[5m]))`, `sum (rate(node_ext_slurm_job_read_bytes_total{site="$cluster",instance=~"$hostname:.*"}[5m]))`),
 					monitoringImportPanel("job_io_write", "Job 写入", "line", "B/s", `sum by (site) (rate(node_ext_slurm_job_write_bytes_total{site="$cluster"}[5m]))`, `sum (rate(node_ext_slurm_job_write_bytes_total{site="$cluster",instance=~"$hostname:.*"}[5m]))`),
+					monitoringImportPanel("job_gpu_usage", "Job GPU 利用率", "line", "%", `avg by (site) (node_ext_gpu_utilization_ratio{site="$cluster"} * 100)`, `avg (node_ext_gpu_utilization_ratio{site="$cluster",instance=~"$hostname:.*"} * 100)`),
 					monitoringImportPanel("job_gpu_memory", "Job GPU 显存", "line", "B", `sum by (site) (node_ext_slurm_job_gpu_memory_used_bytes{site="$cluster"})`, `sum (node_ext_slurm_job_gpu_memory_used_bytes{site="$cluster",instance=~"$hostname:.*"})`),
 					monitoringImportPanel("job_gpu_processes", "Job GPU 进程", "line", "", `sum by (site) (node_ext_slurm_job_gpu_processes{site="$cluster"})`, `sum (node_ext_slurm_job_gpu_processes{site="$cluster",instance=~"$hostname:.*"})`),
 				},
+				"job_monitoring": defaultJobMonitoringTemplateConfig(),
 			},
 		},
 		{
@@ -1098,6 +1100,38 @@ func monitoringImportTableColumn(key string, title string, source string, label 
 		"query":    query,
 		"format":   format,
 		"sortable": true,
+	}
+}
+
+func defaultJobMonitoringTemplateConfig() models.JSONB {
+	return models.JSONB{
+		"idle_cpu_usage_percent":       10,
+		"overloaded_cpu_usage_percent": 120,
+		"show_unbounded_memory":        false,
+		"columns": []any{
+			models.JSONB{"key": "job_id", "title": "Job ID", "enabled": true},
+			models.JSONB{"key": "user", "title": "用户", "enabled": true},
+			models.JSONB{"key": "job_name", "title": "名称", "enabled": true},
+			models.JSONB{"key": "state", "title": "状态", "enabled": true},
+			models.JSONB{"key": "health", "title": "健康", "enabled": true},
+			models.JSONB{"key": "nodes", "title": "节点", "enabled": true},
+			models.JSONB{"key": "programs", "title": "程序", "enabled": true},
+			models.JSONB{"key": "partition", "title": "分区", "enabled": true},
+			models.JSONB{"key": "roles", "title": "节点类型", "enabled": true},
+			models.JSONB{"key": "cpu", "title": "CPU 使用核数", "enabled": true},
+			models.JSONB{"key": "allocated_cpu", "title": "申请核数", "enabled": true},
+			models.JSONB{"key": "cpu_usage_percent", "title": "CPU 利用率", "enabled": true},
+			models.JSONB{"key": "memory", "title": "作业内存", "enabled": true},
+			models.JSONB{"key": "read_bps", "title": "读取", "enabled": true},
+			models.JSONB{"key": "write_bps", "title": "写入", "enabled": true},
+			models.JSONB{"key": "processes", "title": "进程", "enabled": true},
+			models.JSONB{"key": "allocated_gpu", "title": "申请 GPU", "enabled": true},
+			models.JSONB{"key": "gpu_usage_percent", "title": "GPU 利用率", "enabled": true},
+			models.JSONB{"key": "gpu_memory", "title": "GPU 显存", "enabled": true},
+			models.JSONB{"key": "gpu_processes", "title": "GPU 进程", "enabled": true},
+			models.JSONB{"key": "gpu_identity", "title": "GPU 序号", "enabled": true},
+			models.JSONB{"key": "observed_at", "title": "观测时间", "enabled": true},
+		},
 	}
 }
 

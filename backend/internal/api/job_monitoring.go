@@ -32,6 +32,19 @@ type JobMonitoringSummary struct {
 	UnboundedMemoryJobs int     `json:"unbounded_memory_jobs"`
 }
 
+type JobMonitoringColumn struct {
+	Key     string `json:"key"`
+	Title   string `json:"title"`
+	Enabled bool   `json:"enabled"`
+}
+
+type JobMonitoringViewConfig struct {
+	IdleCPUUsagePercent       float64               `json:"idle_cpu_usage_percent"`
+	OverloadedCPUUsagePercent float64               `json:"overloaded_cpu_usage_percent"`
+	ShowUnboundedMemory       bool                  `json:"show_unbounded_memory"`
+	Columns                   []JobMonitoringColumn `json:"columns"`
+}
+
 type JobMonitoringItem struct {
 	JobID              string     `json:"job_id"`
 	User               string     `json:"user"`
@@ -57,6 +70,7 @@ type JobMonitoringItem struct {
 	AllocatedGPU       *float64   `json:"allocated_gpu,omitempty"`
 	GPUMemory          float64    `json:"gpu_memory"`
 	GPUProcesses       float64    `json:"gpu_processes"`
+	GPUUsagePercent    *float64   `json:"gpu_usage_percent,omitempty"`
 	GPUIndexes         []string   `json:"gpu_indexes"`
 	GPUUUIDs           []string   `json:"gpu_uuids"`
 	GPUProcessNames    []string   `json:"gpu_process_names"`
@@ -66,22 +80,23 @@ type JobMonitoringItem struct {
 }
 
 type JobMonitoringResponse struct {
-	ClusterID  uint                 `json:"cluster_id"`
-	Source     string               `json:"source"`
-	CacheKey   string               `json:"cache_key"`
-	CacheHit   bool                 `json:"cache_hit"`
-	ObservedAt *time.Time           `json:"observed_at"`
-	RateWindow string               `json:"rate_window"`
-	Total      int                  `json:"total"`
-	Page       int                  `json:"page"`
-	PageSize   int                  `json:"page_size"`
-	Summary    JobMonitoringSummary `json:"summary"`
-	Items      []JobMonitoringItem  `json:"items"`
-	TopCPU     []JobMonitoringItem  `json:"top_cpu"`
-	TopMemory  []JobMonitoringItem  `json:"top_memory"`
-	TopIO      []JobMonitoringItem  `json:"top_io"`
-	TopGPU     []JobMonitoringItem  `json:"top_gpu"`
-	Message    string               `json:"message"`
+	ClusterID  uint                    `json:"cluster_id"`
+	Source     string                  `json:"source"`
+	CacheKey   string                  `json:"cache_key"`
+	CacheHit   bool                    `json:"cache_hit"`
+	ObservedAt *time.Time              `json:"observed_at"`
+	RateWindow string                  `json:"rate_window"`
+	Total      int                     `json:"total"`
+	Page       int                     `json:"page"`
+	PageSize   int                     `json:"page_size"`
+	Summary    JobMonitoringSummary    `json:"summary"`
+	Config     JobMonitoringViewConfig `json:"config"`
+	Items      []JobMonitoringItem     `json:"items"`
+	TopCPU     []JobMonitoringItem     `json:"top_cpu"`
+	TopMemory  []JobMonitoringItem     `json:"top_memory"`
+	TopIO      []JobMonitoringItem     `json:"top_io"`
+	TopGPU     []JobMonitoringItem     `json:"top_gpu"`
+	Message    string                  `json:"message"`
 }
 
 type jobMetricConfig struct {
@@ -91,6 +106,7 @@ type jobMetricConfig struct {
 	RoleLabel  string
 	RateWindow string
 	CacheTTL   time.Duration
+	View       JobMonitoringViewConfig
 }
 
 type jobAggregation struct {
@@ -103,7 +119,13 @@ type jobAggregation struct {
 	gpuIdx   map[string]struct{}
 	gpus     map[string]struct{}
 	gpuProcs map[string]struct{}
+	gpuUtil  map[string]float64
 	touched  bool
+}
+
+type gpuDeviceSnapshot struct {
+	index       string
+	utilization float64
 }
 
 func GetJobMonitoring(c *gin.Context) {
@@ -121,7 +143,8 @@ func GetJobMonitoring(c *gin.Context) {
 		return
 	}
 
-	jobConfig := parseJobMetricConfig(config)
+	templateConfig := jobMonitoringTemplateConfig(cluster)
+	jobConfig := parseJobMetricConfig(config, templateConfig)
 	user := strings.TrimSpace(c.Query("user"))
 	node := strings.TrimSpace(c.Query("node"))
 	sortBy := strings.TrimSpace(c.Query("sort"))
@@ -161,6 +184,7 @@ func GetJobMonitoring(c *gin.Context) {
 		Source:     dataSource.Name,
 		CacheKey:   cacheKey,
 		RateWindow: jobConfig.RateWindow,
+		Config:     jobConfig.View,
 		Page:       page,
 		PageSize:   pageSize,
 		Items:      []JobMonitoringItem{},
@@ -191,7 +215,7 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 	unifiedSelector := unifiedExporterJobMetricSelector(cluster.Code, user)
 	unifiedNodeSelector := unifiedExporterNodeJobMetricSelector(cluster.Code, user, node)
 	groups := map[string]*jobAggregation{}
-	gpuDeviceIndexes := queryGPUDeviceIndexes(c, dataSource, cluster.Code, node)
+	gpuDevices := queryGPUDeviceSnapshots(c, dataSource, cluster.Code, node)
 	queries := []struct {
 		kind  string
 		query string
@@ -227,7 +251,7 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 			return err
 		}
 		for _, sample := range result.Data.Result {
-			applyJobMetricSample(groups, config, item.kind, sample, gpuDeviceIndexes)
+			applyJobMetricSample(groups, config, item.kind, sample, gpuDevices)
 			if observedAt := prometheusSampleTimestamp(sample); observedAt != nil {
 				if response.ObservedAt == nil || observedAt.After(*response.ObservedAt) {
 					response.ObservedAt = observedAt
@@ -265,11 +289,12 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 		group.item.GPUIndexes = sortedSet(group.gpuIdx)
 		group.item.GPUUUIDs = sortedSet(group.gpus)
 		group.item.GPUProcessNames = sortedSet(group.gpuProcs)
+		group.item.GPUUsagePercent = averageGPUUtilization(group.gpuUtil)
 		if group.item.User == "" && len(group.item.Users) > 0 {
 			group.item.User = group.item.Users[0]
 		}
 		applyJobAllocation(&group.item)
-		classifyJobHealth(&group.item)
+		classifyJobHealth(&group.item, config.View)
 		items = append(items, group.item)
 		for _, itemUser := range group.item.Users {
 			if itemUser != "" {
@@ -310,7 +335,7 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 	return nil
 }
 
-func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricConfig, kind string, sample PrometheusQueryResult, gpuDeviceIndexes map[string]string) {
+func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricConfig, kind string, sample PrometheusQueryResult, gpuDevices map[string]gpuDeviceSnapshot) {
 	jobID := strings.TrimSpace(sample.Metric[config.JobIDLabel])
 	if jobID == "" {
 		jobID = strings.TrimSpace(sample.Metric["job_id"])
@@ -339,6 +364,7 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 			gpuIdx:   map[string]struct{}{},
 			gpus:     map[string]struct{}{},
 			gpuProcs: map[string]struct{}{},
+			gpuUtil:  map[string]float64{},
 		}
 		groups[jobID] = group
 	}
@@ -434,9 +460,11 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 		hasDeviceIndex := false
 		if uuid := strings.TrimSpace(sample.Metric["uuid"]); uuid != "" {
 			group.gpus[uuid] = struct{}{}
-			if index := strings.TrimSpace(gpuDeviceIndexes[uuid]); index != "" {
+			if device := gpuDevices[uuid]; strings.TrimSpace(device.index) != "" {
+				index := strings.TrimSpace(device.index)
 				group.gpuIdx[index] = struct{}{}
 				hasDeviceIndex = true
+				group.gpuUtil[uuid] = device.utilization
 			}
 		}
 		if !hasDeviceIndex {
@@ -485,8 +513,9 @@ func jobMonitoringDataSource(c *gin.Context) (models.Cluster, models.DataSource,
 	return cluster, dataSource, config, ok, err
 }
 
-func parseJobMetricConfig(config models.JSONB) jobMetricConfig {
+func parseJobMetricConfig(config models.JSONB, templateConfig models.JSONB) jobMetricConfig {
 	jobConfig := configObjectFromJSONB(config, "job_monitoring")
+	templateJobConfig := configObjectFromJSONB(templateConfig, "job_monitoring")
 	rateWindow := configString(jobConfig, "rate_window", "5m")
 	if _, err := time.ParseDuration(rateWindow); err != nil {
 		rateWindow = "5m"
@@ -495,6 +524,7 @@ func parseJobMetricConfig(config models.JSONB) jobMetricConfig {
 	if ttlSeconds < 10 {
 		ttlSeconds = 10
 	}
+	view := parseJobMonitoringViewConfig(templateJobConfig)
 	return jobMetricConfig{
 		JobIDLabel: configString(jobConfig, "job_id_label", "jobid"),
 		UserLabel:  configString(jobConfig, "user_label", "user"),
@@ -502,7 +532,113 @@ func parseJobMetricConfig(config models.JSONB) jobMetricConfig {
 		RoleLabel:  configString(jobConfig, "role_label", "role"),
 		RateWindow: rateWindow,
 		CacheTTL:   time.Duration(ttlSeconds) * time.Second,
+		View:       view,
 	}
+}
+
+func parseJobMonitoringViewConfig(config models.JSONB) JobMonitoringViewConfig {
+	return JobMonitoringViewConfig{
+		IdleCPUUsagePercent:       configFloat(config, "idle_cpu_usage_percent", 10),
+		OverloadedCPUUsagePercent: configFloat(config, "overloaded_cpu_usage_percent", 120),
+		ShowUnboundedMemory:       configBool(config, "show_unbounded_memory", false),
+		Columns:                   parseJobMonitoringColumns(config["columns"]),
+	}
+}
+
+func parseJobMonitoringColumns(raw any) []JobMonitoringColumn {
+	defaults := defaultJobMonitoringColumns()
+	items, ok := raw.([]any)
+	if !ok || len(items) == 0 {
+		return defaults
+	}
+	columns := make([]JobMonitoringColumn, 0, len(items))
+	for _, rawItem := range items {
+		item, ok := rawItem.(map[string]any)
+		if !ok {
+			continue
+		}
+		key := strings.TrimSpace(fmt.Sprint(item["key"]))
+		if key == "" {
+			continue
+		}
+		title := strings.TrimSpace(fmt.Sprint(item["title"]))
+		if title == "" {
+			title = defaultJobMonitoringColumnTitle(key)
+		}
+		columns = append(columns, JobMonitoringColumn{
+			Key:     key,
+			Title:   title,
+			Enabled: configBool(item, "enabled", true),
+		})
+	}
+	if len(columns) == 0 {
+		return defaults
+	}
+	return columns
+}
+
+func defaultJobMonitoringColumns() []JobMonitoringColumn {
+	keys := []string{
+		"job_id", "user", "job_name", "state", "health", "nodes", "programs", "partition", "roles",
+		"cpu", "allocated_cpu", "cpu_usage_percent", "memory", "read_bps", "write_bps", "processes",
+		"allocated_gpu", "gpu_usage_percent", "gpu_memory", "gpu_processes", "gpu_identity", "observed_at",
+	}
+	columns := make([]JobMonitoringColumn, 0, len(keys))
+	for _, key := range keys {
+		columns = append(columns, JobMonitoringColumn{Key: key, Title: defaultJobMonitoringColumnTitle(key), Enabled: true})
+	}
+	return columns
+}
+
+func defaultJobMonitoringColumnTitle(key string) string {
+	titles := map[string]string{
+		"job_id":            "Job ID",
+		"user":              "用户",
+		"job_name":          "名称",
+		"state":             "状态",
+		"health":            "健康",
+		"nodes":             "节点",
+		"programs":          "程序",
+		"partition":         "分区",
+		"roles":             "节点类型",
+		"cpu":               "CPU 使用核数",
+		"allocated_cpu":     "申请核数",
+		"cpu_usage_percent": "CPU 利用率",
+		"memory":            "作业内存",
+		"read_bps":          "读取",
+		"write_bps":         "写入",
+		"processes":         "进程",
+		"allocated_gpu":     "申请 GPU",
+		"gpu_usage_percent": "GPU 利用率",
+		"gpu_memory":        "GPU 显存",
+		"gpu_processes":     "GPU 进程",
+		"gpu_identity":      "GPU 序号",
+		"observed_at":       "观测时间",
+	}
+	if title := titles[key]; title != "" {
+		return title
+	}
+	return key
+}
+
+func jobMonitoringTemplateConfig(cluster models.Cluster) models.JSONB {
+	var nodes []models.Node
+	_ = database.DB.Where("cluster_id = ?", cluster.ID).Find(&nodes).Error
+	var bindings []models.MetricTemplateBinding
+	if err := database.DB.Preload("Template").
+		Where("metric_template_bindings.enabled = ?", true).
+		Joins("JOIN metric_templates ON metric_templates.id = metric_template_bindings.template_id").
+		Where("metric_templates.enabled = ? AND metric_templates.type = ?", true, "job_panel").
+		Order("metric_template_bindings.priority ASC, metric_template_bindings.id ASC").
+		Find(&bindings).Error; err != nil {
+		return models.JSONB{}
+	}
+	for _, binding := range bindings {
+		if metricTemplateBindingMatches(binding, cluster, nodes) {
+			return binding.Template.Config
+		}
+	}
+	return models.JSONB{}
 }
 
 func applyJobAllocation(item *JobMonitoringItem) {
@@ -518,6 +654,23 @@ func applyJobAllocation(item *JobMonitoringItem) {
 	item.AllocationSource = "none"
 	item.AllocationAccuracy = "none"
 	item.MemoryLimitSet = item.AllocatedMemory != nil && *item.AllocatedMemory > 0
+}
+
+func averageGPUUtilization(values map[string]float64) *float64 {
+	if len(values) == 0 {
+		return nil
+	}
+	var sum float64
+	var count float64
+	for _, value := range values {
+		sum += value
+		count++
+	}
+	if count <= 0 {
+		return nil
+	}
+	average := sum / count
+	return &average
 }
 
 func jobMetricUserUsable(kind string, sample PrometheusQueryResult) bool {
@@ -591,7 +744,15 @@ func isLikelyNodeRole(value string) bool {
 	}
 }
 
-func classifyJobHealth(item *JobMonitoringItem) {
+func classifyJobHealth(item *JobMonitoringItem, view JobMonitoringViewConfig) {
+	idleThreshold := view.IdleCPUUsagePercent
+	if idleThreshold <= 0 {
+		idleThreshold = 10
+	}
+	overloadedThreshold := view.OverloadedCPUUsagePercent
+	if overloadedThreshold <= 0 {
+		overloadedThreshold = 120
+	}
 	item.Health = "normal"
 	item.HealthMessage = "资源使用正常"
 	if item.AllocatedCPU == nil || *item.AllocatedCPU <= 0 || item.CPUUsagePercent == nil {
@@ -600,14 +761,14 @@ func classifyJobHealth(item *JobMonitoringItem) {
 		return
 	}
 	usageMessage := fmt.Sprintf("实际 %.1f cores / 申请 %.1f cores，约 %.1f%%", item.CPU, *item.AllocatedCPU, *item.CPUUsagePercent)
-	if *item.CPUUsagePercent < 10 {
+	if *item.CPUUsagePercent < idleThreshold {
 		item.Health = "idle"
-		item.HealthMessage = "CPU 使用低于申请量的 10%；" + usageMessage
+		item.HealthMessage = fmt.Sprintf("CPU 使用低于申请量的 %.1f%%；%s", idleThreshold, usageMessage)
 		return
 	}
-	if *item.CPUUsagePercent > 120 {
+	if *item.CPUUsagePercent > overloadedThreshold {
 		item.Health = "overloaded"
-		item.HealthMessage = "CPU 使用高于申请量的 120%，疑似超额运行或节点负载过高；" + usageMessage
+		item.HealthMessage = fmt.Sprintf("CPU 使用高于申请量的 %.1f%%，疑似超额运行或节点负载过高；%s", overloadedThreshold, usageMessage)
 		return
 	}
 	item.HealthMessage = usageMessage
@@ -643,25 +804,41 @@ func unifiedExporterNodeJobMetricSelector(clusterCode string, user string, node 
 	return strings.Join(matchers, ",")
 }
 
-func queryGPUDeviceIndexes(c *gin.Context, dataSource models.DataSource, clusterCode string, node string) map[string]string {
+func queryGPUDeviceSnapshots(c *gin.Context, dataSource models.DataSource, clusterCode string, node string) map[string]gpuDeviceSnapshot {
 	matchers := []string{`site="` + escapePrometheusLabelValue(clusterCode) + `"`}
 	if node != "" {
 		matchers = append(matchers, `instance=~"`+escapePrometheusLabelValue(node)+`:.*"`)
 	}
-	query := fmt.Sprintf("max by (instance,uuid,index) (node_ext_gpu_info{%s})", strings.Join(matchers, ","))
-	result, err := queryPrometheus(c.Request.Context(), dataSource, query)
+	infoQuery := fmt.Sprintf("max by (instance,uuid,index) (node_ext_gpu_info{%s})", strings.Join(matchers, ","))
+	infoResult, err := queryPrometheus(c.Request.Context(), dataSource, infoQuery)
 	if err != nil {
-		return map[string]string{}
+		return map[string]gpuDeviceSnapshot{}
 	}
-	indexes := map[string]string{}
-	for _, sample := range result.Data.Result {
+	devices := map[string]gpuDeviceSnapshot{}
+	for _, sample := range infoResult.Data.Result {
 		uuid := strings.TrimSpace(sample.Metric["uuid"])
 		index := strings.TrimSpace(sample.Metric["index"])
 		if uuid != "" && index != "" {
-			indexes[uuid] = index
+			device := devices[uuid]
+			device.index = index
+			devices[uuid] = device
 		}
 	}
-	return indexes
+	utilQuery := fmt.Sprintf("max by (instance,uuid) (node_ext_gpu_utilization_ratio{%s} * 100)", strings.Join(matchers, ","))
+	utilResult, err := queryPrometheus(c.Request.Context(), dataSource, utilQuery)
+	if err != nil {
+		return devices
+	}
+	for _, sample := range utilResult.Data.Result {
+		uuid := strings.TrimSpace(sample.Metric["uuid"])
+		if uuid == "" {
+			continue
+		}
+		device := devices[uuid]
+		device.utilization = prometheusSampleValue(sample)
+		devices[uuid] = device
+	}
+	return devices
 }
 
 func collectGPUIndexes(target map[string]struct{}, values ...string) {
@@ -690,7 +867,7 @@ func escapePrometheusLabelValue(value string) string {
 
 func jobMonitoringCacheKey(clusterID uint, user string, node string, sortBy string, sortOrder string, page int, pageSize int, rateWindow string) string {
 	parts := []string{
-		fmt.Sprintf("ops:jobs:monitoring:v3:%d", clusterID),
+		fmt.Sprintf("ops:jobs:monitoring:v4:%d", clusterID),
 		strings.ReplaceAll(user, ":", "_"),
 		strings.ReplaceAll(node, ":", "_"),
 		strings.ReplaceAll(sortBy, ":", "_"),
@@ -790,8 +967,35 @@ func jobSortValue(item JobMonitoringItem, sortBy string) float64 {
 		return item.GPUMemory
 	case "gpu_processes":
 		return item.GPUProcesses
+	case "gpu_usage":
+		if item.GPUUsagePercent == nil {
+			return -1
+		}
+		return *item.GPUUsagePercent
 	default:
 		return item.CPU
+	}
+}
+
+func configBool(config map[string]any, key string, fallback bool) bool {
+	if config == nil {
+		return fallback
+	}
+	value, ok := config[key]
+	if !ok {
+		return fallback
+	}
+	switch typed := value.(type) {
+	case bool:
+		return typed
+	case string:
+		parsed, err := strconv.ParseBool(strings.TrimSpace(typed))
+		if err != nil {
+			return fallback
+		}
+		return parsed
+	default:
+		return fallback
 	}
 }
 

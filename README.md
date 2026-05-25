@@ -84,8 +84,9 @@
   - 实际 CPU 使用按 `rate(node_ext_slurm_job_cpu_seconds_total[5m])` 或 `rate(hpc_job_cpu_seconds_total[5m])` 计算，可理解为 CPU 使用核数；作业内存优先使用 `node_ext_slurm_job_cgroup_memory_current_bytes`，缺失时回退到 RSS 汇总
   - 申请 CPU、内存和 GPU 只使用 Job 级 Slurm 申请量指标，不再使用用户平均值估算
   - 内存申请量缺失时显示为未设置，不计算内存申请使用率
-  - 支持 Job GPU 申请数、GPU 显存、GPU 进程和 GPU UUID 展示，GPU 数据来自 `node_ext_slurm_job_gpu_*` 与 `node_ext_gpu_process_memory_used_bytes`
-  - 支持集群、用户、节点筛选和 CPU/内存/IO/GPU TOP5，并初步标记疑似闲置/超额运行 Job；例如实际 CPU 使用超过申请核数 120% 时标记为疑似超额
+  - 支持 Job GPU 申请数、GPU 利用率、GPU 显存、GPU 进程和 GPU UUID 展示，GPU 数据来自 `node_ext_slurm_job_gpu_*`、`node_ext_gpu_utilization_ratio` 与 `node_ext_gpu_process_memory_used_bytes`
+  - 支持集群、用户、节点筛选和 CPU/内存/IO/GPU TOP5，并按 `job_panel.config.job_monitoring` 阈值标记疑似闲置/超额运行 Job；默认实际 CPU 低于申请核数 10% 标记为疑似闲置，超过 120% 标记为疑似超额
+  - 监控模板页提供“作业监控配置”，可维护作业健康阈值、是否显示内存未限制、作业明细列显示与列名
   - 作业明细使用后端全量排序和分页，长节点列表、程序、节点类型、GPU 标识会在表格内截断并通过悬浮提示查看完整值
   - 当前已验证瀚海22，瀚海20/25 未采集 `hpc_job_*` 时显示为空数据
 - 仪表盘：

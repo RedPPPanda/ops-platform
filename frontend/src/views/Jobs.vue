@@ -28,6 +28,7 @@
           <el-option label="读取" value="read" />
           <el-option label="写入" value="write" />
           <el-option label="申请 GPU" value="allocated_gpu" />
+          <el-option label="GPU 利用率" value="gpu_usage" />
           <el-option label="GPU 显存" value="gpu_memory" />
           <el-option label="GPU 进程" value="gpu_processes" />
           <el-option label="进程数" value="processes" />
@@ -95,7 +96,7 @@
             <span>疑似超额运行</span>
             <strong>{{ summary.overloaded_jobs }}</strong>
           </div>
-          <div class="summary-item risk">
+          <div v-if="jobConfig.show_unbounded_memory" class="summary-item risk">
             <span>内存未限制</span>
             <strong>{{ summary.unbounded_memory_jobs }}</strong>
           </div>
@@ -129,86 +130,90 @@
       </div>
       <div class="panel-body">
         <el-table :data="response?.items || []" v-loading="loading" border class="job-table" size="small" @sort-change="handleJobTableSort">
-          <el-table-column prop="job_id" label="Job ID" min-width="120" fixed sortable />
-          <el-table-column prop="user" label="用户" min-width="130" show-overflow-tooltip sortable />
-          <el-table-column prop="job_name" label="名称" min-width="150" show-overflow-tooltip sortable />
-          <el-table-column prop="state" label="状态" width="100" sortable>
+          <el-table-column v-if="columnEnabled('job_id')" prop="job_id" :label="columnTitle('job_id')" min-width="120" fixed sortable />
+          <el-table-column v-if="columnEnabled('user')" prop="user" :label="columnTitle('user')" min-width="130" show-overflow-tooltip sortable />
+          <el-table-column v-if="columnEnabled('job_name')" prop="job_name" :label="columnTitle('job_name')" min-width="150" show-overflow-tooltip sortable />
+          <el-table-column v-if="columnEnabled('state')" prop="state" :label="columnTitle('state')" width="100" sortable>
             <template #default="{ row }">
               <el-tag size="small" type="success">{{ row.state || '-' }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column prop="health" label="健康" width="120" sortable>
+          <el-table-column v-if="columnEnabled('health')" prop="health" :label="columnTitle('health')" width="120" sortable>
             <template #default="{ row }">
               <el-tooltip :content="row.health_message || '-'" placement="top">
                 <el-tag size="small" :type="healthTagType(row.health)">{{ healthText(row.health) }}</el-tag>
               </el-tooltip>
             </template>
           </el-table-column>
-          <el-table-column label="节点" min-width="220" sortable :sort-method="listSortMethod('nodes')">
+          <el-table-column v-if="columnEnabled('nodes')" :label="columnTitle('nodes')" min-width="220" sortable :sort-method="listSortMethod('nodes')">
             <template #default="{ row }">
               <el-tooltip :content="fullList(row.nodes)" placement="top" :disabled="!hasHiddenListItems(row.nodes)">
                 <span class="list-value">{{ compactList(row.nodes) }}</span>
               </el-tooltip>
             </template>
           </el-table-column>
-          <el-table-column label="程序" min-width="140" sortable :sort-method="listSortMethod('programs')">
+          <el-table-column v-if="columnEnabled('programs')" :label="columnTitle('programs')" min-width="140" sortable :sort-method="listSortMethod('programs')">
             <template #default="{ row }">
               <el-tooltip :content="fullList(row.programs)" placement="top" :disabled="!hasHiddenListItems(row.programs)">
                 <span class="list-value">{{ compactList(row.programs) }}</span>
               </el-tooltip>
             </template>
           </el-table-column>
-          <el-table-column prop="partition" label="分区" min-width="100" show-overflow-tooltip sortable />
-          <el-table-column label="节点类型" min-width="120" sortable :sort-method="listSortMethod('roles')">
+          <el-table-column v-if="columnEnabled('partition')" prop="partition" :label="columnTitle('partition')" min-width="100" show-overflow-tooltip sortable />
+          <el-table-column v-if="columnEnabled('roles')" :label="columnTitle('roles')" min-width="120" sortable :sort-method="listSortMethod('roles')">
             <template #default="{ row }">
               <el-tooltip :content="fullList(row.roles)" placement="top" :disabled="!hasHiddenListItems(row.roles)">
                 <span class="list-value">{{ compactList(row.roles) }}</span>
               </el-tooltip>
             </template>
           </el-table-column>
-          <el-table-column prop="cpu" label="CPU 使用核数" width="130" sortable="custom">
+          <el-table-column v-if="columnEnabled('cpu')" prop="cpu" :label="columnTitle('cpu')" width="130" sortable="custom">
             <template #default="{ row }">{{ formatCores(row.cpu) }}</template>
           </el-table-column>
-          <el-table-column prop="allocated_cpu" label="申请核数" width="120" sortable="custom">
+          <el-table-column v-if="columnEnabled('allocated_cpu')" prop="allocated_cpu" :label="columnTitle('allocated_cpu')" width="120" sortable="custom">
             <template #default="{ row }">
               <el-tooltip :content="allocationHelp(row.allocation_accuracy)" placement="top">
                 <span>{{ formatOptionalCores(row.allocated_cpu) }}</span>
               </el-tooltip>
             </template>
           </el-table-column>
-          <el-table-column prop="cpu_usage_percent" label="CPU 使用率" width="120" sortable="custom">
+          <el-table-column v-if="columnEnabled('cpu_usage_percent')" prop="cpu_usage_percent" :label="columnTitle('cpu_usage_percent')" width="120" sortable="custom">
             <template #default="{ row }">{{ formatPercent(row.cpu_usage_percent) }}</template>
           </el-table-column>
-          <el-table-column prop="memory" width="140" sortable="custom">
+          <el-table-column v-if="columnEnabled('memory')" prop="memory" width="140" sortable="custom">
             <template #header>
               <el-tooltip content="优先使用 cgroup memory.current；缺失时回退到进程 RSS 汇总，RSS 可能重复计算共享内存页。">
-                <span>作业内存</span>
+                <span>{{ columnTitle('memory') }}</span>
               </el-tooltip>
             </template>
             <template #default="{ row }">{{ formatBytes(row.memory) }}</template>
           </el-table-column>
-          <el-table-column prop="allocated_memory" label="内存申请" width="110" sortable="custom">
+          <el-table-column v-if="columnEnabled('allocated_memory')" prop="allocated_memory" :label="columnTitle('allocated_memory')" width="110" sortable="custom">
             <template #default="{ row }">{{ row.memory_limit_set ? formatBytes(row.allocated_memory) : '未设置' }}</template>
           </el-table-column>
-          <el-table-column prop="read_bps" label="读取" width="120" sortable="custom">
+          <el-table-column v-if="columnEnabled('read_bps')" prop="read_bps" :label="columnTitle('read_bps')" width="120" sortable="custom">
             <template #default="{ row }">{{ formatRate(row.read_bps) }}</template>
           </el-table-column>
-          <el-table-column prop="write_bps" label="写入" width="120" sortable="custom">
+          <el-table-column v-if="columnEnabled('write_bps')" prop="write_bps" :label="columnTitle('write_bps')" width="120" sortable="custom">
             <template #default="{ row }">{{ formatRate(row.write_bps) }}</template>
           </el-table-column>
-          <el-table-column prop="processes" label="进程" width="90" sortable="custom">
+          <el-table-column v-if="columnEnabled('processes')" prop="processes" :label="columnTitle('processes')" width="90" sortable="custom">
             <template #default="{ row }">{{ formatInteger(row.processes) }}</template>
           </el-table-column>
-          <el-table-column prop="allocated_gpu" label="申请 GPU" width="110" sortable="custom">
+          <el-table-column v-if="columnEnabled('allocated_gpu')" prop="allocated_gpu" :label="columnTitle('allocated_gpu')" width="110" sortable="custom">
             <template #default="{ row }">{{ formatOptionalGPUCount(row.allocated_gpu) }}</template>
           </el-table-column>
-          <el-table-column prop="gpu_memory" label="GPU 显存" width="120" sortable="custom">
+          <el-table-column v-if="columnEnabled('gpu_usage_percent')" prop="gpu_usage_percent" :label="columnTitle('gpu_usage_percent')" width="120" sortable="custom">
+            <template #default="{ row }">{{ formatPercent(row.gpu_usage_percent) }}</template>
+          </el-table-column>
+          <el-table-column v-if="columnEnabled('gpu_memory')" prop="gpu_memory" :label="columnTitle('gpu_memory')" width="120" sortable="custom">
             <template #default="{ row }">{{ formatOptionalBytes(row.gpu_memory) }}</template>
           </el-table-column>
-          <el-table-column prop="gpu_processes" label="GPU 进程" width="110" sortable="custom">
+          <el-table-column v-if="columnEnabled('gpu_processes')" prop="gpu_processes" :label="columnTitle('gpu_processes')" width="110" sortable="custom">
             <template #default="{ row }">{{ formatOptionalPositiveInteger(row.gpu_processes) }}</template>
           </el-table-column>
           <el-table-column
+            v-if="columnEnabled('gpu_identity')"
             :label="showGPUUUID ? 'GPU UUID' : 'GPU 序号'"
             min-width="180"
             sortable
@@ -220,7 +225,7 @@
               </el-tooltip>
             </template>
           </el-table-column>
-          <el-table-column prop="observed_at" label="观测时间" min-width="170" sortable>
+          <el-table-column v-if="columnEnabled('observed_at')" prop="observed_at" :label="columnTitle('observed_at')" min-width="170" sortable>
             <template #default="{ row }">{{ formatTime(row.observed_at) }}</template>
           </el-table-column>
         </el-table>
@@ -302,6 +307,40 @@ const summary = computed(() => response.value?.summary || {
   overloaded_jobs: 0,
   unbounded_memory_jobs: 0,
 })
+const defaultJobColumns = [
+  ['job_id', 'Job ID'],
+  ['user', '用户'],
+  ['job_name', '名称'],
+  ['state', '状态'],
+  ['health', '健康'],
+  ['nodes', '节点'],
+  ['programs', '程序'],
+  ['partition', '分区'],
+  ['roles', '节点类型'],
+  ['cpu', 'CPU 使用核数'],
+  ['allocated_cpu', '申请核数'],
+  ['cpu_usage_percent', 'CPU 利用率'],
+  ['memory', '作业内存'],
+  ['read_bps', '读取'],
+  ['write_bps', '写入'],
+  ['processes', '进程'],
+  ['allocated_gpu', '申请 GPU'],
+  ['gpu_usage_percent', 'GPU 利用率'],
+  ['gpu_memory', 'GPU 显存'],
+  ['gpu_processes', 'GPU 进程'],
+  ['gpu_identity', 'GPU 序号'],
+  ['observed_at', '观测时间'],
+].map(([key, title]) => ({ key, title, enabled: true }))
+const jobConfig = computed(() => response.value?.config || {
+  idle_cpu_usage_percent: 10,
+  overloaded_cpu_usage_percent: 120,
+  show_unbounded_memory: false,
+  columns: defaultJobColumns,
+})
+const jobColumnMap = computed(() => {
+  const entries = (jobConfig.value.columns?.length ? jobConfig.value.columns : defaultJobColumns).map((item) => [item.key, item])
+  return Object.fromEntries(entries)
+})
 
 const rankingRows = computed(() => {
   if (rankingTab.value === 'memory') return response.value?.top_memory || []
@@ -378,6 +417,15 @@ function formatOptionalPositiveInteger(value?: number) {
   return formatInteger(value)
 }
 
+function columnEnabled(key: string) {
+  const item = jobColumnMap.value[key]
+  return item ? item.enabled !== false : true
+}
+
+function columnTitle(key: string) {
+  return jobColumnMap.value[key]?.title || defaultJobColumns.find((item) => item.key === key)?.title || key
+}
+
 function formatTime(value?: string | null) {
   if (!value) return '-'
   return new Date(value).toLocaleString()
@@ -427,6 +475,7 @@ function jobTableSortField(prop?: string) {
     write_bps: 'write',
     processes: 'processes',
     allocated_gpu: 'allocated_gpu',
+    gpu_usage_percent: 'gpu_usage',
     gpu_memory: 'gpu_memory',
     gpu_processes: 'gpu_processes',
   }

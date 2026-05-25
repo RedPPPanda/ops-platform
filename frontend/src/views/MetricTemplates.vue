@@ -5,7 +5,7 @@
         <h1 class="page-title">监控模板</h1>
         <p class="page-subtitle">按用途创建模板，再绑定到全局、集群、角色或节点</p>
       </div>
-      <el-space v-if="activeTab !== 'node-health'">
+      <el-space v-if="activeTab !== 'node-health' && activeTab !== 'job-monitoring'">
         <el-select v-model="importClusterID" placeholder="选择集群" filterable class="header-cluster-select">
           <el-option v-for="cluster in clusters" :key="cluster.id" :label="cluster.name" :value="cluster.id" />
         </el-select>
@@ -19,6 +19,10 @@
     <el-tabs v-model="activeTab">
       <el-tab-pane label="节点健康配置" name="node-health">
         <NodeHealthTemplates />
+      </el-tab-pane>
+
+      <el-tab-pane label="作业监控配置" name="job-monitoring">
+        <JobMonitoringTemplates />
       </el-tab-pane>
 
       <el-tab-pane label="模板" name="templates">
@@ -333,6 +337,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { getClusters, getNodes, type ClusterItem, type NodeItem } from '../api/assets'
 import NodeHealthTemplates from './NodeHealthTemplates.vue'
+import JobMonitoringTemplates from './JobMonitoringTemplates.vue'
 import { formatNumber } from '../utils/format'
 import {
   createMetricTemplate,

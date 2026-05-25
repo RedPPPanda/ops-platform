@@ -17,6 +17,19 @@ export interface JobMonitoringSummary {
   unbounded_memory_jobs: number
 }
 
+export interface JobMonitoringColumn {
+  key: string
+  title: string
+  enabled: boolean
+}
+
+export interface JobMonitoringConfig {
+  idle_cpu_usage_percent: number
+  overloaded_cpu_usage_percent: number
+  show_unbounded_memory: boolean
+  columns: JobMonitoringColumn[]
+}
+
 export interface JobMonitoringItem {
   job_id: string
   user: string
@@ -42,6 +55,7 @@ export interface JobMonitoringItem {
   allocated_gpu?: number
   gpu_memory: number
   gpu_processes: number
+  gpu_usage_percent?: number
   gpu_indexes: string[]
   gpu_uuids: string[]
   gpu_process_names: string[]
@@ -61,6 +75,7 @@ export interface JobMonitoringResponse {
   page: number
   page_size: number
   summary: JobMonitoringSummary
+  config: JobMonitoringConfig
   items: JobMonitoringItem[]
   top_cpu: JobMonitoringItem[]
   top_memory: JobMonitoringItem[]
