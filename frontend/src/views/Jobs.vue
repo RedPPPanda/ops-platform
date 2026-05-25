@@ -10,8 +10,8 @@
       </el-space>
     </div>
 
-    <section class="panel">
-      <div class="table-toolbar job-toolbar">
+    <section class="panel filter-panel">
+      <div class="job-toolbar">
         <el-select v-model="clusterID" placeholder="选择集群" class="cluster-select" filterable>
           <el-option v-for="cluster in clusters" :key="cluster.id" :label="cluster.name" :value="cluster.id">
             <span>{{ cluster.name }}</span>
@@ -32,9 +32,11 @@
           <el-option label="GPU 进程" value="gpu_processes" />
           <el-option label="进程数" value="processes" />
         </el-select>
-        <el-checkbox v-model="showGPUUUID">显示 UUID</el-checkbox>
       </div>
-      <div class="panel-body">
+    </section>
+
+    <section class="job-overview">
+      <div class="summary-panel">
         <el-alert
           v-if="response?.message"
           :title="response.message"
@@ -45,25 +47,25 @@
         />
 
         <div class="summary-grid">
-          <div class="summary-item">
+          <div class="summary-item primary">
             <span>运行 Job</span>
             <strong>{{ summary.running_jobs }}</strong>
           </div>
-          <div class="summary-item">
+          <div class="summary-item primary">
             <span>活跃用户</span>
             <strong>{{ summary.active_users }}</strong>
           </div>
-          <div class="summary-item">
+          <div class="summary-item primary">
             <span>CPU 使用核数</span>
             <strong>{{ formatCores(summary.total_cpu) }}</strong>
+          </div>
+          <div class="summary-item primary">
+            <span>RSS 内存</span>
+            <strong>{{ formatBytes(summary.total_memory) }}</strong>
           </div>
           <div class="summary-item">
             <span>申请核数</span>
             <strong>{{ formatCores(summary.total_allocated_cpu) }}</strong>
-          </div>
-          <div class="summary-item">
-            <span>RSS 内存</span>
-            <strong>{{ formatBytes(summary.total_memory) }}</strong>
           </div>
           <div class="summary-item">
             <span>IO 读取</span>
@@ -85,64 +87,48 @@
             <span>GPU 进程</span>
             <strong>{{ formatInteger(summary.total_gpu_processes) }}</strong>
           </div>
-          <div class="summary-item">
+          <div class="summary-item risk">
             <span>疑似闲置</span>
             <strong>{{ summary.idle_jobs }}</strong>
           </div>
-          <div class="summary-item">
+          <div class="summary-item risk">
             <span>疑似超用</span>
             <strong>{{ summary.overloaded_jobs }}</strong>
           </div>
-          <div class="summary-item">
+          <div class="summary-item risk">
             <span>内存未限制</span>
             <strong>{{ summary.unbounded_memory_jobs }}</strong>
           </div>
         </div>
+      </div>
 
-        <div class="top-grid">
-          <div class="top-panel">
-            <div class="section-title">CPU TOP5</div>
-            <el-table :data="response?.top_cpu || []" size="small" border>
-              <el-table-column prop="job_id" label="Job ID" min-width="110" sortable />
-              <el-table-column prop="user" label="用户" min-width="110" show-overflow-tooltip sortable />
-              <el-table-column prop="cpu" label="使用核数" width="100" sortable>
-                <template #default="{ row }">{{ formatCores(row.cpu) }}</template>
-              </el-table-column>
-            </el-table>
-          </div>
-          <div class="top-panel">
-            <div class="section-title">内存 TOP5</div>
-            <el-table :data="response?.top_memory || []" size="small" border>
-              <el-table-column prop="job_id" label="Job ID" min-width="110" sortable />
-              <el-table-column prop="user" label="用户" min-width="110" show-overflow-tooltip sortable />
-              <el-table-column prop="memory" label="内存" width="110" sortable>
-                <template #default="{ row }">{{ formatBytes(row.memory) }}</template>
-              </el-table-column>
-            </el-table>
-          </div>
-          <div class="top-panel">
-            <div class="section-title">IO TOP5</div>
-            <el-table :data="response?.top_io || []" size="small" border>
-              <el-table-column prop="job_id" label="Job ID" min-width="110" sortable />
-              <el-table-column prop="user" label="用户" min-width="110" show-overflow-tooltip sortable />
-              <el-table-column prop="io_total_bps" label="IO" width="120" sortable :sort-method="ioSortMethod">
-                <template #default="{ row }">{{ formatRate(row.read_bps + row.write_bps) }}</template>
-              </el-table-column>
-            </el-table>
-          </div>
-          <div class="top-panel">
-            <div class="section-title">GPU 显存 TOP5</div>
-            <el-table :data="response?.top_gpu || []" size="small" border>
-              <el-table-column prop="job_id" label="Job ID" min-width="110" sortable />
-              <el-table-column prop="user" label="用户" min-width="110" show-overflow-tooltip sortable />
-              <el-table-column prop="gpu_memory" label="显存" width="110" sortable>
-                <template #default="{ row }">{{ formatOptionalBytes(row.gpu_memory) }}</template>
-              </el-table-column>
-            </el-table>
-          </div>
+      <div class="ranking-panel">
+        <el-tabs v-model="rankingTab" class="ranking-tabs">
+          <el-tab-pane label="CPU" name="cpu" />
+          <el-tab-pane label="内存" name="memory" />
+          <el-tab-pane label="IO" name="io" />
+          <el-tab-pane label="GPU" name="gpu" />
+        </el-tabs>
+        <el-table :data="rankingRows" size="small" border class="ranking-table">
+          <el-table-column prop="job_id" label="Job ID" min-width="110" sortable />
+          <el-table-column prop="user" label="用户" min-width="110" show-overflow-tooltip sortable />
+          <el-table-column :label="rankingMetricLabel" min-width="120" sortable :sort-method="rankingSortMethod">
+            <template #default="{ row }">{{ rankingMetricValue(row) }}</template>
+          </el-table-column>
+        </el-table>
+      </div>
+    </section>
+
+    <section class="panel detail-panel">
+      <div class="table-header">
+        <div>
+          <div class="section-title">作业明细</div>
+          <div class="section-meta">{{ response?.items?.length || 0 }} 条</div>
         </div>
-
-        <el-table :data="response?.items || []" v-loading="loading" border class="job-table">
+        <el-checkbox v-model="showGPUUUID">显示 GPU UUID</el-checkbox>
+      </div>
+      <div class="panel-body">
+        <el-table :data="response?.items || []" v-loading="loading" border class="job-table" size="small">
           <el-table-column prop="job_id" label="Job ID" min-width="120" fixed sortable />
           <el-table-column prop="user" label="用户" min-width="130" show-overflow-tooltip sortable />
           <el-table-column prop="job_name" label="名称" min-width="150" show-overflow-tooltip sortable />
@@ -243,6 +229,7 @@ const user = ref('')
 const node = ref('')
 const sortBy = ref('cpu')
 const showGPUUUID = ref(false)
+const rankingTab = ref<'cpu' | 'memory' | 'io' | 'gpu'>('cpu')
 const response = ref<JobMonitoringResponse | null>(null)
 
 const summary = computed(() => response.value?.summary || {
@@ -260,6 +247,20 @@ const summary = computed(() => response.value?.summary || {
   idle_jobs: 0,
   overloaded_jobs: 0,
   unbounded_memory_jobs: 0,
+})
+
+const rankingRows = computed(() => {
+  if (rankingTab.value === 'memory') return response.value?.top_memory || []
+  if (rankingTab.value === 'io') return response.value?.top_io || []
+  if (rankingTab.value === 'gpu') return response.value?.top_gpu || []
+  return response.value?.top_cpu || []
+})
+
+const rankingMetricLabel = computed(() => {
+  if (rankingTab.value === 'memory') return '内存'
+  if (rankingTab.value === 'io') return 'IO'
+  if (rankingTab.value === 'gpu') return '显存'
+  return '使用核数'
 })
 
 async function loadClusters() {
@@ -364,8 +365,22 @@ function compactList(values?: string[]) {
   return `${values.slice(0, 4).join(', ')} 等 ${values.length} 个`
 }
 
-function ioSortMethod(left: JobMonitoringItem, right: JobMonitoringItem) {
-  return left.read_bps + left.write_bps - (right.read_bps + right.write_bps)
+function rankingSortMethod(left: JobMonitoringItem, right: JobMonitoringItem) {
+  return rankingMetricRawValue(left) - rankingMetricRawValue(right)
+}
+
+function rankingMetricRawValue(row: JobMonitoringItem) {
+  if (rankingTab.value === 'memory') return row.memory
+  if (rankingTab.value === 'io') return row.read_bps + row.write_bps
+  if (rankingTab.value === 'gpu') return row.gpu_memory
+  return row.cpu
+}
+
+function rankingMetricValue(row: JobMonitoringItem) {
+  if (rankingTab.value === 'memory') return formatBytes(row.memory)
+  if (rankingTab.value === 'io') return formatRate(row.read_bps + row.write_bps)
+  if (rankingTab.value === 'gpu') return formatOptionalBytes(row.gpu_memory)
+  return formatCores(row.cpu)
 }
 
 function optionalNumberSortMethod(field: 'allocated_gpu') {
@@ -419,9 +434,17 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.filter-panel {
+  margin-bottom: 14px;
+}
+
 .job-toolbar {
+  display: flex;
   flex-wrap: wrap;
+  gap: 10px;
   justify-content: flex-start;
+  align-items: center;
+  padding: 14px 16px;
 }
 
 .cluster-select {
@@ -444,22 +467,45 @@ onMounted(async () => {
 }
 
 .message-alert {
+  margin-bottom: 12px;
+}
+
+.job-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(340px, 420px);
+  gap: 14px;
   margin-bottom: 14px;
+}
+
+.summary-panel,
+.ranking-panel {
+  border: 1px solid var(--ops-border);
+  border-radius: 8px;
+  background: #ffffff;
+  padding: 14px;
+  min-width: 0;
 }
 
 .summary-grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 16px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
 }
 
 .summary-item {
   border: 1px solid var(--ops-border);
   border-radius: 7px;
-  padding: 12px;
+  padding: 10px;
   background: #ffffff;
   min-width: 0;
+}
+
+.summary-item.primary {
+  background: #f8fafc;
+}
+
+.summary-item.risk strong {
+  color: #b45309;
 }
 
 .summary-item span {
@@ -471,28 +517,48 @@ onMounted(async () => {
 
 .summary-item strong {
   color: var(--ops-text);
-  font-size: 20px;
+  font-size: 18px;
+  line-height: 1.2;
+  word-break: break-word;
 }
 
-.top-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 14px;
-  margin-bottom: 16px;
+.ranking-tabs {
+  margin-bottom: 8px;
 }
 
-.top-panel {
-  min-width: 0;
+.ranking-table {
+  width: 100%;
+}
+
+.detail-panel {
+  overflow: hidden;
+}
+
+.table-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px 8px;
 }
 
 .section-title {
   font-weight: 700;
-  margin-bottom: 8px;
   color: var(--ops-text);
 }
 
+.section-meta {
+  color: var(--ops-text-muted);
+  font-size: 12px;
+  margin-top: 3px;
+}
+
+.detail-panel .panel-body {
+  padding-top: 0;
+}
+
 .job-table {
-  margin-top: 4px;
+  margin-top: 0;
 }
 
 .meta-line {
@@ -504,13 +570,36 @@ onMounted(async () => {
   margin-top: 12px;
 }
 
-@media (max-width: 1200px) {
+@media (max-width: 1400px) {
   .summary-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+}
 
-  .top-grid {
+@media (max-width: 1200px) {
+  .job-overview {
     grid-template-columns: 1fr;
+  }
+
+  .summary-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .summary-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .cluster-select,
+  .filter-input,
+  .filter-select {
+    width: 100%;
+  }
+
+  .table-header {
+    align-items: flex-start;
+    flex-direction: column;
   }
 }
 </style>
