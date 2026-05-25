@@ -80,6 +80,7 @@ import { onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { getClusters, type ClusterItem } from '../api/assets'
+import { formatNumber } from '../utils/format'
 import {
   acknowledgeAlertEvent,
   evaluateAlertRules,
@@ -154,10 +155,7 @@ function eventStatusType(value: string) {
 }
 
 function formatValue(value?: number) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
-  if (Math.abs(value) >= 100) return value.toFixed(0)
-  if (Math.abs(value) >= 10) return value.toFixed(1)
-  return value.toFixed(2)
+  return formatNumber(value, 1)
 }
 
 function formatTime(value?: string | null) {

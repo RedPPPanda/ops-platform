@@ -36,6 +36,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { MonitoringRangePoint } from '../api/monitoring'
+import { formatBytes, formatNumber, formatPercent, formatRate } from '../utils/format'
 
 const props = defineProps<{
   title: string
@@ -142,24 +143,14 @@ function handleMouseMove(event: MouseEvent) {
 }
 
 function formatValue(value: number) {
-  if (Math.abs(value) >= 1000) return value.toFixed(0)
-  if (Math.abs(value) >= 100) return value.toFixed(1)
-  if (Math.abs(value) >= 10) return value.toFixed(1)
-  return value.toFixed(2)
+  return formatNumber(value, 1)
 }
 
 function formatValueWithUnit(value: number, unit: string) {
-  if (unit === 'B/s' || unit === 'B') {
-    const units = unit === 'B/s' ? ['B/s', 'KB/s', 'MB/s', 'GB/s', 'TB/s'] : ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
-    let current = value
-    let index = 0
-    while (Math.abs(current) >= 1024 && index < units.length - 1) {
-      current /= 1024
-      index += 1
-    }
-    return `${formatValue(current)}${units[index]}`
-  }
-  return `${formatValue(value)}${unit}`
+  if (unit === 'B/s') return formatRate(value)
+  if (unit === 'B') return formatBytes(value)
+  if (unit === '%') return formatPercent(value)
+  return unit ? `${formatValue(value)} ${unit}` : formatValue(value)
 }
 </script>
 

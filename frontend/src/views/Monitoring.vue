@@ -240,6 +240,7 @@ import {
 import { queryMonitoringInstant, queryMonitoringRange, type MonitoringInstantSample, type MonitoringRangePoint } from '../api/monitoring'
 import { getMonitoringPanelGroups, type MonitoringPanelGroup, type MonitoringTableColumn, type MonitoringTemplateBlock } from '../api/metricTemplates'
 import { getDataSources, type DataSourceItem } from '../api/datasources'
+import { formatBytes, formatNumber, formatPercent, formatRate } from '../utils/format'
 
 const pageSize = 100
 const defaultClusterCode = 'hanhai20'
@@ -757,10 +758,7 @@ function statusCellType(value?: string | number) {
 }
 
 function formatMetricValue(value?: number) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
-  if (Math.abs(value) >= 100) return value.toFixed(0)
-  if (Math.abs(value) >= 10) return value.toFixed(1)
-  return value.toFixed(2)
+  return formatNumber(value, 1)
 }
 
 function nodeTableMetric(nodeID: number, key: string) {
@@ -774,8 +772,8 @@ function formatNodeTableMetric(nodeID: number, column: NodeTableMetricColumn) {
   const value = item.value
   if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
   if (isStatusColumn(column)) return value > 0 ? '在线' : '离线'
-  if (isBytesPerSecondColumn(column)) return formatBytesPerSecond(value)
-  const formatted = Math.abs(value) >= 100 ? value.toFixed(0) : Math.abs(value) >= 10 ? value.toFixed(1) : value.toFixed(2)
+  if (isBytesPerSecondColumn(column)) return formatRate(value)
+  const formatted = formatNumber(value, 1)
   return `${formatted}${column.unit || ''}`
 }
 
@@ -797,36 +795,9 @@ function isBytesPerSecondColumn(column: NodeTableMetricColumn) {
   return column.unit === 'B/s'
 }
 
-function formatBytesPerSecond(value: number) {
-  const units = ['B/s', 'KB/s', 'MB/s', 'GB/s', 'TB/s']
-  let next = Math.abs(value)
-  let index = 0
-  while (next >= 1024 && index < units.length - 1) {
-    next /= 1024
-    index += 1
-  }
-  const signed = value < 0 ? -next : next
-  const formatted = Math.abs(signed) >= 100 ? signed.toFixed(0) : Math.abs(signed) >= 10 ? signed.toFixed(1) : signed.toFixed(2)
-  return `${formatted}${units[index]}`
-}
-
-function formatBytes(value?: number) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
-  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
-  let next = Math.abs(value)
-  let index = 0
-  while (next >= 1024 && index < units.length - 1) {
-    next /= 1024
-    index += 1
-  }
-  const signed = value < 0 ? -next : next
-  const formatted = Math.abs(signed) >= 100 ? signed.toFixed(0) : Math.abs(signed) >= 10 ? signed.toFixed(1) : signed.toFixed(2)
-  return `${formatted}${units[index]}`
-}
-
 function formatRatioPercent(value?: number) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
-  return `${formatMetricValue(value * 100)}%`
+  return formatPercent(value * 100)
 }
 
 function buildTableBlockRows(block: MonitoringTemplateBlock, groups: Record<string, MonitoringInstantSample[]>): TableBlockRow[] {

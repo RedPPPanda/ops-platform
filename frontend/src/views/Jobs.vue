@@ -253,6 +253,18 @@ import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { getClusters, type ClusterItem } from '../api/assets'
 import { getJobMonitoring, type JobMonitoringItem, type JobMonitoringResponse } from '../api/jobs'
+import {
+  formatBytes,
+  formatCores,
+  formatGPUCount,
+  formatInteger,
+  formatOptionalBytes,
+  formatOptionalCores,
+  formatOptionalGPUCount,
+  formatPercent,
+  formatRate,
+  isFiniteNumber,
+} from '../utils/format'
 
 const loading = ref(false)
 const defaultClusterCode = 'hanhai20'
@@ -361,68 +373,9 @@ function handleJobTableSort(event: { prop?: string; order?: 'ascending' | 'desce
   jobPage.value = 1
 }
 
-function formatNumber(value?: number) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
-  if (Math.abs(value) >= 100) return value.toFixed(0)
-  if (Math.abs(value) >= 10) return value.toFixed(1)
-  return value.toFixed(2)
-}
-
-function formatInteger(value?: number) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
-  return value.toFixed(0)
-}
-
-function formatCores(value?: number) {
-  const text = formatNumber(value)
-  return text === '-' ? text : `${text} cores`
-}
-
-function formatOptionalCores(value?: number) {
-  if (typeof value !== 'number') return '-'
-  return formatCores(value)
-}
-
-function formatGPUCount(value?: number) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
-  return `${value.toFixed(0)} GPUs`
-}
-
-function formatOptionalGPUCount(value?: number) {
-  if (typeof value !== 'number' || value <= 0) return '-'
-  return formatGPUCount(value)
-}
-
-function formatPercent(value?: number) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
-  return `${formatNumber(value)}%`
-}
-
-function formatBytes(value?: number) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB']
-  let next = value
-  let index = 0
-  while (Math.abs(next) >= 1024 && index < units.length - 1) {
-    next /= 1024
-    index += 1
-  }
-  return `${formatNumber(next)} ${units[index]}`
-}
-
-function formatOptionalBytes(value?: number) {
-  if (typeof value !== 'number' || value <= 0) return '-'
-  return formatBytes(value)
-}
-
 function formatOptionalPositiveInteger(value?: number) {
-  if (typeof value !== 'number' || value <= 0) return '-'
+  if (!isFiniteNumber(value) || value <= 0) return '-'
   return formatInteger(value)
-}
-
-function formatRate(value?: number) {
-  const text = formatBytes(value)
-  return text === '-' ? text : `${text}/s`
 }
 
 function formatTime(value?: string | null) {

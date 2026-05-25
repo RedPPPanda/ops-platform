@@ -75,6 +75,7 @@ import {
   type NodeMetricPanel,
   type NodeItem,
 } from '../api/assets'
+import { formatBytes, formatNumber, formatPercent, formatRate } from '../utils/format'
 
 const route = useRoute()
 const router = useRouter()
@@ -128,30 +129,12 @@ function metricValue(item: NodeMetricPanel) {
   if (item.type === 'status') {
     return item.value > 0 ? '正常' : '异常'
   }
-  if (item.unit === '%') return `${item.value.toFixed(1)}%`
+  if (item.unit === '%') return formatPercent(item.value)
   if (item.unit === 'B' || item.unit === 'B/s') {
-    return `${formatBytes(item.value)}${item.unit === 'B/s' ? '/s' : ''}`
+    return item.unit === 'B/s' ? formatRate(item.value) : formatBytes(item.value)
   }
   if (item.unit) return `${formatNumber(item.value)} ${item.unit}`
   return formatNumber(item.value)
-}
-
-function formatNumber(value: number) {
-  if (Math.abs(value) >= 100) return value.toFixed(0)
-  if (Math.abs(value) >= 10) return value.toFixed(1)
-  return value.toFixed(2)
-}
-
-function formatBytes(value: number) {
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB']
-  let next = Math.abs(value)
-  let index = 0
-  while (next >= 1024 && index < units.length - 1) {
-    next /= 1024
-    index += 1
-  }
-  const signed = value < 0 ? -next : next
-  return `${formatNumber(signed)} ${units[index]}`
 }
 
 onMounted(loadData)
