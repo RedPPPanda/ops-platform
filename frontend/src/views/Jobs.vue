@@ -32,6 +32,7 @@
           <el-option label="GPU 进程" value="gpu_processes" />
           <el-option label="进程数" value="processes" />
         </el-select>
+        <el-checkbox v-model="showGPUUUID">显示 UUID</el-checkbox>
       </div>
       <div class="panel-body">
         <el-alert
@@ -82,7 +83,7 @@
           </div>
           <div class="summary-item">
             <span>GPU 进程</span>
-            <strong>{{ formatNumber(summary.total_gpu_processes) }}</strong>
+            <strong>{{ formatInteger(summary.total_gpu_processes) }}</strong>
           </div>
           <div class="summary-item">
             <span>疑似闲置</span>
@@ -193,19 +194,25 @@
             <template #default="{ row }">{{ formatRate(row.write_bps) }}</template>
           </el-table-column>
           <el-table-column prop="processes" label="进程" width="90" sortable>
-            <template #default="{ row }">{{ formatNumber(row.processes) }}</template>
+            <template #default="{ row }">{{ formatInteger(row.processes) }}</template>
           </el-table-column>
-          <el-table-column prop="allocated_gpu" label="申请 GPU" width="110" sortable>
+          <el-table-column prop="allocated_gpu" label="申请 GPU" width="110" sortable :sort-method="optionalNumberSortMethod('allocated_gpu')">
             <template #default="{ row }">{{ formatOptionalGPUCount(row.allocated_gpu) }}</template>
           </el-table-column>
           <el-table-column prop="gpu_memory" label="GPU 显存" width="120" sortable>
             <template #default="{ row }">{{ formatOptionalBytes(row.gpu_memory) }}</template>
           </el-table-column>
           <el-table-column prop="gpu_processes" label="GPU 进程" width="110" sortable>
-            <template #default="{ row }">{{ formatOptionalPositiveNumber(row.gpu_processes) }}</template>
+            <template #default="{ row }">{{ formatOptionalPositiveInteger(row.gpu_processes) }}</template>
           </el-table-column>
-          <el-table-column label="GPU UUID" min-width="180" show-overflow-tooltip sortable :sort-method="listSortMethod('gpu_uuids')">
-            <template #default="{ row }">{{ compactList(row.gpu_uuids) }}</template>
+          <el-table-column
+            :label="showGPUUUID ? 'GPU UUID' : 'GPU 序号'"
+            min-width="180"
+            show-overflow-tooltip
+            sortable
+            :sort-method="listSortMethod(showGPUUUID ? 'gpu_uuids' : 'gpu_indexes')"
+          >
+            <template #default="{ row }">{{ compactList(gpuIdentityValues(row)) }}</template>
           </el-table-column>
           <el-table-column prop="observed_at" label="观测时间" min-width="170" sortable>
             <template #default="{ row }">{{ formatTime(row.observed_at) }}</template>
@@ -235,6 +242,7 @@ const clusterID = ref<number>()
 const user = ref('')
 const node = ref('')
 const sortBy = ref('cpu')
+const showGPUUUID = ref(false)
 const response = ref<JobMonitoringResponse | null>(null)
 
 const summary = computed(() => response.value?.summary || {
@@ -288,6 +296,11 @@ function formatNumber(value?: number) {
   return value.toFixed(2)
 }
 
+function formatInteger(value?: number) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
+  return value.toFixed(0)
+}
+
 function formatCores(value?: number) {
   const text = formatNumber(value)
   return text === '-' ? text : `${text} cores`
@@ -304,7 +317,7 @@ function formatGPUCount(value?: number) {
 }
 
 function formatOptionalGPUCount(value?: number) {
-  if (typeof value !== 'number') return '-'
+  if (typeof value !== 'number' || value <= 0) return '-'
   return formatGPUCount(value)
 }
 
@@ -330,9 +343,9 @@ function formatOptionalBytes(value?: number) {
   return formatBytes(value)
 }
 
-function formatOptionalPositiveNumber(value?: number) {
+function formatOptionalPositiveInteger(value?: number) {
   if (typeof value !== 'number' || value <= 0) return '-'
-  return formatNumber(value)
+  return formatInteger(value)
 }
 
 function formatRate(value?: number) {
@@ -355,8 +368,21 @@ function ioSortMethod(left: JobMonitoringItem, right: JobMonitoringItem) {
   return left.read_bps + left.write_bps - (right.read_bps + right.write_bps)
 }
 
-function listSortMethod(field: 'nodes' | 'programs' | 'roles' | 'gpu_uuids') {
+function optionalNumberSortMethod(field: 'allocated_gpu') {
+  return (left: JobMonitoringItem, right: JobMonitoringItem) => optionalNumberSortValue(left[field]) - optionalNumberSortValue(right[field])
+}
+
+function optionalNumberSortValue(value?: number) {
+  if (typeof value !== 'number' || value <= 0) return -1
+  return value
+}
+
+function listSortMethod(field: 'nodes' | 'programs' | 'roles' | 'gpu_indexes' | 'gpu_uuids') {
   return (left: JobMonitoringItem, right: JobMonitoringItem) => compactList(left[field]).localeCompare(compactList(right[field]))
+}
+
+function gpuIdentityValues(row: JobMonitoringItem) {
+  return showGPUUUID.value ? row.gpu_uuids : row.gpu_indexes
 }
 
 function healthTagType(value?: string) {

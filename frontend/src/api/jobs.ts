@@ -42,6 +42,7 @@ export interface JobMonitoringItem {
   allocated_gpu?: number
   gpu_memory: number
   gpu_processes: number
+  gpu_indexes: string[]
   gpu_uuids: string[]
   gpu_process_names: string[]
   health: string

@@ -57,6 +57,7 @@ type JobMonitoringItem struct {
 	AllocatedGPU       *float64   `json:"allocated_gpu,omitempty"`
 	GPUMemory          float64    `json:"gpu_memory"`
 	GPUProcesses       float64    `json:"gpu_processes"`
+	GPUIndexes         []string   `json:"gpu_indexes"`
 	GPUUUIDs           []string   `json:"gpu_uuids"`
 	GPUProcessNames    []string   `json:"gpu_process_names"`
 	Health             string     `json:"health"`
@@ -96,6 +97,7 @@ type jobAggregation struct {
 	roles    map[string]struct{}
 	programs map[string]struct{}
 	sources  map[string]struct{}
+	gpuIdx   map[string]struct{}
 	gpus     map[string]struct{}
 	gpuProcs map[string]struct{}
 	touched  bool
@@ -176,6 +178,7 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 	unifiedSelector := unifiedExporterJobMetricSelector(cluster.Code, user)
 	unifiedNodeSelector := unifiedExporterNodeJobMetricSelector(cluster.Code, user, node)
 	groups := map[string]*jobAggregation{}
+	gpuDeviceIndexes := queryGPUDeviceIndexes(c, dataSource, cluster.Code, node)
 	queries := []struct {
 		kind  string
 		query string
@@ -210,7 +213,7 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 			return err
 		}
 		for _, sample := range result.Data.Result {
-			applyJobMetricSample(groups, config, item.kind, sample)
+			applyJobMetricSample(groups, config, item.kind, sample, gpuDeviceIndexes)
 			if observedAt := prometheusSampleTimestamp(sample); observedAt != nil {
 				if response.ObservedAt == nil || observedAt.After(*response.ObservedAt) {
 					response.ObservedAt = observedAt
@@ -245,6 +248,7 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 		group.item.Roles = jobRolesForNodes(group.nodes, nodeRoles, group.roles)
 		group.item.Programs = sortedSet(group.programs)
 		group.item.Sources = sortedSet(group.sources)
+		group.item.GPUIndexes = sortedSet(group.gpuIdx)
 		group.item.GPUUUIDs = sortedSet(group.gpus)
 		group.item.GPUProcessNames = sortedSet(group.gpuProcs)
 		if group.item.User == "" && len(group.item.Users) > 0 {
@@ -291,7 +295,7 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 	return nil
 }
 
-func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricConfig, kind string, sample PrometheusQueryResult) {
+func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricConfig, kind string, sample PrometheusQueryResult, gpuDeviceIndexes map[string]string) {
 	jobID := strings.TrimSpace(sample.Metric[config.JobIDLabel])
 	if jobID == "" {
 		jobID = strings.TrimSpace(sample.Metric["job_id"])
@@ -317,6 +321,7 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 			roles:    map[string]struct{}{},
 			programs: map[string]struct{}{},
 			sources:  map[string]struct{}{},
+			gpuIdx:   map[string]struct{}{},
 			gpus:     map[string]struct{}{},
 			gpuProcs: map[string]struct{}{},
 		}
@@ -406,8 +411,16 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 		if program := strings.TrimSpace(sample.Metric["program"]); program != "" {
 			group.programs[program] = struct{}{}
 		}
+		hasDeviceIndex := false
 		if uuid := strings.TrimSpace(sample.Metric["uuid"]); uuid != "" {
 			group.gpus[uuid] = struct{}{}
+			if index := strings.TrimSpace(gpuDeviceIndexes[uuid]); index != "" {
+				group.gpuIdx[index] = struct{}{}
+				hasDeviceIndex = true
+			}
+		}
+		if !hasDeviceIndex {
+			collectGPUIndexes(group.gpuIdx, sample.Metric["cuda_visible_devices"], sample.Metric["slurm_step_gpus"], sample.Metric["slurm_job_gpus"])
 		}
 		if process := strings.TrimSpace(sample.Metric["process"]); process != "" {
 			group.gpuProcs[process] = struct{}{}
@@ -608,6 +621,44 @@ func unifiedExporterNodeJobMetricSelector(clusterCode string, user string, node 
 	return strings.Join(matchers, ",")
 }
 
+func queryGPUDeviceIndexes(c *gin.Context, dataSource models.DataSource, clusterCode string, node string) map[string]string {
+	matchers := []string{`site="` + escapePrometheusLabelValue(clusterCode) + `"`}
+	if node != "" {
+		matchers = append(matchers, `instance=~"`+escapePrometheusLabelValue(node)+`:.*"`)
+	}
+	query := fmt.Sprintf("max by (instance,uuid,index) (node_ext_gpu_info{%s})", strings.Join(matchers, ","))
+	result, err := queryPrometheus(c.Request.Context(), dataSource, query)
+	if err != nil {
+		return map[string]string{}
+	}
+	indexes := map[string]string{}
+	for _, sample := range result.Data.Result {
+		uuid := strings.TrimSpace(sample.Metric["uuid"])
+		index := strings.TrimSpace(sample.Metric["index"])
+		if uuid != "" && index != "" {
+			indexes[uuid] = index
+		}
+	}
+	return indexes
+}
+
+func collectGPUIndexes(target map[string]struct{}, values ...string) {
+	for _, value := range values {
+		for _, part := range strings.FieldsFunc(value, func(r rune) bool {
+			return r == ',' || r == ' ' || r == '\t' || r == ';'
+		}) {
+			part = strings.TrimSpace(part)
+			part = strings.TrimPrefix(part, "gpu:")
+			if part == "" {
+				continue
+			}
+			if _, err := strconv.Atoi(part); err == nil {
+				target[part] = struct{}{}
+			}
+		}
+	}
+}
+
 func escapePrometheusLabelValue(value string) string {
 	value = strings.ReplaceAll(value, `\`, `\\`)
 	value = strings.ReplaceAll(value, `"`, `\"`)
@@ -617,7 +668,7 @@ func escapePrometheusLabelValue(value string) string {
 
 func jobMonitoringCacheKey(clusterID uint, user string, node string, sortBy string, limit int, rateWindow string) string {
 	parts := []string{
-		fmt.Sprintf("ops:jobs:monitoring:%d", clusterID),
+		fmt.Sprintf("ops:jobs:monitoring:v2:%d", clusterID),
 		strings.ReplaceAll(user, ":", "_"),
 		strings.ReplaceAll(node, ":", "_"),
 		strings.ReplaceAll(sortBy, ":", "_"),
