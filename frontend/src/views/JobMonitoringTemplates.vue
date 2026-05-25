@@ -10,31 +10,51 @@
 
     <div class="panel-body">
       <el-empty v-if="!currentTemplate" description="暂无作业监控模板" />
-      <div v-else class="job-config">
-        <div class="form-grid">
-          <el-form-item label="疑似闲置阈值">
-            <el-input-number v-model="config.idle_cpu_usage_percent" :min="0" :max="100" :step="1" controls-position="right" />
-            <span class="unit-text">% CPU 申请量</span>
-          </el-form-item>
-          <el-form-item label="疑似超额阈值">
-            <el-input-number v-model="config.overloaded_cpu_usage_percent" :min="100" :max="1000" :step="10" controls-position="right" />
-            <span class="unit-text">% CPU 申请量</span>
-          </el-form-item>
-          <el-form-item label="内存未限制">
-            <el-switch v-model="config.show_unbounded_memory" active-text="显示" inactive-text="隐藏" />
-          </el-form-item>
-        </div>
+      <el-tabs v-else v-model="editorMode" class="config-tabs" @tab-change="handleEditorTabChange">
+        <el-tab-pane label="可视化配置" name="visual">
+          <div class="job-config">
+            <div class="form-grid">
+              <el-form-item label="疑似闲置阈值">
+                <el-input-number v-model="config.idle_cpu_usage_percent" :min="0" :max="100" :step="1" controls-position="right" @change="syncVisualToJSON" />
+                <span class="unit-text">% CPU 申请量</span>
+              </el-form-item>
+              <el-form-item label="疑似超额阈值">
+                <el-input-number v-model="config.overloaded_cpu_usage_percent" :min="100" :max="1000" :step="10" controls-position="right" @change="syncVisualToJSON" />
+                <span class="unit-text">% CPU 申请量</span>
+              </el-form-item>
+              <el-form-item label="内存未限制">
+                <el-switch v-model="config.show_unbounded_memory" active-text="显示" inactive-text="隐藏" @change="syncVisualToJSON" />
+              </el-form-item>
+            </div>
 
-        <el-table :data="config.columns" border size="small">
-          <el-table-column prop="enabled" label="显示" width="90">
-            <template #default="{ row }"><el-switch v-model="row.enabled" /></template>
-          </el-table-column>
-          <el-table-column prop="key" label="字段" width="180" sortable />
-          <el-table-column prop="title" label="显示名称" min-width="180">
-            <template #default="{ row }"><el-input v-model="row.title" /></template>
-          </el-table-column>
-        </el-table>
-      </div>
+            <div class="column-toolbar">
+              <el-button size="small" type="primary" @click="addColumn">新增字段</el-button>
+              <el-button size="small" @click="restoreDefaultColumns">恢复默认字段</el-button>
+            </div>
+            <el-table :data="config.columns" border size="small">
+              <el-table-column prop="enabled" label="显示" width="90">
+                <template #default="{ row }"><el-switch v-model="row.enabled" @change="syncVisualToJSON" /></template>
+              </el-table-column>
+              <el-table-column prop="key" label="字段" min-width="180" sortable>
+                <template #default="{ row }">
+                  <el-select v-model="row.key" filterable allow-create default-first-option class="full-width" @change="handleColumnKeyChange(row)">
+                    <el-option v-for="item in knownColumnOptions" :key="item.key" :label="`${item.key} / ${item.title}`" :value="item.key" />
+                  </el-select>
+                </template>
+              </el-table-column>
+              <el-table-column prop="title" label="显示名称" min-width="180">
+                <template #default="{ row }"><el-input v-model="row.title" @input="syncVisualToJSON" /></template>
+              </el-table-column>
+              <el-table-column label="操作" width="90">
+                <template #default="{ $index }"><el-button size="small" type="danger" @click="removeColumn($index)">删除</el-button></template>
+              </el-table-column>
+            </el-table>
+          </div>
+        </el-tab-pane>
+        <el-tab-pane label="JSON" name="json">
+          <el-input v-model="configText" type="textarea" :rows="22" @change="syncJSONToVisual" />
+        </el-tab-pane>
+      </el-tabs>
     </div>
   </section>
 </template>
@@ -62,7 +82,33 @@ const loading = ref(false)
 const saving = ref(false)
 const templates = ref<MetricTemplateItem[]>([])
 const selectedTemplateID = ref<number>()
+const knownColumnOptions = [
+  'job_id',
+  'user',
+  'job_name',
+  'state',
+  'health',
+  'nodes',
+  'programs',
+  'partition',
+  'roles',
+  'cpu',
+  'allocated_cpu',
+  'cpu_usage_percent',
+  'memory',
+  'read_bps',
+  'write_bps',
+  'processes',
+  'allocated_gpu',
+  'gpu_usage_percent',
+  'gpu_memory',
+  'gpu_processes',
+  'gpu_identity',
+  'observed_at',
+].map((key) => ({ key, title: defaultColumnTitle(key) }))
 const config = reactive<JobConfig>(defaultConfig())
+const configText = ref('')
+const editorMode = ref<'visual' | 'json'>('visual')
 
 const currentTemplate = computed(() => templates.value.find((item) => item.id === selectedTemplateID.value))
 
@@ -85,11 +131,14 @@ async function loadData() {
 function loadTemplateConfig() {
   const template = currentTemplate.value
   Object.assign(config, normalizeConfig(template?.config?.job_monitoring))
+  syncVisualToJSON()
 }
 
 async function saveConfig() {
   const template = currentTemplate.value
   if (!template) return
+  const nextJobConfig = editorMode.value === 'json' ? parseJSONConfig() : serializedConfig()
+  if (!nextJobConfig) return
   saving.value = true
   try {
     await updateMetricTemplate(template.id, {
@@ -99,12 +148,7 @@ async function saveConfig() {
       description: template.description,
       config: {
         ...(template.config || {}),
-        job_monitoring: {
-          idle_cpu_usage_percent: config.idle_cpu_usage_percent,
-          overloaded_cpu_usage_percent: config.overloaded_cpu_usage_percent,
-          show_unbounded_memory: config.show_unbounded_memory,
-          columns: config.columns.map((item) => ({ ...item })),
-        },
+        job_monitoring: nextJobConfig,
       },
     })
     ElMessage.success('作业监控配置已保存')
@@ -116,6 +160,40 @@ async function saveConfig() {
   }
 }
 
+function syncVisualToJSON() {
+  configText.value = JSON.stringify(serializedConfig(), null, 2)
+}
+
+function syncJSONToVisual() {
+  const parsed = parseJSONConfig()
+  if (!parsed) return false
+  Object.assign(config, normalizeConfig(parsed))
+  return true
+}
+
+function parseJSONConfig() {
+  try {
+    const parsed = JSON.parse(configText.value || '{}')
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      ElMessage.error('作业监控配置必须是 JSON 对象')
+      return undefined
+    }
+    return parsed as Record<string, unknown>
+  } catch {
+    ElMessage.error('作业监控配置必须是合法 JSON')
+    return undefined
+  }
+}
+
+function serializedConfig() {
+  return {
+    idle_cpu_usage_percent: config.idle_cpu_usage_percent,
+    overloaded_cpu_usage_percent: config.overloaded_cpu_usage_percent,
+    show_unbounded_memory: config.show_unbounded_memory,
+    columns: config.columns.map((item) => ({ key: item.key, title: item.title, enabled: item.enabled })),
+  }
+}
+
 function normalizeConfig(raw: unknown): JobConfig {
   const source = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   const defaults = defaultConfig()
@@ -123,24 +201,24 @@ function normalizeConfig(raw: unknown): JobConfig {
     idle_cpu_usage_percent: normalizedNumber(source.idle_cpu_usage_percent, defaults.idle_cpu_usage_percent),
     overloaded_cpu_usage_percent: normalizedNumber(source.overloaded_cpu_usage_percent, defaults.overloaded_cpu_usage_percent),
     show_unbounded_memory: typeof source.show_unbounded_memory === 'boolean' ? source.show_unbounded_memory : defaults.show_unbounded_memory,
-    columns: mergeColumns(Array.isArray(source.columns) ? source.columns : []),
+    columns: normalizeColumns(Array.isArray(source.columns) ? source.columns : defaultColumns()),
   }
 }
 
-function mergeColumns(rawColumns: unknown[]) {
-  const configured = new Map<string, JobColumnConfig>()
+function normalizeColumns(rawColumns: unknown[]) {
+  const columns: JobColumnConfig[] = []
   for (const raw of rawColumns) {
     if (!raw || typeof raw !== 'object') continue
     const item = raw as Record<string, unknown>
     const key = String(item.key || '')
     if (!key) continue
-    configured.set(key, {
+    columns.push({
       key,
       title: String(item.title || defaultColumnTitle(key)),
       enabled: item.enabled !== false,
     })
   }
-  return defaultColumns().map((item) => configured.get(item.key) || item)
+  return columns.length ? columns : defaultColumns()
 }
 
 function normalizedNumber(value: unknown, fallback: number) {
@@ -158,30 +236,37 @@ function defaultConfig(): JobConfig {
 }
 
 function defaultColumns(): JobColumnConfig[] {
-  return [
-    'job_id',
-    'user',
-    'job_name',
-    'state',
-    'health',
-    'nodes',
-    'programs',
-    'partition',
-    'roles',
-    'cpu',
-    'allocated_cpu',
-    'cpu_usage_percent',
-    'memory',
-    'read_bps',
-    'write_bps',
-    'processes',
-    'allocated_gpu',
-    'gpu_usage_percent',
-    'gpu_memory',
-    'gpu_processes',
-    'gpu_identity',
-    'observed_at',
-  ].map((key) => ({ key, title: defaultColumnTitle(key), enabled: true }))
+  return knownColumnOptions.map((item) => ({ ...item, enabled: true }))
+}
+
+function addColumn() {
+  config.columns.push({ key: 'custom_field', title: '自定义字段', enabled: true })
+  syncVisualToJSON()
+}
+
+function removeColumn(index: number) {
+  config.columns.splice(index, 1)
+  syncVisualToJSON()
+}
+
+function restoreDefaultColumns() {
+  config.columns = defaultColumns()
+  syncVisualToJSON()
+}
+
+function handleColumnKeyChange(row: JobColumnConfig) {
+  if (!row.title || row.title === '自定义字段') {
+    row.title = defaultColumnTitle(row.key)
+  }
+  syncVisualToJSON()
+}
+
+function handleEditorTabChange(name: string | number) {
+  if (name === 'json') {
+    syncVisualToJSON()
+    return
+  }
+  syncJSONToVisual()
 }
 
 function defaultColumnTitle(key: string) {
@@ -235,6 +320,16 @@ onMounted(loadData)
   margin-left: 8px;
   color: var(--ops-text-muted);
   font-size: 12px;
+}
+
+.column-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.full-width {
+  width: 100%;
 }
 
 @media (max-width: 900px) {

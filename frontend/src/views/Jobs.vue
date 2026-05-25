@@ -419,7 +419,7 @@ function formatOptionalPositiveInteger(value?: number) {
 
 function columnEnabled(key: string) {
   const item = jobColumnMap.value[key]
-  return item ? item.enabled !== false : true
+  return item ? item.enabled !== false : false
 }
 
 function columnTitle(key: string) {
