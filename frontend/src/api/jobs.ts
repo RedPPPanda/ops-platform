@@ -41,12 +41,30 @@ export interface JobMonitoringQuery {
   description?: string
 }
 
+export interface JobMonitoringDerivedField {
+  key: string
+  title?: string
+  type: string
+  template?: string
+  default_value?: string
+  rules?: JobMonitoringDerivedRule[]
+}
+
+export interface JobMonitoringDerivedRule {
+  field?: string
+  operator?: string
+  value?: string
+  result?: string
+  template?: string
+}
+
 export interface JobMonitoringConfig {
   idle_cpu_usage_percent: number
   overloaded_cpu_usage_percent: number
   show_unbounded_memory: boolean
   columns: JobMonitoringColumn[]
   queries: JobMonitoringQuery[]
+  derived_fields: JobMonitoringDerivedField[]
 }
 
 export interface JobMonitoringItem {
@@ -65,6 +83,7 @@ export interface JobMonitoringItem {
   cpu_usage_percent?: number
   allocation_source: string
   allocation_accuracy: string
+  allocation_help: string
   memory: number
   allocated_memory?: number
   memory_limit_set: boolean

@@ -355,6 +355,7 @@ const jobConfig = computed(() => response.value?.config || {
   show_unbounded_memory: false,
   columns: defaultJobColumns,
   queries: [],
+  derived_fields: [],
 })
 const jobColumnMap = computed(() => {
   const entries = (jobConfig.value.columns?.length ? jobConfig.value.columns : defaultJobColumns).map((item) => [item.key, item])
@@ -485,7 +486,7 @@ function renderJobTemplate(template: string, row: JobMonitoringItem, variables: 
 
 function stringifyJobTemplateValue(key: string, row: JobMonitoringItem, variable?: { format?: string; join?: string }) {
   const derived: Record<string, unknown> = {
-    allocation_help: allocationHelp(row.allocation_accuracy),
+    allocation_help: row.allocation_help || allocationHelp(row.allocation_accuracy),
     gpu_identity: gpuIdentityValues(row),
     health_text: healthText(row.health),
     observed_time: formatTime(row.observed_at),

@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+var jobTemplateVariablePattern = regexp.MustCompile(`\{\{\s*([A-Za-z_][A-Za-z0-9_]*(?:\|[A-Za-z_][A-Za-z0-9_]*)?)\s*\}\}`)
 
 type JobMonitoringSummary struct {
 	RunningJobs         int     `json:"running_jobs"`
@@ -56,12 +59,30 @@ type JobMonitoringQuery struct {
 	Description string `json:"description,omitempty"`
 }
 
+type JobMonitoringDerivedField struct {
+	Key          string                     `json:"key"`
+	Title        string                     `json:"title,omitempty"`
+	Type         string                     `json:"type"`
+	Template     string                     `json:"template,omitempty"`
+	DefaultValue string                     `json:"default_value,omitempty"`
+	Rules        []JobMonitoringDerivedRule `json:"rules,omitempty"`
+}
+
+type JobMonitoringDerivedRule struct {
+	Field    string `json:"field,omitempty"`
+	Operator string `json:"operator,omitempty"`
+	Value    string `json:"value,omitempty"`
+	Result   string `json:"result,omitempty"`
+	Template string `json:"template,omitempty"`
+}
+
 type JobMonitoringViewConfig struct {
-	IdleCPUUsagePercent       float64               `json:"idle_cpu_usage_percent"`
-	OverloadedCPUUsagePercent float64               `json:"overloaded_cpu_usage_percent"`
-	ShowUnboundedMemory       bool                  `json:"show_unbounded_memory"`
-	Columns                   []JobMonitoringColumn `json:"columns"`
-	Queries                   []JobMonitoringQuery  `json:"queries"`
+	IdleCPUUsagePercent       float64                     `json:"idle_cpu_usage_percent"`
+	OverloadedCPUUsagePercent float64                     `json:"overloaded_cpu_usage_percent"`
+	ShowUnboundedMemory       bool                        `json:"show_unbounded_memory"`
+	Columns                   []JobMonitoringColumn       `json:"columns"`
+	Queries                   []JobMonitoringQuery        `json:"queries"`
+	DerivedFields             []JobMonitoringDerivedField `json:"derived_fields"`
 }
 
 type JobMonitoringItem struct {
@@ -80,6 +101,7 @@ type JobMonitoringItem struct {
 	CPUUsagePercent    *float64   `json:"cpu_usage_percent,omitempty"`
 	AllocationSource   string     `json:"allocation_source"`
 	AllocationAccuracy string     `json:"allocation_accuracy"`
+	AllocationHelp     string     `json:"allocation_help"`
 	Memory             float64    `json:"memory"`
 	AllocatedMemory    *float64   `json:"allocated_memory,omitempty"`
 	MemoryLimitSet     bool       `json:"memory_limit_set"`
@@ -119,14 +141,15 @@ type JobMonitoringResponse struct {
 }
 
 type jobMetricConfig struct {
-	JobIDLabel string
-	UserLabel  string
-	NodeLabel  string
-	RoleLabel  string
-	RateWindow string
-	CacheTTL   time.Duration
-	View       JobMonitoringViewConfig
-	Queries    []JobMonitoringQuery
+	JobIDLabel    string
+	UserLabel     string
+	NodeLabel     string
+	RoleLabel     string
+	RateWindow    string
+	CacheTTL      time.Duration
+	View          JobMonitoringViewConfig
+	Queries       []JobMonitoringQuery
+	DerivedFields []JobMonitoringDerivedField
 }
 
 type jobAggregation struct {
@@ -187,7 +210,7 @@ func GetJobMonitoring(c *gin.Context) {
 		pageSize = 500
 	}
 
-	cacheKey := jobMonitoringCacheKey(cluster.ID, user, node, sortBy, sortOrder, page, pageSize, jobConfig.RateWindow, jobMonitoringQuerySignature(jobConfig.Queries))
+	cacheKey := jobMonitoringCacheKey(cluster.ID, user, node, sortBy, sortOrder, page, pageSize, jobConfig.RateWindow, jobMonitoringConfigSignature(jobConfig.Queries, jobConfig.DerivedFields))
 	var cached JobMonitoringResponse
 	if ok, err := cache.GetJSON(c.Request.Context(), cacheKey, &cached); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load job monitoring cache failed"})
@@ -287,7 +310,7 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 			group.item.User = group.item.Users[0]
 		}
 		applyJobAllocation(&group.item)
-		classifyJobHealth(&group.item, config.View)
+		applyJobDerivedFields(&group.item, config.View)
 		items = append(items, group.item)
 		for _, itemUser := range group.item.Users {
 			if itemUser != "" {
@@ -519,16 +542,19 @@ func parseJobMetricConfig(config models.JSONB, templateConfig models.JSONB) jobM
 	}
 	view := parseJobMonitoringViewConfig(templateJobConfig)
 	queries := parseJobMonitoringQueries(templateJobConfig["queries"])
+	derivedFields := parseJobMonitoringDerivedFields(templateJobConfig["derived_fields"])
 	view.Queries = queries
+	view.DerivedFields = derivedFields
 	return jobMetricConfig{
-		JobIDLabel: configString(jobConfig, "job_id_label", "jobid"),
-		UserLabel:  configString(jobConfig, "user_label", "user"),
-		NodeLabel:  configString(jobConfig, "node_label", "node"),
-		RoleLabel:  configString(jobConfig, "role_label", "role"),
-		RateWindow: rateWindow,
-		CacheTTL:   time.Duration(ttlSeconds) * time.Second,
-		View:       view,
-		Queries:    queries,
+		JobIDLabel:    configString(jobConfig, "job_id_label", "jobid"),
+		UserLabel:     configString(jobConfig, "user_label", "user"),
+		NodeLabel:     configString(jobConfig, "node_label", "node"),
+		RoleLabel:     configString(jobConfig, "role_label", "role"),
+		RateWindow:    rateWindow,
+		CacheTTL:      time.Duration(ttlSeconds) * time.Second,
+		View:          view,
+		Queries:       queries,
+		DerivedFields: derivedFields,
 	}
 }
 
@@ -539,6 +565,7 @@ func parseJobMonitoringViewConfig(config models.JSONB) JobMonitoringViewConfig {
 		ShowUnboundedMemory:       configBool(config, "show_unbounded_memory", false),
 		Columns:                   parseJobMonitoringColumns(config["columns"]),
 		Queries:                   parseJobMonitoringQueries(config["queries"]),
+		DerivedFields:             parseJobMonitoringDerivedFields(config["derived_fields"]),
 	}
 }
 
@@ -571,6 +598,59 @@ func parseJobMonitoringQueries(raw any) []JobMonitoringQuery {
 		return defaults
 	}
 	return queries
+}
+
+func parseJobMonitoringDerivedFields(raw any) []JobMonitoringDerivedField {
+	defaults := defaultJobMonitoringDerivedFields()
+	items, ok := raw.([]any)
+	if !ok || len(items) == 0 {
+		return defaults
+	}
+	fields := make([]JobMonitoringDerivedField, 0, len(items))
+	for _, rawItem := range items {
+		item, ok := rawItem.(map[string]any)
+		if !ok {
+			continue
+		}
+		key := configText(item, "key")
+		if key == "" {
+			continue
+		}
+		fields = append(fields, JobMonitoringDerivedField{
+			Key:          key,
+			Title:        configText(item, "title"),
+			Type:         defaultString(configText(item, "type"), "template"),
+			Template:     configText(item, "template"),
+			DefaultValue: configText(item, "default_value"),
+			Rules:        parseJobMonitoringDerivedRules(item["rules"]),
+		})
+	}
+	if len(fields) == 0 {
+		return defaults
+	}
+	return fields
+}
+
+func parseJobMonitoringDerivedRules(raw any) []JobMonitoringDerivedRule {
+	items, ok := raw.([]any)
+	if !ok || len(items) == 0 {
+		return nil
+	}
+	rules := make([]JobMonitoringDerivedRule, 0, len(items))
+	for _, rawItem := range items {
+		item, ok := rawItem.(map[string]any)
+		if !ok {
+			continue
+		}
+		rules = append(rules, JobMonitoringDerivedRule{
+			Field:    configText(item, "field"),
+			Operator: configText(item, "operator"),
+			Value:    configText(item, "value"),
+			Result:   configText(item, "result"),
+			Template: configText(item, "template"),
+		})
+	}
+	return rules
 }
 
 func parseJobMonitoringColumns(raw any) []JobMonitoringColumn {
@@ -717,6 +797,44 @@ func defaultJobMonitoringTooltipVariables(key string) []JobMonitoringTooltipVari
 	return variables[key]
 }
 
+func defaultJobMonitoringDerivedFields() []JobMonitoringDerivedField {
+	return []JobMonitoringDerivedField{
+		{
+			Key:          "health",
+			Title:        "作业健康状态",
+			Type:         "condition",
+			DefaultValue: "normal",
+			Rules: []JobMonitoringDerivedRule{
+				{Field: "allocated_cpu", Operator: "missing", Result: "unknown"},
+				{Field: "allocated_cpu", Operator: "lte", Value: "0", Result: "unknown"},
+				{Field: "cpu_usage_percent", Operator: "lt", Value: "$idle_cpu_usage_percent", Result: "idle"},
+				{Field: "cpu_usage_percent", Operator: "gt", Value: "$overloaded_cpu_usage_percent", Result: "overloaded"},
+			},
+		},
+		{
+			Key:          "health_message",
+			Title:        "作业健康说明",
+			Type:         "condition",
+			DefaultValue: "实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}",
+			Rules: []JobMonitoringDerivedRule{
+				{Field: "allocated_cpu", Operator: "missing", Template: "缺少 Job 级申请 CPU，无法判断闲置或超额运行"},
+				{Field: "allocated_cpu", Operator: "lte", Value: "0", Template: "缺少 Job 级申请 CPU，无法判断闲置或超额运行"},
+				{Field: "cpu_usage_percent", Operator: "lt", Value: "$idle_cpu_usage_percent", Template: "CPU 使用低于申请量的 {{idle_cpu_usage_percent|percent}}；实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}"},
+				{Field: "cpu_usage_percent", Operator: "gt", Value: "$overloaded_cpu_usage_percent", Template: "CPU 使用高于申请量的 {{overloaded_cpu_usage_percent|percent}}，疑似超额运行或节点负载过高；实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}"},
+			},
+		},
+		{
+			Key:      "allocation_help",
+			Title:    "申请量来源说明",
+			Type:     "template",
+			Template: "来自 Job 级 Slurm 申请 CPU 指标。",
+			Rules: []JobMonitoringDerivedRule{
+				{Field: "allocation_accuracy", Operator: "eq", Value: "none", Template: "缺少 Slurm 申请量指标。"},
+			},
+		},
+	}
+}
+
 func defaultJobMonitoringQueries() []JobMonitoringQuery {
 	return []JobMonitoringQuery{
 		{Kind: "cluster_info", Title: "Slurm 作业信息", Enabled: true, Description: "补充 Job 名称、用户、状态、分区", Query: `max by (job_id,job_name,user,state,partition,reason) (cluster_ext_slurm_job_info{$unified_selector})`},
@@ -787,6 +905,244 @@ func applyJobAllocation(item *JobMonitoringItem) {
 	item.AllocationSource = "none"
 	item.AllocationAccuracy = "none"
 	item.MemoryLimitSet = item.AllocatedMemory != nil && *item.AllocatedMemory > 0
+}
+
+func applyJobDerivedFields(item *JobMonitoringItem, view JobMonitoringViewConfig) {
+	fields := view.DerivedFields
+	if len(fields) == 0 {
+		fields = defaultJobMonitoringDerivedFields()
+	}
+	for _, field := range fields {
+		value := evaluateJobDerivedField(item, view, field)
+		if value == "" {
+			continue
+		}
+		setJobDerivedField(item, field.Key, value)
+	}
+	if item.Health == "" {
+		item.Health = "normal"
+	}
+	if item.HealthMessage == "" {
+		item.HealthMessage = "资源使用正常"
+	}
+	if item.AllocationHelp == "" {
+		item.AllocationHelp = defaultJobAllocationHelp(item.AllocationAccuracy)
+	}
+}
+
+func evaluateJobDerivedField(item *JobMonitoringItem, view JobMonitoringViewConfig, field JobMonitoringDerivedField) string {
+	for _, rule := range field.Rules {
+		if jobDerivedRuleMatches(item, view, rule) {
+			if rule.Template != "" {
+				return renderJobDerivedTemplate(rule.Template, item, view)
+			}
+			if rule.Result != "" {
+				return renderJobDerivedTemplate(rule.Result, item, view)
+			}
+		}
+	}
+	if field.Template != "" {
+		return renderJobDerivedTemplate(field.Template, item, view)
+	}
+	return renderJobDerivedTemplate(field.DefaultValue, item, view)
+}
+
+func jobDerivedRuleMatches(item *JobMonitoringItem, view JobMonitoringViewConfig, rule JobMonitoringDerivedRule) bool {
+	if rule.Field == "" || rule.Operator == "" {
+		return false
+	}
+	value, exists := jobDerivedFieldValue(item, view, rule.Field)
+	switch strings.ToLower(rule.Operator) {
+	case "missing":
+		return !exists || strings.TrimSpace(value) == ""
+	case "present":
+		return exists && strings.TrimSpace(value) != ""
+	case "eq":
+		return strings.EqualFold(value, resolveJobDerivedRuleValue(rule.Value, view))
+	case "ne":
+		return !strings.EqualFold(value, resolveJobDerivedRuleValue(rule.Value, view))
+	case "lt", "lte", "gt", "gte":
+		left, ok := jobDerivedFieldNumber(item, view, rule.Field)
+		if !ok {
+			return false
+		}
+		right, err := strconv.ParseFloat(resolveJobDerivedRuleValue(rule.Value, view), 64)
+		if err != nil {
+			return false
+		}
+		switch strings.ToLower(rule.Operator) {
+		case "lt":
+			return left < right
+		case "lte":
+			return left <= right
+		case "gt":
+			return left > right
+		case "gte":
+			return left >= right
+		}
+	}
+	return false
+}
+
+func resolveJobDerivedRuleValue(value string, view JobMonitoringViewConfig) string {
+	switch strings.TrimSpace(value) {
+	case "$idle_cpu_usage_percent":
+		return strconv.FormatFloat(view.IdleCPUUsagePercent, 'f', -1, 64)
+	case "$overloaded_cpu_usage_percent":
+		return strconv.FormatFloat(view.OverloadedCPUUsagePercent, 'f', -1, 64)
+	default:
+		return value
+	}
+}
+
+func setJobDerivedField(item *JobMonitoringItem, key string, value string) {
+	switch key {
+	case "health":
+		item.Health = value
+	case "health_message":
+		item.HealthMessage = value
+	case "allocation_help":
+		item.AllocationHelp = value
+	}
+}
+
+func renderJobDerivedTemplate(template string, item *JobMonitoringItem, view JobMonitoringViewConfig) string {
+	return jobTemplateVariablePattern.ReplaceAllStringFunc(template, func(match string) string {
+		name := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(match, "{{"), "}}"))
+		value, _ := jobDerivedFormattedValue(item, view, name)
+		return value
+	})
+}
+
+func jobDerivedFormattedValue(item *JobMonitoringItem, view JobMonitoringViewConfig, raw string) (string, bool) {
+	parts := strings.SplitN(raw, "|", 2)
+	key := strings.TrimSpace(parts[0])
+	format := ""
+	if len(parts) == 2 {
+		format = strings.TrimSpace(parts[1])
+	}
+	value, ok := jobDerivedFieldValue(item, view, key)
+	if !ok {
+		return "-", false
+	}
+	number, numeric := jobDerivedFieldNumber(item, view, key)
+	if numeric {
+		switch format {
+		case "cores":
+			return fmt.Sprintf("%.1f cores", number), true
+		case "percent":
+			return fmt.Sprintf("%.1f%%", number), true
+		case "bytes":
+			return formatBytesForDisplay(number), true
+		}
+	}
+	return value, true
+}
+
+func jobDerivedFieldValue(item *JobMonitoringItem, view JobMonitoringViewConfig, key string) (string, bool) {
+	switch key {
+	case "job_id":
+		return item.JobID, item.JobID != ""
+	case "user":
+		return item.User, item.User != ""
+	case "job_name":
+		return item.JobName, item.JobName != ""
+	case "state":
+		return item.State, item.State != ""
+	case "partition":
+		return item.Partition, item.Partition != ""
+	case "allocation_accuracy":
+		return item.AllocationAccuracy, item.AllocationAccuracy != ""
+	case "allocation_help":
+		return defaultString(item.AllocationHelp, defaultJobAllocationHelp(item.AllocationAccuracy)), true
+	case "health":
+		return item.Health, item.Health != ""
+	case "health_message":
+		return item.HealthMessage, item.HealthMessage != ""
+	case "idle_cpu_usage_percent":
+		return strconv.FormatFloat(view.IdleCPUUsagePercent, 'f', -1, 64), true
+	case "overloaded_cpu_usage_percent":
+		return strconv.FormatFloat(view.OverloadedCPUUsagePercent, 'f', -1, 64), true
+	case "nodes":
+		return strings.Join(item.Nodes, ", "), len(item.Nodes) > 0
+	case "roles":
+		return strings.Join(item.Roles, ", "), len(item.Roles) > 0
+	case "programs":
+		return strings.Join(item.Programs, ", "), len(item.Programs) > 0
+	case "gpu_identity":
+		if len(item.GPUIndexes) > 0 {
+			return strings.Join(item.GPUIndexes, ", "), true
+		}
+		return strings.Join(item.GPUUUIDs, ", "), len(item.GPUUUIDs) > 0
+	default:
+		if number, ok := jobDerivedFieldNumber(item, view, key); ok {
+			return strconv.FormatFloat(number, 'f', -1, 64), true
+		}
+	}
+	return "", false
+}
+
+func jobDerivedFieldNumber(item *JobMonitoringItem, view JobMonitoringViewConfig, key string) (float64, bool) {
+	switch key {
+	case "cpu":
+		return item.CPU, true
+	case "allocated_cpu":
+		if item.AllocatedCPU == nil {
+			return 0, false
+		}
+		return *item.AllocatedCPU, true
+	case "cpu_usage_percent":
+		if item.CPUUsagePercent == nil {
+			return 0, false
+		}
+		return *item.CPUUsagePercent, true
+	case "memory":
+		return item.Memory, true
+	case "read_bps":
+		return item.ReadBPS, true
+	case "write_bps":
+		return item.WriteBPS, true
+	case "processes":
+		return item.Processes, true
+	case "allocated_gpu":
+		if item.AllocatedGPU == nil {
+			return 0, false
+		}
+		return *item.AllocatedGPU, true
+	case "gpu_memory":
+		return item.GPUMemory, true
+	case "gpu_processes":
+		return item.GPUProcesses, true
+	case "gpu_usage_percent":
+		if item.GPUUsagePercent == nil {
+			return 0, false
+		}
+		return *item.GPUUsagePercent, true
+	case "idle_cpu_usage_percent":
+		return view.IdleCPUUsagePercent, true
+	case "overloaded_cpu_usage_percent":
+		return view.OverloadedCPUUsagePercent, true
+	default:
+		return 0, false
+	}
+}
+
+func defaultJobAllocationHelp(accuracy string) string {
+	if accuracy == "job" {
+		return "来自 Job 级 Slurm 申请 CPU 指标。"
+	}
+	return "缺少 Slurm 申请量指标。"
+}
+
+func formatBytesForDisplay(value float64) string {
+	units := []string{"B", "KiB", "MiB", "GiB", "TiB", "PiB"}
+	size := value
+	unit := 0
+	for size >= 1024 && unit < len(units)-1 {
+		size /= 1024
+		unit++
+	}
+	return fmt.Sprintf("%.1f %s", size, units[unit])
 }
 
 func averageGPUUtilization(values map[string]float64) *float64 {
@@ -1048,10 +1404,13 @@ func jobMonitoringCacheKey(clusterID uint, user string, node string, sortBy stri
 	return strings.Join(parts, ":")
 }
 
-func jobMonitoringQuerySignature(queries []JobMonitoringQuery) string {
-	parts := make([]string, 0, len(queries))
+func jobMonitoringConfigSignature(queries []JobMonitoringQuery, derivedFields []JobMonitoringDerivedField) string {
+	parts := make([]string, 0, len(queries)+len(derivedFields))
 	for _, item := range queries {
 		parts = append(parts, fmt.Sprintf("%s:%t:%s", item.Kind, item.Enabled, item.Query))
+	}
+	for _, item := range derivedFields {
+		parts = append(parts, fmt.Sprintf("derived:%s:%s:%s:%s:%v", item.Key, item.Type, item.Template, item.DefaultValue, item.Rules))
 	}
 	return monitoringRangeQueryHash(strings.Join(parts, "|"))
 }

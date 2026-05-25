@@ -27,74 +27,115 @@
               </el-form-item>
             </div>
 
-            <div class="column-toolbar">
-              <el-button size="small" type="primary" @click="addColumn">新增字段</el-button>
-              <el-button size="small" @click="restoreDefaultColumns">恢复默认字段</el-button>
-            </div>
-            <el-table :data="config.columns" border size="small">
-              <el-table-column prop="enabled" label="显示" width="90">
-                <template #default="{ row }"><el-switch v-model="row.enabled" @change="syncVisualToJSON" /></template>
-              </el-table-column>
-              <el-table-column prop="key" label="字段" min-width="180" sortable>
-                <template #default="{ row }">
-                  <el-select v-model="row.key" filterable allow-create default-first-option class="full-width" @change="handleColumnKeyChange(row)">
-                    <el-option v-for="item in knownColumnOptions" :key="item.key" :label="`${item.key} / ${item.title}`" :value="item.key" />
-                  </el-select>
-                </template>
-              </el-table-column>
-              <el-table-column prop="title" label="显示名称" min-width="180">
-                <template #default="{ row }"><el-input v-model="row.title" @input="syncVisualToJSON" /></template>
-              </el-table-column>
-              <el-table-column prop="tooltip_template" label="悬浮提示模板" min-width="260">
-                <template #default="{ row }"><el-input v-model="row.tooltip_template" placeholder="例如 {{items}}" @input="syncVisualToJSON" /></template>
-              </el-table-column>
-              <el-table-column prop="tooltip_variables_text" label="悬浮变量配置" min-width="360">
-                <template #default="{ row }">
-                  <el-input
-                    v-model="row.tooltip_variables_text"
-                    type="textarea"
-                    :autosize="{ minRows: 2, maxRows: 6 }"
-                    placeholder="定义模板变量、来源字段和格式"
-                    @input="syncVisualToJSON"
-                  />
-                </template>
-              </el-table-column>
-              <el-table-column label="操作" width="90">
-                <template #default="{ $index }"><el-button size="small" type="danger" @click="removeColumn($index)">删除</el-button></template>
-              </el-table-column>
-            </el-table>
-
-            <div class="section-header">
-              <span>查询配置</span>
-              <div class="section-actions">
-                <el-button size="small" type="primary" @click="addQuery">新增查询</el-button>
-                <el-button size="small" @click="restoreDefaultQueries">恢复默认查询</el-button>
-              </div>
-            </div>
-            <el-table :data="config.queries" border size="small" row-key="kind">
-              <el-table-column prop="enabled" label="启用" width="80">
-                <template #default="{ row }"><el-switch v-model="row.enabled" @change="syncVisualToJSON" /></template>
-              </el-table-column>
-              <el-table-column prop="kind" label="处理器" min-width="150">
-                <template #default="{ row }">
-                  <el-select v-model="row.kind" filterable allow-create default-first-option class="full-width" @change="handleQueryKindChange(row)">
-                    <el-option v-for="item in knownQueryKinds" :key="item.kind" :label="`${item.kind} / ${item.title}`" :value="item.kind" />
-                  </el-select>
-                </template>
-              </el-table-column>
-              <el-table-column prop="title" label="名称" min-width="170">
-                <template #default="{ row }"><el-input v-model="row.title" @input="syncVisualToJSON" /></template>
-              </el-table-column>
-              <el-table-column prop="query" label="PromQL" min-width="360">
-                <template #default="{ row }"><el-input v-model="row.query" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" @input="syncVisualToJSON" /></template>
-              </el-table-column>
-              <el-table-column prop="description" label="说明" min-width="220">
-                <template #default="{ row }"><el-input v-model="row.description" @input="syncVisualToJSON" /></template>
-              </el-table-column>
-              <el-table-column label="操作" width="90">
-                <template #default="{ $index }"><el-button size="small" type="danger" @click="removeQuery($index)">删除</el-button></template>
-              </el-table-column>
-            </el-table>
+            <el-tabs class="config-subtabs">
+              <el-tab-pane label="展示字段">
+                <div class="section-header">
+                  <span>字段与悬浮提示</span>
+                  <div class="section-actions">
+                    <el-button size="small" type="primary" @click="addColumn">新增字段</el-button>
+                    <el-button size="small" @click="restoreDefaultColumns">恢复默认字段</el-button>
+                  </div>
+                </div>
+                <el-table :data="config.columns" border size="small">
+                  <el-table-column prop="enabled" label="显示" width="90">
+                    <template #default="{ row }"><el-switch v-model="row.enabled" @change="syncVisualToJSON" /></template>
+                  </el-table-column>
+                  <el-table-column prop="key" label="字段" min-width="180" sortable>
+                    <template #default="{ row }">
+                      <el-select v-model="row.key" filterable allow-create default-first-option class="full-width" @change="handleColumnKeyChange(row)">
+                        <el-option v-for="item in knownColumnOptions" :key="item.key" :label="`${item.key} / ${item.title}`" :value="item.key" />
+                      </el-select>
+                    </template>
+                  </el-table-column>
+                  <el-table-column prop="title" label="显示名称" min-width="180">
+                    <template #default="{ row }"><el-input v-model="row.title" @input="syncVisualToJSON" /></template>
+                  </el-table-column>
+                  <el-table-column prop="tooltip_template" label="悬浮提示模板" min-width="260">
+                    <template #default="{ row }"><el-input v-model="row.tooltip_template" placeholder="例如 {{items}}" @input="syncVisualToJSON" /></template>
+                  </el-table-column>
+                  <el-table-column prop="tooltip_variables_text" label="悬浮变量配置" min-width="360">
+                    <template #default="{ row }">
+                      <el-input v-model="row.tooltip_variables_text" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" @input="syncVisualToJSON" />
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="操作" width="90">
+                    <template #default="{ $index }"><el-button size="small" type="danger" @click="removeColumn($index)">删除</el-button></template>
+                  </el-table-column>
+                </el-table>
+              </el-tab-pane>
+              <el-tab-pane label="派生字段">
+                <div class="section-header">
+                  <span>规则生成字段</span>
+                  <div class="section-actions">
+                    <el-button size="small" type="primary" @click="addDerivedField">新增派生字段</el-button>
+                    <el-button size="small" @click="restoreDefaultDerivedFields">恢复默认派生字段</el-button>
+                  </div>
+                </div>
+                <el-table :data="config.derived_fields" border size="small" row-key="key">
+                  <el-table-column prop="key" label="字段" min-width="150">
+                    <template #default="{ row }"><el-input v-model="row.key" @input="syncVisualToJSON" /></template>
+                  </el-table-column>
+                  <el-table-column prop="title" label="名称" min-width="160">
+                    <template #default="{ row }"><el-input v-model="row.title" @input="syncVisualToJSON" /></template>
+                  </el-table-column>
+                  <el-table-column prop="type" label="类型" width="130">
+                    <template #default="{ row }">
+                      <el-select v-model="row.type" class="full-width" @change="syncVisualToJSON">
+                        <el-option label="条件" value="condition" />
+                        <el-option label="模板" value="template" />
+                      </el-select>
+                    </template>
+                  </el-table-column>
+                  <el-table-column prop="template" label="模板" min-width="280">
+                    <template #default="{ row }"><el-input v-model="row.template" @input="syncVisualToJSON" /></template>
+                  </el-table-column>
+                  <el-table-column prop="default_value" label="默认值" min-width="240">
+                    <template #default="{ row }"><el-input v-model="row.default_value" @input="syncVisualToJSON" /></template>
+                  </el-table-column>
+                  <el-table-column prop="rules_text" label="规则 JSON" min-width="420">
+                    <template #default="{ row }">
+                      <el-input v-model="row.rules_text" type="textarea" :autosize="{ minRows: 2, maxRows: 8 }" @input="syncVisualToJSON" />
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="操作" width="90">
+                    <template #default="{ $index }"><el-button size="small" type="danger" @click="removeDerivedField($index)">删除</el-button></template>
+                  </el-table-column>
+                </el-table>
+              </el-tab-pane>
+              <el-tab-pane label="查询配置">
+                <div class="section-header">
+                  <span>PromQL 查询</span>
+                  <div class="section-actions">
+                    <el-button size="small" type="primary" @click="addQuery">新增查询</el-button>
+                    <el-button size="small" @click="restoreDefaultQueries">恢复默认查询</el-button>
+                  </div>
+                </div>
+                <el-table :data="config.queries" border size="small" row-key="kind">
+                  <el-table-column prop="enabled" label="启用" width="80">
+                    <template #default="{ row }"><el-switch v-model="row.enabled" @change="syncVisualToJSON" /></template>
+                  </el-table-column>
+                  <el-table-column prop="kind" label="处理器" min-width="150">
+                    <template #default="{ row }">
+                      <el-select v-model="row.kind" filterable allow-create default-first-option class="full-width" @change="handleQueryKindChange(row)">
+                        <el-option v-for="item in knownQueryKinds" :key="item.kind" :label="`${item.kind} / ${item.title}`" :value="item.kind" />
+                      </el-select>
+                    </template>
+                  </el-table-column>
+                  <el-table-column prop="title" label="名称" min-width="170">
+                    <template #default="{ row }"><el-input v-model="row.title" @input="syncVisualToJSON" /></template>
+                  </el-table-column>
+                  <el-table-column prop="query" label="PromQL" min-width="360">
+                    <template #default="{ row }"><el-input v-model="row.query" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" @input="syncVisualToJSON" /></template>
+                  </el-table-column>
+                  <el-table-column prop="description" label="说明" min-width="220">
+                    <template #default="{ row }"><el-input v-model="row.description" @input="syncVisualToJSON" /></template>
+                  </el-table-column>
+                  <el-table-column label="操作" width="90">
+                    <template #default="{ $index }"><el-button size="small" type="danger" @click="removeQuery($index)">删除</el-button></template>
+                  </el-table-column>
+                </el-table>
+              </el-tab-pane>
+            </el-tabs>
           </div>
         </el-tab-pane>
         <el-tab-pane label="JSON" name="json">
@@ -136,12 +177,31 @@ interface JobQueryConfig {
   description?: string
 }
 
+interface DerivedRuleConfig {
+  field?: string
+  operator?: string
+  value?: string
+  result?: string
+  template?: string
+}
+
+interface DerivedFieldConfig {
+  key: string
+  title?: string
+  type: string
+  template?: string
+  default_value?: string
+  rules: DerivedRuleConfig[]
+  rules_text: string
+}
+
 interface JobConfig {
   idle_cpu_usage_percent: number
   overloaded_cpu_usage_percent: number
   show_unbounded_memory: boolean
   columns: JobColumnConfig[]
   queries: JobQueryConfig[]
+  derived_fields: DerivedFieldConfig[]
 }
 
 const loading = ref(false)
@@ -290,6 +350,14 @@ function serializedConfig() {
       enabled: item.enabled,
       description: item.description || '',
     })),
+    derived_fields: config.derived_fields.map((item) => ({
+      key: item.key,
+      title: item.title || '',
+      type: item.type || 'template',
+      template: item.template || '',
+      default_value: item.default_value || '',
+      rules: parseDerivedRulesText(item.rules_text, item.rules),
+    })),
   }
 }
 
@@ -302,6 +370,7 @@ function normalizeConfig(raw: unknown): JobConfig {
     show_unbounded_memory: typeof source.show_unbounded_memory === 'boolean' ? source.show_unbounded_memory : defaults.show_unbounded_memory,
     columns: normalizeColumns(Array.isArray(source.columns) ? source.columns : defaultColumns()),
     queries: normalizeQueries(Array.isArray(source.queries) ? source.queries : defaultQueries()),
+    derived_fields: normalizeDerivedFields(Array.isArray(source.derived_fields) ? source.derived_fields : defaultDerivedFields()),
   }
 }
 
@@ -337,6 +406,7 @@ function defaultConfig(): JobConfig {
     show_unbounded_memory: false,
     columns: defaultColumns(),
     queries: defaultQueries(),
+    derived_fields: defaultDerivedFields(),
   }
 }
 
@@ -451,6 +521,106 @@ function removeQuery(index: number) {
 function restoreDefaultQueries() {
   config.queries = defaultQueries()
   syncVisualToJSON()
+}
+
+function normalizeDerivedFields(rawFields: unknown[]) {
+  const fields: DerivedFieldConfig[] = []
+  for (const raw of rawFields) {
+    if (!raw || typeof raw !== 'object') continue
+    const item = raw as Record<string, unknown>
+    const key = String(item.key || '')
+    if (!key) continue
+    const rules = normalizeDerivedRules(Array.isArray(item.rules) ? item.rules : [])
+    fields.push({
+      key,
+      title: String(item.title || ''),
+      type: String(item.type || 'template'),
+      template: String(item.template || ''),
+      default_value: String(item.default_value || ''),
+      rules,
+      rules_text: JSON.stringify(rules, null, 2),
+    })
+  }
+  return fields.length ? fields : defaultDerivedFields()
+}
+
+function normalizeDerivedRules(rawRules: unknown[]) {
+  const rules: DerivedRuleConfig[] = []
+  for (const raw of rawRules) {
+    if (!raw || typeof raw !== 'object') continue
+    const item = raw as Record<string, unknown>
+    rules.push({
+      field: String(item.field || ''),
+      operator: String(item.operator || ''),
+      value: String(item.value || ''),
+      result: String(item.result || ''),
+      template: String(item.template || ''),
+    })
+  }
+  return rules
+}
+
+function defaultDerivedFields(): DerivedFieldConfig[] {
+  return normalizeDerivedFields([
+    {
+      key: 'health',
+      title: '作业健康状态',
+      type: 'condition',
+      default_value: 'normal',
+      rules: [
+        { field: 'allocated_cpu', operator: 'missing', result: 'unknown' },
+        { field: 'allocated_cpu', operator: 'lte', value: '0', result: 'unknown' },
+        { field: 'cpu_usage_percent', operator: 'lt', value: '$idle_cpu_usage_percent', result: 'idle' },
+        { field: 'cpu_usage_percent', operator: 'gt', value: '$overloaded_cpu_usage_percent', result: 'overloaded' },
+      ],
+    },
+    {
+      key: 'health_message',
+      title: '作业健康说明',
+      type: 'condition',
+      default_value: '实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}',
+      rules: [
+        { field: 'allocated_cpu', operator: 'missing', template: '缺少 Job 级申请 CPU，无法判断闲置或超额运行' },
+        { field: 'allocated_cpu', operator: 'lte', value: '0', template: '缺少 Job 级申请 CPU，无法判断闲置或超额运行' },
+        { field: 'cpu_usage_percent', operator: 'lt', value: '$idle_cpu_usage_percent', template: 'CPU 使用低于申请量的 {{idle_cpu_usage_percent|percent}}；实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}' },
+        { field: 'cpu_usage_percent', operator: 'gt', value: '$overloaded_cpu_usage_percent', template: 'CPU 使用高于申请量的 {{overloaded_cpu_usage_percent|percent}}，疑似超额运行或节点负载过高；实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}' },
+      ],
+    },
+    {
+      key: 'allocation_help',
+      title: '申请量来源说明',
+      type: 'template',
+      template: '来自 Job 级 Slurm 申请 CPU 指标。',
+      rules: [
+        { field: 'allocation_accuracy', operator: 'eq', value: 'none', template: '缺少 Slurm 申请量指标。' },
+      ],
+    },
+  ])
+}
+
+function addDerivedField() {
+  config.derived_fields.push({ key: 'custom_field', title: '自定义派生字段', type: 'template', template: '', default_value: '', rules: [], rules_text: '[]' })
+  syncVisualToJSON()
+}
+
+function removeDerivedField(index: number) {
+  config.derived_fields.splice(index, 1)
+  syncVisualToJSON()
+}
+
+function restoreDefaultDerivedFields() {
+  config.derived_fields = defaultDerivedFields()
+  syncVisualToJSON()
+}
+
+function parseDerivedRulesText(text: string, fallback: DerivedRuleConfig[]) {
+  try {
+    const parsed = JSON.parse(text || '[]')
+    if (!Array.isArray(parsed)) return fallback
+    return normalizeDerivedRules(parsed)
+  } catch {
+    return fallback
+  }
 }
 
 function handleQueryKindChange(row: JobQueryConfig) {
