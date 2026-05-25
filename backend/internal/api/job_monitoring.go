@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 	"regexp"
 	"sort"
@@ -115,6 +116,12 @@ type JobMonitoringItem struct {
 	GPUIndexes         []string   `json:"gpu_indexes"`
 	GPUUUIDs           []string   `json:"gpu_uuids"`
 	GPUProcessNames    []string   `json:"gpu_process_names"`
+	SubmitTime         *time.Time `json:"submit_time,omitempty"`
+	StartTime          *time.Time `json:"start_time,omitempty"`
+	ElapsedSeconds     *float64   `json:"elapsed_seconds,omitempty"`
+	QueueSeconds       *float64   `json:"queue_seconds,omitempty"`
+	TimeLimitSeconds   *float64   `json:"time_limit_seconds,omitempty"`
+	TimeLeftSeconds    *float64   `json:"time_left_seconds,omitempty"`
 	Health             string     `json:"health"`
 	HealthMessage      string     `json:"health_message"`
 	ObservedAt         *time.Time `json:"observed_at"`
@@ -443,6 +450,24 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 		group.item.AllocatedMemory = &allocatedMemory
 		group.item.MemoryLimitSet = allocatedMemory > 0
 		group.touched = true
+	case "submit_time":
+		group.item.SubmitTime = unixSecondsTime(value)
+		group.touched = true
+	case "start_time":
+		group.item.StartTime = unixSecondsTime(value)
+		group.touched = true
+	case "elapsed_seconds":
+		group.item.ElapsedSeconds = finitePointer(value)
+		group.touched = true
+	case "queue_seconds":
+		group.item.QueueSeconds = finitePointer(value)
+		group.touched = true
+	case "time_limit_seconds":
+		group.item.TimeLimitSeconds = finitePointer(value)
+		group.touched = true
+	case "time_left_seconds":
+		group.item.TimeLeftSeconds = finitePointer(value)
+		group.touched = true
 	case "hpc_info", "slurm_info", "cluster_info", "cluster_state", "program_info", "gpu_info":
 		if node := strings.TrimSpace(sample.Metric[config.NodeLabel]); node != "" {
 			group.nodes[node] = struct{}{}
@@ -690,6 +715,7 @@ func parseJobMonitoringColumns(raw any) []JobMonitoringColumn {
 func defaultJobMonitoringColumns() []JobMonitoringColumn {
 	keys := []string{
 		"job_id", "user", "job_name", "state", "health", "nodes", "programs", "partition", "roles",
+		"submit_time", "start_time", "elapsed_seconds", "queue_seconds", "time_left_seconds",
 		"cpu", "allocated_cpu", "cpu_usage_percent", "memory", "read_bps", "write_bps", "processes",
 		"allocated_gpu", "gpu_usage_percent", "gpu_memory", "gpu_processes", "gpu_identity", "observed_at",
 	}
@@ -738,28 +764,34 @@ func parseJobMonitoringTooltipVariables(raw any, columnKey string) []JobMonitori
 
 func defaultJobMonitoringColumnTitle(key string) string {
 	titles := map[string]string{
-		"job_id":            "Job ID",
-		"user":              "用户",
-		"job_name":          "名称",
-		"state":             "状态",
-		"health":            "健康",
-		"nodes":             "节点",
-		"programs":          "程序",
-		"partition":         "分区",
-		"roles":             "节点类型",
-		"cpu":               "CPU 使用核数",
-		"allocated_cpu":     "申请核数",
-		"cpu_usage_percent": "CPU 利用率",
-		"memory":            "作业内存",
-		"read_bps":          "读取",
-		"write_bps":         "写入",
-		"processes":         "进程",
-		"allocated_gpu":     "申请 GPU",
-		"gpu_usage_percent": "GPU 利用率",
-		"gpu_memory":        "GPU 显存",
-		"gpu_processes":     "GPU 进程",
-		"gpu_identity":      "GPU 序号",
-		"observed_at":       "观测时间",
+		"job_id":             "Job ID",
+		"user":               "用户",
+		"job_name":           "名称",
+		"state":              "状态",
+		"health":             "健康",
+		"nodes":              "节点",
+		"programs":           "程序",
+		"partition":          "分区",
+		"roles":              "节点类型",
+		"submit_time":        "提交时间",
+		"start_time":         "开始时间",
+		"elapsed_seconds":    "运行时长",
+		"queue_seconds":      "排队时长",
+		"time_limit_seconds": "时间限制",
+		"time_left_seconds":  "剩余时间",
+		"cpu":                "CPU 使用核数",
+		"allocated_cpu":      "申请核数",
+		"cpu_usage_percent":  "CPU 利用率",
+		"memory":             "作业内存",
+		"read_bps":           "读取",
+		"write_bps":          "写入",
+		"processes":          "进程",
+		"allocated_gpu":      "申请 GPU",
+		"gpu_usage_percent":  "GPU 利用率",
+		"gpu_memory":         "GPU 显存",
+		"gpu_processes":      "GPU 进程",
+		"gpu_identity":       "GPU 序号",
+		"observed_at":        "观测时间",
 	}
 	if title := titles[key]; title != "" {
 		return title
@@ -791,6 +823,8 @@ func defaultJobMonitoringTooltipVariables(key string) []JobMonitoringTooltipVari
 		"programs":      {{Name: "items", Title: "完整程序列表", Source: "programs", Format: "list", Join: ", "}},
 		"partition":     {{Name: "value", Title: "分区", Source: "partition"}},
 		"roles":         {{Name: "items", Title: "完整节点类型列表", Source: "roles", Format: "list", Join: ", "}},
+		"submit_time":   {{Name: "value", Title: "提交时间", Source: "submit_time", Format: "time"}},
+		"start_time":    {{Name: "value", Title: "开始时间", Source: "start_time", Format: "time"}},
 		"allocated_cpu": {{Name: "help", Title: "申请核数说明", Source: "allocation_help"}},
 		"gpu_identity":  {{Name: "items", Title: "GPU 序号或 UUID", Source: "gpu_identity", Format: "list", Join: ", "}},
 	}
@@ -842,6 +876,12 @@ func defaultJobMonitoringQueries() []JobMonitoringQuery {
 		{Kind: "allocated_cpu", Title: "申请 CPU", Enabled: true, Description: "Job 级申请核数", Query: `max by (job_id) (cluster_ext_slurm_job_cpus_requested{$unified_selector})`},
 		{Kind: "allocated_memory", Title: "申请内存", Enabled: true, Description: "Job 级申请内存，单位转换为 bytes", Query: `max by (job_id) (cluster_ext_slurm_job_memory_requested_megabytes{$unified_selector}) * 1024 * 1024`},
 		{Kind: "allocated_gpu", Title: "申请 GPU", Enabled: true, Description: "Job 级申请 GPU 数", Query: `max by (job_id) (cluster_ext_slurm_job_gpus_requested{$unified_selector})`},
+		{Kind: "submit_time", Title: "提交时间", Enabled: true, Description: "Job 提交时间戳，Unix 秒", Query: `max by (job_id) (cluster_ext_slurm_job_submit_timestamp_seconds{$unified_selector})`},
+		{Kind: "start_time", Title: "开始时间", Enabled: true, Description: "Job 开始时间戳，Unix 秒", Query: `max by (job_id) (cluster_ext_slurm_job_start_timestamp_seconds{$unified_selector})`},
+		{Kind: "elapsed_seconds", Title: "运行时长", Enabled: true, Description: "Job 已运行秒数", Query: `max by (job_id) (cluster_ext_slurm_job_elapsed_seconds{$unified_selector})`},
+		{Kind: "queue_seconds", Title: "排队时长", Enabled: true, Description: "Job 排队秒数", Query: `max by (job_id) (cluster_ext_slurm_job_queue_duration_seconds{$unified_selector})`},
+		{Kind: "time_limit_seconds", Title: "时间限制", Enabled: true, Description: "Job 时间限制秒数", Query: `max by (job_id) (cluster_ext_slurm_job_time_limit_seconds{$unified_selector})`},
+		{Kind: "time_left_seconds", Title: "剩余时间", Enabled: true, Description: "Job 剩余运行秒数", Query: `max by (job_id) (cluster_ext_slurm_job_time_left_seconds{$unified_selector})`},
 		{Kind: "cpu", Title: "实际 CPU 使用核数", Enabled: true, Description: "节点 exporter 采集的 Job CPU seconds rate", Query: `sum by (job_id) (rate(node_ext_slurm_job_cpu_seconds_total{$unified_node_selector}[$rate_window]))`},
 		{Kind: "memory_rss", Title: "RSS 内存", Enabled: true, Description: "进程 RSS 内存兜底值", Query: `sum by (job_id) (node_ext_slurm_job_memory_rss_bytes{$unified_node_selector})`},
 		{Kind: "memory_cgroup", Title: "Cgroup 当前内存", Enabled: true, Description: "优先作为作业内存使用量", Query: `sum by (job_id) (node_ext_slurm_job_cgroup_memory_current_bytes{$unified_node_selector})`},
@@ -1034,6 +1074,11 @@ func jobDerivedFormattedValue(item *JobMonitoringItem, view JobMonitoringViewCon
 			return fmt.Sprintf("%.1f%%", number), true
 		case "bytes":
 			return formatBytesForDisplay(number), true
+		case "duration":
+			return formatDurationForDisplay(number), true
+		case "time":
+			t := unixSecondsTime(number)
+			return formatJobTimeValue(t), t != nil
 		}
 	}
 	return value, true
@@ -1074,6 +1119,10 @@ func jobDerivedFieldValue(item *JobMonitoringItem, view JobMonitoringViewConfig,
 			return strings.Join(item.GPUIndexes, ", "), true
 		}
 		return strings.Join(item.GPUUUIDs, ", "), len(item.GPUUUIDs) > 0
+	case "submit_time":
+		return formatJobTimeValue(item.SubmitTime), item.SubmitTime != nil
+	case "start_time":
+		return formatJobTimeValue(item.StartTime), item.StartTime != nil
 	default:
 		if number, ok := jobDerivedFieldNumber(item, view, key); ok {
 			return strconv.FormatFloat(number, 'f', -1, 64), true
@@ -1118,6 +1167,36 @@ func jobDerivedFieldNumber(item *JobMonitoringItem, view JobMonitoringViewConfig
 			return 0, false
 		}
 		return *item.GPUUsagePercent, true
+	case "submit_time":
+		if item.SubmitTime == nil {
+			return 0, false
+		}
+		return float64(item.SubmitTime.Unix()), true
+	case "start_time":
+		if item.StartTime == nil {
+			return 0, false
+		}
+		return float64(item.StartTime.Unix()), true
+	case "elapsed_seconds":
+		if item.ElapsedSeconds == nil {
+			return 0, false
+		}
+		return *item.ElapsedSeconds, true
+	case "queue_seconds":
+		if item.QueueSeconds == nil {
+			return 0, false
+		}
+		return *item.QueueSeconds, true
+	case "time_limit_seconds":
+		if item.TimeLimitSeconds == nil {
+			return 0, false
+		}
+		return *item.TimeLimitSeconds, true
+	case "time_left_seconds":
+		if item.TimeLeftSeconds == nil {
+			return 0, false
+		}
+		return *item.TimeLeftSeconds, true
 	case "idle_cpu_usage_percent":
 		return view.IdleCPUUsagePercent, true
 	case "overloaded_cpu_usage_percent":
@@ -1143,6 +1222,51 @@ func formatBytesForDisplay(value float64) string {
 		unit++
 	}
 	return fmt.Sprintf("%.1f %s", size, units[unit])
+}
+
+func formatDurationForDisplay(value float64) string {
+	if value < 0 || !isFiniteFloat(value) {
+		return "-"
+	}
+	seconds := int64(value + 0.5)
+	days := seconds / 86400
+	seconds %= 86400
+	hours := seconds / 3600
+	seconds %= 3600
+	minutes := seconds / 60
+	seconds %= 60
+	if days > 0 {
+		return fmt.Sprintf("%dd %02d:%02d:%02d", days, hours, minutes, seconds)
+	}
+	return fmt.Sprintf("%02d:%02d:%02d", hours, minutes, seconds)
+}
+
+func formatJobTimeValue(value *time.Time) string {
+	if value == nil || value.IsZero() {
+		return ""
+	}
+	return value.Format(time.RFC3339)
+}
+
+func unixSecondsTime(value float64) *time.Time {
+	if value <= 0 || !isFiniteFloat(value) {
+		return nil
+	}
+	seconds := int64(value)
+	nanos := int64((value - float64(seconds)) * 1e9)
+	t := time.Unix(seconds, nanos).UTC()
+	return &t
+}
+
+func finitePointer(value float64) *float64 {
+	if !isFiniteFloat(value) {
+		return nil
+	}
+	return &value
+}
+
+func isFiniteFloat(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0)
 }
 
 func averageGPUUtilization(values map[string]float64) *float64 {
@@ -1508,6 +1632,36 @@ func jobSortValue(item JobMonitoringItem, sortBy string) float64 {
 			return -1
 		}
 		return *item.GPUUsagePercent
+	case "submit_time":
+		if item.SubmitTime == nil {
+			return -1
+		}
+		return float64(item.SubmitTime.Unix())
+	case "start_time":
+		if item.StartTime == nil {
+			return -1
+		}
+		return float64(item.StartTime.Unix())
+	case "elapsed_seconds":
+		if item.ElapsedSeconds == nil {
+			return -1
+		}
+		return *item.ElapsedSeconds
+	case "queue_seconds":
+		if item.QueueSeconds == nil {
+			return -1
+		}
+		return *item.QueueSeconds
+	case "time_limit_seconds":
+		if item.TimeLimitSeconds == nil {
+			return -1
+		}
+		return *item.TimeLimitSeconds
+	case "time_left_seconds":
+		if item.TimeLeftSeconds == nil {
+			return -1
+		}
+		return *item.TimeLeftSeconds
 	default:
 		return item.CPU
 	}

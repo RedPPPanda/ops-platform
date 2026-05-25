@@ -97,6 +97,12 @@ export interface JobMonitoringItem {
   gpu_indexes: string[]
   gpu_uuids: string[]
   gpu_process_names: string[]
+  submit_time?: string
+  start_time?: string
+  elapsed_seconds?: number
+  queue_seconds?: number
+  time_limit_seconds?: number
+  time_left_seconds?: number
   health: string
   health_message: string
   observed_at?: string

@@ -56,6 +56,19 @@ export function formatRate(value?: number) {
   return text === '-' ? text : `${text}/s`
 }
 
+export function formatDurationSeconds(value?: number) {
+  if (!isFiniteNumber(value) || value < 0) return '-'
+  let remaining = Math.round(value)
+  const days = Math.floor(remaining / 86400)
+  remaining %= 86400
+  const hours = Math.floor(remaining / 3600)
+  remaining %= 3600
+  const minutes = Math.floor(remaining / 60)
+  const seconds = remaining % 60
+  const time = [hours, minutes, seconds].map((item) => String(item).padStart(2, '0')).join(':')
+  return days > 0 ? `${days}d ${time}` : time
+}
+
 export function isFiniteNumber(value?: number): value is number {
   return typeof value === 'number' && Number.isFinite(value)
 }

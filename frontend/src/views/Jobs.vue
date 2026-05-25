@@ -32,6 +32,11 @@
           <el-option label="GPU 显存" value="gpu_memory" />
           <el-option label="GPU 进程" value="gpu_processes" />
           <el-option label="进程数" value="processes" />
+          <el-option label="提交时间" value="submit_time" />
+          <el-option label="开始时间" value="start_time" />
+          <el-option label="运行时长" value="elapsed_seconds" />
+          <el-option label="排队时长" value="queue_seconds" />
+          <el-option label="剩余时间" value="time_left_seconds" />
         </el-select>
       </div>
     </section>
@@ -185,6 +190,21 @@
               </el-tooltip>
             </template>
           </el-table-column>
+          <el-table-column v-if="columnEnabled('submit_time')" prop="submit_time" :label="columnTitle('submit_time')" min-width="170" sortable="custom">
+            <template #default="{ row }">{{ formatTime(row.submit_time) }}</template>
+          </el-table-column>
+          <el-table-column v-if="columnEnabled('start_time')" prop="start_time" :label="columnTitle('start_time')" min-width="170" sortable="custom">
+            <template #default="{ row }">{{ formatTime(row.start_time) }}</template>
+          </el-table-column>
+          <el-table-column v-if="columnEnabled('elapsed_seconds')" prop="elapsed_seconds" :label="columnTitle('elapsed_seconds')" width="120" sortable="custom">
+            <template #default="{ row }">{{ formatDurationSeconds(row.elapsed_seconds) }}</template>
+          </el-table-column>
+          <el-table-column v-if="columnEnabled('queue_seconds')" prop="queue_seconds" :label="columnTitle('queue_seconds')" width="120" sortable="custom">
+            <template #default="{ row }">{{ formatDurationSeconds(row.queue_seconds) }}</template>
+          </el-table-column>
+          <el-table-column v-if="columnEnabled('time_left_seconds')" prop="time_left_seconds" :label="columnTitle('time_left_seconds')" width="120" sortable="custom">
+            <template #default="{ row }">{{ formatDurationSeconds(row.time_left_seconds) }}</template>
+          </el-table-column>
           <el-table-column v-if="columnEnabled('cpu')" prop="cpu" :label="columnTitle('cpu')" width="130" sortable="custom">
             <template #default="{ row }">{{ formatCores(row.cpu) }}</template>
           </el-table-column>
@@ -279,6 +299,7 @@ import { getJobMonitoring, type JobMonitoringItem, type JobMonitoringResponse } 
 import {
   formatBytes,
   formatCores,
+  formatDurationSeconds,
   formatGPUCount,
   formatInteger,
   formatOptionalBytes,
@@ -335,6 +356,11 @@ const defaultJobColumns = [
   ['programs', '程序'],
   ['partition', '分区'],
   ['roles', '节点类型'],
+  ['submit_time', '提交时间'],
+  ['start_time', '开始时间'],
+  ['elapsed_seconds', '运行时长'],
+  ['queue_seconds', '排队时长'],
+  ['time_left_seconds', '剩余时间'],
   ['cpu', 'CPU 使用核数'],
   ['allocated_cpu', '申请核数'],
   ['cpu_usage_percent', 'CPU 利用率'],
@@ -464,6 +490,11 @@ function formatTime(value?: string | null) {
   return new Date(value).toLocaleString()
 }
 
+function formatUnixSeconds(value?: number) {
+  if (!isFiniteNumber(value) || value <= 0) return '-'
+  return new Date(value * 1000).toLocaleString()
+}
+
 function compactList(values?: string[]) {
   if (!values || values.length === 0) return '-'
   if (values.length <= 4) return values.join(', ')
@@ -490,6 +521,8 @@ function stringifyJobTemplateValue(key: string, row: JobMonitoringItem, variable
     gpu_identity: gpuIdentityValues(row),
     health_text: healthText(row.health),
     observed_time: formatTime(row.observed_at),
+    submit_time_text: formatTime(row.submit_time),
+    start_time_text: formatTime(row.start_time),
   }
   const value = key in derived ? derived[key] : (row as unknown as Record<string, unknown>)[key]
   const format = variable?.format || ''
@@ -500,6 +533,8 @@ function stringifyJobTemplateValue(key: string, row: JobMonitoringItem, variable
     if (format === 'percent') return formatPercent(value)
     if (format === 'rate') return formatRate(value)
     if (format === 'integer') return formatInteger(value)
+    if (format === 'duration') return formatDurationSeconds(value)
+    if (format === 'time') return formatUnixSeconds(value)
     return String(value)
   }
   if (typeof value === 'boolean') return value ? 'true' : 'false'
@@ -531,6 +566,8 @@ function defaultColumnTooltipVariables(key: string) {
     programs: [{ name: 'items', title: '完整程序列表', source: 'programs', format: 'list', join: ', ' }],
     partition: [{ name: 'value', title: '分区', source: 'partition' }],
     roles: [{ name: 'items', title: '完整节点类型列表', source: 'roles', format: 'list', join: ', ' }],
+    submit_time: [{ name: 'value', title: '提交时间', source: 'submit_time', format: 'time' }],
+    start_time: [{ name: 'value', title: '开始时间', source: 'start_time', format: 'time' }],
     allocated_cpu: [{ name: 'help', title: '申请核数说明', source: 'allocation_help' }],
     gpu_identity: [{ name: 'items', title: 'GPU 序号或 UUID', source: 'gpu_identity', format: 'list', join: ', ' }],
   }
@@ -573,6 +610,11 @@ function jobTableSortField(prop?: string) {
     gpu_usage_percent: 'gpu_usage',
     gpu_memory: 'gpu_memory',
     gpu_processes: 'gpu_processes',
+    submit_time: 'submit_time',
+    start_time: 'start_time',
+    elapsed_seconds: 'elapsed_seconds',
+    queue_seconds: 'queue_seconds',
+    time_left_seconds: 'time_left_seconds',
   }
   return prop ? map[prop] : undefined
 }
