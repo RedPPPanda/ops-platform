@@ -49,6 +49,38 @@
                 <template #default="{ $index }"><el-button size="small" type="danger" @click="removeColumn($index)">删除</el-button></template>
               </el-table-column>
             </el-table>
+
+            <div class="section-header">
+              <span>查询配置</span>
+              <div class="section-actions">
+                <el-button size="small" type="primary" @click="addQuery">新增查询</el-button>
+                <el-button size="small" @click="restoreDefaultQueries">恢复默认查询</el-button>
+              </div>
+            </div>
+            <el-table :data="config.queries" border size="small" row-key="kind">
+              <el-table-column prop="enabled" label="启用" width="80">
+                <template #default="{ row }"><el-switch v-model="row.enabled" @change="syncVisualToJSON" /></template>
+              </el-table-column>
+              <el-table-column prop="kind" label="处理器" min-width="150">
+                <template #default="{ row }">
+                  <el-select v-model="row.kind" filterable allow-create default-first-option class="full-width" @change="handleQueryKindChange(row)">
+                    <el-option v-for="item in knownQueryKinds" :key="item.kind" :label="`${item.kind} / ${item.title}`" :value="item.kind" />
+                  </el-select>
+                </template>
+              </el-table-column>
+              <el-table-column prop="title" label="名称" min-width="170">
+                <template #default="{ row }"><el-input v-model="row.title" @input="syncVisualToJSON" /></template>
+              </el-table-column>
+              <el-table-column prop="query" label="PromQL" min-width="360">
+                <template #default="{ row }"><el-input v-model="row.query" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" @input="syncVisualToJSON" /></template>
+              </el-table-column>
+              <el-table-column prop="description" label="说明" min-width="220">
+                <template #default="{ row }"><el-input v-model="row.description" @input="syncVisualToJSON" /></template>
+              </el-table-column>
+              <el-table-column label="操作" width="90">
+                <template #default="{ $index }"><el-button size="small" type="danger" @click="removeQuery($index)">删除</el-button></template>
+              </el-table-column>
+            </el-table>
           </div>
         </el-tab-pane>
         <el-tab-pane label="JSON" name="json">
@@ -71,11 +103,20 @@ interface JobColumnConfig {
   enabled: boolean
 }
 
+interface JobQueryConfig {
+  kind: string
+  title: string
+  query: string
+  enabled: boolean
+  description?: string
+}
+
 interface JobConfig {
   idle_cpu_usage_percent: number
   overloaded_cpu_usage_percent: number
   show_unbounded_memory: boolean
   columns: JobColumnConfig[]
+  queries: JobQueryConfig[]
 }
 
 const loading = ref(false)
@@ -106,6 +147,26 @@ const knownColumnOptions = [
   'gpu_identity',
   'observed_at',
 ].map((key) => ({ key, title: defaultColumnTitle(key) }))
+const knownQueryKinds = [
+  ['cluster_info', 'Slurm 作业信息'],
+  ['cluster_state', 'Slurm 作业状态'],
+  ['allocated_cpu', '申请 CPU'],
+  ['allocated_memory', '申请内存'],
+  ['allocated_gpu', '申请 GPU'],
+  ['cpu', '实际 CPU 使用核数'],
+  ['memory_rss', 'RSS 内存'],
+  ['memory_cgroup', 'Cgroup 当前内存'],
+  ['read', '读取速率'],
+  ['write', '写入速率'],
+  ['processes', '进程数'],
+  ['gpu_memory', 'GPU 显存'],
+  ['gpu_processes', 'GPU 进程'],
+  ['gpu_process_memory', 'GPU 进程显存兜底'],
+  ['gpu_info', 'GPU 分配信息'],
+  ['program_info', '程序信息'],
+  ['hpc_info', 'HPC 标签信息兼容'],
+  ['slurm_info', '旧 Slurm 程序信息兼容'],
+].map(([kind, title]) => ({ kind, title }))
 const config = reactive<JobConfig>(defaultConfig())
 const configText = ref('')
 const editorMode = ref<'visual' | 'json'>('visual')
@@ -191,6 +252,13 @@ function serializedConfig() {
     overloaded_cpu_usage_percent: config.overloaded_cpu_usage_percent,
     show_unbounded_memory: config.show_unbounded_memory,
     columns: config.columns.map((item) => ({ key: item.key, title: item.title, enabled: item.enabled })),
+    queries: config.queries.map((item) => ({
+      kind: item.kind,
+      title: item.title,
+      query: item.query,
+      enabled: item.enabled,
+      description: item.description || '',
+    })),
   }
 }
 
@@ -202,6 +270,7 @@ function normalizeConfig(raw: unknown): JobConfig {
     overloaded_cpu_usage_percent: normalizedNumber(source.overloaded_cpu_usage_percent, defaults.overloaded_cpu_usage_percent),
     show_unbounded_memory: typeof source.show_unbounded_memory === 'boolean' ? source.show_unbounded_memory : defaults.show_unbounded_memory,
     columns: normalizeColumns(Array.isArray(source.columns) ? source.columns : defaultColumns()),
+    queries: normalizeQueries(Array.isArray(source.queries) ? source.queries : defaultQueries()),
   }
 }
 
@@ -232,6 +301,7 @@ function defaultConfig(): JobConfig {
     overloaded_cpu_usage_percent: 120,
     show_unbounded_memory: false,
     columns: defaultColumns(),
+    queries: defaultQueries(),
   }
 }
 
@@ -267,6 +337,79 @@ function handleEditorTabChange(name: string | number) {
     return
   }
   syncJSONToVisual()
+}
+
+function normalizeQueries(rawQueries: unknown[]) {
+  const queries: JobQueryConfig[] = []
+  for (const raw of rawQueries) {
+    if (!raw || typeof raw !== 'object') continue
+    const item = raw as Record<string, unknown>
+    const kind = String(item.kind || '')
+    const query = String(item.query || '')
+    if (!kind || !query) continue
+    queries.push({
+      kind,
+      title: String(item.title || defaultQueryTitle(kind)),
+      query,
+      enabled: item.enabled !== false,
+      description: String(item.description || ''),
+    })
+  }
+  return queries.length ? queries : defaultQueries()
+}
+
+function defaultQueries(): JobQueryConfig[] {
+  return [
+    { kind: 'cluster_info', title: 'Slurm 作业信息', enabled: true, description: '补充 Job 名称、用户、状态、分区', query: 'max by (job_id,job_name,user,state,partition,reason) (cluster_ext_slurm_job_info{$unified_selector})' },
+    { kind: 'cluster_state', title: 'Slurm 作业状态', enabled: true, description: '补充调度状态', query: 'max by (job_id,user,state,partition) (cluster_ext_slurm_job_state{$unified_selector})' },
+    { kind: 'allocated_cpu', title: '申请 CPU', enabled: true, description: 'Job 级申请核数', query: 'max by (job_id) (cluster_ext_slurm_job_cpus_requested{$unified_selector})' },
+    { kind: 'allocated_memory', title: '申请内存', enabled: true, description: 'Job 级申请内存，单位转换为 bytes', query: 'max by (job_id) (cluster_ext_slurm_job_memory_requested_megabytes{$unified_selector}) * 1024 * 1024' },
+    { kind: 'allocated_gpu', title: '申请 GPU', enabled: true, description: 'Job 级申请 GPU 数', query: 'max by (job_id) (cluster_ext_slurm_job_gpus_requested{$unified_selector})' },
+    { kind: 'cpu', title: '实际 CPU 使用核数', enabled: true, description: '节点 exporter 采集的 Job CPU seconds rate', query: 'sum by (job_id) (rate(node_ext_slurm_job_cpu_seconds_total{$unified_node_selector}[$rate_window]))' },
+    { kind: 'memory_rss', title: 'RSS 内存', enabled: true, description: '进程 RSS 内存兜底值', query: 'sum by (job_id) (node_ext_slurm_job_memory_rss_bytes{$unified_node_selector})' },
+    { kind: 'memory_cgroup', title: 'Cgroup 当前内存', enabled: true, description: '优先作为作业内存使用量', query: 'sum by (job_id) (node_ext_slurm_job_cgroup_memory_current_bytes{$unified_node_selector})' },
+    { kind: 'read', title: '读取速率', enabled: true, query: 'sum by (job_id) (rate(node_ext_slurm_job_read_bytes_total{$unified_node_selector}[$rate_window]))' },
+    { kind: 'write', title: '写入速率', enabled: true, query: 'sum by (job_id) (rate(node_ext_slurm_job_write_bytes_total{$unified_node_selector}[$rate_window]))' },
+    { kind: 'processes', title: '进程数', enabled: true, query: 'sum by (job_id) (node_ext_slurm_job_processes{$unified_node_selector})' },
+    { kind: 'gpu_memory', title: 'GPU 显存', enabled: true, query: 'sum by (job_id) (node_ext_slurm_job_gpu_memory_used_bytes{$unified_node_selector})' },
+    { kind: 'gpu_processes', title: 'GPU 进程', enabled: true, query: 'sum by (job_id) (node_ext_slurm_job_gpu_processes{$unified_node_selector})' },
+    { kind: 'gpu_process_memory', title: 'GPU 进程显存兜底', enabled: true, query: 'sum by (job_id) (node_ext_gpu_process_memory_used_bytes{$unified_node_selector})' },
+    { kind: 'gpu_info', title: 'GPU 分配信息', enabled: true, description: '补充 GPU UUID、序号和进程名', query: 'max by (job_id,user,uuid,process,instance,cuda_visible_devices,slurm_step_gpus,slurm_job_gpus) (node_ext_slurm_job_gpu_allocation_info{$unified_node_selector})' },
+    { kind: 'program_info', title: '程序信息', enabled: true, query: 'max by (job_id,user,state,program) (node_ext_slurm_program_job_info{$unified_node_selector})' },
+    { kind: 'cpu', title: 'HPC CPU 兼容', enabled: true, query: 'sum by ($job_id_label) (rate(hpc_job_cpu_seconds_total{$hpc_selector}[$rate_window]))' },
+    { kind: 'memory_rss', title: 'HPC RSS 内存兼容', enabled: true, query: 'sum by ($job_id_label) (hpc_job_memory_rss_bytes{$hpc_selector})' },
+    { kind: 'read', title: 'HPC 读取兼容', enabled: true, query: 'sum by ($job_id_label) (rate(hpc_job_io_read_bytes_total{$hpc_selector}[$rate_window]))' },
+    { kind: 'write', title: 'HPC 写入兼容', enabled: true, query: 'sum by ($job_id_label) (rate(hpc_job_io_write_bytes_total{$hpc_selector}[$rate_window]))' },
+    { kind: 'processes', title: 'HPC 进程数兼容', enabled: true, query: 'sum by ($job_id_label) (hpc_job_processes{$hpc_selector})' },
+    { kind: 'hpc_info', title: 'HPC 标签信息兼容', enabled: true, query: 'max by ($job_id_label,$user_label,$node_label,$role_label) (hpc_job_processes{$hpc_selector})' },
+    { kind: 'slurm_info', title: '旧 Slurm 程序信息兼容', enabled: true, query: 'max by ($job_id_label,$user_label,$node_label,$role_label,jobname,state,program,source) (slurm_real_program_local_job_info{$hpc_selector})' },
+  ]
+}
+
+function addQuery() {
+  config.queries.push({ kind: 'custom', title: '自定义查询', enabled: true, query: '', description: '' })
+  syncVisualToJSON()
+}
+
+function removeQuery(index: number) {
+  config.queries.splice(index, 1)
+  syncVisualToJSON()
+}
+
+function restoreDefaultQueries() {
+  config.queries = defaultQueries()
+  syncVisualToJSON()
+}
+
+function handleQueryKindChange(row: JobQueryConfig) {
+  if (!row.title || row.title === '自定义查询') {
+    row.title = defaultQueryTitle(row.kind)
+  }
+  syncVisualToJSON()
+}
+
+function defaultQueryTitle(kind: string) {
+  return knownQueryKinds.find((item) => item.kind === kind)?.title || kind
 }
 
 function defaultColumnTitle(key: string) {
@@ -325,6 +468,19 @@ onMounted(loadData)
 .column-toolbar {
   display: flex;
   justify-content: flex-end;
+  gap: 8px;
+}
+
+.section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-weight: 600;
+}
+
+.section-actions {
+  display: flex;
   gap: 8px;
 }
 

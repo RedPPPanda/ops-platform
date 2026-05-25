@@ -38,11 +38,20 @@ type JobMonitoringColumn struct {
 	Enabled bool   `json:"enabled"`
 }
 
+type JobMonitoringQuery struct {
+	Kind        string `json:"kind"`
+	Title       string `json:"title"`
+	Query       string `json:"query"`
+	Enabled     bool   `json:"enabled"`
+	Description string `json:"description,omitempty"`
+}
+
 type JobMonitoringViewConfig struct {
 	IdleCPUUsagePercent       float64               `json:"idle_cpu_usage_percent"`
 	OverloadedCPUUsagePercent float64               `json:"overloaded_cpu_usage_percent"`
 	ShowUnboundedMemory       bool                  `json:"show_unbounded_memory"`
 	Columns                   []JobMonitoringColumn `json:"columns"`
+	Queries                   []JobMonitoringQuery  `json:"queries"`
 }
 
 type JobMonitoringItem struct {
@@ -107,6 +116,7 @@ type jobMetricConfig struct {
 	RateWindow string
 	CacheTTL   time.Duration
 	View       JobMonitoringViewConfig
+	Queries    []JobMonitoringQuery
 }
 
 type jobAggregation struct {
@@ -167,7 +177,7 @@ func GetJobMonitoring(c *gin.Context) {
 		pageSize = 500
 	}
 
-	cacheKey := jobMonitoringCacheKey(cluster.ID, user, node, sortBy, sortOrder, page, pageSize, jobConfig.RateWindow)
+	cacheKey := jobMonitoringCacheKey(cluster.ID, user, node, sortBy, sortOrder, page, pageSize, jobConfig.RateWindow, jobMonitoringQuerySignature(jobConfig.Queries))
 	var cached JobMonitoringResponse
 	if ok, err := cache.GetJSON(c.Request.Context(), cacheKey, &cached); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load job monitoring cache failed"})
@@ -211,47 +221,20 @@ func GetJobMonitoring(c *gin.Context) {
 }
 
 func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, cluster models.Cluster, config jobMetricConfig, user string, node string, sortBy string, sortOrder string, page int, pageSize int, response *JobMonitoringResponse) error {
-	selector := jobMetricSelector(cluster.Code, config, user, node)
-	unifiedSelector := unifiedExporterJobMetricSelector(cluster.Code, user)
-	unifiedNodeSelector := unifiedExporterNodeJobMetricSelector(cluster.Code, user, node)
 	groups := map[string]*jobAggregation{}
 	gpuDevices := queryGPUDeviceSnapshots(c, dataSource, cluster.Code, node)
-	queries := []struct {
-		kind  string
-		query string
-	}{
-		{"cluster_info", fmt.Sprintf("max by (job_id,job_name,user,state,partition,reason) (cluster_ext_slurm_job_info{%s})", unifiedSelector)},
-		{"cluster_state", fmt.Sprintf("max by (job_id,user,state,partition) (cluster_ext_slurm_job_state{%s})", unifiedSelector)},
-		{"allocated_cpu", fmt.Sprintf("max by (job_id) (cluster_ext_slurm_job_cpus_requested{%s})", unifiedSelector)},
-		{"allocated_memory", fmt.Sprintf("max by (job_id) (cluster_ext_slurm_job_memory_requested_megabytes{%s}) * 1024 * 1024", unifiedSelector)},
-		{"allocated_gpu", fmt.Sprintf("max by (job_id) (cluster_ext_slurm_job_gpus_requested{%s})", unifiedSelector)},
-		{"cpu", fmt.Sprintf("sum by (job_id) (rate(node_ext_slurm_job_cpu_seconds_total{%s}[%s]))", unifiedNodeSelector, config.RateWindow)},
-		{"memory_rss", fmt.Sprintf("sum by (job_id) (node_ext_slurm_job_memory_rss_bytes{%s})", unifiedNodeSelector)},
-		{"memory_cgroup", fmt.Sprintf("sum by (job_id) (node_ext_slurm_job_cgroup_memory_current_bytes{%s})", unifiedNodeSelector)},
-		{"read", fmt.Sprintf("sum by (job_id) (rate(node_ext_slurm_job_read_bytes_total{%s}[%s]))", unifiedNodeSelector, config.RateWindow)},
-		{"write", fmt.Sprintf("sum by (job_id) (rate(node_ext_slurm_job_write_bytes_total{%s}[%s]))", unifiedNodeSelector, config.RateWindow)},
-		{"processes", fmt.Sprintf("sum by (job_id) (node_ext_slurm_job_processes{%s})", unifiedNodeSelector)},
-		{"gpu_memory", fmt.Sprintf("sum by (job_id) (node_ext_slurm_job_gpu_memory_used_bytes{%s})", unifiedNodeSelector)},
-		{"gpu_processes", fmt.Sprintf("sum by (job_id) (node_ext_slurm_job_gpu_processes{%s})", unifiedNodeSelector)},
-		{"gpu_process_memory", fmt.Sprintf("sum by (job_id) (node_ext_gpu_process_memory_used_bytes{%s})", unifiedNodeSelector)},
-		{"gpu_info", fmt.Sprintf("max by (job_id,user,uuid,process,instance,cuda_visible_devices,slurm_step_gpus,slurm_job_gpus) (node_ext_slurm_job_gpu_allocation_info{%s})", unifiedNodeSelector)},
-		{"program_info", fmt.Sprintf("max by (job_id,user,state,program) (node_ext_slurm_program_job_info{%s})", unifiedNodeSelector)},
-		{"cpu", fmt.Sprintf("sum by (%s) (rate(hpc_job_cpu_seconds_total{%s}[%s]))", config.JobIDLabel, selector, config.RateWindow)},
-		{"memory_rss", fmt.Sprintf("sum by (%s) (hpc_job_memory_rss_bytes{%s})", config.JobIDLabel, selector)},
-		{"read", fmt.Sprintf("sum by (%s) (rate(hpc_job_io_read_bytes_total{%s}[%s]))", config.JobIDLabel, selector, config.RateWindow)},
-		{"write", fmt.Sprintf("sum by (%s) (rate(hpc_job_io_write_bytes_total{%s}[%s]))", config.JobIDLabel, selector, config.RateWindow)},
-		{"processes", fmt.Sprintf("sum by (%s) (hpc_job_processes{%s})", config.JobIDLabel, selector)},
-		{"hpc_info", fmt.Sprintf("max by (%s,%s,%s,%s) (hpc_job_processes{%s})", config.JobIDLabel, config.UserLabel, config.NodeLabel, config.RoleLabel, selector)},
-		{"slurm_info", fmt.Sprintf("max by (%s,%s,%s,%s,jobname,state,program,source) (slurm_real_program_local_job_info{%s})", config.JobIDLabel, config.UserLabel, config.NodeLabel, config.RoleLabel, selector)},
-	}
 
-	for _, item := range queries {
-		result, err := queryPrometheus(c.Request.Context(), dataSource, item.query)
+	for _, item := range config.Queries {
+		if !item.Enabled || strings.TrimSpace(item.Kind) == "" || strings.TrimSpace(item.Query) == "" {
+			continue
+		}
+		query := renderJobMonitoringQuery(item.Query, cluster.Code, config, user, node)
+		result, err := queryPrometheus(c.Request.Context(), dataSource, query)
 		if err != nil {
 			return err
 		}
 		for _, sample := range result.Data.Result {
-			applyJobMetricSample(groups, config, item.kind, sample, gpuDevices)
+			applyJobMetricSample(groups, config, item.Kind, sample, gpuDevices)
 			if observedAt := prometheusSampleTimestamp(sample); observedAt != nil {
 				if response.ObservedAt == nil || observedAt.After(*response.ObservedAt) {
 					response.ObservedAt = observedAt
@@ -525,6 +508,8 @@ func parseJobMetricConfig(config models.JSONB, templateConfig models.JSONB) jobM
 		ttlSeconds = 10
 	}
 	view := parseJobMonitoringViewConfig(templateJobConfig)
+	queries := parseJobMonitoringQueries(templateJobConfig["queries"])
+	view.Queries = queries
 	return jobMetricConfig{
 		JobIDLabel: configString(jobConfig, "job_id_label", "jobid"),
 		UserLabel:  configString(jobConfig, "user_label", "user"),
@@ -533,6 +518,7 @@ func parseJobMetricConfig(config models.JSONB, templateConfig models.JSONB) jobM
 		RateWindow: rateWindow,
 		CacheTTL:   time.Duration(ttlSeconds) * time.Second,
 		View:       view,
+		Queries:    queries,
 	}
 }
 
@@ -542,7 +528,39 @@ func parseJobMonitoringViewConfig(config models.JSONB) JobMonitoringViewConfig {
 		OverloadedCPUUsagePercent: configFloat(config, "overloaded_cpu_usage_percent", 120),
 		ShowUnboundedMemory:       configBool(config, "show_unbounded_memory", false),
 		Columns:                   parseJobMonitoringColumns(config["columns"]),
+		Queries:                   parseJobMonitoringQueries(config["queries"]),
 	}
+}
+
+func parseJobMonitoringQueries(raw any) []JobMonitoringQuery {
+	defaults := defaultJobMonitoringQueries()
+	items, ok := raw.([]any)
+	if !ok || len(items) == 0 {
+		return defaults
+	}
+	queries := make([]JobMonitoringQuery, 0, len(items))
+	for _, rawItem := range items {
+		item, ok := rawItem.(map[string]any)
+		if !ok {
+			continue
+		}
+		kind := configText(item, "kind")
+		query := configText(item, "query")
+		if kind == "" || query == "" {
+			continue
+		}
+		queries = append(queries, JobMonitoringQuery{
+			Kind:        kind,
+			Title:       defaultString(configText(item, "title"), defaultJobMonitoringQueryTitle(kind)),
+			Query:       query,
+			Enabled:     configBool(item, "enabled", true),
+			Description: configText(item, "description"),
+		})
+	}
+	if len(queries) == 0 {
+		return defaults
+	}
+	return queries
 }
 
 func parseJobMonitoringColumns(raw any) []JobMonitoringColumn {
@@ -557,11 +575,11 @@ func parseJobMonitoringColumns(raw any) []JobMonitoringColumn {
 		if !ok {
 			continue
 		}
-		key := strings.TrimSpace(fmt.Sprint(item["key"]))
+		key := configText(item, "key")
 		if key == "" {
 			continue
 		}
-		title := strings.TrimSpace(fmt.Sprint(item["title"]))
+		title := configText(item, "title")
 		if title == "" {
 			title = defaultJobMonitoringColumnTitle(key)
 		}
@@ -619,6 +637,43 @@ func defaultJobMonitoringColumnTitle(key string) string {
 		return title
 	}
 	return key
+}
+
+func defaultJobMonitoringQueries() []JobMonitoringQuery {
+	return []JobMonitoringQuery{
+		{Kind: "cluster_info", Title: "Slurm 作业信息", Enabled: true, Description: "补充 Job 名称、用户、状态、分区", Query: `max by (job_id,job_name,user,state,partition,reason) (cluster_ext_slurm_job_info{$unified_selector})`},
+		{Kind: "cluster_state", Title: "Slurm 作业状态", Enabled: true, Description: "补充调度状态", Query: `max by (job_id,user,state,partition) (cluster_ext_slurm_job_state{$unified_selector})`},
+		{Kind: "allocated_cpu", Title: "申请 CPU", Enabled: true, Description: "Job 级申请核数", Query: `max by (job_id) (cluster_ext_slurm_job_cpus_requested{$unified_selector})`},
+		{Kind: "allocated_memory", Title: "申请内存", Enabled: true, Description: "Job 级申请内存，单位转换为 bytes", Query: `max by (job_id) (cluster_ext_slurm_job_memory_requested_megabytes{$unified_selector}) * 1024 * 1024`},
+		{Kind: "allocated_gpu", Title: "申请 GPU", Enabled: true, Description: "Job 级申请 GPU 数", Query: `max by (job_id) (cluster_ext_slurm_job_gpus_requested{$unified_selector})`},
+		{Kind: "cpu", Title: "实际 CPU 使用核数", Enabled: true, Description: "节点 exporter 采集的 Job CPU seconds rate", Query: `sum by (job_id) (rate(node_ext_slurm_job_cpu_seconds_total{$unified_node_selector}[$rate_window]))`},
+		{Kind: "memory_rss", Title: "RSS 内存", Enabled: true, Description: "进程 RSS 内存兜底值", Query: `sum by (job_id) (node_ext_slurm_job_memory_rss_bytes{$unified_node_selector})`},
+		{Kind: "memory_cgroup", Title: "Cgroup 当前内存", Enabled: true, Description: "优先作为作业内存使用量", Query: `sum by (job_id) (node_ext_slurm_job_cgroup_memory_current_bytes{$unified_node_selector})`},
+		{Kind: "read", Title: "读取速率", Enabled: true, Query: `sum by (job_id) (rate(node_ext_slurm_job_read_bytes_total{$unified_node_selector}[$rate_window]))`},
+		{Kind: "write", Title: "写入速率", Enabled: true, Query: `sum by (job_id) (rate(node_ext_slurm_job_write_bytes_total{$unified_node_selector}[$rate_window]))`},
+		{Kind: "processes", Title: "进程数", Enabled: true, Query: `sum by (job_id) (node_ext_slurm_job_processes{$unified_node_selector})`},
+		{Kind: "gpu_memory", Title: "GPU 显存", Enabled: true, Query: `sum by (job_id) (node_ext_slurm_job_gpu_memory_used_bytes{$unified_node_selector})`},
+		{Kind: "gpu_processes", Title: "GPU 进程", Enabled: true, Query: `sum by (job_id) (node_ext_slurm_job_gpu_processes{$unified_node_selector})`},
+		{Kind: "gpu_process_memory", Title: "GPU 进程显存兜底", Enabled: true, Query: `sum by (job_id) (node_ext_gpu_process_memory_used_bytes{$unified_node_selector})`},
+		{Kind: "gpu_info", Title: "GPU 分配信息", Enabled: true, Description: "补充 GPU UUID、序号和进程名", Query: `max by (job_id,user,uuid,process,instance,cuda_visible_devices,slurm_step_gpus,slurm_job_gpus) (node_ext_slurm_job_gpu_allocation_info{$unified_node_selector})`},
+		{Kind: "program_info", Title: "程序信息", Enabled: true, Query: `max by (job_id,user,state,program) (node_ext_slurm_program_job_info{$unified_node_selector})`},
+		{Kind: "cpu", Title: "HPC CPU 兼容", Enabled: true, Query: `sum by ($job_id_label) (rate(hpc_job_cpu_seconds_total{$hpc_selector}[$rate_window]))`},
+		{Kind: "memory_rss", Title: "HPC RSS 内存兼容", Enabled: true, Query: `sum by ($job_id_label) (hpc_job_memory_rss_bytes{$hpc_selector})`},
+		{Kind: "read", Title: "HPC 读取兼容", Enabled: true, Query: `sum by ($job_id_label) (rate(hpc_job_io_read_bytes_total{$hpc_selector}[$rate_window]))`},
+		{Kind: "write", Title: "HPC 写入兼容", Enabled: true, Query: `sum by ($job_id_label) (rate(hpc_job_io_write_bytes_total{$hpc_selector}[$rate_window]))`},
+		{Kind: "processes", Title: "HPC 进程数兼容", Enabled: true, Query: `sum by ($job_id_label) (hpc_job_processes{$hpc_selector})`},
+		{Kind: "hpc_info", Title: "HPC 标签信息兼容", Enabled: true, Query: `max by ($job_id_label,$user_label,$node_label,$role_label) (hpc_job_processes{$hpc_selector})`},
+		{Kind: "slurm_info", Title: "旧 Slurm 程序信息兼容", Enabled: true, Query: `max by ($job_id_label,$user_label,$node_label,$role_label,jobname,state,program,source) (slurm_real_program_local_job_info{$hpc_selector})`},
+	}
+}
+
+func defaultJobMonitoringQueryTitle(kind string) string {
+	for _, item := range defaultJobMonitoringQueries() {
+		if item.Kind == kind && item.Title != "" {
+			return item.Title
+		}
+	}
+	return kind
 }
 
 func jobMonitoringTemplateConfig(cluster models.Cluster) models.JSONB {
@@ -804,6 +859,41 @@ func unifiedExporterNodeJobMetricSelector(clusterCode string, user string, node 
 	return strings.Join(matchers, ",")
 }
 
+func renderJobMonitoringQuery(query string, clusterCode string, config jobMetricConfig, user string, node string) string {
+	variables := map[string]string{
+		"cluster":               clusterCode,
+		"rate_window":           config.RateWindow,
+		"job_id_label":          config.JobIDLabel,
+		"user_label":            config.UserLabel,
+		"node_label":            config.NodeLabel,
+		"role_label":            config.RoleLabel,
+		"hpc_selector":          jobMetricSelector(clusterCode, config, user, node),
+		"unified_selector":      unifiedExporterJobMetricSelector(clusterCode, user),
+		"unified_node_selector": unifiedExporterNodeJobMetricSelector(clusterCode, user, node),
+	}
+	if user != "" {
+		variables["user"] = user
+		variables["user_matcher"] = config.UserLabel + `="` + escapePrometheusLabelValue(user) + `"`
+		variables["unified_user_matcher"] = `user="` + escapePrometheusLabelValue(user) + `"`
+	} else {
+		variables["user"] = ""
+		variables["user_matcher"] = ""
+		variables["unified_user_matcher"] = ""
+	}
+	if node != "" {
+		variables["hostname"] = node
+		variables["node"] = node
+		variables["node_matcher"] = config.NodeLabel + `="` + escapePrometheusLabelValue(node) + `"`
+		variables["unified_node_matcher"] = `instance=~"` + escapePrometheusLabelValue(node) + `:.*"`
+	} else {
+		variables["hostname"] = ""
+		variables["node"] = ""
+		variables["node_matcher"] = ""
+		variables["unified_node_matcher"] = ""
+	}
+	return renderMetricQueryWithVariables(query, variables)
+}
+
 func queryGPUDeviceSnapshots(c *gin.Context, dataSource models.DataSource, clusterCode string, node string) map[string]gpuDeviceSnapshot {
 	matchers := []string{`site="` + escapePrometheusLabelValue(clusterCode) + `"`}
 	if node != "" {
@@ -865,9 +955,9 @@ func escapePrometheusLabelValue(value string) string {
 	return value
 }
 
-func jobMonitoringCacheKey(clusterID uint, user string, node string, sortBy string, sortOrder string, page int, pageSize int, rateWindow string) string {
+func jobMonitoringCacheKey(clusterID uint, user string, node string, sortBy string, sortOrder string, page int, pageSize int, rateWindow string, querySignature string) string {
 	parts := []string{
-		fmt.Sprintf("ops:jobs:monitoring:v4:%d", clusterID),
+		fmt.Sprintf("ops:jobs:monitoring:v5:%d", clusterID),
 		strings.ReplaceAll(user, ":", "_"),
 		strings.ReplaceAll(node, ":", "_"),
 		strings.ReplaceAll(sortBy, ":", "_"),
@@ -875,8 +965,17 @@ func jobMonitoringCacheKey(clusterID uint, user string, node string, sortBy stri
 		strconv.Itoa(page),
 		strconv.Itoa(pageSize),
 		strings.ReplaceAll(rateWindow, ":", "_"),
+		querySignature,
 	}
 	return strings.Join(parts, ":")
+}
+
+func jobMonitoringQuerySignature(queries []JobMonitoringQuery) string {
+	parts := make([]string, 0, len(queries))
+	for _, item := range queries {
+		parts = append(parts, fmt.Sprintf("%s:%t:%s", item.Kind, item.Enabled, item.Query))
+	}
+	return monitoringRangeQueryHash(strings.Join(parts, "|"))
 }
 
 func topJobs(items []JobMonitoringItem, sortBy string, limit int) []JobMonitoringItem {
@@ -996,6 +1095,22 @@ func configBool(config map[string]any, key string, fallback bool) bool {
 		return parsed
 	default:
 		return fallback
+	}
+}
+
+func configText(config map[string]any, key string) string {
+	if config == nil {
+		return ""
+	}
+	value, ok := config[key]
+	if !ok || value == nil {
+		return ""
+	}
+	switch typed := value.(type) {
+	case string:
+		return strings.TrimSpace(typed)
+	default:
+		return strings.TrimSpace(fmt.Sprint(typed))
 	}
 }
 

@@ -45,6 +45,8 @@
 - `display_type: "table"` 使用一组 instant query 合并成表格，适合 Storage Pool、物理盘、Fileset 等带标签维度的数据。
 - 表格块可配置 `page_size` 和 `page_sizes`，前端会按模板决定默认每页条数和分页可选项。
 - 表格列支持 `format: "bytes"`、`ratio_percent`、`percent`、`number`、`status` 等前端格式化。
-- `job_panel.config.job_monitoring` 用于作业监控页配置，支持 `idle_cpu_usage_percent`、`overloaded_cpu_usage_percent`、`show_unbounded_memory` 和 `columns`。
+- `job_panel.config.job_monitoring` 用于作业监控页配置，支持 `idle_cpu_usage_percent`、`overloaded_cpu_usage_percent`、`show_unbounded_memory`、`columns` 和 `queries`。
+- `job_monitoring.queries` 定义作业明细聚合用的 PromQL，每项包含 `kind`、`title`、`query`、`enabled`、`description`；后端按 `kind` 将多条查询结果归并到同一个 Job。
+- 作业查询支持变量：`$cluster`、`$rate_window`、`$job_id_label`、`$user_label`、`$node_label`、`$role_label`、`$hpc_selector`、`$unified_selector`、`$unified_node_selector`。
 
 新模板文件只维护 `blocks`。历史数据库里的旧 `panels/trends` 会在后端启动迁移中一次性转成 `blocks`，后续不再作为运行时配置格式维护。

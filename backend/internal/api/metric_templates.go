@@ -1132,7 +1132,23 @@ func defaultJobMonitoringTemplateConfig() models.JSONB {
 			models.JSONB{"key": "gpu_identity", "title": "GPU 序号", "enabled": true},
 			models.JSONB{"key": "observed_at", "title": "观测时间", "enabled": true},
 		},
+		"queries": defaultJobMonitoringTemplateQueries(),
 	}
+}
+
+func defaultJobMonitoringTemplateQueries() []any {
+	queries := defaultJobMonitoringQueries()
+	items := make([]any, 0, len(queries))
+	for _, query := range queries {
+		items = append(items, models.JSONB{
+			"kind":        query.Kind,
+			"title":       query.Title,
+			"query":       query.Query,
+			"enabled":     query.Enabled,
+			"description": query.Description,
+		})
+	}
+	return items
 }
 
 func defaultMonitoringPanelGroups() []MonitoringPanelGroup {

@@ -23,11 +23,20 @@ export interface JobMonitoringColumn {
   enabled: boolean
 }
 
+export interface JobMonitoringQuery {
+  kind: string
+  title: string
+  query: string
+  enabled: boolean
+  description?: string
+}
+
 export interface JobMonitoringConfig {
   idle_cpu_usage_percent: number
   overloaded_cpu_usage_percent: number
   show_unbounded_memory: boolean
   columns: JobMonitoringColumn[]
+  queries: JobMonitoringQuery[]
 }
 
 export interface JobMonitoringItem {
