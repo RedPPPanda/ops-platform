@@ -1080,6 +1080,8 @@ func monitoringImportTableBlock(key string, title string, description string, ro
 		"row_key":           rowKey,
 		"queries":           queries,
 		"columns":           columns,
+		"page_size":         50,
+		"page_sizes":        []any{20, 50, 100, 200},
 		"cache_enabled":     true,
 		"cache_mode":        "prefer_cache",
 		"cache_ttl_seconds": 60,

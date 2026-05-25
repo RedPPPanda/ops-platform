@@ -85,6 +85,8 @@
             "cache_mode": "prefer_cache",
             "cache_ttl_seconds": 60,
             "stale_ttl_seconds": 1800,
+            "page_size": 20,
+            "page_sizes": [10, 20, 50, 100],
             "row_key": ["filesystem", "pool"],
             "queries": {
               "info": "cluster_ext_gpfs_api_storage_pool_info{site=\"$cluster\"}",
@@ -120,6 +122,8 @@
             "cache_mode": "prefer_cache",
             "cache_ttl_seconds": 60,
             "stale_ttl_seconds": 1800,
+            "page_size": 50,
+            "page_sizes": [20, 50, 100, 200],
             "row_key": ["recovery_group", "pdisk"],
             "queries": {
               "state": "cluster_ext_gpfs_api_pdisk_state{site=\"$cluster\"}",

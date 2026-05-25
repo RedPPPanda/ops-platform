@@ -41,7 +41,7 @@
   - 支持优先级、启用状态、自定义标签映射、状态时效和 PromQL 面板模板
 - 监控模板 `MetricTemplate`：
   - 独立管理监控展示配置，当前承载集群监控、节点健康、节点详情、GPU、硬件、GPFS、作业等监控视图
-  - 面板模板统一使用 `blocks` 配置，支持 `line_chart` 趋势图和 `table` 列表块；历史库中的旧 `panels/trends` 仅通过启动迁移一次性转为 `blocks`
+  - 面板模板统一使用 `blocks` 配置，支持 `line_chart` 趋势图和 `table` 列表块；表格块可配置 `page_size/page_sizes` 控制默认分页和可选分页；历史库中的旧 `panels/trends` 仅通过启动迁移一次性转为 `blocks`
   - 支持全局、集群、角色、节点、标签选择器绑定
   - 节点健康列表使用 `node_health_table.columns` 配置动态列，节点详情使用 `node_panel.blocks` 配置摘要指标
   - 支持从 `configs/monitoring-templates/*.json` 导入集群专用模板，例如 `unified_exporter.json`
@@ -68,7 +68,7 @@
   - 拆分为集群监控和节点监控
   - 顶部下拉选择集群，不再使用左侧集群表占用主内容空间
   - 集群监控展示内容由绑定的监控模板 `blocks` 决定，不再在前端硬编码 GPFS Storage Pool、物理盘等表格
-  - GPFS 等表格块使用 instant query 缓存，前端限制表格查询并发；模板块可配置 `cache_enabled`、`cache_mode`、`cache_ttl_seconds`、`stale_ttl_seconds`，支持优先读 Redis 并后台刷新
+  - GPFS 等表格块使用 instant query 缓存，前端限制表格查询并发；模板块可配置 `page_size/page_sizes`、`cache_enabled`、`cache_mode`、`cache_ttl_seconds`、`stale_ttl_seconds`，支持分页展示、优先读 Redis 并后台刷新
   - 节点健康以分页列表展示，优先复用 `MetricTemplate node_health_table`
   - 查询通过集群或节点绑定的 MetricProfile 自动选择 Prometheus 数据源
   - 折线图支持图例、最小/最大值和鼠标 hover 查看具体时间点
@@ -86,6 +86,7 @@
   - 内存申请量缺失时显示为未设置，不计算内存申请使用率
   - 支持 Job GPU 申请数、GPU 显存、GPU 进程和 GPU UUID 展示，GPU 数据来自 `node_ext_slurm_job_gpu_*` 与 `node_ext_gpu_process_memory_used_bytes`
   - 支持集群、用户、节点筛选和 CPU/内存/IO/GPU TOP5，并初步标记疑似闲置/超用 Job
+  - 作业明细使用后端全量排序和分页，长节点列表、程序、节点类型、GPU 标识会在表格内截断并通过悬浮提示查看完整值
   - 当前已验证瀚海22，瀚海20/25 未采集 `hpc_job_*` 时显示为空数据
 - 仪表盘：
   - 读取真实集群数、节点数和节点状态分布

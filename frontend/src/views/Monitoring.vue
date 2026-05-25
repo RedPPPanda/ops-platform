@@ -116,7 +116,7 @@
                       background
                       layout="total, sizes, prev, pager, next"
                       :total="tableBlockRows[block.key]?.length || 0"
-                      :page-sizes="[20, 50, 100, 200]"
+                      :page-sizes="tableBlockPageSizesOptions(block)"
                       :current-page="tableBlockPage(block)"
                       :page-size="tableBlockPageSize(block)"
                       @current-change="setTableBlockPage(block, $event)"
@@ -242,14 +242,19 @@ import { getMonitoringPanelGroups, type MonitoringPanelGroup, type MonitoringTab
 import { getDataSources, type DataSourceItem } from '../api/datasources'
 
 const pageSize = 100
+const defaultClusterCode = 'hanhai20'
+const monitoringClusterStorageKey = 'ops.monitoring.cluster_id'
+const monitoringModeStorageKey = 'ops.monitoring.mode'
+const monitoringTrendGroupStorageKey = 'ops.monitoring.trend_group'
+const monitoringTrendRangeStorageKey = 'ops.monitoring.trend_range'
 const clustersLoading = ref(false)
 const loading = ref(false)
 const nodesLoading = ref(false)
 const trendsLoading = ref(false)
-const monitorMode = ref<'cluster' | 'node'>('cluster')
-const trendRange = ref('1h')
+const monitorMode = ref<'cluster' | 'node'>(storedString(monitoringModeStorageKey, 'cluster') === 'node' ? 'node' : 'cluster')
+const trendRange = ref(storedString(monitoringTrendRangeStorageKey, '1h'))
 const autoRefreshSeconds = ref(0)
-const activeTrendGroup = ref('system_resource')
+const activeTrendGroup = ref(storedString(monitoringTrendGroupStorageKey, 'system_resource'))
 const clusters = ref<ClusterItem[]>([])
 const nodes = ref<NodeItem[]>([])
 const nodeMetricColumns = ref<NodeTableMetricColumn[]>([])
@@ -373,7 +378,11 @@ async function loadClusters() {
     clusters.value = clusterRes.items
     dataSources.value = dataSourceRes.items
     if (!selectedClusterID.value && clusters.value.length) {
-      selectedClusterID.value = clusters.value[0].id
+      const storedClusterID = storedNumber(monitoringClusterStorageKey)
+      const storedCluster = clusters.value.find((item) => item.id === storedClusterID)
+      const defaultCluster = clusters.value.find((item) => item.code === defaultClusterCode) || clusters.value[0]
+      selectedClusterID.value = storedCluster?.id || defaultCluster.id
+      storeNumber(monitoringClusterStorageKey, selectedClusterID.value)
       applyDataSourceAutoRefresh()
       await loadMonitoring()
     }
@@ -621,7 +630,21 @@ function tableBlockPage(block: MonitoringTemplateBlock) {
 }
 
 function tableBlockPageSize(block: MonitoringTemplateBlock) {
-  return tableBlockPageSizes.value[block.key] || 50
+  return tableBlockPageSizes.value[block.key] || normalizedTableBlockPageSize(block)
+}
+
+function tableBlockPageSizesOptions(block: MonitoringTemplateBlock) {
+  const configured = Array.isArray(block.page_sizes)
+    ? block.page_sizes.map((item) => Number(item)).filter((item) => Number.isFinite(item) && item > 0)
+    : []
+  const pageSize = normalizedTableBlockPageSize(block)
+  const values = configured.length ? configured : [20, 50, 100, 200]
+  return [...new Set([pageSize, ...values])].sort((left, right) => left - right)
+}
+
+function normalizedTableBlockPageSize(block: MonitoringTemplateBlock) {
+  const configured = Number(block.page_size)
+  return Number.isFinite(configured) && configured > 0 ? configured : 50
 }
 
 function setTableBlockPage(block: MonitoringTemplateBlock, page: number) {
@@ -697,12 +720,14 @@ async function runWithConcurrency<T, R>(items: T[], limit: number, worker: (item
 function handleClusterChange() {
   nodePage.value = 1
   activeNodeRole.value = 'all'
+  if (selectedClusterID.value) storeNumber(monitoringClusterStorageKey, selectedClusterID.value)
   applyDataSourceAutoRefresh()
   loadMonitoring()
   resetAutoRefreshTimer()
 }
 
 function handleMonitorModeChange() {
+  storeString(monitoringModeStorageKey, monitorMode.value)
   if (monitorMode.value === 'cluster') {
     loadTrends()
   }
@@ -906,6 +931,28 @@ function formatTime(value?: string | null) {
   return new Date(value).toLocaleString()
 }
 
+function storedNumber(key: string) {
+  if (typeof window === 'undefined') return undefined
+  const value = Number(window.localStorage.getItem(key))
+  return Number.isFinite(value) && value > 0 ? value : undefined
+}
+
+function storedString(key: string, fallback: string) {
+  if (typeof window === 'undefined') return fallback
+  const value = window.localStorage.getItem(key)
+  return value || fallback
+}
+
+function storeNumber(key: string, value: number) {
+  if (typeof window === 'undefined') return
+  window.localStorage.setItem(key, String(value))
+}
+
+function storeString(key: string, value: string) {
+  if (typeof window === 'undefined') return
+  window.localStorage.setItem(key, value)
+}
+
 function defaultTrendCards(status = 'normal', message = ''): TrendCard[] {
   return activeTrendDefinitions.value.map((definition) => ({ ...definition, points: [], status, message }))
 }
@@ -934,6 +981,10 @@ function normalizeTemplateBlocks(blocks: MonitoringTemplateBlock[]) {
       display_type: block.display_type || block.type || '',
       row_key: Array.isArray(block.row_key) ? block.row_key.map(String) : [],
       queries: block.queries || {},
+      page_size: Number.isFinite(Number(block.page_size)) && Number(block.page_size) > 0 ? Number(block.page_size) : undefined,
+      page_sizes: Array.isArray(block.page_sizes)
+        ? block.page_sizes.map((item) => Number(item)).filter((item) => Number.isFinite(item) && item > 0)
+        : undefined,
       columns: (block.columns || []).map((column) => ({
         ...column,
         key: String(column.key || ''),
@@ -1100,6 +1151,8 @@ function dataSourceAutoRefreshSeconds(config: Record<string, unknown>) {
 }
 
 watch(autoRefreshSeconds, resetAutoRefreshTimer)
+watch(trendRange, (value) => storeString(monitoringTrendRangeStorageKey, value))
+watch(activeTrendGroup, (value) => storeString(monitoringTrendGroupStorageKey, value))
 
 onMounted(async () => {
   await loadClusters()

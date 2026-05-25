@@ -69,6 +69,8 @@ export interface MonitoringTemplateBlock {
   queries?: Record<string, string>
   columns?: MonitoringTableColumn[]
   height?: number | string
+  page_size?: number
+  page_sizes?: number[]
   cache_enabled?: boolean
   cache_mode?: 'prefer_cache' | 'cache_first'
   cache_ttl_seconds?: number

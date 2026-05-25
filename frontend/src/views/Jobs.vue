@@ -60,7 +60,7 @@
             <strong>{{ formatCores(summary.total_cpu) }}</strong>
           </div>
           <div class="summary-item primary">
-            <span>RSS 内存</span>
+            <span>进程 RSS 汇总</span>
             <strong>{{ formatBytes(summary.total_memory) }}</strong>
           </div>
           <div class="summary-item">
@@ -145,14 +145,26 @@
             </template>
           </el-table-column>
           <el-table-column label="节点" min-width="220" show-overflow-tooltip sortable :sort-method="listSortMethod('nodes')">
-            <template #default="{ row }">{{ compactList(row.nodes) }}</template>
+            <template #default="{ row }">
+              <el-tooltip :content="fullList(row.nodes)" placement="top" :disabled="!hasHiddenListItems(row.nodes)">
+                <span class="list-value">{{ compactList(row.nodes) }}</span>
+              </el-tooltip>
+            </template>
           </el-table-column>
           <el-table-column label="程序" min-width="140" show-overflow-tooltip sortable :sort-method="listSortMethod('programs')">
-            <template #default="{ row }">{{ compactList(row.programs) }}</template>
+            <template #default="{ row }">
+              <el-tooltip :content="fullList(row.programs)" placement="top" :disabled="!hasHiddenListItems(row.programs)">
+                <span class="list-value">{{ compactList(row.programs) }}</span>
+              </el-tooltip>
+            </template>
           </el-table-column>
           <el-table-column prop="partition" label="分区" min-width="100" show-overflow-tooltip sortable />
           <el-table-column label="节点类型" min-width="120" sortable :sort-method="listSortMethod('roles')">
-            <template #default="{ row }">{{ compactList(row.roles) }}</template>
+            <template #default="{ row }">
+              <el-tooltip :content="fullList(row.roles)" placement="top" :disabled="!hasHiddenListItems(row.roles)">
+                <span class="list-value">{{ compactList(row.roles) }}</span>
+              </el-tooltip>
+            </template>
           </el-table-column>
           <el-table-column prop="cpu" label="CPU 使用核数" width="130" sortable="custom">
             <template #default="{ row }">{{ formatCores(row.cpu) }}</template>
@@ -167,7 +179,12 @@
           <el-table-column prop="cpu_usage_percent" label="CPU 使用率" width="120" sortable="custom">
             <template #default="{ row }">{{ formatPercent(row.cpu_usage_percent) }}</template>
           </el-table-column>
-          <el-table-column prop="memory" label="RSS 内存" width="130" sortable="custom">
+          <el-table-column prop="memory" width="140" sortable="custom">
+            <template #header>
+              <el-tooltip content="按作业内进程 RSS 求和，可能重复计算共享内存页，不等同于独占内存。">
+                <span>进程 RSS 汇总</span>
+              </el-tooltip>
+            </template>
             <template #default="{ row }">{{ formatBytes(row.memory) }}</template>
           </el-table-column>
           <el-table-column prop="allocated_memory" label="内存申请" width="110" sortable="custom">
@@ -198,7 +215,11 @@
             sortable
             :sort-method="listSortMethod(showGPUUUID ? 'gpu_uuids' : 'gpu_indexes')"
           >
-            <template #default="{ row }">{{ compactList(gpuIdentityValues(row)) }}</template>
+            <template #default="{ row }">
+              <el-tooltip :content="fullList(gpuIdentityValues(row))" placement="top" :disabled="!hasHiddenListItems(gpuIdentityValues(row))">
+                <span class="list-value">{{ compactList(gpuIdentityValues(row)) }}</span>
+              </el-tooltip>
+            </template>
           </el-table-column>
           <el-table-column prop="observed_at" label="观测时间" min-width="170" sortable>
             <template #default="{ row }">{{ formatTime(row.observed_at) }}</template>
@@ -212,7 +233,7 @@
             :page-sizes="[50, 100, 200, 500]"
             v-model:current-page="jobPage"
             v-model:page-size="jobPageSize"
-            @current-change="loadData"
+            @current-change="handleJobPageChange"
             @size-change="handleJobPageSizeChange"
           />
         </div>
@@ -235,17 +256,24 @@ import { getClusters, type ClusterItem } from '../api/assets'
 import { getJobMonitoring, type JobMonitoringItem, type JobMonitoringResponse } from '../api/jobs'
 
 const loading = ref(false)
+const defaultClusterCode = 'hanhai20'
+const jobsClusterStorageKey = 'ops.jobs.cluster_id'
+const jobsPageStorageKey = 'ops.jobs.page'
+const jobsPageSizeStorageKey = 'ops.jobs.page_size'
+const jobsSortByStorageKey = 'ops.jobs.sort_by'
+const jobsSortOrderStorageKey = 'ops.jobs.sort_order'
 const clusters = ref<ClusterItem[]>([])
 const clusterID = ref<number>()
 const user = ref('')
 const node = ref('')
-const sortBy = ref('cpu')
-const sortOrder = ref<'asc' | 'desc'>('desc')
+const sortBy = ref(storedString(jobsSortByStorageKey, 'cpu'))
+const sortOrder = ref<'asc' | 'desc'>(storedString(jobsSortOrderStorageKey, 'desc') === 'asc' ? 'asc' : 'desc')
 const showGPUUUID = ref(false)
 const rankingTab = ref<'cpu' | 'memory' | 'io' | 'gpu'>('cpu')
 const response = ref<JobMonitoringResponse | null>(null)
-const jobPage = ref(1)
-const jobPageSize = ref(100)
+const jobPage = ref(storedNumber(jobsPageStorageKey) || 1)
+const jobPageSize = ref(storedNumber(jobsPageSizeStorageKey) || 100)
+let initialized = false
 
 const summary = computed(() => response.value?.summary || {
   running_jobs: 0,
@@ -282,8 +310,11 @@ async function loadClusters() {
   const result = await getClusters({ page: 1, page_size: 100 })
   clusters.value = result.items
   if (!clusterID.value) {
-    const hanhai22 = result.items.find((item) => item.code === 'hanhai22')
-    clusterID.value = hanhai22?.id || result.items[0]?.id
+    const storedClusterID = storedNumber(jobsClusterStorageKey)
+    const storedCluster = result.items.find((item) => item.id === storedClusterID)
+    const defaultCluster = result.items.find((item) => item.code === defaultClusterCode) || result.items[0]
+    clusterID.value = storedCluster?.id || defaultCluster?.id
+    if (clusterID.value) storeNumber(jobsClusterStorageKey, clusterID.value)
   }
 }
 
@@ -309,6 +340,13 @@ async function loadData() {
 
 function handleJobPageSizeChange() {
   jobPage.value = 1
+  storeNumber(jobsPageStorageKey, jobPage.value)
+  storeNumber(jobsPageSizeStorageKey, jobPageSize.value)
+  loadData()
+}
+
+function handleJobPageChange() {
+  storeNumber(jobsPageStorageKey, jobPage.value)
   loadData()
 }
 
@@ -399,6 +437,15 @@ function compactList(values?: string[]) {
   return `${values.slice(0, 4).join(', ')} 等 ${values.length} 个`
 }
 
+function fullList(values?: string[]) {
+  if (!values || values.length === 0) return '-'
+  return values.join(', ')
+}
+
+function hasHiddenListItems(values?: string[]) {
+  return Boolean(values && values.length > 4)
+}
+
 function rankingSortMethod(left: JobMonitoringItem, right: JobMonitoringItem) {
   return rankingMetricRawValue(left) - rankingMetricRawValue(right)
 }
@@ -462,18 +509,47 @@ function allocationHelp(value?: string) {
 }
 
 watch([clusterID, user, node, sortBy, sortOrder], () => {
+  if (!initialized) return
   jobPage.value = 1
+  if (clusterID.value) storeNumber(jobsClusterStorageKey, clusterID.value)
+  storeNumber(jobsPageStorageKey, jobPage.value)
+  storeNumber(jobsPageSizeStorageKey, jobPageSize.value)
+  storeString(jobsSortByStorageKey, sortBy.value)
+  storeString(jobsSortOrderStorageKey, sortOrder.value)
   loadData()
 })
 
 onMounted(async () => {
   try {
     await loadClusters()
+    initialized = true
     await loadData()
   } catch (error) {
     ElMessage.error('加载集群失败')
   }
 })
+
+function storedNumber(key: string) {
+  if (typeof window === 'undefined') return undefined
+  const value = Number(window.localStorage.getItem(key))
+  return Number.isFinite(value) && value > 0 ? value : undefined
+}
+
+function storedString(key: string, fallback: string) {
+  if (typeof window === 'undefined') return fallback
+  const value = window.localStorage.getItem(key)
+  return value || fallback
+}
+
+function storeNumber(key: string, value: number) {
+  if (typeof window === 'undefined') return
+  window.localStorage.setItem(key, String(value))
+}
+
+function storeString(key: string, value: string) {
+  if (typeof window === 'undefined') return
+  window.localStorage.setItem(key, value)
+}
 </script>
 
 <style scoped>
@@ -602,6 +678,12 @@ onMounted(async () => {
 
 .job-table {
   margin-top: 0;
+}
+
+.list-value {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
 }
 
 .meta-line {
