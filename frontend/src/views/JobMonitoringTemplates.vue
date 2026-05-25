@@ -31,7 +31,34 @@
               </el-form-item>
             </div>
 
-            <el-tabs v-model="activeConfigTab" class="config-subtabs" stretch>
+            <div class="template-help">
+              <div class="help-block">
+                <div class="help-title">模板语法</div>
+                <div class="help-text">
+                  使用 <code v-pre>{{ field }}</code> 引用字段，使用 <code v-pre>{{ field|formatter }}</code> 套用格式化方式，例如 <code v-pre>{{ cpu|cores }}</code> 表示把 CPU 使用核数按“核数”格式显示。
+                </div>
+              </div>
+              <div class="help-block">
+                <div class="help-title">悬浮提示变量</div>
+                <div class="help-text">
+                  “悬浮提示模板”引用的是“悬浮变量配置”里的 <code>name</code>，每个变量通过 <code>source</code> 指向作业字段；派生字段模板则直接引用作业字段。
+                </div>
+              </div>
+              <div class="help-block help-block-wide">
+                <div class="help-title">可用字段</div>
+                <div class="help-tags">
+                  <el-tag v-for="item in knownColumnOptions" :key="item.key" size="small" effect="plain">{{ item.key }} / {{ item.title }}</el-tag>
+                </div>
+              </div>
+              <div class="help-block help-block-wide">
+                <div class="help-title">可用格式化器</div>
+                <div class="help-tags">
+                  <el-tag v-for="item in formatterOptions" :key="item.key" size="small" effect="plain" type="info">{{ item.key }} / {{ item.title }}</el-tag>
+                </div>
+              </div>
+            </div>
+
+            <el-tabs v-model="activeConfigTab" class="config-subtabs" stretch @tab-click="rememberConfigScroll" @tab-change="restoreConfigScroll">
               <el-tab-pane label="展示字段" name="columns">
                 <div class="section-header">
                   <span>字段与悬浮提示</span>
@@ -157,7 +184,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { getMetricTemplates, updateMetricTemplate, type MetricTemplateItem } from '../api/metricTemplates'
@@ -262,10 +289,19 @@ const knownQueryKinds = [
   ['hpc_info', 'HPC 标签信息兼容'],
   ['slurm_info', '旧 Slurm 程序信息兼容'],
 ].map(([kind, title]) => ({ kind, title }))
+const formatterOptions = [
+  { key: 'bytes', title: '字节自适应单位' },
+  { key: 'cores', title: 'CPU 核数' },
+  { key: 'percent', title: '百分比' },
+  { key: 'rate', title: '速率自适应单位' },
+  { key: 'integer', title: '整数' },
+  { key: 'list', title: '列表拼接' },
+]
 const config = reactive<JobConfig>(defaultConfig())
 const configText = ref('')
 const editorMode = ref<'visual' | 'json'>('visual')
 const activeConfigTab = ref<'columns' | 'derived' | 'queries'>('columns')
+const configTabScrollTop = ref(0)
 
 const currentTemplate = computed(() => templates.value.find((item) => item.id === selectedTemplateID.value))
 
@@ -470,6 +506,19 @@ function handleEditorTabChange(name: string | number) {
     return
   }
   syncJSONToVisual()
+}
+
+function rememberConfigScroll() {
+  configTabScrollTop.value = window.scrollY
+}
+
+function restoreConfigScroll() {
+  const top = configTabScrollTop.value
+  nextTick(() => {
+    window.requestAnimationFrame(() => {
+      window.scrollTo({ top, left: window.scrollX, behavior: 'auto' })
+    })
+  })
 }
 
 function normalizeQueries(rawQueries: unknown[]) {
@@ -792,6 +841,54 @@ onMounted(loadData)
   font-size: 12px;
 }
 
+.template-help {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--ops-border);
+  border-radius: 8px;
+  background: #fbfcfe;
+  min-width: 0;
+}
+
+.help-block {
+  min-width: 0;
+}
+
+.help-block-wide {
+  grid-column: 1 / -1;
+}
+
+.help-title {
+  margin-bottom: 6px;
+  color: var(--ops-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.help-text {
+  color: var(--ops-text-muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.help-text code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #eef2f7;
+  color: var(--ops-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+}
+
+.help-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
 .column-toolbar {
   display: flex;
   justify-content: flex-end;
@@ -875,6 +972,10 @@ onMounted(loadData)
 
   .section-actions {
     justify-content: flex-start;
+  }
+
+  .template-help {
+    grid-template-columns: 1fr;
   }
 
   .form-grid {
