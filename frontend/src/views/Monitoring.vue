@@ -790,24 +790,11 @@ function normalizeTrendGroups(groups: MonitoringPanelGroup[]): TrendGroup[] {
     .filter((group) => monitorMode.value === 'cluster' || group.type !== 'storage_panel')
     .map((group) => {
       const templateBlocks = normalizeTemplateBlocks(group.blocks || [])
-      const panelBlocks = templateBlocks.length
-        ? []
-        : (group.panels || [])
-            .filter((panel) => panel.key && panel.query)
-            .map((panel) => normalizeLineChartBlock({
-              key: panel.key,
-              title: panel.title || panel.key,
-              type: 'line_chart',
-              display_type: 'line_chart',
-              unit: panel.unit || '',
-              query: panel.query,
-              node_query: panel.node_query || panel.query,
-            }))
       return {
         type: group.type,
         title: group.title,
         description: group.description,
-        blocks: templateBlocks.length ? templateBlocks : panelBlocks,
+        blocks: templateBlocks,
       }
     })
     .filter((group) => group.type && group.blocks.length)

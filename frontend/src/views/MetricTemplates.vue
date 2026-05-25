@@ -108,7 +108,7 @@
       </el-tab-pane>
     </el-tabs>
 
-    <el-dialog v-model="templateDialogVisible" :title="editingTemplate ? '编辑模板' : '新建模板'" width="820px">
+    <el-dialog v-model="templateDialogVisible" :title="editingTemplate ? '编辑模板' : '新建模板'" width="1080px">
       <el-form label-width="100px" class="template-form">
         <div class="form-grid">
           <el-form-item label="名称"><el-input v-model="templateForm.name" /></el-form-item>
@@ -120,7 +120,90 @@
           <el-form-item label="启用"><el-switch v-model="templateForm.enabled" /></el-form-item>
         </div>
         <el-form-item label="说明"><el-input v-model="templateForm.description" /></el-form-item>
-        <el-form-item label="模板配置">
+        <el-form-item v-if="usesBlockEditor" label="面板标题"><el-input v-model="templateConfigTitle" @input="syncVisualConfigToText" /></el-form-item>
+        <el-tabs v-if="usesBlockEditor" v-model="templateEditorMode" class="config-editor-tabs">
+          <el-tab-pane label="展示块" name="visual">
+            <div class="blocks-editor">
+              <div class="blocks-toolbar">
+                <el-button size="small" type="primary" @click="addTemplateBlock('line_chart')">新增折线图</el-button>
+                <el-button size="small" @click="addTemplateBlock('table')">新增表格</el-button>
+              </div>
+              <el-table :data="templateBlocks" size="small" border>
+                <el-table-column type="index" width="48" />
+                <el-table-column prop="key" label="Key" width="150">
+                  <template #default="{ row }"><el-input v-model="row.key" size="small" @input="syncVisualConfigToText" /></template>
+                </el-table-column>
+                <el-table-column prop="title" label="名称" width="160">
+                  <template #default="{ row }"><el-input v-model="row.title" size="small" @input="syncVisualConfigToText" /></template>
+                </el-table-column>
+                <el-table-column label="模式" width="120">
+                  <template #default="{ row }">
+                    <el-select v-model="row.display_type" size="small" @change="handleBlockDisplayTypeChange(row)">
+                      <el-option label="折线图" value="line_chart" />
+                      <el-option label="表格" value="table" />
+                      <el-option label="状态值" value="stat" />
+                      <el-option label="状态" value="status" />
+                    </el-select>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="unit" label="单位" width="90">
+                  <template #default="{ row }"><el-input v-model="row.unit" size="small" @input="syncVisualConfigToText" /></template>
+                </el-table-column>
+                <el-table-column label="PromQL / 查询配置" min-width="320">
+                  <template #default="{ row }">
+                    <el-input
+                      v-if="row.display_type !== 'table'"
+                      v-model="row.query"
+                      size="small"
+                      type="textarea"
+                      :rows="2"
+                      @input="syncVisualConfigToText"
+                    />
+                    <el-input
+                      v-else
+                      v-model="row.queries_text"
+                      size="small"
+                      type="textarea"
+                      :rows="3"
+                      placeholder='{"value":"metric{site=\"$cluster\"}"}'
+                      @input="syncVisualConfigToText"
+                    />
+                  </template>
+                </el-table-column>
+                <el-table-column label="节点 PromQL / 表格列" min-width="280">
+                  <template #default="{ row }">
+                    <el-input
+                      v-if="row.display_type !== 'table'"
+                      v-model="row.node_query"
+                      size="small"
+                      type="textarea"
+                      :rows="2"
+                      @input="syncVisualConfigToText"
+                    />
+                    <el-input
+                      v-else
+                      v-model="row.columns_text"
+                      size="small"
+                      type="textarea"
+                      :rows="3"
+                      placeholder='[{"key":"name","title":"名称","source":"label","label":"name"}]'
+                      @input="syncVisualConfigToText"
+                    />
+                  </template>
+                </el-table-column>
+                <el-table-column label="操作" width="76" fixed="right">
+                  <template #default="{ $index }">
+                    <el-button size="small" type="danger" @click="removeTemplateBlock($index)">删除</el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
+            </div>
+          </el-tab-pane>
+          <el-tab-pane label="JSON" name="json">
+            <el-input v-model="templateConfigText" type="textarea" :rows="16" :placeholder="templatePlaceholder" @change="syncTextToVisualConfig" />
+          </el-tab-pane>
+        </el-tabs>
+        <el-form-item v-else label="模板配置">
           <el-input v-model="templateConfigText" type="textarea" :rows="14" :placeholder="templatePlaceholder" />
         </el-form-item>
       </el-form>
@@ -277,6 +360,9 @@ const diagnosingTemplate = ref<MetricTemplateItem | null>(null)
 const diagnosingItem = ref<TemplateConfigItem | null>(null)
 const diagnoseResult = ref<DiagnoseMetricTemplateResponse | null>(null)
 const templateConfigText = ref('{}')
+const templateEditorMode = ref<'visual' | 'json'>('visual')
+const templateConfigTitle = ref('')
+const templateBlocks = ref<TemplateBlockDraft[]>([])
 const selectorText = ref('{}')
 
 interface TemplateConfigItem {
@@ -288,6 +374,21 @@ interface TemplateConfigItem {
   node_query?: string
   ttl_seconds?: number
   description?: string
+}
+
+interface TemplateBlockDraft {
+  key: string
+  title: string
+  type: string
+  display_type: string
+  unit: string
+  query: string
+  node_query: string
+  ttl_seconds?: number
+  row_key_text: string
+  queries_text: string
+  columns_text: string
+  description: string
 }
 
 const templateTypeOptions = [
@@ -339,6 +440,8 @@ const diagnoseNodes = computed(() => {
 const templatePlaceholder = computed(() => {
   return JSON.stringify(defaultTemplateConfig(templateForm.type), null, 2)
 })
+
+const usesBlockEditor = computed(() => templateForm.type !== 'node_health_table')
 
 async function loadData() {
   loading.value = true
@@ -398,6 +501,7 @@ function openTemplateCreate() {
   Object.assign(templateForm, { name: '', type: 'cluster_panel', enabled: true, config: {}, description: '' })
   const config = defaultTemplateConfig('cluster_panel')
   templateConfigText.value = JSON.stringify(config, null, 2)
+  hydrateTemplateEditor(config)
   templateDialogVisible.value = true
 }
 
@@ -411,6 +515,7 @@ function openTemplateEdit(item: MetricTemplateItem) {
     description: item.description,
   })
   templateConfigText.value = JSON.stringify(item.config || {}, null, 2)
+  hydrateTemplateEditor(item.config || {})
   templateDialogVisible.value = true
 }
 
@@ -418,10 +523,141 @@ function handleTemplateTypeChange(type: string) {
   if (!editingTemplate.value) {
     const config = defaultTemplateConfig(type)
     templateConfigText.value = JSON.stringify(config, null, 2)
+    hydrateTemplateEditor(config)
   }
 }
 
+function hydrateTemplateEditor(config: Record<string, unknown>) {
+  templateEditorMode.value = 'visual'
+  templateConfigTitle.value = String(config.title || '')
+  const blocks = Array.isArray(config.blocks) ? config.blocks : []
+  templateBlocks.value = blocks.map(blockDraftFromConfig)
+}
+
+function blockDraftFromConfig(raw: unknown): TemplateBlockDraft {
+  const block = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+  const displayType = String(block.display_type || block.type || 'line_chart')
+  return {
+    key: String(block.key || ''),
+    title: String(block.title || ''),
+    type: displayType,
+    display_type: displayType,
+    unit: String(block.unit || ''),
+    query: String(block.query || ''),
+    node_query: String(block.node_query || ''),
+    ttl_seconds: typeof block.ttl_seconds === 'number' ? block.ttl_seconds : undefined,
+    row_key_text: JSON.stringify(Array.isArray(block.row_key) ? block.row_key : [], null, 2),
+    queries_text: JSON.stringify(block.queries && typeof block.queries === 'object' ? block.queries : {}, null, 2),
+    columns_text: JSON.stringify(Array.isArray(block.columns) ? block.columns : [], null, 2),
+    description: String(block.description || ''),
+  }
+}
+
+function syncVisualConfigToText() {
+  const config: Record<string, unknown> = {
+    title: templateConfigTitle.value || templateTypeLabel(templateForm.type),
+    blocks: templateBlocks.value.map(blockConfigFromDraft).filter((block) => block.key),
+  }
+  templateConfigText.value = JSON.stringify(config, null, 2)
+}
+
+function syncTextToVisualConfig() {
+  if (!usesBlockEditor.value) return true
+  try {
+    const config = JSON.parse(templateConfigText.value || '{}')
+    hydrateTemplateEditor(config)
+    return true
+  } catch (error) {
+    ElMessage.error('模板配置必须是合法 JSON')
+    return false
+  }
+}
+
+function blockConfigFromDraft(draft: TemplateBlockDraft) {
+  const displayType = draft.display_type || draft.type || 'line_chart'
+  const block: Record<string, unknown> = {
+    key: draft.key.trim(),
+    title: draft.title.trim() || draft.key.trim(),
+    type: displayType,
+    display_type: displayType,
+  }
+  if (draft.description.trim()) block.description = draft.description.trim()
+  if (draft.unit.trim()) block.unit = draft.unit.trim()
+  if (draft.ttl_seconds) block.ttl_seconds = draft.ttl_seconds
+
+  if (displayType === 'table') {
+    block.row_key = parseJSONField(draft.row_key_text, [])
+    block.queries = parseJSONField(draft.queries_text, {})
+    block.columns = parseJSONField(draft.columns_text, [])
+  } else {
+    block.query = draft.query.trim()
+    if (draft.node_query.trim()) block.node_query = draft.node_query.trim()
+  }
+  return block
+}
+
+function parseJSONField<T>(text: string, fallback: T): T {
+  try {
+    return JSON.parse(text || JSON.stringify(fallback))
+  } catch (error) {
+    return fallback
+  }
+}
+
+function addTemplateBlock(type: 'line_chart' | 'table') {
+  if (type === 'table') {
+    templateBlocks.value.push({
+      key: `table_${templateBlocks.value.length + 1}`,
+      title: '新表格',
+      type: 'table',
+      display_type: 'table',
+      unit: '',
+      query: '',
+      node_query: '',
+      row_key_text: JSON.stringify(['name'], null, 2),
+      queries_text: JSON.stringify({ value: 'metric_name{site="$cluster"}' }, null, 2),
+      columns_text: JSON.stringify([{ key: 'name', title: '名称', source: 'label', label: 'name' }, { key: 'value', title: '值', source: 'metric', query: 'value', format: 'number' }], null, 2),
+      description: '',
+    })
+  } else {
+    templateBlocks.value.push({
+      key: `metric_${templateBlocks.value.length + 1}`,
+      title: '新折线图',
+      type: 'line_chart',
+      display_type: 'line_chart',
+      unit: '',
+      query: 'metric_name{site="$cluster"}',
+      node_query: '',
+      row_key_text: '[]',
+      queries_text: '{}',
+      columns_text: '[]',
+      description: '',
+    })
+  }
+  syncVisualConfigToText()
+}
+
+function removeTemplateBlock(index: number) {
+  templateBlocks.value.splice(index, 1)
+  syncVisualConfigToText()
+}
+
+function handleBlockDisplayTypeChange(row: TemplateBlockDraft) {
+  row.type = row.display_type
+  if (row.display_type === 'table' && row.queries_text === '{}') {
+    row.row_key_text = JSON.stringify(['name'], null, 2)
+    row.queries_text = JSON.stringify({ value: 'metric_name{site="$cluster"}' }, null, 2)
+    row.columns_text = JSON.stringify([{ key: 'name', title: '名称', source: 'label', label: 'name' }, { key: 'value', title: '值', source: 'metric', query: 'value', format: 'number' }], null, 2)
+  }
+  syncVisualConfigToText()
+}
+
 async function saveTemplate() {
+  if (usesBlockEditor.value && templateEditorMode.value === 'visual') {
+    syncVisualConfigToText()
+  } else if (usesBlockEditor.value) {
+    syncTextToVisualConfig()
+  }
   let config: Record<string, unknown>
   try {
     config = JSON.parse(templateConfigText.value || '{}')
@@ -631,12 +867,8 @@ function templateColumnCountSortMethod(left: MetricTemplateItem, right: MetricTe
 }
 
 function configItemSource(config: Record<string, unknown>) {
-  if (Array.isArray(config?.blocks) && (Array.isArray(config?.panels) || Array.isArray(config?.trends))) return '监控面板和展示块 panels/blocks'
   if (Array.isArray(config?.blocks)) return '监控展示块 blocks'
   if (Array.isArray(config?.columns)) return '节点健康列配置 columns'
-  if (Array.isArray(config?.node_table_columns)) return '节点健康列配置 node_table_columns'
-  if (Array.isArray(config?.panels)) return '监控面板 panels'
-  if (Array.isArray(config?.trends)) return '趋势配置 trends'
   return '暂无配置项'
 }
 
@@ -647,13 +879,9 @@ function templateConfigItems(config: Record<string, unknown>) {
 function configItemsFromConfig(config: Record<string, unknown>) {
   const rawItems = Array.isArray(config?.columns)
     ? config.columns
-    : Array.isArray(config?.node_table_columns)
-      ? config.node_table_columns
-      : [
-          ...(Array.isArray(config?.panels) ? config.panels : []),
-          ...(Array.isArray(config?.trends) ? config.trends : []),
-          ...(Array.isArray(config?.blocks) ? config.blocks : []),
-        ]
+    : Array.isArray(config?.blocks)
+      ? config.blocks
+      : []
   return rawItems.map(normalizeConfigItem)
 }
 
@@ -886,6 +1114,21 @@ onMounted(loadData)
   background: var(--ops-surface-muted);
 }
 
+.config-editor-tabs {
+  margin-left: 100px;
+}
+
+.blocks-editor {
+  display: grid;
+  gap: 10px;
+}
+
+.blocks-toolbar {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
 .preview-heading {
   margin-top: 12px;
   margin-bottom: 8px;
@@ -915,6 +1158,10 @@ onMounted(loadData)
 @media (max-width: 760px) {
   .form-grid {
     grid-template-columns: 1fr;
+  }
+
+  .config-editor-tabs {
+    margin-left: 0;
   }
 }
 </style>

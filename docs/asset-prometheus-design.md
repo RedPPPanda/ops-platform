@@ -84,7 +84,7 @@
 4. 数据源旧 `config` 兼容配置
 5. 平台默认配置
 
-当前 `config` 支持：
+当前 `MetricProfile.config` 仍用于数据源解析、状态查询和少量资产详情摘要。新增监控展示不要再放到这里，应进入 `MetricTemplate`：
 
 ```json
 {
@@ -101,40 +101,9 @@
     "offline_after_seconds": 900,
     "cache_ttl_seconds": 120
   },
-  "node_panels": [
-    {
-      "key": "cpu_usage",
-      "title": "CPU 使用率",
-      "type": "stat",
-      "unit": "%",
-      "query": "100 - (avg(rate(node_cpu_seconds_total{cluster=\"$cluster\",instance=\"$instance\",mode=\"idle\"}[5m])) * 100)",
-      "ttl_seconds": 60
-    }
-  ],
-  "node_table_columns": [
-    {
-      "key": "cpu_usage",
-      "title": "CPU 使用率",
-      "type": "stat",
-      "unit": "%",
-      "query": "100 - (avg by(instance)(rate(node_cpu_seconds_total{cluster=\"$cluster\",mode=\"idle\"}[5m])) * 100)",
-      "ttl_seconds": 60
-    }
-  ],
-  "cluster_panels": [
-    {
-      "key": "cluster_cpu_usage",
-      "title": "CPU 平均使用率",
-      "type": "stat",
-      "unit": "%",
-      "query": "100 - (avg(rate(node_cpu_seconds_total{cluster=\"$cluster\",mode=\"idle\"}[5m])) * 100)",
-      "ttl_seconds": 60
-    }
-  ]
+  "auto_refresh_seconds": 60
 }
 ```
-
-旧版 `cluster_label`、`instance_label`、`role_label`、`job_label`、`status_query`、`cache_ttl_seconds` 和 `panels` 仍保持兼容，但新配置优先使用上面的结构。
 
 状态字段不是纯手工静态值。平台会读取 Prometheus instant query 的样本时间戳：`up <= 0` 视为 `offline`，样本超过 `stale_after_seconds` 视为 `stale`，超过 `offline_after_seconds` 视为 `offline`。
 
@@ -152,14 +121,14 @@
 - 数据源同步状态：按绑定集群查询 Prometheus，并写入集群摘要缓存。
 - 数据源发现节点：按 `cluster_id + hostname` 去重，把同一主机的多个 exporter 聚合为一个节点。
 - 节点状态缓存：节点发现时同步写入节点状态快照。
-- 节点指标缓存：节点详情按 `node_panels` 配置查询 Prometheus，并短期缓存指标面板结果。
-- 集群指标缓存：集群详情按 `cluster_panels` 配置查询 Prometheus 聚合指标，并短期缓存运行概览。
+- 节点指标缓存：节点详情优先按 `node_panel.blocks` 模板查询 Prometheus，并短期缓存指标面板结果。
+- 集群指标缓存：集群详情当前仍按数据源状态摘要配置缓存，后续会迁移到监控模板。
 
 Redis 是优化层，不是唯一数据源。读取缓存失败应降级为数据库或 Prometheus 查询；写入缓存失败只影响加速效果，不应让业务接口失败。
 
-Redis 缓存适合做前端可视化观测，但不建议做成可随意编辑的配置源。当前缓存观测页只读展示 `ops:*` 缓存键、用途、TTL、大小和脱敏后的 JSON 预览；接口需要 JWT 和 `system_read_cache` 权限。配置变更仍应落在 MetricProfile、数据源和调度任务中。
+Redis 缓存适合做前端可视化观测，但不建议做成可随意编辑的配置源。当前缓存观测页只读展示 `ops:*` 缓存键、用途、TTL、大小和脱敏后的 JSON 预览；接口需要 JWT 和 `system_read_cache` 权限。展示配置变更应落在监控模板，数据源状态和调度参数仍落在数据源与调度任务中。
 
-平台仪表盘不展示人工登记的 CPU / 内存 / GPU 容量。节点列表和节点详情优先从 Prometheus 获取当前运行状态；`node_table_columns` 用于兼容配置列表列，`node_panels` 用于兼容配置详情页指标面板。这样 GPU 节点、IO 节点、计算节点可以绑定不同 MetricProfile，展示不同指标。
+平台仪表盘不展示人工登记的 CPU / 内存 / GPU 容量。节点列表和节点详情优先从 Prometheus 获取当前运行状态；节点健康列由 `node_health_table.columns` 控制，节点详情摘要由 `node_panel.blocks` 控制。这样 GPU 节点、IO 节点、计算节点可以绑定不同模板，展示不同指标。
 
 ### 监控模板
 
@@ -173,15 +142,15 @@ Redis 缓存适合做前端可视化观测，但不建议做成可随意编辑�
 - 前端页面：`/metric-templates`
 - 已接入模板类型：`cluster_panel`、`gpu_panel`、`hardware_panel`、`storage_panel`、`job_panel`、`node_health_table`、`node_panel`
 - 面板模板统一使用 `config.blocks`，支持 `line_chart` 趋势图和 `table` 列表展示块
-- 旧版 `panels/trends` 在导入、保存和启动迁移时会归一化为 `blocks`
+- 历史库中的旧 `panels/trends` 仅通过启动迁移一次性转为 `blocks`，运行时只维护新格式
 - 配置文件模板可放在 `configs/monitoring-templates/{source}.json`，导入时优先读取配置文件，缺失时回退内置模板
+- 模板编辑页支持 blocks 可视化维护，同时保留 JSON 高级编辑
 
 节点健康列表读取顺序：
 
 1. 查找启用的 `node_health_table` 模板绑定。
 2. 按绑定优先级合并列，列 `key` 去重。
 3. 支持绑定范围：`global`、`cluster`、`role`、`node`、`label`。
-4. 没有命中新模板时，回退到兼容配置 `MetricProfile.node_table_columns`。
 
 节点健康列表模板配置示例：
 
@@ -243,9 +212,7 @@ Redis 缓存适合做前端可视化观测，但不建议做成可随意编辑�
 - 集群监控：按绑定模板的 `blocks` 展示集群级趋势、GPFS 表格、硬件和作业等内容。
 - 节点健康：以分页列表展示节点状态，动态指标列优先复用 `node_health_table` 模板。页面只保留主机名、状态、观测时间等最小基础字段，CPU、Load、GPU、IO、文件系统等健康指标必须通过模板列配置。
 
-`MetricProfile.config.template_type` 用于模板分类，当前建议值包括 `system`、`node_table`、`gpu`、`hardware`、`storage`、`job`、`user` 和 `custom`。
-
-注意 `node_table_columns` 的 PromQL 应返回多个带 `instance` 标签的样本，平台会按 `instance` 去掉端口后的 hostname 回填到节点。例如 `ce_node_load1` 来自 ce_node_exporter 的 `:9199`，适合配置为：
+`node_health_table.columns` 的 PromQL 应返回多个带 `instance` 标签的样本，平台会按 `instance` 去掉端口后的 hostname 回填到节点。例如 `ce_node_load1` 来自 ce_node_exporter 的 `:9199`，适合配置为：
 
 ```json
 {
@@ -276,7 +243,7 @@ Redis 缓存适合做前端可视化观测，但不建议做成可随意编辑�
 
 ## Prometheus 指标映射
 
-当前已支持 `up` 作为状态和节点发现入口，并支持用 `panels` 配置节点详情指标摘要。常见 exporter 指标建议按环境配置为模板：
+当前已支持 `up` 作为状态和节点发现入口，并支持用 `node_panel.blocks` 配置节点详情指标摘要。常见 exporter 指标建议按环境配置为模板：
 
 - 在线状态：`up{job="node"}`
 - 主机信息：`node_uname_info`
@@ -396,14 +363,14 @@ AI 分析可以后置，先把可解释的规则、阈值、聚合结果做好�
 5. Prometheus 节点发现导入，按 hostname 去重并聚合 exporter。
 6. 资产列表分页、筛选、排序。
 7. 集群详情和节点详情读取状态缓存。
-8. 节点详情读取 MetricProfile 指标面板并展示当前摘要。
-9. 集群详情读取 MetricProfile 指标面板并展示运行概览。
+8. 节点详情读取 `node_panel.blocks` 指标面板并展示当前摘要。
+9. 集群详情读取 Prometheus 状态摘要并展示运行概览。
 10. Redis 缓存观测页。
-11. 节点列表显示模板 `node_table_columns`。
+11. 节点列表显示模板 `node_health_table.columns`。
 
 ### 下一步
 
-1. 把 GPU、磁盘、文件系统等指标补成 MetricProfile 中的模板配置。
+1. 把 GPU、磁盘、文件系统等指标继续补成 MetricTemplate blocks。
 2. 实现指标配置的测试查询/预览。
 3. 集群详情展示异常节点 Top N 和 exporter 异常。
 4. 增加周期性同步任务。

@@ -55,7 +55,6 @@ type MonitoringPanelGroup struct {
 	Type        string                    `json:"type"`
 	Title       string                    `json:"title"`
 	Description string                    `json:"description"`
-	Panels      []MonitoringTemplatePanel `json:"panels"`
 	Blocks      []MonitoringTemplateBlock `json:"blocks"`
 }
 
@@ -691,7 +690,7 @@ func monitoringTemplateImportItems(cluster models.Cluster) []monitoringTemplateI
 			Priority:    100,
 			Config: models.JSONB{
 				"title": "性能监控",
-				"panels": []any{
+				"blocks": []any{
 					monitoringImportPanel("cpu_usage", "集群平均 CPU 使用率", "line", "%", `(1 - avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100`, `(1 - avg (rate(node_cpu_seconds_total{cluster="$cluster",instance="$instance",mode="idle"}[5m]))) * 100`),
 					monitoringImportPanel("memory_usage", "集群整体内存使用率", "line", "%", `(1 - sum by (cluster) (node_memory_MemAvailable_bytes{cluster="$cluster"}) / sum by (cluster) (node_memory_MemTotal_bytes{cluster="$cluster"})) * 100`, `(1 - node_memory_MemAvailable_bytes{cluster="$cluster",instance="$instance"} / node_memory_MemTotal_bytes{cluster="$cluster",instance="$instance"}) * 100`),
 					monitoringImportPanel("load1", "集群平均 Load1", "line", "", `avg by (cluster) (ce_node_load1{cluster="$cluster"}) or avg by (cluster) (node_load1{cluster="$cluster"})`, `ce_node_load1{cluster="$cluster",instance=~"$hostname:.*"} or node_load1{cluster="$cluster",instance="$instance"}`),
@@ -707,7 +706,7 @@ func monitoringTemplateImportItems(cluster models.Cluster) []monitoringTemplateI
 			Priority:    120,
 			Config: models.JSONB{
 				"title": "加速卡监控",
-				"panels": []any{
+				"blocks": []any{
 					monitoringImportPanel("gpu_utilization", "GPU 利用率", "line", "%", `avg by (cluster) (nvidia_smi_utilization_gpu_ratio{cluster="$cluster"} * 100)`, `avg (nvidia_smi_utilization_gpu_ratio{cluster="$cluster",instance=~"$hostname:.*"} * 100)`),
 					monitoringImportPanel("gpu_memory_usage", "显存使用率", "line", "%", `(sum by (cluster) (nvidia_smi_memory_used_bytes{cluster="$cluster"}) / sum by (cluster) (nvidia_smi_memory_total_bytes{cluster="$cluster"})) * 100`, `(sum (nvidia_smi_memory_used_bytes{cluster="$cluster",instance=~"$hostname:.*"}) / sum (nvidia_smi_memory_total_bytes{cluster="$cluster",instance=~"$hostname:.*"})) * 100`),
 					monitoringImportPanel("gpu_temperature", "GPU 温度", "line", "C", `avg by (cluster) (nvidia_smi_temperature_gpu{cluster="$cluster"})`, `avg (nvidia_smi_temperature_gpu{cluster="$cluster",instance=~"$hostname:.*"})`),
@@ -722,7 +721,7 @@ func monitoringTemplateImportItems(cluster models.Cluster) []monitoringTemplateI
 			Priority:    130,
 			Config: models.JSONB{
 				"title": "硬件监控",
-				"panels": []any{
+				"blocks": []any{
 					monitoringImportPanel("fan_speed", "风扇转速", "line", "RPM", `avg by (cluster) (ipmi_fan_speed_rpm{cluster="$cluster"})`, `avg (ipmi_fan_speed_rpm{cluster="$cluster",node="$hostname"}) or avg (ipmi_fan_speed_rpm{cluster="$cluster",instance=~"$hostname:.*"})`),
 					monitoringImportPanel("node_power", "平均整机功耗", "line", "W", `avg by (cluster) (ipmi_power_watts{cluster="$cluster",sensor="Power"}) or avg by (cluster) (ipmi_total_power_watts{cluster="$cluster"})`, `avg (ipmi_power_watts{cluster="$cluster",node="$hostname",sensor="Power"}) or avg (ipmi_power_watts{cluster="$cluster",instance=~"$hostname:.*",sensor="Power"}) or avg (ipmi_total_power_watts{cluster="$cluster",node="$hostname"}) or avg (ipmi_total_power_watts{cluster="$cluster",instance=~"$hostname:.*"})`),
 					monitoringImportPanel("psu1_power", "平均 PSU1 功耗", "line", "W", `avg by (cluster) (ipmi_power_watts{cluster="$cluster",sensor="Power1"})`, `avg (ipmi_power_watts{cluster="$cluster",node="$hostname",sensor="Power1"}) or avg (ipmi_power_watts{cluster="$cluster",instance=~"$hostname:.*",sensor="Power1"})`),
@@ -737,7 +736,7 @@ func monitoringTemplateImportItems(cluster models.Cluster) []monitoringTemplateI
 			Priority:    140,
 			Config: models.JSONB{
 				"title": "存储和文件系统监控",
-				"panels": []any{
+				"blocks": []any{
 					monitoringImportPanel("gpfs_usage", "GPFS 容量使用率", "line", "%", `(1 - sum by (cluster) (gpfs_fs_free_bytes{cluster="$cluster",endpoint="textfile_mmdf"}) / sum by (cluster) (gpfs_fs_size_bytes{cluster="$cluster",endpoint="textfile_mmdf"})) * 100 or avg by (cluster) (gpfs_fs_used_inodes{cluster="$cluster",endpoint="textfile_mmdf"} / gpfs_fs_inodes{cluster="$cluster",endpoint="textfile_mmdf"} * 100)`, ``),
 					monitoringImportPanel("gpfs_read_bps", "GPFS 读取", "line", "B/s", `sum by (cluster) (gpfs_api_cluster_read_bps{cluster="$cluster",endpoint="textfile_mmdf"}) or sum by (cluster) (gpfs_api_cluster_read_bytes_per_second{cluster="$cluster",endpoint="textfile_mmdf"})`, `sum (gpfs_api_node_read_bps{cluster="$cluster",endpoint="textfile_mmdf",node="$hostname"}) or sum (gpfs_api_node_read_bps{cluster="$cluster",endpoint="textfile_mmdf",instance=~"$hostname:.*"}) or sum (gpfs_api_node_read_bytes_per_second{cluster="$cluster",endpoint="textfile_mmdf",node="$hostname"}) or sum (gpfs_api_node_read_bytes_per_second{cluster="$cluster",endpoint="textfile_mmdf",instance=~"$hostname:.*"})`),
 					monitoringImportPanel("gpfs_write_bps", "GPFS 写入", "line", "B/s", `sum by (cluster) (gpfs_api_cluster_write_bps{cluster="$cluster",endpoint="textfile_mmdf"}) or sum by (cluster) (gpfs_api_cluster_write_bytes_per_second{cluster="$cluster",endpoint="textfile_mmdf"})`, `sum (gpfs_api_node_write_bps{cluster="$cluster",endpoint="textfile_mmdf",node="$hostname"}) or sum (gpfs_api_node_write_bps{cluster="$cluster",endpoint="textfile_mmdf",instance=~"$hostname:.*"}) or sum (gpfs_api_node_write_bytes_per_second{cluster="$cluster",endpoint="textfile_mmdf",node="$hostname"}) or sum (gpfs_api_node_write_bytes_per_second{cluster="$cluster",endpoint="textfile_mmdf",instance=~"$hostname:.*"})`),
@@ -754,7 +753,7 @@ func monitoringTemplateImportItems(cluster models.Cluster) []monitoringTemplateI
 			Priority:    150,
 			Config: models.JSONB{
 				"title": "作业调度监控",
-				"panels": []any{
+				"blocks": []any{
 					monitoringImportPanel("running_jobs", "运行作业数", "line", "", `count by (cluster) (sum by (cluster,jobid,user) (hpc_job_processes{cluster="$cluster"})) or sum by (cluster) (slurm_queue_running{cluster="$cluster"}) or sum by (cluster) (slurm_account_jobs_running{cluster="$cluster"})`, `count (sum by (jobid,user) (hpc_job_processes{cluster="$cluster",instance=~"$hostname:.*"}))`),
 					monitoringImportPanel("job_cpu_rate", "Job CPU 速率", "line", "cores", `sum by (cluster) (rate(hpc_job_cpu_seconds_total{cluster="$cluster"}[5m]))`, `sum (rate(hpc_job_cpu_seconds_total{cluster="$cluster",instance=~"$hostname:.*"}[5m]))`),
 					monitoringImportPanel("job_memory_rss", "Job RSS 内存", "line", "B", `sum by (cluster) (hpc_job_memory_rss_bytes{cluster="$cluster"})`, `sum (hpc_job_memory_rss_bytes{cluster="$cluster",instance=~"$hostname:.*"})`),
@@ -808,7 +807,7 @@ func unifiedExporterMonitoringTemplateImportItems(cluster models.Cluster) []moni
 			Priority:    100,
 			Config: models.JSONB{
 				"title": "性能监控",
-				"panels": []any{
+				"blocks": []any{
 					monitoringImportPanel("cpu_usage", "集群平均 CPU 使用率", "line", "%", `avg by (site) (node_ext_node_cpu_usage_ratio{site="$cluster"} * 100)`, `avg (node_ext_node_cpu_usage_ratio{site="$cluster",instance=~"$hostname:.*"} * 100)`),
 					monitoringImportPanel("memory_usage", "集群平均内存使用率", "line", "%", `avg by (site) (node_ext_node_memory_usage_ratio{site="$cluster"} * 100)`, `avg (node_ext_node_memory_usage_ratio{site="$cluster",instance=~"$hostname:.*"} * 100)`),
 					monitoringImportPanel("load1", "集群平均 Load1", "line", "", `avg by (site) (node_ext_node_load1{site="$cluster"})`, `node_ext_node_load1{site="$cluster",instance=~"$hostname:.*"}`),
@@ -829,7 +828,7 @@ func unifiedExporterMonitoringTemplateImportItems(cluster models.Cluster) []moni
 			Priority:    120,
 			Config: models.JSONB{
 				"title": "加速卡监控",
-				"panels": []any{
+				"blocks": []any{
 					monitoringImportPanel("gpu_utilization", "GPU 利用率", "line", "%", `avg by (site) (node_ext_gpu_utilization_ratio{site="$cluster"} * 100)`, `avg (node_ext_gpu_utilization_ratio{site="$cluster",instance=~"$hostname:.*"} * 100)`),
 					monitoringImportPanel("gpu_memory_usage", "显存使用率", "line", "%", `(sum by (site) (node_ext_gpu_memory_used_bytes{site="$cluster"}) / sum by (site) (node_ext_gpu_memory_total_bytes{site="$cluster"})) * 100`, `(sum (node_ext_gpu_memory_used_bytes{site="$cluster",instance=~"$hostname:.*"}) / sum (node_ext_gpu_memory_total_bytes{site="$cluster",instance=~"$hostname:.*"})) * 100`),
 					monitoringImportPanel("gpu_temperature", "GPU 温度", "line", "C", `avg by (site) (node_ext_gpu_temperature_celsius{site="$cluster"})`, `avg (node_ext_gpu_temperature_celsius{site="$cluster",instance=~"$hostname:.*"})`),
@@ -848,7 +847,7 @@ func unifiedExporterMonitoringTemplateImportItems(cluster models.Cluster) []moni
 			Priority:    130,
 			Config: models.JSONB{
 				"title": "硬件监控",
-				"panels": []any{
+				"blocks": []any{
 					monitoringImportPanel("fan_speed", "风扇转速", "line", "RPM", `avg by (site) (node_ext_ipmi_fan_speed_rpm{site="$cluster"})`, `avg (node_ext_ipmi_fan_speed_rpm{site="$cluster",instance=~"$hostname:.*"})`),
 					monitoringImportPanelWithTTL("node_power", "平均整机功耗", "line", "W", `avg by (site) (node_ext_ipmi_power_watts{site="$cluster",name=~".*Total.*Power.*|.*total.*power.*|Sys_Total_Power"})`, `avg (node_ext_ipmi_power_watts{site="$cluster",instance=~"$hostname:.*",name=~".*Total.*Power.*|.*total.*power.*|Sys_Total_Power"})`, 1800),
 					monitoringImportPanelWithTTL("inlet_temperature", "进风温度", "line", "C", `avg by (site) (node_ext_ipmi_temperature_celsius{site="$cluster",name=~".*Inlet.*Temp.*|.*inlet.*temp.*"})`, `avg (node_ext_ipmi_temperature_celsius{site="$cluster",instance=~"$hostname:.*",name=~".*Inlet.*Temp.*|.*inlet.*temp.*"})`, 1800),
@@ -867,7 +866,7 @@ func unifiedExporterMonitoringTemplateImportItems(cluster models.Cluster) []moni
 			Priority:    140,
 			Config: models.JSONB{
 				"title": "存储和文件系统监控",
-				"panels": []any{
+				"blocks": []any{
 					monitoringImportPanel("gpfs_scrape_up", "GPFS API 采集状态", "line", "", `min by (site) (cluster_ext_gpfs_api_scrape_up{site="$cluster"})`, ``),
 					monitoringImportPanel("gpfs_bucket_age", "GPFS 数据延迟", "line", "s", `max by (site) (time() - cluster_ext_gpfs_api_bucket_end_timestamp_seconds{site="$cluster"})`, ``),
 					monitoringImportPanel("gpfs_read_bps", "GPFS 读取", "line", "B/s", `sum by (site) (cluster_ext_gpfs_api_cluster_read_bps{site="$cluster"})`, `sum (cluster_ext_gpfs_api_node_read_bps{site="$cluster",node="$hostname"})`),
@@ -884,8 +883,6 @@ func unifiedExporterMonitoringTemplateImportItems(cluster models.Cluster) []moni
 					monitoringImportPanel("gpfs_pool_metadata_free", "Storage Pool 元数据可用", "line", "B", `sum by (site) (cluster_ext_gpfs_api_storage_pool_metadata_free_bytes{site="$cluster"})`, ``),
 					monitoringImportPanel("gpfs_pdisk_read", "GPFS 物理盘读取", "line", "B/s", `sum by (site) (rate(cluster_ext_gpfs_api_pdisk_read_bytes_total{site="$cluster"}[5m]))`, ``),
 					monitoringImportPanel("gpfs_pdisk_write", "GPFS 物理盘写入", "line", "B/s", `sum by (site) (rate(cluster_ext_gpfs_api_pdisk_written_bytes_total{site="$cluster"}[5m]))`, ``),
-				},
-				"blocks": []any{
 					monitoringImportTableBlock(
 						"gpfs_storage_pools",
 						"GPFS Storage Pool 容量",
@@ -963,7 +960,7 @@ func unifiedExporterMonitoringTemplateImportItems(cluster models.Cluster) []moni
 			Priority:    150,
 			Config: models.JSONB{
 				"title": "作业调度监控",
-				"panels": []any{
+				"blocks": []any{
 					monitoringImportPanel("running_jobs", "运行作业数", "line", "", `sum by (site) (cluster_ext_slurm_jobs{site="$cluster",state="running"})`, ``),
 					monitoringImportPanel("pending_jobs", "排队作业数", "line", "", `sum by (site) (cluster_ext_slurm_jobs{site="$cluster",state="pending"})`, ``),
 					monitoringImportPanel("allocated_cpus", "申请 CPU 核数", "line", "cores", `sum by (site) (cluster_ext_slurm_job_cpus_requested{site="$cluster",state="running"})`, ``),
@@ -1019,7 +1016,7 @@ func unifiedExporterMonitoringTemplateImportItems(cluster models.Cluster) []moni
 			Priority:    170,
 			Config: models.JSONB{
 				"title": "节点详情监控",
-				"panels": []any{
+				"blocks": []any{
 					monitoringImportPanel("cpu_usage", "CPU 使用率", "stat", "%", `node_ext_node_cpu_usage_ratio{site="$cluster",instance=~"$hostname:.*"} * 100`, ``),
 					monitoringImportPanel("iowait", "IO Wait", "stat", "%", `node_ext_node_cpu_iowait_ratio{site="$cluster",instance=~"$hostname:.*"} * 100`, ``),
 					monitoringImportPanel("memory_usage", "内存使用率", "stat", "%", `node_ext_node_memory_usage_ratio{site="$cluster",instance=~"$hostname:.*"} * 100`, ``),
@@ -1067,13 +1064,18 @@ func normalizeMonitoringTemplateImportItems(items []monitoringTemplateImportItem
 }
 
 func monitoringImportPanel(key string, title string, panelType string, unit string, query string, nodeQuery string) models.JSONB {
+	displayType := strings.TrimSpace(panelType)
+	if displayType == "" || displayType == "line" {
+		displayType = "line_chart"
+	}
 	return models.JSONB{
-		"key":        key,
-		"title":      title,
-		"type":       panelType,
-		"unit":       unit,
-		"query":      query,
-		"node_query": nodeQuery,
+		"key":          key,
+		"title":        title,
+		"type":         displayType,
+		"display_type": displayType,
+		"unit":         unit,
+		"query":        query,
+		"node_query":   nodeQuery,
 	}
 }
 
@@ -1085,13 +1087,14 @@ func monitoringImportPanelWithTTL(key string, title string, panelType string, un
 
 func monitoringImportTableBlock(key string, title string, description string, rowKey []string, queries models.JSONB, columns []any) models.JSONB {
 	return models.JSONB{
-		"key":         key,
-		"title":       title,
-		"description": description,
-		"type":        "table",
-		"row_key":     rowKey,
-		"queries":     queries,
-		"columns":     columns,
+		"key":          key,
+		"title":        title,
+		"description":  description,
+		"type":         "table",
+		"display_type": "table",
+		"row_key":      rowKey,
+		"queries":      queries,
+		"columns":      columns,
 	}
 }
 
@@ -1113,12 +1116,12 @@ func defaultMonitoringPanelGroups() []MonitoringPanelGroup {
 			Type:        "system_resource",
 			Title:       "集群资源监控",
 			Description: "集群整体平均资源使用率、平均负载和总网络传输趋势",
-			Panels: []MonitoringTemplatePanel{
-				{Key: "cpu_usage", Title: "集群平均 CPU 使用率", Type: "line", Unit: "%", Query: `(1 - avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100`, NodeQuery: `(1 - avg (rate(node_cpu_seconds_total{cluster="$cluster",instance="$instance",mode="idle"}[5m]))) * 100`},
-				{Key: "memory_usage", Title: "集群整体内存使用率", Type: "line", Unit: "%", Query: `(1 - sum by (cluster) (node_memory_MemAvailable_bytes{cluster="$cluster"}) / sum by (cluster) (node_memory_MemTotal_bytes{cluster="$cluster"})) * 100`, NodeQuery: `(1 - node_memory_MemAvailable_bytes{cluster="$cluster",instance="$instance"} / node_memory_MemTotal_bytes{cluster="$cluster",instance="$instance"}) * 100`},
-				{Key: "load1", Title: "集群平均 Load1", Type: "line", Unit: "", Query: `avg by (cluster) (ce_node_load1{cluster="$cluster"})`, NodeQuery: `ce_node_load1{cluster="$cluster",instance=~"$hostname:.*"} or node_load1{cluster="$cluster",instance="$instance"}`},
-				{Key: "network_rx", Title: "集群总接收带宽", Type: "line", Unit: "B/s", Query: `sum by (cluster) (rate(node_network_receive_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))`, NodeQuery: `sum (rate(node_network_receive_bytes_total{cluster="$cluster",instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))`},
-				{Key: "network_tx", Title: "集群总发送带宽", Type: "line", Unit: "B/s", Query: `sum by (cluster) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))`, NodeQuery: `sum (rate(node_network_transmit_bytes_total{cluster="$cluster",instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))`},
+			Blocks: []MonitoringTemplateBlock{
+				MonitoringTemplateBlock(monitoringImportPanel("cpu_usage", "集群平均 CPU 使用率", "line_chart", "%", `(1 - avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100`, `(1 - avg (rate(node_cpu_seconds_total{cluster="$cluster",instance="$instance",mode="idle"}[5m]))) * 100`)),
+				MonitoringTemplateBlock(monitoringImportPanel("memory_usage", "集群整体内存使用率", "line_chart", "%", `(1 - sum by (cluster) (node_memory_MemAvailable_bytes{cluster="$cluster"}) / sum by (cluster) (node_memory_MemTotal_bytes{cluster="$cluster"})) * 100`, `(1 - node_memory_MemAvailable_bytes{cluster="$cluster",instance="$instance"} / node_memory_MemTotal_bytes{cluster="$cluster",instance="$instance"}) * 100`)),
+				MonitoringTemplateBlock(monitoringImportPanel("load1", "集群平均 Load1", "line_chart", "", `avg by (cluster) (ce_node_load1{cluster="$cluster"})`, `ce_node_load1{cluster="$cluster",instance=~"$hostname:.*"} or node_load1{cluster="$cluster",instance="$instance"}`)),
+				MonitoringTemplateBlock(monitoringImportPanel("network_rx", "集群总接收带宽", "line_chart", "B/s", `sum by (cluster) (rate(node_network_receive_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))`, `sum (rate(node_network_receive_bytes_total{cluster="$cluster",instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))`)),
+				MonitoringTemplateBlock(monitoringImportPanel("network_tx", "集群总发送带宽", "line_chart", "B/s", `sum by (cluster) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))`, `sum (rate(node_network_transmit_bytes_total{cluster="$cluster",instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))`)),
 			},
 		},
 	}
@@ -1145,13 +1148,12 @@ func monitoringPanelGroupsFromBindings(cluster models.Cluster, nodes []models.No
 			Type:        binding.Template.Type,
 			Title:       monitoringPanelGroupTitle(binding.Template.Type),
 			Description: binding.Template.Description,
-			Panels:      monitoringTemplatePanels(binding.Template.Config),
+			Blocks:      monitoringTemplateBlocks(binding.Template.Config),
 		}
-		group.Blocks = monitoringTemplateBlocks(binding.Template.Config, group.Panels)
 		if title, ok := selectorString(binding.Template.Config, "title"); ok && title != "" {
 			group.Title = title
 		}
-		if len(group.Panels) == 0 && len(group.Blocks) == 0 {
+		if len(group.Blocks) == 0 {
 			continue
 		}
 		groups = append(groups, group)
@@ -1195,80 +1197,14 @@ func monitoringPanelGroupTitle(templateType string) string {
 	}
 }
 
-func monitoringTemplatePanels(config models.JSONB) []MonitoringTemplatePanel {
-	panels := metricPanelsFrom(config, "panels")
-	nodeQueries := monitoringPanelNodeQueries(config, "panels")
-	if len(panels) == 0 {
-		panels = metricPanelsFrom(config, "trends")
-		nodeQueries = monitoringPanelNodeQueries(config, "trends")
-	}
-
-	result := make([]MonitoringTemplatePanel, 0, len(panels))
-	seen := map[string]struct{}{}
-	for _, panel := range panels {
-		if panel.Key == "" || panel.Query == "" {
-			continue
-		}
-		if _, ok := seen[panel.Key]; ok {
-			continue
-		}
-		seen[panel.Key] = struct{}{}
-		result = append(result, MonitoringTemplatePanel{
-			Key:       panel.Key,
-			Title:     panel.Title,
-			Type:      panel.Type,
-			Unit:      panel.Unit,
-			Query:     panel.Query,
-			NodeQuery: nodeQueries[panel.Key],
-		})
-	}
-	if len(result) == 0 {
-		result = monitoringTemplatePanelsFromBlocks(config)
-	}
-	return result
-}
-
-func monitoringTemplatePanelsFromBlocks(config models.JSONB) []MonitoringTemplatePanel {
-	blocks := monitoringTemplateBlocks(config, nil)
-	result := make([]MonitoringTemplatePanel, 0, len(blocks))
-	seen := map[string]struct{}{}
-	for _, block := range blocks {
-		if monitoringTemplateBlockDisplayType(block) != "line_chart" {
-			continue
-		}
-		key := blockString(block, "key")
-		query := blockString(block, "query")
-		if key == "" || query == "" {
-			continue
-		}
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-		title := blockString(block, "title")
-		if title == "" {
-			title = key
-		}
-		result = append(result, MonitoringTemplatePanel{
-			Key:       key,
-			Title:     title,
-			Type:      defaultString(blockString(block, "type"), "line_chart"),
-			Unit:      blockString(block, "unit"),
-			Query:     query,
-			NodeQuery: blockString(block, "node_query"),
-		})
-	}
-	return result
-}
-
-func monitoringTemplateBlocks(config models.JSONB, panels []MonitoringTemplatePanel) []MonitoringTemplateBlock {
+func monitoringTemplateBlocks(config models.JSONB) []MonitoringTemplateBlock {
 	result := []MonitoringTemplateBlock{}
 	seen := map[string]struct{}{}
 
 	raw, ok := config["blocks"]
 	if ok && raw != nil {
 		if values, ok := raw.([]any); ok {
-			result = make([]MonitoringTemplateBlock, 0, len(values)+len(panels))
+			result = make([]MonitoringTemplateBlock, 0, len(values))
 			for index, value := range values {
 				blockMap, ok := jsonMap(value)
 				if !ok {
@@ -1295,35 +1231,7 @@ func monitoringTemplateBlocks(config models.JSONB, panels []MonitoringTemplatePa
 			}
 		}
 	}
-
-	for _, panel := range panels {
-		if panel.Key == "" || panel.Query == "" {
-			continue
-		}
-		key := strings.TrimSpace(panel.Key)
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-		result = append(result, monitoringTemplateLineChartBlock(panel))
-	}
 	return result
-}
-
-func monitoringTemplateLineChartBlock(panel MonitoringTemplatePanel) MonitoringTemplateBlock {
-	displayType := strings.TrimSpace(panel.Type)
-	if displayType == "" || displayType == "line" {
-		displayType = "line_chart"
-	}
-	return MonitoringTemplateBlock{
-		"key":          panel.Key,
-		"title":        panel.Title,
-		"type":         displayType,
-		"display_type": displayType,
-		"unit":         panel.Unit,
-		"query":        panel.Query,
-		"node_query":   panel.NodeQuery,
-	}
 }
 
 func monitoringConfigPreferBlocks(config models.JSONB) models.JSONB {
@@ -1364,31 +1272,6 @@ func monitoringConfigPreferBlocks(config models.JSONB) models.JSONB {
 		}
 	}
 
-	panels := metricPanelsFrom(config, "panels")
-	nodeQueries := monitoringPanelNodeQueries(config, "panels")
-	if len(panels) == 0 {
-		panels = metricPanelsFrom(config, "trends")
-		nodeQueries = monitoringPanelNodeQueries(config, "trends")
-	}
-	for _, panel := range panels {
-		if panel.Key == "" || panel.Query == "" {
-			continue
-		}
-		key := strings.TrimSpace(panel.Key)
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-		blocks = append(blocks, monitoringTemplateLineChartBlock(MonitoringTemplatePanel{
-			Key:       panel.Key,
-			Title:     panel.Title,
-			Type:      panel.Type,
-			Unit:      panel.Unit,
-			Query:     panel.Query,
-			NodeQuery: nodeQueries[panel.Key],
-		}))
-	}
-
 	next["blocks"] = blocks
 	delete(next, "panels")
 	delete(next, "trends")
@@ -1415,40 +1298,12 @@ func monitoringTemplateBlockDisplayType(block MonitoringTemplateBlock) string {
 	return "custom"
 }
 
-func monitoringPanelNodeQueries(config models.JSONB, key string) map[string]string {
-	result := map[string]string{}
-	raw, ok := config[key]
-	if !ok || raw == nil {
-		return result
-	}
-	values, ok := raw.([]any)
-	if !ok {
-		return result
-	}
-	for index, value := range values {
-		panelMap, ok := jsonMap(value)
-		if !ok {
-			continue
-		}
-		nodeQuery, _ := panelMap["node_query"].(string)
-		if strings.TrimSpace(nodeQuery) == "" {
-			continue
-		}
-		panelKey, _ := panelMap["key"].(string)
-		if strings.TrimSpace(panelKey) == "" {
-			panelKey = "panel_" + strconv.Itoa(index+1)
-		}
-		result[strings.TrimSpace(panelKey)] = strings.TrimSpace(nodeQuery)
-	}
-	return result
-}
-
 func metricTemplatePanelByKey(config models.JSONB, key string) (MonitoringTemplatePanel, bool) {
 	key = strings.TrimSpace(key)
 	if key == "" {
 		return MonitoringTemplatePanel{}, false
 	}
-	for _, listKey := range []string{"columns", "node_table_columns", "panels", "trends", "blocks"} {
+	for _, listKey := range []string{"columns", "blocks"} {
 		raw, ok := config[listKey]
 		if !ok || raw == nil {
 			continue
@@ -1506,16 +1361,6 @@ func mergeMonitoringPanelGroup(groups []MonitoringPanelGroup, next MonitoringPan
 	for index := range groups {
 		if groups[index].Type != next.Type {
 			continue
-		}
-		seen := map[string]struct{}{}
-		for _, panel := range groups[index].Panels {
-			seen[panel.Key] = struct{}{}
-		}
-		for _, panel := range next.Panels {
-			if _, ok := seen[panel.Key]; ok {
-				continue
-			}
-			groups[index].Panels = append(groups[index].Panels, panel)
 		}
 		seenBlocks := map[string]struct{}{}
 		for _, block := range groups[index].Blocks {

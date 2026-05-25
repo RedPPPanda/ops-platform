@@ -71,14 +71,14 @@ export interface MonitoringPanelGroup {
   type: string
   title: string
   description: string
-  panels: MonitoringTemplatePanel[]
-  blocks?: MonitoringTemplateBlock[]
+  blocks: MonitoringTemplateBlock[]
 }
 
 export interface ImportMonitoringTemplatesResponse {
   cluster_id: number
   created_templates: number
   created_bindings: number
+  updated_bindings: number
   disabled_bindings: number
   skipped_templates: number
   template_ids: number[]

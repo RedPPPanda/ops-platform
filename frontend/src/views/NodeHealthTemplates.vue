@@ -421,11 +421,7 @@ async function searchNodes(keyword: string) {
 }
 
 function columnsFromConfig(config: Record<string, unknown>) {
-  const rawColumns = Array.isArray(config?.columns)
-    ? config.columns
-    : Array.isArray(config?.node_table_columns)
-      ? config.node_table_columns
-      : []
+  const rawColumns = Array.isArray(config?.columns) ? config.columns : []
   return rawColumns.map(normalizeColumn)
 }
 

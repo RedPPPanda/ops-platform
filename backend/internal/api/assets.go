@@ -1312,7 +1312,7 @@ func nodeMetricPanelsFromBindings(node models.Node) []metricPanelConfig {
 		if !metricTemplateBindingMatches(binding, node.Cluster, []models.Node{node}) {
 			continue
 		}
-		for _, panel := range metricPanelsFrom(binding.Template.Config, "panels") {
+		for _, panel := range metricPanelsFromBlocks(binding.Template.Config) {
 			if panel.Key == "" {
 				continue
 			}

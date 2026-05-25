@@ -41,10 +41,11 @@
   - 支持优先级、启用状态、自定义标签映射、状态时效和 PromQL 面板模板
 - 监控模板 `MetricTemplate`：
   - 独立管理监控展示配置，当前承载集群监控、节点健康、节点详情、GPU、硬件、GPFS、作业等监控视图
-  - 面板模板统一使用 `blocks` 配置，支持 `line_chart` 趋势图和 `table` 列表块；旧 `panels/trends` 会在导入、保存和启动迁移时归一化为 `blocks`
+  - 面板模板统一使用 `blocks` 配置，支持 `line_chart` 趋势图和 `table` 列表块；历史库中的旧 `panels/trends` 仅通过启动迁移一次性转为 `blocks`
   - 支持全局、集群、角色、节点、标签选择器绑定
   - 节点健康列表使用 `node_health_table.columns` 配置动态列，节点详情使用 `node_panel.blocks` 配置摘要指标
   - 支持从 `configs/monitoring-templates/*.json` 导入集群专用模板，例如 `unified_exporter.json`
+  - 模板编辑页支持 blocks 可视化维护，日常新增折线图和表格块不需要直接编辑整段 JSON
 - Prometheus 状态同步到 Redis：
   - `ops:cluster:summary:{cluster_id}`
   - `ops:cluster:metrics:{cluster_id}`
@@ -54,13 +55,13 @@
   - 按 `cluster_id + hostname` 去重
   - 多 exporter 信息记录到节点 `metadata.exporters/jobs/instances`
 - 节点详情指标面板：
-  - 根据 MetricProfile `node_panels` 配置查询 Prometheus
+  - 优先根据 `MetricTemplate node_panel.blocks` 查询 Prometheus
   - 当前已验证在线状态、CPU 使用率、内存使用率
 - 节点列表显示模板：
-  - 根据 MetricProfile `node_table_columns` 配置 PromQL 列
+  - 根据 `MetricTemplate node_health_table.columns` 配置 PromQL 列
   - 按当前页节点批量查询并回填，支持不同集群/节点类型展示不同指标
 - 集群详情运行概览：
-  - 根据 MetricProfile `cluster_panels` 配置查询 Prometheus
+  - 当前仍读取数据源 MetricProfile 的集群摘要配置，后续迁移到监控模板
   - 当前已验证 Exporter 目标、在线目标、CPU 平均使用率、内存平均使用率
 - 监控页：
   - 支持 Prometheus `query_range` 时序查询
@@ -122,16 +123,17 @@ pnpm dev
 3. 已完成：集群/节点资产管理、详情页、分页筛选排序
 4. 已完成：Prometheus 数据源、指标配置、连通性检查
 5. 已完成：Prometheus 集群状态同步、节点发现导入、Redis 状态缓存
-6. 已完成：节点详情读取 MetricProfile 指标面板并展示当前摘要
-7. 已完成：集群详情读取 MetricProfile 指标面板并展示运行概览
+6. 已完成：节点详情读取监控模板指标面板并展示当前摘要
+7. 已完成：集群详情读取 Prometheus 状态摘要并展示运行概览
 8. 已完成：Redis 缓存观测页
-9. 已完成：节点列表显示模板 `node_table_columns`
+9. 已完成：节点列表显示模板迁移到 `node_health_table.columns`
 10. 已完成：告警规则配置和告警事件闭环
 11. 已完成：监控页 Prometheus 时序查询和系统资源趋势图
 12. 已完成：监控模板与节点健康列表模板绑定
 13. 已完成：后台调度任务框架、Prometheus 状态同步和监控缓存预热
 14. 已完成：监控面板模板切换为 `blocks` 展示块模式，支持配置驱动的折线图和表格
-15. 进行中：异常节点 Top N、exporter 异常分析、Slurm/GPFS 查询、用户侧资源/作业查询
+15. 已完成：监控模板编辑页支持 blocks 可视化维护
+16. 进行中：异常节点 Top N、exporter 异常分析、Slurm/GPFS 查询、用户侧资源/作业查询
 
 ## 资产与数据源设计
 
