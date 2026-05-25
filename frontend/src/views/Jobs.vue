@@ -92,7 +92,7 @@
             <strong>{{ summary.idle_jobs }}</strong>
           </div>
           <div class="summary-item risk">
-            <span>疑似超用</span>
+            <span>疑似超额运行</span>
             <strong>{{ summary.overloaded_jobs }}</strong>
           </div>
           <div class="summary-item risk">
@@ -497,7 +497,7 @@ function healthTagType(value?: string) {
 
 function healthText(value?: string) {
   if (value === 'idle') return '疑似闲置'
-  if (value === 'overloaded') return '疑似超用'
+  if (value === 'overloaded') return '疑似超额'
   if (value === 'normal') return '正常'
   return '未知'
 }

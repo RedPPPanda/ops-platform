@@ -596,19 +596,21 @@ func classifyJobHealth(item *JobMonitoringItem) {
 	item.HealthMessage = "资源使用正常"
 	if item.AllocatedCPU == nil || *item.AllocatedCPU <= 0 || item.CPUUsagePercent == nil {
 		item.Health = "unknown"
-		item.HealthMessage = "缺少 Job 级申请 CPU，无法判断闲置或超用"
+		item.HealthMessage = "缺少 Job 级申请 CPU，无法判断闲置或超额运行"
 		return
 	}
+	usageMessage := fmt.Sprintf("实际 %.1f cores / 申请 %.1f cores，约 %.1f%%", item.CPU, *item.AllocatedCPU, *item.CPUUsagePercent)
 	if *item.CPUUsagePercent < 10 {
 		item.Health = "idle"
-		item.HealthMessage = "CPU 使用低于申请量的 10%"
+		item.HealthMessage = "CPU 使用低于申请量的 10%；" + usageMessage
 		return
 	}
 	if *item.CPUUsagePercent > 120 {
 		item.Health = "overloaded"
-		item.HealthMessage = "CPU 使用高于申请量的 120%"
+		item.HealthMessage = "CPU 使用高于申请量的 120%，疑似超额运行或节点负载过高；" + usageMessage
 		return
 	}
+	item.HealthMessage = usageMessage
 }
 
 func jobMetricSelector(clusterCode string, config jobMetricConfig, user string, node string) string {

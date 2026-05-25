@@ -85,7 +85,7 @@
   - 申请 CPU、内存和 GPU 只使用 Job 级 Slurm 申请量指标，不再使用用户平均值估算
   - 内存申请量缺失时显示为未设置，不计算内存申请使用率
   - 支持 Job GPU 申请数、GPU 显存、GPU 进程和 GPU UUID 展示，GPU 数据来自 `node_ext_slurm_job_gpu_*` 与 `node_ext_gpu_process_memory_used_bytes`
-  - 支持集群、用户、节点筛选和 CPU/内存/IO/GPU TOP5，并初步标记疑似闲置/超用 Job
+  - 支持集群、用户、节点筛选和 CPU/内存/IO/GPU TOP5，并初步标记疑似闲置/超额运行 Job；例如实际 CPU 使用超过申请核数 120% 时标记为疑似超额
   - 作业明细使用后端全量排序和分页，长节点列表、程序、节点类型、GPU 标识会在表格内截断并通过悬浮提示查看完整值
   - 当前已验证瀚海22，瀚海20/25 未采集 `hpc_job_*` 时显示为空数据
 - 仪表盘：
