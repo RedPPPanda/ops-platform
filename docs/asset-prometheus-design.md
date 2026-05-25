@@ -212,6 +212,8 @@ Redis 缓存适合做前端可视化观测，但不建议做成可随意编辑�
 - 集群监控：按绑定模板的 `blocks` 展示集群级趋势、GPFS 表格、硬件和作业等内容。
 - 节点健康：以分页列表展示节点状态，动态指标列优先复用 `node_health_table` 模板。页面只保留主机名、状态、观测时间等最小基础字段，CPU、Load、GPU、IO、文件系统等健康指标必须通过模板列配置。
 
+表格块使用 Prometheus instant query，后端按数据源、范围、PromQL 和单位写入 `ops:monitoring:instant:*` 缓存；配置了自动刷新时，缓存接近过期会提前后台刷新。前端对表格块按块串行、块内限制并发查询，避免 GPFS 物理盘等大表在自动刷新时一次性打满浏览器和 Prometheus。
+
 `node_health_table.columns` 的 PromQL 应返回多个带 `instance` 标签的样本，平台会按 `instance` 去掉端口后的 hostname 回填到节点。例如 `ce_node_load1` 来自 ce_node_exporter 的 `:9199`，适合配置为：
 
 ```json

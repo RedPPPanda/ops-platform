@@ -114,6 +114,10 @@ func MonitoringRangeKey(dataSourceID uint, scope string, queryHash string, start
 	return fmt.Sprintf("ops:monitoring:range:%d:%s:%s:%s:%s:%s:%s", dataSourceID, scope, queryHash, start, end, step, unit)
 }
 
+func MonitoringInstantKey(dataSourceID uint, scope string, queryHash string, unit string) string {
+	return fmt.Sprintf("ops:monitoring:instant:%d:%s:%s:%s", dataSourceID, scope, queryHash, unit)
+}
+
 func RefreshAheadLockKey(key string) string {
 	return fmt.Sprintf("ops:refresh-ahead-lock:%s", key)
 }

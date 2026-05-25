@@ -518,7 +518,7 @@ async function loadTrends(options: { silent?: boolean } = {}) {
 }
 
 async function loadTableBlocks(options: { silent?: boolean } = {}) {
-  await Promise.all(activeTableBlocks.value.map((block) => loadTableBlock(block, options)))
+  await runWithConcurrency(activeTableBlocks.value, 1, (block) => loadTableBlock(block, options))
 }
 
 async function loadTableBlock(block: MonitoringTemplateBlock, options: { silent?: boolean } = {}) {
@@ -530,11 +530,13 @@ async function loadTableBlock(block: MonitoringTemplateBlock, options: { silent?
   }
   try {
     const queries = block.queries || {}
-    const entries = await Promise.all(
-      Object.entries(queries).map(async ([key, query]) => {
+    const entries = await runWithConcurrency(
+      Object.entries(queries),
+      4,
+      async ([key, query]) => {
         const response = await queryMonitoringInstant({ cluster_id: clusterID, query })
         return [key, response.samples || []] as const
-      }),
+      },
     )
     if (selectedClusterID.value !== clusterID || monitorMode.value !== 'cluster' || activeTrendGroup.value !== group) return
     const rows = buildTableBlockRows(block, Object.fromEntries(entries))
@@ -549,6 +551,22 @@ async function loadTableBlock(block: MonitoringTemplateBlock, options: { silent?
       tableBlockLoading.value = { ...tableBlockLoading.value, [block.key]: false }
     }
   }
+}
+
+async function runWithConcurrency<T, R>(items: T[], limit: number, worker: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = []
+  let nextIndex = 0
+  const workerCount = Math.min(Math.max(limit, 1), items.length)
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < items.length) {
+        const currentIndex = nextIndex
+        nextIndex += 1
+        results[currentIndex] = await worker(items[currentIndex])
+      }
+    }),
+  )
+  return results
 }
 
 function handleClusterChange() {

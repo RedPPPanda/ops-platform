@@ -55,6 +55,9 @@ type MonitoringInstantResponse struct {
 	Samples       []MonitoringInstantSample `json:"samples"`
 	Status        string                    `json:"status"`
 	Message       string                    `json:"message"`
+	CacheKey      string                    `json:"cache_key"`
+	CacheHit      bool                      `json:"cache_hit"`
+	CachedAt      *time.Time                `json:"cached_at"`
 }
 
 func QueryMonitoringInstant(c *gin.Context) {
@@ -77,6 +80,25 @@ func QueryMonitoringInstant(c *gin.Context) {
 	variables := monitoringRangeVariables(clusterID, nodeID, config)
 	renderedQuery := renderMetricQueryWithVariables(query, variables)
 	unit := strings.TrimSpace(c.Query("unit"))
+	cacheKey := cache.MonitoringInstantKey(
+		dataSource.ID,
+		monitoringRangeScope(clusterID, nodeID),
+		monitoringRangeQueryHash(renderedQuery),
+		unit,
+	)
+
+	var cached MonitoringInstantResponse
+	if ok, err := cache.GetJSON(c.Request.Context(), cacheKey, &cached); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load monitoring instant cache failed"})
+		return
+	} else if ok {
+		cached.CacheKey = cacheKey
+		cached.CacheHit = true
+		maybeRefreshMonitoringInstantAhead(c.Request.Context(), dataSource, config, clusterID, nodeID, renderedQuery, unit, cacheKey, false)
+		c.JSON(http.StatusOK, cached)
+		return
+	}
+
 	response := MonitoringInstantResponse{
 		DataSourceID:  dataSource.ID,
 		ClusterID:     clusterID,
@@ -84,21 +106,37 @@ func QueryMonitoringInstant(c *gin.Context) {
 		RenderedQuery: renderedQuery,
 		Status:        "normal",
 		Samples:       []MonitoringInstantSample{},
+		CacheKey:      cacheKey,
 	}
 
-	result, err := queryPrometheus(c.Request.Context(), dataSource, renderedQuery)
-	response.ResultType = result.Data.ResultType
-	if err != nil {
+	if err := fillMonitoringInstantResponse(c.Request.Context(), dataSource, renderedQuery, unit, &response); err != nil {
 		response.Status = "error"
 		response.Message = err.Error()
 		c.JSON(http.StatusOK, response)
 		return
 	}
-	if len(result.Data.Result) == 0 {
+	if len(response.Samples) == 0 {
 		response.Status = "no_data"
 		response.Message = "no data"
-		c.JSON(http.StatusOK, response)
+	}
+
+	cachedAt := time.Now()
+	response.CachedAt = &cachedAt
+	if err := cache.SetJSON(c.Request.Context(), cacheKey, response, monitoringInstantCacheTTL(config)); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "cache monitoring instant failed"})
 		return
+	}
+	maybeRefreshMonitoringInstantAhead(c.Request.Context(), dataSource, config, clusterID, nodeID, renderedQuery, unit, cacheKey, true)
+	response.CacheHit = false
+	c.JSON(http.StatusOK, response)
+}
+
+func fillMonitoringInstantResponse(ctx context.Context, dataSource models.DataSource, renderedQuery string, unit string, response *MonitoringInstantResponse) error {
+	result, err := queryPrometheus(ctx, dataSource, renderedQuery)
+	response.ResultType = result.Data.ResultType
+	response.Samples = []MonitoringInstantSample{}
+	if err != nil {
+		return err
 	}
 	for _, item := range result.Data.Result {
 		response.Samples = append(response.Samples, MonitoringInstantSample{
@@ -107,7 +145,7 @@ func QueryMonitoringInstant(c *gin.Context) {
 			ObservedAt: prometheusSampleTimestamp(item),
 		})
 	}
-	c.JSON(http.StatusOK, response)
+	return nil
 }
 
 func QueryMonitoringRange(c *gin.Context) {
@@ -291,12 +329,78 @@ func maybeRefreshMonitoringRangeAhead(ctx context.Context, dataSource models.Dat
 	})
 }
 
+func maybeRefreshMonitoringInstantAhead(ctx context.Context, dataSource models.DataSource, config models.JSONB, clusterID *uint, nodeID *uint, renderedQuery string, unit string, currentCacheKey string, cacheMiss bool) {
+	refreshSeconds := monitoringConfigAutoRefreshSeconds(config)
+	if refreshSeconds <= 0 {
+		return
+	}
+
+	lead := monitoringRefreshAheadLead(refreshSeconds)
+	if !cacheMiss {
+		ttl, ok, err := cache.TTL(ctx, currentCacheKey)
+		if err != nil || !ok || ttl > lead {
+			return
+		}
+	}
+
+	lockTTL := time.Duration(refreshSeconds)*time.Second + 2*time.Minute
+	lockKey := cache.RefreshAheadLockKey(currentCacheKey)
+	if !cache.TryLock(ctx, lockKey, lockTTL) {
+		return
+	}
+
+	delay := time.Duration(refreshSeconds)*time.Second - lead
+	if delay < 0 {
+		delay = 0
+	}
+	time.AfterFunc(delay, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		defer cache.Delete(ctx, lockKey)
+
+		response := MonitoringInstantResponse{
+			DataSourceID:  dataSource.ID,
+			ClusterID:     clusterID,
+			NodeID:        nodeID,
+			RenderedQuery: renderedQuery,
+			Status:        "normal",
+			Samples:       []MonitoringInstantSample{},
+			CacheKey:      currentCacheKey,
+		}
+		if err := fillMonitoringInstantResponse(ctx, dataSource, renderedQuery, unit, &response); err != nil {
+			return
+		}
+		if len(response.Samples) == 0 {
+			response.Status = "no_data"
+			response.Message = "no data"
+		}
+		cachedAt := time.Now()
+		response.CachedAt = &cachedAt
+		_ = cache.SetJSON(ctx, currentCacheKey, response, monitoringInstantCacheTTL(config))
+	})
+}
+
 func monitoringConfigAutoRefreshSeconds(config models.JSONB) int {
 	seconds := nestedConfigInt(config, "monitoring", "auto_refresh_seconds", configInt(config, "auto_refresh_seconds", 0))
 	if seconds < 0 {
 		return 0
 	}
 	return seconds
+}
+
+func monitoringInstantCacheTTL(config models.JSONB) time.Duration {
+	refreshSeconds := monitoringConfigAutoRefreshSeconds(config)
+	if refreshSeconds <= 0 {
+		return 60 * time.Second
+	}
+	ttl := time.Duration(refreshSeconds)*time.Second + monitoringRefreshAheadLead(refreshSeconds)
+	if ttl < 60*time.Second {
+		return 60 * time.Second
+	}
+	if ttl > 5*time.Minute {
+		return 5 * time.Minute
+	}
+	return ttl
 }
 
 func monitoringRefreshAheadLead(refreshSeconds int) time.Duration {
