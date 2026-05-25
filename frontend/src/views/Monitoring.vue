@@ -79,41 +79,67 @@
                     :message="item.message"
                   />
                 </div>
+                <section v-for="block in activeTableBlocks" :key="block.key" class="detail-section">
+                  <div class="detail-heading">
+                    <div>
+                      <div class="detail-title">{{ block.title }}</div>
+                      <div class="detail-subtitle">{{ block.description || '按模板配置展示明细数据' }}</div>
+                    </div>
+                    <el-button size="small" :loading="tableBlockLoading[block.key]" @click="loadTableBlock(block)">刷新</el-button>
+                  </div>
+                  <el-table :data="tableBlockRows[block.key] || []" v-loading="tableBlockLoading[block.key]" size="small" border :height="block.height">
+                    <el-table-column
+                      v-for="column in block.columns"
+                      :key="column.key"
+                      :prop="column.key"
+                      :label="column.title || column.key"
+                      :width="column.width"
+                      :min-width="column.min_width || 120"
+                      :sortable="column.sortable !== false"
+                      show-overflow-tooltip
+                    >
+                      <template #default="{ row }">
+                        <el-tag v-if="column.format === 'status'" :type="statusCellType(tableCellValue(row, column))" size="small">{{ formatTableCell(tableCellValue(row, column), column) }}</el-tag>
+                        <span v-else>{{ formatTableCell(tableCellValue(row, column), column) }}</span>
+                      </template>
+                    </el-table-column>
+                  </el-table>
+                </section>
               </el-tab-pane>
             </el-tabs>
 
             <el-tabs class="monitor-tabs">
               <el-tab-pane label="异常节点">
                 <el-table :data="monitorNodes" size="small" border>
-                  <el-table-column prop="hostname" label="主机名" min-width="170" />
-                  <el-table-column prop="role" label="角色" width="110" />
-                  <el-table-column prop="status" label="状态" width="110">
+                  <el-table-column prop="hostname" label="主机名" min-width="170" sortable />
+                  <el-table-column prop="role" label="角色" width="110" sortable />
+                  <el-table-column prop="status" label="状态" width="110" sortable>
                     <template #default="{ row }">
                       <el-tag :type="nodeStatusType(row.status)" size="small">{{ row.status }}</el-tag>
                     </template>
                   </el-table-column>
-                  <el-table-column label="观测时间" min-width="170">
+                  <el-table-column prop="last_observed_at" label="观测时间" min-width="170" sortable>
                     <template #default="{ row }">{{ formatTime(row.last_observed_at) }}</template>
                   </el-table-column>
-                  <el-table-column prop="message" label="说明" min-width="180" />
+                  <el-table-column prop="message" label="说明" min-width="180" sortable />
                 </el-table>
               </el-tab-pane>
               <el-tab-pane label="指标告警">
                 <el-table :data="monitoring?.metric_alerts || []" size="small" border>
-                  <el-table-column prop="title" label="规则" min-width="150" />
-                  <el-table-column prop="hostname" label="主机名" min-width="160" />
-                  <el-table-column label="值" width="120">
+                  <el-table-column prop="title" label="规则" min-width="150" sortable />
+                  <el-table-column prop="hostname" label="主机名" min-width="160" sortable />
+                  <el-table-column prop="value" label="值" width="120" sortable>
                     <template #default="{ row }">{{ formatMetricValue(row.value) }}{{ row.unit || '' }}</template>
                   </el-table-column>
-                  <el-table-column prop="severity" label="等级" width="100">
+                  <el-table-column prop="severity" label="等级" width="100" sortable>
                     <template #default="{ row }">
                       <el-tag :type="row.severity === 'critical' ? 'danger' : 'warning'" size="small">{{ row.severity }}</el-tag>
                     </template>
                   </el-table-column>
-                  <el-table-column label="观测时间" min-width="170">
+                  <el-table-column prop="observed_at" label="观测时间" min-width="170" sortable>
                     <template #default="{ row }">{{ formatTime(row.observed_at) }}</template>
                   </el-table-column>
-                  <el-table-column prop="message" label="说明" min-width="180" />
+                  <el-table-column prop="message" label="说明" min-width="180" sortable />
                 </el-table>
               </el-tab-pane>
             </el-tabs>
@@ -143,17 +169,17 @@
               </el-tab-pane>
             </el-tabs>
             <el-table :data="nodes" v-loading="nodesLoading" border class="node-monitor-table">
-              <el-table-column prop="hostname" label="主机名" min-width="170" />
-              <el-table-column prop="role" label="类型" width="110" />
-              <el-table-column prop="status" label="状态" width="110">
+              <el-table-column prop="hostname" label="主机名" min-width="170" sortable />
+              <el-table-column prop="role" label="类型" width="110" sortable />
+              <el-table-column prop="status" label="状态" width="110" sortable>
                 <template #default="{ row }">
                   <el-tag :type="nodeStatusType(row.status)" size="small">{{ row.status }}</el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="最近观测" min-width="170">
+              <el-table-column prop="last_observed_at" label="最近观测" min-width="170" sortable>
                 <template #default="{ row }">{{ formatTime(row.last_observed_at) }}</template>
               </el-table-column>
-              <el-table-column v-for="column in nodeMetricColumns" :key="column.key" :label="column.title" min-width="120">
+              <el-table-column v-for="column in nodeMetricColumns" :key="column.key" :label="column.title" min-width="120" sortable :sort-method="nodeMetricSortMethod(column)">
                 <template #default="{ row }">{{ formatNodeTableMetric(row.id, column) }}</template>
               </el-table-column>
             </el-table>
@@ -192,8 +218,8 @@ import {
   type NodeTableMetricRow,
   type NodeItem,
 } from '../api/assets'
-import { queryMonitoringRange, type MonitoringRangePoint } from '../api/monitoring'
-import { getMonitoringPanelGroups, type MonitoringPanelGroup } from '../api/metricTemplates'
+import { queryMonitoringInstant, queryMonitoringRange, type MonitoringInstantSample, type MonitoringRangePoint } from '../api/monitoring'
+import { getMonitoringPanelGroups, type MonitoringPanelGroup, type MonitoringTableColumn, type MonitoringTemplateBlock } from '../api/metricTemplates'
 import { getDataSources, type DataSourceItem } from '../api/datasources'
 
 const pageSize = 100
@@ -246,13 +272,34 @@ interface TrendGroup {
   type: string
   title: string
   description: string
-  panels: TrendDefinition[]
+  blocks: MonitoringTemplateBlock[]
 }
 
 const selectedCluster = computed(() => clusters.value.find((item) => item.id === selectedClusterID.value))
-const activeTrendDefinitions = computed(() => trendGroups.value.find((group) => group.type === activeTrendGroup.value)?.panels || [])
+const activeLineBlocks = computed(() =>
+  (trendGroups.value.find((group) => group.type === activeTrendGroup.value)?.blocks || []).filter((block) => (block.display_type || block.type) === 'line_chart'),
+)
+const activeTrendDefinitions = computed<TrendDefinition[]>(() =>
+  activeLineBlocks.value
+    .filter((block) => block.key && block.query)
+    .map((block) => ({
+      key: block.key,
+      title: block.title || block.key,
+      unit: block.unit || '',
+      query: block.query || '',
+      nodeQuery: block.node_query || block.query || '',
+    })),
+)
+const activeTableBlocks = computed(() =>
+  (trendGroups.value.find((group) => group.type === activeTrendGroup.value)?.blocks || []).filter((block) => (block.display_type || block.type) === 'table'),
+)
 const trendLegend = computed(() => selectedCluster.value?.name || '集群')
 const trendCards = ref<TrendCard[]>(defaultTrendCards())
+const tableBlockRows = ref<Record<string, TableBlockRow[]>>({})
+const tableBlockLoading = ref<Record<string, boolean>>({})
+
+type TableBlockRow = Record<string, string | number | undefined>
+
 const nodeRoleTabs = computed(() => {
   const roles = nodeRoleCounts.value.filter((item) => item.role && item.role !== 'unknown')
   const knownTotal = roles.reduce((sum, item) => sum + item.count, 0)
@@ -307,7 +354,7 @@ async function loadClusters() {
   }
 }
 
-async function loadMonitoring() {
+async function loadMonitoring(options: { silent?: boolean } = {}) {
   if (!selectedClusterID.value) {
     invalidateMonitorRequests()
     monitoring.value = null
@@ -318,11 +365,13 @@ async function loadMonitoring() {
     trendGroups.value = defaultTrendGroups()
     activeTrendGroup.value = 'system_resource'
     trendCards.value = defaultTrendCards()
+    tableBlockRows.value = {}
+    tableBlockLoading.value = {}
     return
   }
   const requestSeq = ++monitoringRequestSeq
   const clusterID = selectedClusterID.value
-  loading.value = true
+  if (!options.silent) loading.value = true
   try {
     const [monitoringRes, detailRes] = await Promise.all([getClusterMonitoring(clusterID), getCluster(clusterID), loadNodes()])
     if (requestSeq !== monitoringRequestSeq || selectedClusterID.value !== clusterID) return
@@ -333,11 +382,11 @@ async function loadMonitoring() {
   } catch (error) {
     if (requestSeq === monitoringRequestSeq) ElMessage.error('加载监控数据失败')
   } finally {
-    if (requestSeq === monitoringRequestSeq) loading.value = false
+    if (requestSeq === monitoringRequestSeq && !options.silent) loading.value = false
   }
 }
 
-async function loadNodes() {
+async function loadNodes(options: { silent?: boolean } = {}) {
   if (!selectedClusterID.value) {
     nodesRequestSeq += 1
     nodeMetricsRequestSeq += 1
@@ -352,7 +401,7 @@ async function loadNodes() {
   const keyword = nodeKeyword.value
   const status = nodeStatus.value
   const role = activeNodeRole.value
-  nodesLoading.value = true
+  if (!options.silent) nodesLoading.value = true
   try {
     const res = await getClusterNodes(clusterID, {
       page,
@@ -372,7 +421,7 @@ async function loadNodes() {
   } catch (error) {
     if (requestSeq === nodesRequestSeq) ElMessage.error('加载节点列表失败')
   } finally {
-    if (requestSeq === nodesRequestSeq) nodesLoading.value = false
+    if (requestSeq === nodesRequestSeq && !options.silent) nodesLoading.value = false
   }
 }
 
@@ -401,26 +450,33 @@ async function loadTrendGroups() {
   }
 }
 
-async function loadTrends() {
+async function loadTrends(options: { silent?: boolean } = {}) {
   if (!selectedClusterID.value) {
     trendsRequestSeq += 1
     trendCards.value = defaultTrendCards()
+    tableBlockRows.value = {}
+    tableBlockLoading.value = {}
     return
   }
   const clusterID = selectedClusterID.value
   if (monitorMode.value !== 'cluster') {
     trendsRequestSeq += 1
     trendCards.value = []
+    tableBlockRows.value = {}
+    tableBlockLoading.value = {}
     trendsLoading.value = false
     return
   }
   const requestSeq = ++trendsRequestSeq
   const group = activeTrendGroup.value
   const range = trendRange.value
-  trendsLoading.value = true
+  loadTableBlocks({ silent: options.silent })
+  if (!options.silent) trendsLoading.value = true
   const { start, end, step } = trendWindow(range)
   const definitions = [...activeTrendDefinitions.value]
-  trendCards.value = definitions.map((definition) => ({ ...definition, points: [], status: 'loading', message: '' }))
+  if (!options.silent) {
+    trendCards.value = definitions.map((definition) => ({ ...definition, points: [], status: 'loading', message: '' }))
+  }
   try {
     const results = await Promise.all(
       definitions.map(async (definition) => {
@@ -457,7 +513,41 @@ async function loadTrends() {
       trendCards.value = defaultTrendCards('error', '查询失败')
     }
   } finally {
-    if (requestSeq === trendsRequestSeq) trendsLoading.value = false
+    if (requestSeq === trendsRequestSeq && !options.silent) trendsLoading.value = false
+  }
+}
+
+async function loadTableBlocks(options: { silent?: boolean } = {}) {
+  await Promise.all(activeTableBlocks.value.map((block) => loadTableBlock(block, options)))
+}
+
+async function loadTableBlock(block: MonitoringTemplateBlock, options: { silent?: boolean } = {}) {
+  if (!selectedClusterID.value || !block.key || (block.display_type || block.type) !== 'table') return
+  const clusterID = selectedClusterID.value
+  const group = activeTrendGroup.value
+  if (!options.silent) {
+    tableBlockLoading.value = { ...tableBlockLoading.value, [block.key]: true }
+  }
+  try {
+    const queries = block.queries || {}
+    const entries = await Promise.all(
+      Object.entries(queries).map(async ([key, query]) => {
+        const response = await queryMonitoringInstant({ cluster_id: clusterID, query })
+        return [key, response.samples || []] as const
+      }),
+    )
+    if (selectedClusterID.value !== clusterID || monitorMode.value !== 'cluster' || activeTrendGroup.value !== group) return
+    const rows = buildTableBlockRows(block, Object.fromEntries(entries))
+    tableBlockRows.value = { ...tableBlockRows.value, [block.key]: rows }
+  } catch {
+    if (selectedClusterID.value === clusterID) {
+      tableBlockRows.value = { ...tableBlockRows.value, [block.key]: [] }
+      ElMessage.error(`加载${block.title || block.key}失败`)
+    }
+  } finally {
+    if (selectedClusterID.value === clusterID && !options.silent) {
+      tableBlockLoading.value = { ...tableBlockLoading.value, [block.key]: false }
+    }
   }
 }
 
@@ -493,6 +583,11 @@ function nodeStatusType(value: string) {
   return 'info'
 }
 
+function statusCellType(value?: string | number) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 'info'
+  return value > 0 ? 'success' : 'danger'
+}
+
 function formatMetricValue(value?: number) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
   if (Math.abs(value) >= 100) return value.toFixed(0)
@@ -516,6 +611,16 @@ function formatNodeTableMetric(nodeID: number, column: NodeTableMetricColumn) {
   return `${formatted}${column.unit || ''}`
 }
 
+function nodeMetricSortMethod(column: NodeTableMetricColumn) {
+  return (left: NodeItem, right: NodeItem) => compareOptionalNumbers(nodeMetricSortValue(left.id, column), nodeMetricSortValue(right.id, column))
+}
+
+function nodeMetricSortValue(nodeID: number, column: NodeTableMetricColumn) {
+  const item = nodeTableMetric(nodeID, column.key)
+  if (!item || item.status === 'no_data' || typeof item.value !== 'number' || !Number.isFinite(item.value)) return undefined
+  return item.value
+}
+
 function isStatusColumn(column: NodeTableMetricColumn) {
   return column.type === 'status' || (!column.unit && (column.key === 'node_up' || column.key === 'up' || column.title === '在线' || column.title === '状态'))
 }
@@ -535,6 +640,116 @@ function formatBytesPerSecond(value: number) {
   const signed = value < 0 ? -next : next
   const formatted = Math.abs(signed) >= 100 ? signed.toFixed(0) : Math.abs(signed) >= 10 ? signed.toFixed(1) : signed.toFixed(2)
   return `${formatted}${units[index]}`
+}
+
+function formatBytes(value?: number) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
+  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
+  let next = Math.abs(value)
+  let index = 0
+  while (next >= 1024 && index < units.length - 1) {
+    next /= 1024
+    index += 1
+  }
+  const signed = value < 0 ? -next : next
+  const formatted = Math.abs(signed) >= 100 ? signed.toFixed(0) : Math.abs(signed) >= 10 ? signed.toFixed(1) : signed.toFixed(2)
+  return `${formatted}${units[index]}`
+}
+
+function formatRatioPercent(value?: number) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
+  return `${formatMetricValue(value * 100)}%`
+}
+
+function pathSummary(row: TableBlockRow) {
+  const active = formatMetricValue(numberValue(row.paths_active))
+  const total = formatMetricValue(numberValue(row.paths_total))
+  if (active === '-' && total === '-') return '-'
+  const expected = formatMetricValue(numberValue(row.paths_expected_active))
+  const expectedTotal = formatMetricValue(numberValue(row.paths_expected_total))
+  const wrong = (numberValue(row.paths_active_wrong) || 0) + (numberValue(row.paths_total_wrong) || 0)
+  const base = `${active}/${total}`
+  const hasExpected = (numberValue(row.paths_expected_active) || 0) > 0 || (numberValue(row.paths_expected_total) || 0) > 0
+  const expectedText = hasExpected ? ` 期望${expected}/${expectedTotal}` : ''
+  const wrongText = wrong > 0 ? ` 异常${formatMetricValue(wrong)}` : ''
+  return `${base}${expectedText}${wrongText}`
+}
+
+function buildTableBlockRows(block: MonitoringTemplateBlock, groups: Record<string, MonitoringInstantSample[]>): TableBlockRow[] {
+  const rowKeys = block.row_key?.length ? block.row_key : ['instance']
+  const rows = new Map<string, TableBlockRow>()
+  const ensureRow = (sample: MonitoringInstantSample) => {
+    const key = rowKeys.map((item) => sample.metric[item] || '-').join('/')
+    let row = rows.get(key)
+    if (!row) {
+      row = { key }
+      rows.set(key, row)
+    }
+    for (const [label, value] of Object.entries(sample.metric)) {
+      if (row[label] === undefined) row[label] = value
+    }
+    return row
+  }
+  for (const [queryKey, samples] of Object.entries(groups)) {
+    for (const sample of samples || []) {
+      const row = ensureRow(sample)
+      if (Number.isFinite(sample.value)) row[queryKey] = sample.value
+    }
+  }
+  for (const row of rows.values()) {
+    applyComputedColumns(row, block.columns || [])
+  }
+  return [...rows.values()].sort((left, right) => String(left.key || '').localeCompare(String(right.key || '')))
+}
+
+function applyComputedColumns(row: TableBlockRow, columns: MonitoringTableColumn[]) {
+  for (const column of columns) {
+    if (column.source !== 'computed') continue
+    if (column.format === 'path_summary') {
+      row[column.key] = pathSummary(row)
+      continue
+    }
+    if (column.compute === 'sum') {
+      row[column.key] = (column.fields || []).reduce((sum, field) => sum + (numberValue(row[field]) || 0), 0)
+    }
+  }
+}
+
+function formatTableCell(value: string | number | undefined, column: MonitoringTableColumn) {
+  if (column.format === 'bytes') return formatBytes(numberValue(value))
+  if (column.format === 'ratio_percent') return formatRatioPercent(numberValue(value))
+  if (column.format === 'status') {
+    const numeric = numberValue(value)
+    if (typeof numeric !== 'number') return '-'
+    return numeric > 0 ? '正常' : '异常'
+  }
+  if (column.format === 'number') return formatMetricValue(numberValue(value))
+  if (value === undefined || value === '') return '-'
+  return String(value)
+}
+
+function tableCellValue(row: TableBlockRow, column: MonitoringTableColumn) {
+  if (column.source === 'metric' && column.query) return row[column.query]
+  if (column.source === 'label' && column.label) return row[column.label]
+  return row[column.key]
+}
+
+function numberValue(value: string | number | undefined) {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && value.trim() !== '') {
+    const numeric = Number(value)
+    if (Number.isFinite(numeric)) return numeric
+  }
+  return undefined
+}
+
+function compareOptionalNumbers(left?: number, right?: number) {
+  const leftValid = typeof left === 'number' && Number.isFinite(left)
+  const rightValid = typeof right === 'number' && Number.isFinite(right)
+  if (!leftValid && !rightValid) return 0
+  if (!leftValid) return 1
+  if (!rightValid) return -1
+  return left - right
 }
 
 async function loadNodeMetricColumns() {
@@ -573,21 +788,61 @@ function defaultTrendCards(status = 'normal', message = ''): TrendCard[] {
 function normalizeTrendGroups(groups: MonitoringPanelGroup[]): TrendGroup[] {
   return groups
     .filter((group) => monitorMode.value === 'cluster' || group.type !== 'storage_panel')
-    .map((group) => ({
-      type: group.type,
-      title: group.title,
-      description: group.description,
-      panels: (group.panels || [])
-        .filter((panel) => panel.key && panel.query)
-        .map((panel) => ({
-          key: panel.key,
-          title: panel.title || panel.key,
-          unit: panel.unit || '',
-          query: panel.query,
-          nodeQuery: panel.node_query || panel.query,
-        })),
+    .map((group) => {
+      const templateBlocks = normalizeTemplateBlocks(group.blocks || [])
+      const panelBlocks = templateBlocks.length
+        ? []
+        : (group.panels || [])
+            .filter((panel) => panel.key && panel.query)
+            .map((panel) => normalizeLineChartBlock({
+              key: panel.key,
+              title: panel.title || panel.key,
+              type: 'line_chart',
+              display_type: 'line_chart',
+              unit: panel.unit || '',
+              query: panel.query,
+              node_query: panel.node_query || panel.query,
+            }))
+      return {
+        type: group.type,
+        title: group.title,
+        description: group.description,
+        blocks: templateBlocks.length ? templateBlocks : panelBlocks,
+      }
+    })
+    .filter((group) => group.type && group.blocks.length)
+}
+
+function normalizeTemplateBlocks(blocks: MonitoringTemplateBlock[]) {
+  return blocks
+    .filter((block) => block.key && (block.type || block.display_type))
+    .map((block) => ({
+      ...block,
+      type: block.type || block.display_type || '',
+      display_type: block.display_type || block.type || '',
+      row_key: Array.isArray(block.row_key) ? block.row_key.map(String) : [],
+      queries: block.queries || {},
+      columns: (block.columns || []).map((column) => ({
+        ...column,
+        key: String(column.key || ''),
+        title: String(column.title || column.key || ''),
+        fields: Array.isArray(column.fields) ? column.fields.map(String) : [],
+      })).filter((column) => column.key),
     }))
-    .filter((group) => group.type && group.panels.length)
+}
+
+function normalizeLineChartBlock(block: MonitoringTemplateBlock): MonitoringTemplateBlock {
+  return {
+    ...block,
+    type: 'line_chart',
+    display_type: 'line_chart',
+    unit: block.unit || '',
+    query: block.query || '',
+    node_query: block.node_query || block.query || '',
+    row_key: [],
+    queries: {},
+    columns: [],
+  }
 }
 
 function defaultTrendGroups(): TrendGroup[] {
@@ -596,43 +851,48 @@ function defaultTrendGroups(): TrendGroup[] {
       type: 'system_resource',
       title: '集群资源监控',
       description: '集群整体平均资源使用率、平均负载和总网络传输趋势',
-      panels: [
-        {
+      blocks: [
+        normalizeLineChartBlock({
           key: 'cpu_usage',
           title: '集群平均 CPU 使用率',
+          type: 'line_chart',
           unit: '%',
           query: '(1 - avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100',
-          nodeQuery: '(1 - avg (rate(node_cpu_seconds_total{cluster="$cluster",instance="$instance",mode="idle"}[5m]))) * 100',
-        },
-        {
+          node_query: '(1 - avg (rate(node_cpu_seconds_total{cluster="$cluster",instance="$instance",mode="idle"}[5m]))) * 100',
+        }),
+        normalizeLineChartBlock({
           key: 'memory_usage',
           title: '集群整体内存使用率',
+          type: 'line_chart',
           unit: '%',
           query:
             '(1 - sum by (cluster) (node_memory_MemAvailable_bytes{cluster="$cluster"}) / sum by (cluster) (node_memory_MemTotal_bytes{cluster="$cluster"})) * 100',
-          nodeQuery: '(1 - node_memory_MemAvailable_bytes{cluster="$cluster",instance="$instance"} / node_memory_MemTotal_bytes{cluster="$cluster",instance="$instance"}) * 100',
-        },
-        {
+          node_query: '(1 - node_memory_MemAvailable_bytes{cluster="$cluster",instance="$instance"} / node_memory_MemTotal_bytes{cluster="$cluster",instance="$instance"}) * 100',
+        }),
+        normalizeLineChartBlock({
           key: 'load1',
           title: '集群平均 Load1',
+          type: 'line_chart',
           unit: '',
           query: 'avg by (cluster) (ce_node_load1{cluster="$cluster"})',
-          nodeQuery: 'ce_node_load1{cluster="$cluster",instance=~"$hostname:.*"} or node_load1{cluster="$cluster",instance="$instance"}',
-        },
-        {
+          node_query: 'ce_node_load1{cluster="$cluster",instance=~"$hostname:.*"} or node_load1{cluster="$cluster",instance="$instance"}',
+        }),
+        normalizeLineChartBlock({
           key: 'network_rx',
           title: '集群总接收带宽',
+          type: 'line_chart',
           unit: 'B/s',
           query: 'sum by (cluster) (rate(node_network_receive_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
-          nodeQuery: 'sum (rate(node_network_receive_bytes_total{cluster="$cluster",instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
-        },
-        {
+          node_query: 'sum (rate(node_network_receive_bytes_total{cluster="$cluster",instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
+        }),
+        normalizeLineChartBlock({
           key: 'network_tx',
           title: '集群总发送带宽',
+          type: 'line_chart',
           unit: 'B/s',
           query: 'sum by (cluster) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
-          nodeQuery: 'sum (rate(node_network_transmit_bytes_total{cluster="$cluster",instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
-        },
+          node_query: 'sum (rate(node_network_transmit_bytes_total{cluster="$cluster",instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
+        }),
       ],
     },
   ]
@@ -672,14 +932,20 @@ function invalidateMonitorRequests() {
 async function refreshCurrentMonitorView() {
   if (!selectedClusterID.value || autoRefreshing) return
   autoRefreshing = true
+  const clusterID = selectedClusterID.value
   try {
     if (monitorMode.value === 'cluster') {
-      await loadMonitoring()
+      const [monitoringRes, detailRes] = await Promise.all([getClusterMonitoring(clusterID), getCluster(clusterID)])
+      if (selectedClusterID.value !== clusterID || monitorMode.value !== 'cluster') return
+      monitoring.value = monitoringRes
+      nodeRoleCounts.value = detailRes.role_counts || []
+      await loadTrends({ silent: true })
       return
     }
-    const detailRes = await getCluster(selectedClusterID.value)
+    const detailRes = await getCluster(clusterID)
+    if (selectedClusterID.value !== clusterID || monitorMode.value !== 'node') return
     nodeRoleCounts.value = detailRes.role_counts || []
-    await loadNodes()
+    await loadNodes({ silent: true })
   } finally {
     autoRefreshing = false
   }
@@ -868,6 +1134,30 @@ onUnmounted(() => {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   margin-top: 14px;
+}
+
+.detail-section {
+  margin-top: 16px;
+}
+
+.detail-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.detail-title {
+  color: var(--ops-text);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.detail-subtitle {
+  margin-top: 3px;
+  color: var(--ops-text-muted);
+  font-size: 12px;
 }
 
 .summary-meta {

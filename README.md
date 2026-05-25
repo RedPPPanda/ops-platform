@@ -22,7 +22,6 @@
   - 仪表盘
   - 资产管理
   - 数据源
-  - 兼容指标配置
   - 监控模板
   - 权限与安全
   - 用户
@@ -41,10 +40,11 @@
   - 支持全局、集群、节点范围绑定
   - 支持优先级、启用状态、自定义标签映射、状态时效和 PromQL 面板模板
 - 监控模板 `MetricTemplate`：
-  - 独立于兼容指标配置，按用途创建模板
-  - 当前已支持 `node_health_table` 节点健康列表模板
+  - 独立管理监控展示配置，当前承载集群监控、节点健康、节点详情、GPU、硬件、GPFS、作业等监控视图
+  - 面板模板统一使用 `blocks` 配置，支持 `line_chart` 趋势图和 `table` 列表块；旧 `panels/trends` 会在导入、保存和启动迁移时归一化为 `blocks`
   - 支持全局、集群、角色、节点、标签选择器绑定
-  - 节点健康列表优先使用新模板绑定，未命中时回退 `MetricProfile.node_table_columns`
+  - 节点健康列表使用 `node_health_table.columns` 配置动态列，节点详情使用 `node_panel.blocks` 配置摘要指标
+  - 支持从 `configs/monitoring-templates/*.json` 导入集群专用模板，例如 `unified_exporter.json`
 - Prometheus 状态同步到 Redis：
   - `ops:cluster:summary:{cluster_id}`
   - `ops:cluster:metrics:{cluster_id}`
@@ -66,8 +66,8 @@
   - 支持 Prometheus `query_range` 时序查询
   - 拆分为集群监控和节点监控
   - 顶部下拉选择集群，不再使用左侧集群表占用主内容空间
-  - 当前展示 CPU 使用率、内存使用率、Load1、网络接收/发送趋势
-  - 节点健康以分页列表展示，优先复用 `MetricTemplate node_health_table`，未配置时回退 `node_table_columns`
+  - 集群监控展示内容由绑定的监控模板 `blocks` 决定，不再在前端硬编码 GPFS Storage Pool、物理盘等表格
+  - 节点健康以分页列表展示，优先复用 `MetricTemplate node_health_table`
   - 查询通过集群或节点绑定的 MetricProfile 自动选择 Prometheus 数据源
   - 折线图支持图例、最小/最大值和鼠标 hover 查看具体时间点
 - 缓存观测：
@@ -130,7 +130,8 @@ pnpm dev
 11. 已完成：监控页 Prometheus 时序查询和系统资源趋势图
 12. 已完成：监控模板与节点健康列表模板绑定
 13. 已完成：后台调度任务框架、Prometheus 状态同步和监控缓存预热
-14. 进行中：异常节点 Top N、exporter 异常分析、Slurm/GPFS 查询、用户侧资源/作业查询
+14. 已完成：监控面板模板切换为 `blocks` 展示块模式，支持配置驱动的折线图和表格
+15. 进行中：异常节点 Top N、exporter 异常分析、Slurm/GPFS 查询、用户侧资源/作业查询
 
 ## 资产与数据源设计
 
@@ -141,8 +142,8 @@ pnpm dev
 ## 当前 Prometheus 接入方式
 
 - 数据源只负责连接信息，例如 `http://127.0.0.1:19090`。
-- 兼容指标配置负责解析规则、状态时效和旧面板模板，可以绑定到全局、集群或节点。
-- 监控模板负责可复用展示配置，当前节点健康列表优先读取模板绑定。
+- 兼容指标配置是历史保留能力，前端入口已隐藏；新监控展示配置应落在监控模板中。
+- 监控模板负责可复用展示配置，集群监控、节点健康、节点详情和 GPFS 表格都应优先读取模板绑定。
 - 多集群汇总 Prometheus 场景下，一个数据源可以绑定多个集群。
 - 当前开发环境已验证汇总 Prometheus：
   - `hanhai20`
@@ -152,9 +153,8 @@ pnpm dev
 
 ## 下一步技术重点
 
-- 把 `ce_node_exporter` / `node_exporter` / `nvidia_smi` / `gpfs` 指标按模板类型补成可复用模板。
+- 按 `blocks` 模式继续补齐 `node_ext`、`cluster_ext_slurm`、`cluster_ext_gpfs_api` 的可复用模板。
 - 在集群详情页展示异常节点 Top N 和 exporter 异常。
-- 增加监控面板模板管理，把系统资源、GPU、硬件、GPFS、Slurm 作业按模板配置。
 - 完善作业调度监控，把 `hpc_job_*` 当前作业指标与 Slurm 队列/排队时间/分区信息合并展示。
 - 扩展定时同步任务，把告警评估、节点发现和后续 Slurm/GPFS 只读查询接入统一调度。
 - 增加 node_exporter textfile 用户采集脚本，用于活跃用户、长期未登录用户和用户侧资源视图。

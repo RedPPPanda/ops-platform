@@ -3,6 +3,8 @@ package database
 import (
 	"context"
 	"log"
+	"strconv"
+	"strings"
 	"time"
 
 	"ops-platform/backend/internal/config"
@@ -43,6 +45,10 @@ func InitPostgres(cfg *config.Config) error {
 	}
 
 	if err := seedAdminUser(); err != nil {
+		return err
+	}
+
+	if err := normalizeMetricTemplateConfigs(); err != nil {
 		return err
 	}
 
@@ -162,4 +168,154 @@ func seedDefaultRoles() error {
 	}
 
 	return nil
+}
+
+func normalizeMetricTemplateConfigs() error {
+	var templates []models.MetricTemplate
+	if err := DB.Where("type IN ?", []string{"cluster_panel", "gpu_panel", "hardware_panel", "storage_panel", "job_panel", "user_panel", "custom", "node_panel"}).Find(&templates).Error; err != nil {
+		return err
+	}
+	for _, template := range templates {
+		next, changed := metricTemplateConfigPreferBlocks(template.Config)
+		if !changed {
+			continue
+		}
+		if err := DB.Model(&models.MetricTemplate{}).Where("id = ?", template.ID).Update("config", next).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func metricTemplateConfigPreferBlocks(config models.JSONB) (models.JSONB, bool) {
+	if !hasList(config, "panels") && !hasList(config, "trends") {
+		return config, false
+	}
+	next := models.JSONB{}
+	for key, value := range config {
+		next[key] = value
+	}
+	blocks := make([]any, 0)
+	seen := map[string]struct{}{}
+	for _, listKey := range []string{"panels", "trends"} {
+		for _, value := range jsonList(config, listKey) {
+			panel, ok := jsonMap(value)
+			if !ok {
+				continue
+			}
+			key := strings.TrimSpace(stringValue(panel["key"]))
+			query := strings.TrimSpace(stringValue(panel["query"]))
+			if key == "" || query == "" {
+				continue
+			}
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			blocks = append(blocks, metricPanelBlock(panel, key, query))
+		}
+	}
+	for index, value := range jsonList(config, "blocks") {
+		block, ok := jsonMap(value)
+		if !ok {
+			continue
+		}
+		key := strings.TrimSpace(stringValue(block["key"]))
+		if key == "" {
+			key = "block_" + strconv.Itoa(index+1)
+		}
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		nextBlock := models.JSONB{}
+		for blockKey, blockValue := range block {
+			nextBlock[blockKey] = blockValue
+		}
+		nextBlock["key"] = key
+		if strings.TrimSpace(stringValue(nextBlock["display_type"])) == "" {
+			nextBlock["display_type"] = defaultBlockDisplayType(nextBlock)
+		}
+		blocks = append(blocks, nextBlock)
+	}
+	next["blocks"] = blocks
+	delete(next, "panels")
+	delete(next, "trends")
+	return next, true
+}
+
+func metricPanelBlock(panel map[string]any, key string, query string) models.JSONB {
+	panelType := strings.TrimSpace(stringValue(panel["type"]))
+	displayType := panelType
+	if displayType == "" || displayType == "line" {
+		displayType = "line_chart"
+	}
+	block := models.JSONB{
+		"key":          key,
+		"title":        stringValue(panel["title"]),
+		"type":         displayType,
+		"display_type": displayType,
+		"unit":         stringValue(panel["unit"]),
+		"query":        query,
+	}
+	if nodeQuery := strings.TrimSpace(stringValue(panel["node_query"])); nodeQuery != "" {
+		block["node_query"] = nodeQuery
+	}
+	if ttl := panel["ttl_seconds"]; ttl != nil {
+		block["ttl_seconds"] = ttl
+	}
+	return block
+}
+
+func defaultBlockDisplayType(block map[string]any) string {
+	if displayType := strings.TrimSpace(stringValue(block["display_type"])); displayType != "" {
+		return displayType
+	}
+	if blockType := strings.TrimSpace(stringValue(block["type"])); blockType != "" {
+		return blockType
+	}
+	return "custom"
+}
+
+func hasList(config models.JSONB, key string) bool {
+	return len(jsonList(config, key)) > 0
+}
+
+func jsonList(config models.JSONB, key string) []any {
+	raw, ok := config[key]
+	if !ok || raw == nil {
+		return nil
+	}
+	values, ok := raw.([]any)
+	if !ok {
+		return nil
+	}
+	return values
+}
+
+func jsonMap(value any) (map[string]any, bool) {
+	switch typed := value.(type) {
+	case map[string]any:
+		return typed, true
+	case models.JSONB:
+		return map[string]any(typed), true
+	default:
+		return nil, false
+	}
+}
+
+func stringValue(value any) string {
+	if value == nil {
+		return ""
+	}
+	return strings.TrimSpace(strings.Trim(strings.ReplaceAll(strings.TrimSpace(toString(value)), "\x00", ""), "\""))
+}
+
+func toString(value any) string {
+	switch typed := value.(type) {
+	case string:
+		return typed
+	default:
+		return ""
+	}
 }

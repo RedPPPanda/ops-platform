@@ -935,7 +935,10 @@ func GetNodeMetrics(c *gin.Context) {
 		return
 	}
 
-	panels := metricPanels(config)
+	panels := nodeMetricPanelsFromBindings(node)
+	if len(panels) == 0 {
+		panels = metricPanels(config)
+	}
 	if len(panels) == 0 {
 		c.JSON(http.StatusOK, NodeMetricsResponse{NodeID: node.ID, Source: "prometheus", CacheKey: cacheKey, Panels: []NodeMetricPanel{}})
 		return
@@ -1286,9 +1289,49 @@ func metricPanels(config models.JSONB) []metricPanelConfig {
 	return metricPanelsFrom(config, "panels")
 }
 
+func nodeMetricPanelsFromBindings(node models.Node) []metricPanelConfig {
+	if node.Cluster.ID == 0 {
+		var cluster models.Cluster
+		if err := database.DB.Where("id = ?", node.ClusterID).First(&cluster).Error; err == nil {
+			node.Cluster = cluster
+		}
+	}
+	var bindings []models.MetricTemplateBinding
+	if err := database.DB.Preload("Template").
+		Where("metric_template_bindings.enabled = ?", true).
+		Joins("JOIN metric_templates ON metric_templates.id = metric_template_bindings.template_id").
+		Where("metric_templates.enabled = ? AND metric_templates.type = ?", true, "node_panel").
+		Order("metric_template_bindings.priority ASC, metric_template_bindings.id ASC").
+		Find(&bindings).Error; err != nil {
+		return []metricPanelConfig{}
+	}
+
+	panels := []metricPanelConfig{}
+	seen := map[string]struct{}{}
+	for _, binding := range bindings {
+		if !metricTemplateBindingMatches(binding, node.Cluster, []models.Node{node}) {
+			continue
+		}
+		for _, panel := range metricPanelsFrom(binding.Template.Config, "panels") {
+			if panel.Key == "" {
+				continue
+			}
+			if _, ok := seen[panel.Key]; ok {
+				continue
+			}
+			seen[panel.Key] = struct{}{}
+			panels = append(panels, panel)
+		}
+	}
+	return panels
+}
+
 func metricPanelsFrom(config models.JSONB, key string) []metricPanelConfig {
 	raw, ok := config[key]
 	if !ok || raw == nil {
+		if key == "panels" || key == "node_panels" || key == "trends" {
+			return metricPanelsFromBlocks(config)
+		}
 		return []metricPanelConfig{}
 	}
 
@@ -1302,7 +1345,7 @@ func metricPanelsFrom(config models.JSONB, key string) []metricPanelConfig {
 
 	panels := make([]metricPanelConfig, 0, len(values))
 	for index, value := range values {
-		panelMap, ok := value.(map[string]any)
+		panelMap, ok := jsonMap(value)
 		if !ok {
 			continue
 		}
@@ -1331,6 +1374,72 @@ func metricPanelsFrom(config models.JSONB, key string) []metricPanelConfig {
 	}
 
 	return panels
+}
+
+func metricPanelsFromBlocks(config models.JSONB) []metricPanelConfig {
+	raw, ok := config["blocks"]
+	if !ok || raw == nil {
+		return []metricPanelConfig{}
+	}
+	values, ok := raw.([]any)
+	if !ok {
+		return []metricPanelConfig{}
+	}
+	panels := make([]metricPanelConfig, 0, len(values))
+	for index, value := range values {
+		blockMap, ok := jsonMap(value)
+		if !ok {
+			continue
+		}
+		query, _ := blockMap["query"].(string)
+		if strings.TrimSpace(query) == "" {
+			continue
+		}
+		displayType := strings.TrimSpace(fmt.Sprint(blockMap["display_type"]))
+		blockType := strings.TrimSpace(fmt.Sprint(blockMap["type"]))
+		if displayType == "" {
+			displayType = blockType
+		}
+		if displayType == "table" || displayType == "top_list" || displayType == "stat_grid" {
+			continue
+		}
+		key, _ := blockMap["key"].(string)
+		if strings.TrimSpace(key) == "" {
+			key = fmt.Sprintf("block_%d", index+1)
+		}
+		title, _ := blockMap["title"].(string)
+		if strings.TrimSpace(title) == "" {
+			title = key
+		}
+		unit, _ := blockMap["unit"].(string)
+		panelType := blockType
+		if panelType == "" {
+			panelType = displayType
+		}
+		if panelType == "line_chart" {
+			panelType = "line"
+		}
+		panels = append(panels, metricPanelConfig{
+			Key:        strings.TrimSpace(key),
+			Title:      strings.TrimSpace(title),
+			Type:       normalizeMetricPanelType(panelType, key, title, query, unit),
+			Unit:       strings.TrimSpace(unit),
+			Query:      strings.TrimSpace(query),
+			TTLSeconds: configInt(models.JSONB(blockMap), "ttl_seconds", 0),
+		})
+	}
+	return panels
+}
+
+func jsonMap(value any) (map[string]any, bool) {
+	switch typed := value.(type) {
+	case map[string]any:
+		return typed, true
+	case models.JSONB:
+		return map[string]any(typed), true
+	default:
+		return nil, false
+	}
 }
 
 func nodeHealthTableColumns(cluster models.Cluster, nodes []models.Node, fallbackConfig models.JSONB) ([]metricPanelConfig, string) {

@@ -6,6 +6,10 @@
         <p class="page-subtitle">按用途创建模板，再绑定到全局、集群、角色或节点</p>
       </div>
       <el-space v-if="activeTab !== 'node-health'">
+        <el-select v-model="importClusterID" placeholder="选择集群" filterable class="header-cluster-select">
+          <el-option v-for="cluster in clusters" :key="cluster.id" :label="cluster.name" :value="cluster.id" />
+        </el-select>
+        <el-button :loading="importing" @click="importUnifiedExporterTemplates">迁移新 Exporter 模板</el-button>
         <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
         <el-button type="primary" @click="openTemplateCreate">新建模板</el-button>
         <el-button @click="openBindingCreate">新建绑定</el-button>
@@ -32,30 +36,31 @@
                   <div class="template-config-preview">
                     <div class="preview-heading">{{ configItemSource(row.config) }}</div>
                     <el-table :data="templateConfigItems(row.config)" size="small" border>
-                      <el-table-column prop="key" label="Key" width="150" />
-                      <el-table-column prop="title" label="名称" width="150" />
-                      <el-table-column prop="type" label="类型" width="100" />
-                      <el-table-column prop="unit" label="单位" width="90" />
+                      <el-table-column prop="key" label="Key" width="150" sortable />
+                      <el-table-column prop="title" label="名称" width="150" sortable />
+                      <el-table-column prop="type" label="类型" width="100" sortable />
+                      <el-table-column prop="unit" label="单位" width="90" sortable />
                       <el-table-column prop="query" label="PromQL" min-width="360" show-overflow-tooltip />
                       <el-table-column prop="node_query" label="节点 PromQL" min-width="360" show-overflow-tooltip />
                       <el-table-column label="诊断" width="90" fixed="right">
                         <template #default="{ row: item }">
-                          <el-button size="small" @click="openDiagnose(row, item)">测试</el-button>
+                          <el-button v-if="item.query && item.type !== 'table'" size="small" @click="openDiagnose(row, item)">测试</el-button>
+                          <span v-else>-</span>
                         </template>
                       </el-table-column>
                     </el-table>
                   </div>
                 </template>
               </el-table-column>
-              <el-table-column prop="name" label="名称" min-width="170" />
-              <el-table-column label="类型" width="140">
+              <el-table-column prop="name" label="名称" min-width="170" sortable />
+              <el-table-column prop="type" label="类型" width="140" sortable>
                 <template #default="{ row }">{{ templateTypeLabel(row.type) }}</template>
               </el-table-column>
-              <el-table-column label="配置项" width="100">
+              <el-table-column label="配置项" width="100" sortable :sort-method="templateColumnCountSortMethod">
                 <template #default="{ row }">{{ templateColumnCount(row.config) }}</template>
               </el-table-column>
-              <el-table-column prop="description" label="说明" min-width="180" />
-              <el-table-column label="状态" width="90">
+              <el-table-column prop="description" label="说明" min-width="180" sortable />
+              <el-table-column prop="enabled" label="状态" width="90" sortable>
                 <template #default="{ row }">
                   <el-tag :type="row.enabled ? 'success' : 'info'">{{ row.enabled ? '启用' : '停用' }}</el-tag>
                 </template>
@@ -75,18 +80,18 @@
         <section class="panel">
           <div class="panel-body">
             <el-table :data="bindings" v-loading="loading" border>
-              <el-table-column label="模板" min-width="170">
+              <el-table-column label="模板" min-width="170" sortable :sort-method="bindingTemplateSortMethod">
                 <template #default="{ row }">{{ row.template?.name || row.template_id }}</template>
               </el-table-column>
-              <el-table-column label="类型" width="140">
+              <el-table-column label="类型" width="140" sortable :sort-method="bindingTypeSortMethod">
                 <template #default="{ row }">{{ templateTypeLabel(row.template?.type) }}</template>
               </el-table-column>
-              <el-table-column prop="target_type" label="绑定范围" width="110" />
-              <el-table-column label="目标" min-width="170">
+              <el-table-column prop="target_type" label="绑定范围" width="110" sortable />
+              <el-table-column label="目标" min-width="170" sortable :sort-method="bindingTargetSortMethod">
                 <template #default="{ row }">{{ bindingTarget(row) }}</template>
               </el-table-column>
-              <el-table-column prop="priority" label="优先级" width="90" />
-              <el-table-column label="状态" width="90">
+              <el-table-column prop="priority" label="优先级" width="90" sortable />
+              <el-table-column prop="enabled" label="状态" width="90" sortable>
                 <template #default="{ row }">
                   <el-tag :type="row.enabled ? 'success' : 'info'">{{ row.enabled ? '启用' : '停用' }}</el-tag>
                 </template>
@@ -240,6 +245,7 @@ import {
   diagnoseMetricTemplate,
   getMetricTemplateBindings,
   getMetricTemplates,
+  importMonitoringPanelTemplates,
   updateMetricTemplate,
   updateMetricTemplateBinding,
   type DiagnoseMetricTemplateResponse,
@@ -251,9 +257,11 @@ import {
 
 const loading = ref(false)
 const saving = ref(false)
+const importing = ref(false)
 const activeTab = ref('node-health')
 const keyword = ref('')
 const templateType = ref('')
+const importClusterID = ref<number>()
 const templates = ref<MetricTemplateItem[]>([])
 const bindings = ref<MetricTemplateBindingItem[]>([])
 const clusters = ref<ClusterItem[]>([])
@@ -279,6 +287,7 @@ interface TemplateConfigItem {
   query: string
   node_query?: string
   ttl_seconds?: number
+  description?: string
 }
 
 const templateTypeOptions = [
@@ -344,10 +353,43 @@ async function loadData() {
     bindings.value = bindingRes.items.filter((item) => item.template?.type !== 'node_health_table')
     clusters.value = clusterRes.items
     nodes.value = nodeRes.items
+    if (!importClusterID.value && clusters.value.length > 0) {
+      importClusterID.value = clusters.value[0].id
+    }
   } catch (error) {
     ElMessage.error('加载监控模板失败')
   } finally {
     loading.value = false
+  }
+}
+
+async function importUnifiedExporterTemplates() {
+  if (!importClusterID.value) {
+    ElMessage.warning('请先选择集群')
+    return
+  }
+  const cluster = clusters.value.find((item) => item.id === importClusterID.value)
+  try {
+    await ElMessageBox.confirm(
+      `将停用 ${cluster?.name || importClusterID.value} 当前已有监控模板绑定，并绑定新 Exporter 模板。是否继续？`,
+      '迁移新 Exporter 模板',
+      { type: 'warning' },
+    )
+  } catch (error) {
+    return
+  }
+  importing.value = true
+  try {
+    const result = await importMonitoringPanelTemplates(importClusterID.value, {
+      source: 'unified_exporter',
+      replace_bindings: true,
+    })
+    ElMessage.success(`迁移完成：模板 ${result.created_templates}/${result.skipped_templates}，新绑定 ${result.created_bindings}，停用旧绑定 ${result.disabled_bindings}`)
+    await loadData()
+  } catch (error) {
+    ElMessage.error('迁移新 Exporter 模板失败')
+  } finally {
+    importing.value = false
   }
 }
 
@@ -584,7 +626,13 @@ function templateColumnCount(config: Record<string, unknown>) {
   return templateConfigItems(config).length
 }
 
+function templateColumnCountSortMethod(left: MetricTemplateItem, right: MetricTemplateItem) {
+  return templateColumnCount(left.config || {}) - templateColumnCount(right.config || {})
+}
+
 function configItemSource(config: Record<string, unknown>) {
+  if (Array.isArray(config?.blocks) && (Array.isArray(config?.panels) || Array.isArray(config?.trends))) return '监控面板和展示块 panels/blocks'
+  if (Array.isArray(config?.blocks)) return '监控展示块 blocks'
   if (Array.isArray(config?.columns)) return '节点健康列配置 columns'
   if (Array.isArray(config?.node_table_columns)) return '节点健康列配置 node_table_columns'
   if (Array.isArray(config?.panels)) return '监控面板 panels'
@@ -601,24 +649,27 @@ function configItemsFromConfig(config: Record<string, unknown>) {
     ? config.columns
     : Array.isArray(config?.node_table_columns)
       ? config.node_table_columns
-      : Array.isArray(config?.panels)
-        ? config.panels
-        : Array.isArray(config?.trends)
-          ? config.trends
-          : []
+      : [
+          ...(Array.isArray(config?.panels) ? config.panels : []),
+          ...(Array.isArray(config?.trends) ? config.trends : []),
+          ...(Array.isArray(config?.blocks) ? config.blocks : []),
+        ]
   return rawItems.map(normalizeConfigItem)
 }
 
 function normalizeConfigItem(raw: unknown): TemplateConfigItem {
   const item = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+  const columnCount = Array.isArray(item.columns) ? item.columns.length : 0
+  const queryCount = item.queries && typeof item.queries === 'object' && !Array.isArray(item.queries) ? Object.keys(item.queries).length : 0
   return {
     key: String(item.key || ''),
     title: String(item.title || ''),
     type: String(item.type || 'stat'),
     unit: String(item.unit || ''),
-    query: String(item.query || ''),
+    query: String(item.query || (queryCount ? `${queryCount} 个查询` : '')),
     node_query: String(item.node_query || ''),
     ttl_seconds: Number(item.ttl_seconds || 0),
+    description: columnCount ? `${columnCount} 列` : '',
   }
 }
 
@@ -629,6 +680,18 @@ function bindingTarget(item: MetricTemplateBindingItem) {
   if (item.target_type === 'role') return item.role || '-'
   if (item.target_type === 'label') return JSON.stringify(item.selector || {})
   return '-'
+}
+
+function bindingTemplateSortMethod(left: MetricTemplateBindingItem, right: MetricTemplateBindingItem) {
+  return String(left.template?.name || left.template_id || '').localeCompare(String(right.template?.name || right.template_id || ''))
+}
+
+function bindingTypeSortMethod(left: MetricTemplateBindingItem, right: MetricTemplateBindingItem) {
+  return templateTypeLabel(left.template?.type).localeCompare(templateTypeLabel(right.template?.type))
+}
+
+function bindingTargetSortMethod(left: MetricTemplateBindingItem, right: MetricTemplateBindingItem) {
+  return String(bindingTarget(left)).localeCompare(String(bindingTarget(right)))
 }
 
 function defaultTemplateConfig(type: string) {
@@ -727,69 +790,73 @@ function defaultTemplateConfig(type: string) {
   if (type === 'cluster_panel') {
     return {
       title: '性能监控',
-      panels: [
-        { key: 'cpu_usage', title: '集群平均 CPU 使用率', type: 'line', unit: '%', query: '(1 - avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100' },
-        { key: 'memory_usage', title: '集群整体内存使用率', type: 'line', unit: '%', query: '(1 - sum by (cluster) (node_memory_MemAvailable_bytes{cluster="$cluster"}) / sum by (cluster) (node_memory_MemTotal_bytes{cluster="$cluster"})) * 100' },
-        { key: 'load1', title: '集群平均 Load1', type: 'line', query: 'avg by (cluster) (ce_node_load1{cluster="$cluster"})' },
-        { key: 'network_rx', title: '集群总接收带宽', type: 'line', unit: 'B/s', query: 'sum by (cluster) (rate(node_network_receive_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))' },
-        { key: 'network_tx', title: '集群总发送带宽', type: 'line', unit: 'B/s', query: 'sum by (cluster) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))' },
+      blocks: [
+        lineChartBlock('cpu_usage', '集群平均 CPU 使用率', '%', '(1 - avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100'),
+        lineChartBlock('memory_usage', '集群整体内存使用率', '%', '(1 - sum by (cluster) (node_memory_MemAvailable_bytes{cluster="$cluster"}) / sum by (cluster) (node_memory_MemTotal_bytes{cluster="$cluster"})) * 100'),
+        lineChartBlock('load1', '集群平均 Load1', '', 'avg by (cluster) (ce_node_load1{cluster="$cluster"})'),
+        lineChartBlock('network_rx', '集群总接收带宽', 'B/s', 'sum by (cluster) (rate(node_network_receive_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))'),
+        lineChartBlock('network_tx', '集群总发送带宽', 'B/s', 'sum by (cluster) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))'),
       ],
     }
   }
   if (type === 'gpu_panel') {
     return {
       title: '加速卡监控',
-      panels: [
-        { key: 'gpu_utilization', title: 'GPU 利用率', type: 'line', unit: '%', query: 'avg by (cluster) (DCGM_FI_DEV_GPU_UTIL{cluster="$cluster"})' },
-        { key: 'gpu_temperature', title: 'GPU 温度', type: 'line', unit: '℃', query: 'avg by (cluster) (DCGM_FI_DEV_GPU_TEMP{cluster="$cluster"})' },
-        { key: 'gpu_power', title: 'GPU 功率', type: 'line', unit: 'W', query: 'avg by (cluster) (DCGM_FI_DEV_POWER_USAGE{cluster="$cluster"})' },
+      blocks: [
+        lineChartBlock('gpu_utilization', 'GPU 利用率', '%', 'avg by (cluster) (DCGM_FI_DEV_GPU_UTIL{cluster="$cluster"})'),
+        lineChartBlock('gpu_temperature', 'GPU 温度', 'C', 'avg by (cluster) (DCGM_FI_DEV_GPU_TEMP{cluster="$cluster"})'),
+        lineChartBlock('gpu_power', 'GPU 功率', 'W', 'avg by (cluster) (DCGM_FI_DEV_POWER_USAGE{cluster="$cluster"})'),
       ],
     }
   }
   if (type === 'hardware_panel') {
     return {
       title: '硬件监控',
-      panels: [
-        { key: 'fan_speed', title: '风扇转速', type: 'line', unit: 'RPM', query: 'avg by (cluster) (ipmi_fan_speed_rpm{cluster="$cluster"})' },
-        { key: 'node_power', title: '平均整机功耗', type: 'line', unit: 'W', query: 'avg by (cluster) (ipmi_power_watts{cluster="$cluster",sensor="Power"})' },
-        { key: 'psu1_power', title: '平均 PSU1 功耗', type: 'line', unit: 'W', query: 'avg by (cluster) (ipmi_power_watts{cluster="$cluster",sensor="Power1"})' },
-        { key: 'psu2_power', title: '平均 PSU2 功耗', type: 'line', unit: 'W', query: 'avg by (cluster) (ipmi_power_watts{cluster="$cluster",sensor="Power2"})' },
+      blocks: [
+        lineChartBlock('fan_speed', '风扇转速', 'RPM', 'avg by (cluster) (ipmi_fan_speed_rpm{cluster="$cluster"})'),
+        lineChartBlock('node_power', '平均整机功耗', 'W', 'avg by (cluster) (ipmi_power_watts{cluster="$cluster",sensor="Power"})'),
+        lineChartBlock('psu1_power', '平均 PSU1 功耗', 'W', 'avg by (cluster) (ipmi_power_watts{cluster="$cluster",sensor="Power1"})'),
+        lineChartBlock('psu2_power', '平均 PSU2 功耗', 'W', 'avg by (cluster) (ipmi_power_watts{cluster="$cluster",sensor="Power2"})'),
       ],
     }
   }
   if (type === 'storage_panel') {
     return {
       title: '存储和文件系统监控',
-      panels: [
-        { key: 'filesystem_usage', title: '文件系统使用率', type: 'line', unit: '%', query: '(1 - sum by (cluster) (node_filesystem_avail_bytes{cluster="$cluster",fstype!~"tmpfs|overlay"}) / sum by (cluster) (node_filesystem_size_bytes{cluster="$cluster",fstype!~"tmpfs|overlay"})) * 100' },
-        { key: 'inode_usage', title: 'Inode 使用率', type: 'line', unit: '%', query: '(1 - sum by (cluster) (node_filesystem_files_free{cluster="$cluster",fstype!~"tmpfs|overlay"}) / sum by (cluster) (node_filesystem_files{cluster="$cluster",fstype!~"tmpfs|overlay"})) * 100' },
-        { key: 'io_wait', title: 'IO Wait', type: 'line', unit: '%', query: 'avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="iowait"}[5m])) * 100' },
+      blocks: [
+        lineChartBlock('filesystem_usage', '文件系统使用率', '%', '(1 - sum by (cluster) (node_filesystem_avail_bytes{cluster="$cluster",fstype!~"tmpfs|overlay"}) / sum by (cluster) (node_filesystem_size_bytes{cluster="$cluster",fstype!~"tmpfs|overlay"})) * 100'),
+        lineChartBlock('inode_usage', 'Inode 使用率', '%', '(1 - sum by (cluster) (node_filesystem_files_free{cluster="$cluster",fstype!~"tmpfs|overlay"}) / sum by (cluster) (node_filesystem_files{cluster="$cluster",fstype!~"tmpfs|overlay"})) * 100'),
+        lineChartBlock('io_wait', 'IO Wait', '%', 'avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="iowait"}[5m])) * 100'),
       ],
     }
   }
   if (type === 'job_panel') {
     return {
       title: '作业调度监控',
-      panels: [
-        { key: 'running_jobs', title: '运行作业数', type: 'line', query: 'count by (cluster) (sum by (cluster,jobid,user) (hpc_job_processes{cluster="$cluster"}))' },
-        { key: 'job_cpu_rate', title: 'Job CPU 速率', type: 'line', unit: 'cores', query: 'sum by (cluster) (rate(hpc_job_cpu_seconds_total{cluster="$cluster"}[5m]))' },
-        { key: 'job_memory_rss', title: 'Job RSS 内存', type: 'line', unit: 'B', query: 'sum by (cluster) (hpc_job_memory_rss_bytes{cluster="$cluster"})' },
-        { key: 'job_io_read', title: 'Job 读取', type: 'line', unit: 'B/s', query: 'sum by (cluster) (rate(hpc_job_io_read_bytes_total{cluster="$cluster"}[5m]))' },
-        { key: 'job_io_write', title: 'Job 写入', type: 'line', unit: 'B/s', query: 'sum by (cluster) (rate(hpc_job_io_write_bytes_total{cluster="$cluster"}[5m]))' },
-        { key: 'job_processes', title: 'Job 进程数', type: 'line', query: 'sum by (cluster) (hpc_job_processes{cluster="$cluster"})' },
+      blocks: [
+        lineChartBlock('running_jobs', '运行作业数', '', 'count by (cluster) (sum by (cluster,jobid,user) (hpc_job_processes{cluster="$cluster"}))'),
+        lineChartBlock('job_cpu_rate', 'Job CPU 速率', 'cores', 'sum by (cluster) (rate(hpc_job_cpu_seconds_total{cluster="$cluster"}[5m]))'),
+        lineChartBlock('job_memory_rss', 'Job RSS 内存', 'B', 'sum by (cluster) (hpc_job_memory_rss_bytes{cluster="$cluster"})'),
+        lineChartBlock('job_io_read', 'Job 读取', 'B/s', 'sum by (cluster) (rate(hpc_job_io_read_bytes_total{cluster="$cluster"}[5m]))'),
+        lineChartBlock('job_io_write', 'Job 写入', 'B/s', 'sum by (cluster) (rate(hpc_job_io_write_bytes_total{cluster="$cluster"}[5m]))'),
+        lineChartBlock('job_processes', 'Job 进程数', '', 'sum by (cluster) (hpc_job_processes{cluster="$cluster"})'),
       ],
     }
   }
   if (type === 'user_panel') {
     return {
       title: '用户监控',
-      panels: [
-        { key: 'active_users', title: '活跃用户数', type: 'line', query: 'count by (cluster) (hpc_user_login_session_active{cluster="$cluster"} > 0)' },
-        { key: 'zombie_process_users', title: '僵尸进程用户数', type: 'line', query: 'count by (cluster) (hpc_user_zombie_processes{cluster="$cluster"} > 0)' },
+      blocks: [
+        lineChartBlock('active_users', '活跃用户数', '', 'count by (cluster) (hpc_user_login_session_active{cluster="$cluster"} > 0)'),
+        lineChartBlock('zombie_process_users', '僵尸进程用户数', '', 'count by (cluster) (hpc_user_zombie_processes{cluster="$cluster"} > 0)'),
       ],
     }
   }
-  return { panels: [] }
+  return { blocks: [] }
+}
+
+function lineChartBlock(key: string, title: string, unit: string, query: string) {
+  return { key, title, type: 'line_chart', display_type: 'line_chart', unit, query }
 }
 
 onMounted(loadData)
@@ -797,6 +864,10 @@ onMounted(loadData)
 
 <style scoped>
 .filter-select {
+  width: 180px;
+}
+
+.header-cluster-select {
   width: 180px;
 }
 

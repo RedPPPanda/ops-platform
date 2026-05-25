@@ -1,7 +1,10 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -32,13 +35,17 @@ type MetricTemplateBindingRequest struct {
 }
 
 type ImportMonitoringTemplatesRequest struct {
-	ClusterID uint `json:"cluster_id" binding:"required"`
+	ClusterID       uint   `json:"cluster_id" binding:"required"`
+	Source          string `json:"source"`
+	ReplaceBindings bool   `json:"replace_bindings"`
 }
 
 type ImportMonitoringTemplatesResponse struct {
 	ClusterID        uint     `json:"cluster_id"`
 	CreatedTemplates int      `json:"created_templates"`
 	CreatedBindings  int      `json:"created_bindings"`
+	UpdatedBindings  int      `json:"updated_bindings"`
+	DisabledBindings int      `json:"disabled_bindings"`
 	SkippedTemplates int      `json:"skipped_templates"`
 	TemplateIDs      []uint   `json:"template_ids"`
 	Messages         []string `json:"messages"`
@@ -49,6 +56,7 @@ type MonitoringPanelGroup struct {
 	Title       string                    `json:"title"`
 	Description string                    `json:"description"`
 	Panels      []MonitoringTemplatePanel `json:"panels"`
+	Blocks      []MonitoringTemplateBlock `json:"blocks"`
 }
 
 type MonitoringTemplatePanel struct {
@@ -59,6 +67,8 @@ type MonitoringTemplatePanel struct {
 	Query     string `json:"query"`
 	NodeQuery string `json:"node_query"`
 }
+
+type MonitoringTemplateBlock map[string]any
 
 type DiagnoseMetricTemplateRequest struct {
 	TemplateID uint   `json:"template_id" binding:"required"`
@@ -306,9 +316,43 @@ func ImportMonitoringTemplates(c *gin.Context) {
 		TemplateIDs: []uint{},
 		Messages:    []string{},
 	}
-	for _, item := range monitoringTemplateImportItems(cluster) {
+
+	items := monitoringTemplateImportItems(cluster)
+	source := strings.TrimSpace(req.Source)
+	if source == "unified_exporter" {
+		fileItems, messages, ok := loadMonitoringTemplateImportItems(source, cluster)
+		if ok {
+			items = fileItems
+			response.Messages = append(response.Messages, messages...)
+		} else {
+			items = unifiedExporterMonitoringTemplateImportItems(cluster)
+		}
+		response.Messages = append(response.Messages, "已导入新 exporter 监控模板")
+	}
+
+	tx := database.DB.Begin()
+	if req.ReplaceBindings {
+		result := tx.Model(&models.MetricTemplateBinding{}).
+			Where("target_type = ? AND cluster_id = ?", "cluster", cluster.ID).
+			Where("template_id IN (?)", tx.Model(&models.MetricTemplate{}).Select("id").Where("type IN ?", monitoringAllTemplateTypes())).
+			Update("enabled", false)
+		if result.Error != nil {
+			tx.Rollback()
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "disable old monitoring template bindings failed"})
+			return
+		}
+		response.DisabledBindings = int(result.RowsAffected)
+		if response.DisabledBindings > 0 {
+			response.Messages = append(response.Messages, "已停用当前集群旧监控模板绑定")
+		}
+	}
+
+	for _, item := range items {
+		if isMonitoringPanelTemplateType(item.Type) || item.Type == "node_panel" {
+			item.Config = monitoringConfigPreferBlocks(item.Config)
+		}
 		var template models.MetricTemplate
-		err := database.DB.Where("name = ? AND type = ?", item.Name, item.Type).First(&template).Error
+		err := tx.Where("name = ? AND type = ?", item.Name, item.Type).First(&template).Error
 		if err != nil {
 			template = models.MetricTemplate{
 				Name:        item.Name,
@@ -317,7 +361,8 @@ func ImportMonitoringTemplates(c *gin.Context) {
 				Config:      item.Config,
 				Description: item.Description,
 			}
-			if err := database.DB.Create(&template).Error; err != nil {
+			if err := tx.Create(&template).Error; err != nil {
+				tx.Rollback()
 				c.JSON(http.StatusInternalServerError, gin.H{"error": "create monitoring template failed"})
 				return
 			}
@@ -326,7 +371,8 @@ func ImportMonitoringTemplates(c *gin.Context) {
 			template.Enabled = true
 			template.Config = item.Config
 			template.Description = item.Description
-			if err := database.DB.Save(&template).Error; err != nil {
+			if err := tx.Save(&template).Error; err != nil {
+				tx.Rollback()
 				c.JSON(http.StatusInternalServerError, gin.H{"error": "update monitoring template failed"})
 				return
 			}
@@ -335,13 +381,22 @@ func ImportMonitoringTemplates(c *gin.Context) {
 		response.TemplateIDs = append(response.TemplateIDs, template.ID)
 
 		var count int64
-		if err := database.DB.Model(&models.MetricTemplateBinding{}).
+		if err := tx.Model(&models.MetricTemplateBinding{}).
 			Where("template_id = ? AND target_type = ? AND cluster_id = ?", template.ID, "cluster", cluster.ID).
 			Count(&count).Error; err != nil {
+			tx.Rollback()
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "count monitoring template bindings failed"})
 			return
 		}
 		if count > 0 {
+			if err := tx.Model(&models.MetricTemplateBinding{}).
+				Where("template_id = ? AND target_type = ? AND cluster_id = ?", template.ID, "cluster", cluster.ID).
+				Updates(map[string]any{"enabled": true, "priority": item.Priority}).Error; err != nil {
+				tx.Rollback()
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "update monitoring template binding failed"})
+				return
+			}
+			response.UpdatedBindings += 1
 			continue
 		}
 
@@ -354,13 +409,18 @@ func ImportMonitoringTemplates(c *gin.Context) {
 			Priority:   item.Priority,
 			Enabled:    true,
 		}
-		if err := database.DB.Create(&binding).Error; err != nil {
+		if err := tx.Create(&binding).Error; err != nil {
+			tx.Rollback()
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "create monitoring template binding failed"})
 			return
 		}
 		response.CreatedBindings += 1
 	}
 
+	if err := tx.Commit().Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "commit monitoring template import failed"})
+		return
+	}
 	c.JSON(http.StatusOK, response)
 }
 
@@ -519,12 +579,111 @@ type monitoringTemplateImportItem struct {
 	Config      models.JSONB
 }
 
+type monitoringTemplateFile struct {
+	Messages  []string                     `json:"messages"`
+	Templates []monitoringTemplateFileItem `json:"templates"`
+}
+
+type monitoringTemplateFileItem struct {
+	Name        string       `json:"name"`
+	Type        string       `json:"type"`
+	Description string       `json:"description"`
+	Priority    int          `json:"priority"`
+	Config      models.JSONB `json:"config"`
+}
+
+func loadMonitoringTemplateImportItems(source string, cluster models.Cluster) ([]monitoringTemplateImportItem, []string, bool) {
+	path, ok := monitoringTemplateFilePath(source)
+	if !ok {
+		return nil, nil, false
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, false
+	}
+	var file monitoringTemplateFile
+	if err := json.Unmarshal(content, &file); err != nil {
+		return nil, nil, false
+	}
+	prefix := cluster.Code
+	if prefix == "" {
+		prefix = cluster.Name
+	}
+	items := make([]monitoringTemplateImportItem, 0, len(file.Templates))
+	for _, template := range file.Templates {
+		if strings.TrimSpace(template.Name) == "" || strings.TrimSpace(template.Type) == "" {
+			continue
+		}
+		items = append(items, monitoringTemplateImportItem{
+			Name:        renderMonitoringTemplateString(template.Name, prefix),
+			Type:        strings.TrimSpace(template.Type),
+			Description: renderMonitoringTemplateString(template.Description, prefix),
+			Priority:    template.Priority,
+			Config:      renderMonitoringTemplateConfig(template.Config, prefix),
+		})
+	}
+	if len(items) == 0 {
+		return nil, nil, false
+	}
+	return items, file.Messages, true
+}
+
+func monitoringTemplateFilePath(source string) (string, bool) {
+	filename := strings.TrimSpace(source) + ".json"
+	for _, base := range []string{
+		filepath.Join("configs", "monitoring-templates"),
+		filepath.Join("..", "configs", "monitoring-templates"),
+		filepath.Join("/root/ops-platform", "configs", "monitoring-templates"),
+	} {
+		path := filepath.Join(base, filename)
+		if _, err := os.Stat(path); err == nil {
+			return path, true
+		}
+	}
+	return "", false
+}
+
+func renderMonitoringTemplateConfig(config models.JSONB, prefix string) models.JSONB {
+	result := models.JSONB{}
+	for key, value := range config {
+		result[key] = renderMonitoringTemplateValue(value, prefix)
+	}
+	return result
+}
+
+func renderMonitoringTemplateValue(value any, prefix string) any {
+	switch typed := value.(type) {
+	case string:
+		return renderMonitoringTemplateString(typed, prefix)
+	case []any:
+		result := make([]any, 0, len(typed))
+		for _, item := range typed {
+			result = append(result, renderMonitoringTemplateValue(item, prefix))
+		}
+		return result
+	case map[string]any:
+		result := map[string]any{}
+		for key, item := range typed {
+			result[key] = renderMonitoringTemplateValue(item, prefix)
+		}
+		return result
+	case models.JSONB:
+		return renderMonitoringTemplateConfig(typed, prefix)
+	default:
+		return value
+	}
+}
+
+func renderMonitoringTemplateString(value string, prefix string) string {
+	return strings.ReplaceAll(value, "{{prefix}}", prefix)
+}
+
 func monitoringTemplateImportItems(cluster models.Cluster) []monitoringTemplateImportItem {
 	prefix := cluster.Code
 	if prefix == "" {
 		prefix = cluster.Name
 	}
-	return []monitoringTemplateImportItem{
+	return normalizeMonitoringTemplateImportItems([]monitoringTemplateImportItem{
 		{
 			Name:        prefix + " 性能监控",
 			Type:        "cluster_panel",
@@ -633,7 +792,278 @@ func monitoringTemplateImportItems(cluster models.Cluster) []monitoringTemplateI
 				},
 			},
 		},
+	})
+}
+
+func unifiedExporterMonitoringTemplateImportItems(cluster models.Cluster) []monitoringTemplateImportItem {
+	prefix := cluster.Code
+	if prefix == "" {
+		prefix = cluster.Name
 	}
+	return normalizeMonitoringTemplateImportItems([]monitoringTemplateImportItem{
+		{
+			Name:        prefix + " 新 Exporter 性能监控",
+			Type:        "cluster_panel",
+			Description: "基于 node_ext 指标展示集群整体平均 CPU、内存、负载和网络传输趋势",
+			Priority:    100,
+			Config: models.JSONB{
+				"title": "性能监控",
+				"panels": []any{
+					monitoringImportPanel("cpu_usage", "集群平均 CPU 使用率", "line", "%", `avg by (site) (node_ext_node_cpu_usage_ratio{site="$cluster"} * 100)`, `avg (node_ext_node_cpu_usage_ratio{site="$cluster",instance=~"$hostname:.*"} * 100)`),
+					monitoringImportPanel("memory_usage", "集群平均内存使用率", "line", "%", `avg by (site) (node_ext_node_memory_usage_ratio{site="$cluster"} * 100)`, `avg (node_ext_node_memory_usage_ratio{site="$cluster",instance=~"$hostname:.*"} * 100)`),
+					monitoringImportPanel("load1", "集群平均 Load1", "line", "", `avg by (site) (node_ext_node_load1{site="$cluster"})`, `node_ext_node_load1{site="$cluster",instance=~"$hostname:.*"}`),
+					monitoringImportPanel("network_rx", "集群总接收带宽", "line", "B/s", `sum by (site) (node_ext_node_network_receive_bytes_per_second{site="$cluster",device!~"lo|docker.*|veth.*|br.*"})`, `sum (node_ext_node_network_receive_bytes_per_second{site="$cluster",instance=~"$hostname:.*",device!~"lo|docker.*|veth.*|br.*"})`),
+					monitoringImportPanel("network_tx", "集群总发送带宽", "line", "B/s", `sum by (site) (node_ext_node_network_transmit_bytes_per_second{site="$cluster",device!~"lo|docker.*|veth.*|br.*"})`, `sum (node_ext_node_network_transmit_bytes_per_second{site="$cluster",instance=~"$hostname:.*",device!~"lo|docker.*|veth.*|br.*"})`),
+					monitoringImportPanel("io_wait", "集群平均 IO Wait", "line", "%", `avg by (site) (node_ext_node_cpu_iowait_ratio{site="$cluster"} * 100)`, `avg (node_ext_node_cpu_iowait_ratio{site="$cluster",instance=~"$hostname:.*"} * 100)`),
+					monitoringImportPanel("pressure_cpu", "CPU Pressure 10s", "line", "%", `avg by (site) (node_ext_node_pressure_avg10{site="$cluster",resource="cpu",type="some"})`, `avg (node_ext_node_pressure_avg10{site="$cluster",instance=~"$hostname:.*",resource="cpu",type="some"})`),
+					monitoringImportPanel("pressure_memory", "内存 Pressure 10s", "line", "%", `avg by (site) (node_ext_node_pressure_avg10{site="$cluster",resource="memory",type="some"})`, `avg (node_ext_node_pressure_avg10{site="$cluster",instance=~"$hostname:.*",resource="memory",type="some"})`),
+					monitoringImportPanel("pressure_io", "IO Pressure 10s", "line", "%", `avg by (site) (node_ext_node_pressure_avg10{site="$cluster",resource="io",type="some"})`, `avg (node_ext_node_pressure_avg10{site="$cluster",instance=~"$hostname:.*",resource="io",type="some"})`),
+					monitoringImportPanel("major_faults", "主缺页速率", "line", "ops/s", `sum by (site) (rate(node_ext_node_vmstat_pgmajfault{site="$cluster"}[5m]))`, `sum (rate(node_ext_node_vmstat_pgmajfault{site="$cluster",instance=~"$hostname:.*"}[5m]))`),
+				},
+			},
+		},
+		{
+			Name:        prefix + " 新 Exporter 加速卡监控",
+			Type:        "gpu_panel",
+			Description: "基于 node_ext GPU 指标展示利用率、显存、温度和功率趋势",
+			Priority:    120,
+			Config: models.JSONB{
+				"title": "加速卡监控",
+				"panels": []any{
+					monitoringImportPanel("gpu_utilization", "GPU 利用率", "line", "%", `avg by (site) (node_ext_gpu_utilization_ratio{site="$cluster"} * 100)`, `avg (node_ext_gpu_utilization_ratio{site="$cluster",instance=~"$hostname:.*"} * 100)`),
+					monitoringImportPanel("gpu_memory_usage", "显存使用率", "line", "%", `(sum by (site) (node_ext_gpu_memory_used_bytes{site="$cluster"}) / sum by (site) (node_ext_gpu_memory_total_bytes{site="$cluster"})) * 100`, `(sum (node_ext_gpu_memory_used_bytes{site="$cluster",instance=~"$hostname:.*"}) / sum (node_ext_gpu_memory_total_bytes{site="$cluster",instance=~"$hostname:.*"})) * 100`),
+					monitoringImportPanel("gpu_temperature", "GPU 温度", "line", "C", `avg by (site) (node_ext_gpu_temperature_celsius{site="$cluster"})`, `avg (node_ext_gpu_temperature_celsius{site="$cluster",instance=~"$hostname:.*"})`),
+					monitoringImportPanel("gpu_power", "GPU 功率", "line", "W", `avg by (site) (node_ext_gpu_power_watts{site="$cluster"})`, `avg (node_ext_gpu_power_watts{site="$cluster",instance=~"$hostname:.*"})`),
+					monitoringImportPanel("gpu_sm_clock", "GPU SM 频率", "line", "MHz", `avg by (site) (node_ext_gpu_clock_sm_mhz{site="$cluster"})`, `avg (node_ext_gpu_clock_sm_mhz{site="$cluster",instance=~"$hostname:.*"})`),
+					monitoringImportPanel("gpu_memory_clock", "GPU 显存频率", "line", "MHz", `avg by (site) (node_ext_gpu_clock_memory_mhz{site="$cluster"})`, `avg (node_ext_gpu_clock_memory_mhz{site="$cluster",instance=~"$hostname:.*"})`),
+					monitoringImportPanel("gpu_pcie_width", "GPU PCIe 宽度", "line", "", `avg by (site) (node_ext_gpu_pcie_link_width_current{site="$cluster"})`, `avg (node_ext_gpu_pcie_link_width_current{site="$cluster",instance=~"$hostname:.*"})`),
+					monitoringImportPanel("gpu_process_memory", "GPU 进程显存", "line", "B", `sum by (site) (node_ext_gpu_process_memory_used_bytes{site="$cluster"})`, `sum (node_ext_gpu_process_memory_used_bytes{site="$cluster",instance=~"$hostname:.*"})`),
+				},
+			},
+		},
+		{
+			Name:        prefix + " 新 Exporter 硬件监控",
+			Type:        "hardware_panel",
+			Description: "基于 node_ext IPMI 指标展示风扇、整机功耗和温度趋势",
+			Priority:    130,
+			Config: models.JSONB{
+				"title": "硬件监控",
+				"panels": []any{
+					monitoringImportPanel("fan_speed", "风扇转速", "line", "RPM", `avg by (site) (node_ext_ipmi_fan_speed_rpm{site="$cluster"})`, `avg (node_ext_ipmi_fan_speed_rpm{site="$cluster",instance=~"$hostname:.*"})`),
+					monitoringImportPanelWithTTL("node_power", "平均整机功耗", "line", "W", `avg by (site) (node_ext_ipmi_power_watts{site="$cluster",name=~".*Total.*Power.*|.*total.*power.*|Sys_Total_Power"})`, `avg (node_ext_ipmi_power_watts{site="$cluster",instance=~"$hostname:.*",name=~".*Total.*Power.*|.*total.*power.*|Sys_Total_Power"})`, 1800),
+					monitoringImportPanelWithTTL("inlet_temperature", "进风温度", "line", "C", `avg by (site) (node_ext_ipmi_temperature_celsius{site="$cluster",name=~".*Inlet.*Temp.*|.*inlet.*temp.*"})`, `avg (node_ext_ipmi_temperature_celsius{site="$cluster",instance=~"$hostname:.*",name=~".*Inlet.*Temp.*|.*inlet.*temp.*"})`, 1800),
+					monitoringImportPanelWithTTL("outlet_temperature", "出风温度", "line", "C", `avg by (site) (node_ext_ipmi_temperature_celsius{site="$cluster",name=~".*Outlet.*Temp.*|.*outlet.*temp.*"})`, `avg (node_ext_ipmi_temperature_celsius{site="$cluster",instance=~"$hostname:.*",name=~".*Outlet.*Temp.*|.*outlet.*temp.*"})`, 1800),
+					monitoringImportPanelWithTTL("cpu_temperature", "CPU 温度", "line", "C", `avg by (site) (node_ext_ipmi_temperature_celsius{site="$cluster",name=~"CPU.*Temp.*|.*CPU.*Temp.*"})`, `avg (node_ext_ipmi_temperature_celsius{site="$cluster",instance=~"$hostname:.*",name=~"CPU.*Temp.*|.*CPU.*Temp.*"})`, 1800),
+					monitoringImportPanelWithTTL("psu_power", "平均 PSU 功耗", "line", "W", `avg by (site) (node_ext_ipmi_power_watts{site="$cluster",name=~".*PSU.*Power.*|.*PwrSupply.*|Power[0-9]+"})`, `avg (node_ext_ipmi_power_watts{site="$cluster",instance=~"$hostname:.*",name=~".*PSU.*Power.*|.*PwrSupply.*|Power[0-9]+"})`, 1800),
+					monitoringImportPanelWithTTL("psu_temperature", "PSU 温度", "line", "C", `avg by (site) (node_ext_ipmi_temperature_celsius{site="$cluster",name=~".*PSU.*Temp.*"})`, `avg (node_ext_ipmi_temperature_celsius{site="$cluster",instance=~"$hostname:.*",name=~".*PSU.*Temp.*"})`, 1800),
+					monitoringImportPanelWithTTL("voltage", "电压", "line", "V", `avg by (site) (node_ext_ipmi_voltage_volts{site="$cluster"})`, `avg (node_ext_ipmi_voltage_volts{site="$cluster",instance=~"$hostname:.*"})`, 1800),
+				},
+			},
+		},
+		{
+			Name:        prefix + " 新 Exporter GPFS 监控",
+			Type:        "storage_panel",
+			Description: "基于 cluster_ext_gpfs_api 指标展示 GPFS 集群吞吐、IOPS、延迟和容量",
+			Priority:    140,
+			Config: models.JSONB{
+				"title": "存储和文件系统监控",
+				"panels": []any{
+					monitoringImportPanel("gpfs_scrape_up", "GPFS API 采集状态", "line", "", `min by (site) (cluster_ext_gpfs_api_scrape_up{site="$cluster"})`, ``),
+					monitoringImportPanel("gpfs_bucket_age", "GPFS 数据延迟", "line", "s", `max by (site) (time() - cluster_ext_gpfs_api_bucket_end_timestamp_seconds{site="$cluster"})`, ``),
+					monitoringImportPanel("gpfs_read_bps", "GPFS 读取", "line", "B/s", `sum by (site) (cluster_ext_gpfs_api_cluster_read_bps{site="$cluster"})`, `sum (cluster_ext_gpfs_api_node_read_bps{site="$cluster",node="$hostname"})`),
+					monitoringImportPanel("gpfs_write_bps", "GPFS 写入", "line", "B/s", `sum by (site) (cluster_ext_gpfs_api_cluster_write_bps{site="$cluster"})`, `sum (cluster_ext_gpfs_api_node_write_bps{site="$cluster",node="$hostname"})`),
+					monitoringImportPanel("gpfs_overall_bps", "GPFS 总吞吐", "line", "B/s", `sum by (site) (cluster_ext_gpfs_api_cluster_overall_bps{site="$cluster"})`, `sum (cluster_ext_gpfs_api_node_overall_bps{site="$cluster",node="$hostname"})`),
+					monitoringImportPanel("gpfs_read_iops", "GPFS 读 IOPS", "line", "IOPS", `sum by (site) (cluster_ext_gpfs_api_cluster_read_iops{site="$cluster"})`, `sum (cluster_ext_gpfs_api_node_read_iops{site="$cluster",node="$hostname"})`),
+					monitoringImportPanel("gpfs_write_iops", "GPFS 写 IOPS", "line", "IOPS", `sum by (site) (cluster_ext_gpfs_api_cluster_write_iops{site="$cluster"})`, `sum (cluster_ext_gpfs_api_node_write_iops{site="$cluster",node="$hostname"})`),
+					monitoringImportPanel("gpfs_overall_iops", "GPFS 总 IOPS", "line", "IOPS", `sum by (site) (cluster_ext_gpfs_api_cluster_overall_iops{site="$cluster"})`, `sum (cluster_ext_gpfs_api_node_overall_iops{site="$cluster",node="$hostname"})`),
+					monitoringImportPanel("gpfs_read_latency", "GPFS 读延迟", "line", "s", `avg by (site) (cluster_ext_gpfs_api_cluster_read_latency_seconds{site="$cluster"})`, `avg (cluster_ext_gpfs_api_node_read_latency_seconds{site="$cluster",node="$hostname"})`),
+					monitoringImportPanel("gpfs_write_latency", "GPFS 写延迟", "line", "s", `avg by (site) (cluster_ext_gpfs_api_cluster_write_latency_seconds{site="$cluster"})`, `avg (cluster_ext_gpfs_api_node_write_latency_seconds{site="$cluster",node="$hostname"})`),
+					monitoringImportPanel("gpfs_pool_data_usage", "Storage Pool 数据使用率", "line", "%", `(sum by (site) (cluster_ext_gpfs_api_storage_pool_data_used_bytes{site="$cluster"}) / sum by (site) (cluster_ext_gpfs_api_storage_pool_data_total_bytes{site="$cluster"})) * 100`, ``),
+					monitoringImportPanel("gpfs_pool_metadata_usage", "Storage Pool 元数据使用率", "line", "%", `(sum by (site) (cluster_ext_gpfs_api_storage_pool_metadata_used_bytes{site="$cluster"}) / sum by (site) (cluster_ext_gpfs_api_storage_pool_metadata_total_bytes{site="$cluster"})) * 100`, ``),
+					monitoringImportPanel("gpfs_pool_data_free", "Storage Pool 数据可用", "line", "B", `sum by (site) (cluster_ext_gpfs_api_storage_pool_data_free_bytes{site="$cluster"})`, ``),
+					monitoringImportPanel("gpfs_pool_metadata_free", "Storage Pool 元数据可用", "line", "B", `sum by (site) (cluster_ext_gpfs_api_storage_pool_metadata_free_bytes{site="$cluster"})`, ``),
+					monitoringImportPanel("gpfs_pdisk_read", "GPFS 物理盘读取", "line", "B/s", `sum by (site) (rate(cluster_ext_gpfs_api_pdisk_read_bytes_total{site="$cluster"}[5m]))`, ``),
+					monitoringImportPanel("gpfs_pdisk_write", "GPFS 物理盘写入", "line", "B/s", `sum by (site) (rate(cluster_ext_gpfs_api_pdisk_written_bytes_total{site="$cluster"}[5m]))`, ``),
+				},
+				"blocks": []any{
+					monitoringImportTableBlock(
+						"gpfs_storage_pools",
+						"GPFS Storage Pool 容量",
+						"来自 cluster_ext_gpfs_api_storage_pool_*，按文件系统和 Pool 展示 Data/Meta 容量",
+						[]string{"filesystem", "pool"},
+						models.JSONB{
+							"info":                 `cluster_ext_gpfs_api_storage_pool_info{site="$cluster"}`,
+							"data_total_bytes":     `cluster_ext_gpfs_api_storage_pool_data_total_bytes{site="$cluster"}`,
+							"data_used_bytes":      `cluster_ext_gpfs_api_storage_pool_data_used_bytes{site="$cluster"}`,
+							"data_free_bytes":      `cluster_ext_gpfs_api_storage_pool_data_free_bytes{site="$cluster"}`,
+							"data_usage_ratio":     `cluster_ext_gpfs_api_storage_pool_data_usage_ratio{site="$cluster"}`,
+							"metadata_total_bytes": `cluster_ext_gpfs_api_storage_pool_metadata_total_bytes{site="$cluster"}`,
+							"metadata_used_bytes":  `cluster_ext_gpfs_api_storage_pool_metadata_used_bytes{site="$cluster"}`,
+							"metadata_free_bytes":  `cluster_ext_gpfs_api_storage_pool_metadata_free_bytes{site="$cluster"}`,
+							"metadata_usage_ratio": `cluster_ext_gpfs_api_storage_pool_metadata_usage_ratio{site="$cluster"}`,
+						},
+						[]any{
+							monitoringImportTableColumn("filesystem", "文件系统", "label", "filesystem", "", "text"),
+							monitoringImportTableColumn("pool", "Pool", "label", "pool", "", "text"),
+							monitoringImportTableColumn("data_usage_ratio", "Data 使用率", "metric", "", "data_usage_ratio", "ratio_percent"),
+							monitoringImportTableColumn("data_total_bytes", "Data 总量", "metric", "", "data_total_bytes", "bytes"),
+							monitoringImportTableColumn("data_used_bytes", "Data 已用", "metric", "", "data_used_bytes", "bytes"),
+							monitoringImportTableColumn("data_free_bytes", "Data 可用", "metric", "", "data_free_bytes", "bytes"),
+							monitoringImportTableColumn("metadata_usage_ratio", "Meta 使用率", "metric", "", "metadata_usage_ratio", "ratio_percent"),
+							monitoringImportTableColumn("metadata_total_bytes", "Meta 总量", "metric", "", "metadata_total_bytes", "bytes"),
+							monitoringImportTableColumn("metadata_used_bytes", "Meta 已用", "metric", "", "metadata_used_bytes", "bytes"),
+							monitoringImportTableColumn("metadata_free_bytes", "Meta 可用", "metric", "", "metadata_free_bytes", "bytes"),
+						},
+					),
+					monitoringImportTableBlock(
+						"gpfs_pdisk_status",
+						"GPFS 物理盘状态",
+						"来自 cluster_ext_gpfs_api_pdisk_*，按 Recovery Group 和 Pdisk 展示磁盘状态",
+						[]string{"recovery_group", "pdisk"},
+						models.JSONB{
+							"state":                 `cluster_ext_gpfs_api_pdisk_state{site="$cluster"}`,
+							"info":                  `cluster_ext_gpfs_api_pdisk_info{site="$cluster"}`,
+							"ok":                    `cluster_ext_gpfs_api_pdisk_ok{site="$cluster"}`,
+							"capacity_bytes":        `cluster_ext_gpfs_api_pdisk_capacity_bytes{site="$cluster"}`,
+							"free_bytes":            `cluster_ext_gpfs_api_pdisk_free_bytes{site="$cluster"}`,
+							"paths_active":          `cluster_ext_gpfs_api_pdisk_paths_active{site="$cluster"}`,
+							"paths_total":           `cluster_ext_gpfs_api_pdisk_paths_total{site="$cluster"}`,
+							"paths_expected_active": `cluster_ext_gpfs_api_pdisk_paths_expected_active{site="$cluster"}`,
+							"paths_expected_total":  `cluster_ext_gpfs_api_pdisk_paths_expected_total{site="$cluster"}`,
+							"paths_active_wrong":    `cluster_ext_gpfs_api_pdisk_paths_active_wrong{site="$cluster"}`,
+							"paths_total_wrong":     `cluster_ext_gpfs_api_pdisk_paths_total_wrong{site="$cluster"}`,
+							"io_errors":             `cluster_ext_gpfs_api_pdisk_io_errors_total{site="$cluster"}`,
+							"media_errors":          `cluster_ext_gpfs_api_pdisk_media_errors_total{site="$cluster"}`,
+							"checksum_errors":       `cluster_ext_gpfs_api_pdisk_checksum_errors_total{site="$cluster"}`,
+							"path_errors":           `cluster_ext_gpfs_api_pdisk_path_errors_total{site="$cluster"}`,
+							"timeout_errors":        `cluster_ext_gpfs_api_pdisk_io_timeouts_total{site="$cluster"}`,
+						},
+						[]any{
+							monitoringImportTableColumn("recovery_group", "Recovery Group", "label", "recovery_group", "", "text"),
+							monitoringImportTableColumn("pdisk", "Pdisk", "label", "pdisk", "", "text"),
+							monitoringImportTableColumn("state", "状态", "label", "state", "", "text"),
+							monitoringImportTableColumn("health_state", "健康", "label", "health_state", "", "text"),
+							monitoringImportTableColumn("ok", "OK", "metric", "", "ok", "status"),
+							monitoringImportTableColumn("capacity_bytes", "容量", "metric", "", "capacity_bytes", "bytes"),
+							monitoringImportTableColumn("free_bytes", "可用", "metric", "", "free_bytes", "bytes"),
+							models.JSONB{"key": "paths", "title": "路径", "source": "computed", "format": "path_summary", "fields": []any{"paths_active", "paths_total", "paths_expected_active", "paths_expected_total", "paths_active_wrong", "paths_total_wrong"}, "sortable": true},
+							models.JSONB{"key": "errors_total", "title": "错误", "source": "computed", "compute": "sum", "fields": []any{"io_errors", "media_errors", "checksum_errors", "path_errors", "timeout_errors"}, "format": "number", "sortable": true},
+							monitoringImportTableColumn("server", "Server", "label", "server", "", "text"),
+							monitoringImportTableColumn("location", "Location", "label", "location", "", "text"),
+							monitoringImportTableColumn("state_info", "说明", "label", "state_info", "", "text"),
+						},
+					),
+				},
+			},
+		},
+		{
+			Name:        prefix + " 新 Exporter 作业调度监控",
+			Type:        "job_panel",
+			Description: "基于 cluster_ext_slurm 和 node_ext_slurm 指标展示作业状态、申请量和实际资源消耗",
+			Priority:    150,
+			Config: models.JSONB{
+				"title": "作业调度监控",
+				"panels": []any{
+					monitoringImportPanel("running_jobs", "运行作业数", "line", "", `sum by (site) (cluster_ext_slurm_jobs{site="$cluster",state="running"})`, ``),
+					monitoringImportPanel("pending_jobs", "排队作业数", "line", "", `sum by (site) (cluster_ext_slurm_jobs{site="$cluster",state="pending"})`, ``),
+					monitoringImportPanel("allocated_cpus", "申请 CPU 核数", "line", "cores", `sum by (site) (cluster_ext_slurm_job_cpus_requested{site="$cluster",state="running"})`, ``),
+					monitoringImportPanel("allocated_memory", "申请内存", "line", "B", `sum by (site) (cluster_ext_slurm_job_memory_requested_megabytes{site="$cluster",state="running"}) * 1024 * 1024`, ``),
+					monitoringImportPanel("allocated_nodes", "申请节点数", "line", "", `sum by (site) (cluster_ext_slurm_job_nodes_requested{site="$cluster",state="running"})`, ``),
+					monitoringImportPanel("slurm_allocated_cpus", "节点已分配 CPU", "line", "cores", `sum by (site) (cluster_ext_slurm_node_cpus_allocated{site="$cluster"})`, ``),
+					monitoringImportPanel("slurm_allocated_memory", "节点已分配内存", "line", "B", `sum by (site) (cluster_ext_slurm_node_memory_allocated_megabytes{site="$cluster"}) * 1024 * 1024`, ``),
+					monitoringImportPanel("job_cpu_rate", "Job 实际 CPU", "line", "cores", `sum by (site) (rate(node_ext_slurm_job_cpu_seconds_total{site="$cluster"}[5m]))`, `sum (rate(node_ext_slurm_job_cpu_seconds_total{site="$cluster",instance=~"$hostname:.*"}[5m]))`),
+					monitoringImportPanel("job_memory_rss", "Job RSS 内存", "line", "B", `sum by (site) (node_ext_slurm_job_memory_rss_bytes{site="$cluster"})`, `sum (node_ext_slurm_job_memory_rss_bytes{site="$cluster",instance=~"$hostname:.*"})`),
+					monitoringImportPanel("job_io_read", "Job 读取", "line", "B/s", `sum by (site) (rate(node_ext_slurm_job_read_bytes_total{site="$cluster"}[5m]))`, `sum (rate(node_ext_slurm_job_read_bytes_total{site="$cluster",instance=~"$hostname:.*"}[5m]))`),
+					monitoringImportPanel("job_io_write", "Job 写入", "line", "B/s", `sum by (site) (rate(node_ext_slurm_job_write_bytes_total{site="$cluster"}[5m]))`, `sum (rate(node_ext_slurm_job_write_bytes_total{site="$cluster",instance=~"$hostname:.*"}[5m]))`),
+					monitoringImportPanel("job_gpu_memory", "Job GPU 显存", "line", "B", `sum by (site) (node_ext_slurm_job_gpu_memory_used_bytes{site="$cluster"})`, `sum (node_ext_slurm_job_gpu_memory_used_bytes{site="$cluster",instance=~"$hostname:.*"})`),
+				},
+			},
+		},
+		{
+			Name:        prefix + " 新 Exporter 节点监控列表",
+			Type:        "node_health_table",
+			Description: "基于 node_ext 指标展示节点级 CPU、内存、网络、GPU、IPMI 和本地 IO 列表",
+			Priority:    160,
+			Config: models.JSONB{
+				"title": "节点监控列表",
+				"columns": []any{
+					monitoringImportPanel("node_up", "在线", "status", "", `node_ext_exporter_collector_up{site="$cluster",collector="system"}`, ``),
+					monitoringImportPanel("cpu_usage", "CPU", "stat", "%", `node_ext_node_cpu_usage_ratio{site="$cluster"} * 100`, ``),
+					monitoringImportPanel("memory_usage", "内存", "stat", "%", `node_ext_node_memory_usage_ratio{site="$cluster"} * 100`, ``),
+					monitoringImportPanel("load1", "Load1", "stat", "", `node_ext_node_load1{site="$cluster"}`, ``),
+					monitoringImportPanel("network_rx", "接收带宽", "stat", "B/s", `sum by (instance) (node_ext_node_network_receive_bytes_per_second{site="$cluster",device!~"lo|docker.*|veth.*|br.*"})`, ``),
+					monitoringImportPanel("network_tx", "发送带宽", "stat", "B/s", `sum by (instance) (node_ext_node_network_transmit_bytes_per_second{site="$cluster",device!~"lo|docker.*|veth.*|br.*"})`, ``),
+					monitoringImportPanel("gpu_utilization", "GPU", "stat", "%", `avg by (instance) (node_ext_gpu_utilization_ratio{site="$cluster"} * 100)`, ``),
+					monitoringImportPanel("gpu_temperature", "GPU 温度", "stat", "C", `avg by (instance) (node_ext_gpu_temperature_celsius{site="$cluster"})`, ``),
+					monitoringImportPanelWithTTL("ipmi_inlet_temperature", "进风温度", "stat", "C", `avg by (instance) (node_ext_ipmi_temperature_celsius{site="$cluster",name=~".*Inlet.*Temp.*|.*inlet.*temp.*"})`, ``, 1800),
+					monitoringImportPanelWithTTL("ipmi_outlet_temperature", "出风温度", "stat", "C", `avg by (instance) (node_ext_ipmi_temperature_celsius{site="$cluster",name=~".*Outlet.*Temp.*|.*outlet.*temp.*"})`, ``, 1800),
+					monitoringImportPanelWithTTL("ipmi_cpu_temperature", "CPU 温度", "stat", "C", `avg by (instance) (node_ext_ipmi_temperature_celsius{site="$cluster",name=~"CPU.*Temp.*|.*CPU.*Temp.*"})`, ``, 1800),
+					monitoringImportPanelWithTTL("ipmi_power", "整机功耗", "stat", "W", `avg by (instance) (node_ext_ipmi_power_watts{site="$cluster",name=~".*Total.*Power.*|.*total.*power.*|Sys_Total_Power"})`, ``, 1800),
+					monitoringImportPanelWithTTL("psu_power", "PSU 功耗", "stat", "W", `avg by (instance) (node_ext_ipmi_power_watts{site="$cluster",name=~".*PSU.*Power.*|.*PwrSupply.*|Power[0-9]+"})`, ``, 1800),
+					monitoringImportPanel("local_disk_read_iops", "本地盘读 IOPS", "stat", "IOPS", `sum by (instance) (rate(node_ext_node_disk_reads_completed_total{site="$cluster",device!~"loop.*|dm-.*|ram.*"}[5m]))`, ``),
+					monitoringImportPanel("local_disk_write_iops", "本地盘写 IOPS", "stat", "IOPS", `sum by (instance) (rate(node_ext_node_disk_writes_completed_total{site="$cluster",device!~"loop.*|dm-.*|ram.*"}[5m]))`, ``),
+					monitoringImportPanel("local_disk_read_bps", "本地盘读取", "stat", "B/s", `sum by (instance) (rate(node_ext_node_disk_read_bytes_total{site="$cluster",device!~"loop.*|dm-.*|ram.*"}[5m]))`, ``),
+					monitoringImportPanel("local_disk_write_bps", "本地盘写入", "stat", "B/s", `sum by (instance) (rate(node_ext_node_disk_written_bytes_total{site="$cluster",device!~"loop.*|dm-.*|ram.*"}[5m]))`, ``),
+					monitoringImportPanel("filesystem_usage", "本地文件系统", "stat", "%", `max by (instance) (node_ext_node_filesystem_usage_ratio{site="$cluster",mountpoint!~"/run.*|/sys.*|/var/lib/docker.*"} * 100)`, ``),
+					monitoringImportPanel("ib_up", "IB", "status", "", `min by (instance) (node_ext_ib_port_up{site="$cluster"})`, ``),
+					monitoringImportPanel("service_up", "服务", "status", "", `min by (instance) (node_ext_service_up{site="$cluster"})`, ``),
+					monitoringImportPanel("edac_errors", "内存纠错", "stat", "", `sum by (instance) (node_ext_edac_memory_ce_count_total{site="$cluster"} + node_ext_edac_memory_ue_count_total{site="$cluster"})`, ``),
+					monitoringImportPanel("pcie_errors", "PCIe AER", "stat", "", `sum by (instance) (node_ext_pcie_aer_correctable_total{site="$cluster"})`, ``),
+				},
+			},
+		},
+		{
+			Name:        prefix + " 新 Exporter 节点详情监控",
+			Type:        "node_panel",
+			Description: "基于 node_ext 指标展示单节点系统、网络、磁盘、IB、GPU、IPMI 和硬件错误细节",
+			Priority:    170,
+			Config: models.JSONB{
+				"title": "节点详情监控",
+				"panels": []any{
+					monitoringImportPanel("cpu_usage", "CPU 使用率", "stat", "%", `node_ext_node_cpu_usage_ratio{site="$cluster",instance=~"$hostname:.*"} * 100`, ``),
+					monitoringImportPanel("iowait", "IO Wait", "stat", "%", `node_ext_node_cpu_iowait_ratio{site="$cluster",instance=~"$hostname:.*"} * 100`, ``),
+					monitoringImportPanel("memory_usage", "内存使用率", "stat", "%", `node_ext_node_memory_usage_ratio{site="$cluster",instance=~"$hostname:.*"} * 100`, ``),
+					monitoringImportPanel("swap_used", "Swap 使用", "stat", "B", `node_ext_node_swap_used_bytes{site="$cluster",instance=~"$hostname:.*"}`, ``),
+					monitoringImportPanel("load1", "Load1", "stat", "", `node_ext_node_load1{site="$cluster",instance=~"$hostname:.*"}`, ``),
+					monitoringImportPanel("processes", "进程数", "stat", "", `node_ext_node_processes_total{site="$cluster",instance=~"$hostname:.*"}`, ``),
+					monitoringImportPanel("zombies", "僵尸进程", "stat", "", `node_ext_node_processes_zombie{site="$cluster",instance=~"$hostname:.*"}`, ``),
+					monitoringImportPanel("pressure_cpu", "CPU Pressure", "stat", "%", `node_ext_node_pressure_avg10{site="$cluster",instance=~"$hostname:.*",resource="cpu",type="some"}`, ``),
+					monitoringImportPanel("pressure_memory", "内存 Pressure", "stat", "%", `node_ext_node_pressure_avg10{site="$cluster",instance=~"$hostname:.*",resource="memory",type="some"}`, ``),
+					monitoringImportPanel("pressure_io", "IO Pressure", "stat", "%", `node_ext_node_pressure_avg10{site="$cluster",instance=~"$hostname:.*",resource="io",type="some"}`, ``),
+					monitoringImportPanel("network_rx", "接收带宽", "stat", "B/s", `sum (node_ext_node_network_receive_bytes_per_second{site="$cluster",instance=~"$hostname:.*",device!~"lo|docker.*|veth.*|br.*"})`, ``),
+					monitoringImportPanel("network_tx", "发送带宽", "stat", "B/s", `sum (node_ext_node_network_transmit_bytes_per_second{site="$cluster",instance=~"$hostname:.*",device!~"lo|docker.*|veth.*|br.*"})`, ``),
+					monitoringImportPanel("network_errors", "网络错误", "stat", "", `sum (rate(node_ext_node_network_receive_errors_total{site="$cluster",instance=~"$hostname:.*"}[5m]) + rate(node_ext_node_network_transmit_errors_total{site="$cluster",instance=~"$hostname:.*"}[5m]))`, ``),
+					monitoringImportPanel("tcp_retrans", "TCP 重传", "stat", "ops/s", `sum (rate(node_ext_node_netstat_tcp_retranssegs{site="$cluster",instance=~"$hostname:.*"}[5m]))`, ``),
+					monitoringImportPanel("disk_read", "本地盘读取", "stat", "B/s", `sum (rate(node_ext_node_disk_read_bytes_total{site="$cluster",instance=~"$hostname:.*",device!~"loop.*|dm-.*|ram.*"}[5m]))`, ``),
+					monitoringImportPanel("disk_write", "本地盘写入", "stat", "B/s", `sum (rate(node_ext_node_disk_written_bytes_total{site="$cluster",instance=~"$hostname:.*",device!~"loop.*|dm-.*|ram.*"}[5m]))`, ``),
+					monitoringImportPanel("disk_busy", "磁盘繁忙时间", "stat", "s/s", `sum (rate(node_ext_node_disk_io_time_seconds_total{site="$cluster",instance=~"$hostname:.*",device!~"loop.*|dm-.*|ram.*"}[5m]))`, ``),
+					monitoringImportPanel("filesystem_usage", "文件系统最高使用率", "stat", "%", `max (node_ext_node_filesystem_usage_ratio{site="$cluster",instance=~"$hostname:.*",mountpoint!~"/run.*|/sys.*|/var/lib/docker.*"} * 100)`, ``),
+					monitoringImportPanel("ib_up", "IB 端口在线", "status", "", `min (node_ext_ib_port_up{site="$cluster",instance=~"$hostname:.*"})`, ``),
+					monitoringImportPanel("service_up", "关键服务", "status", "", `min (node_ext_service_up{site="$cluster",instance=~"$hostname:.*"})`, ``),
+					monitoringImportPanel("gpu_utilization", "GPU 利用率", "stat", "%", `avg (node_ext_gpu_utilization_ratio{site="$cluster",instance=~"$hostname:.*"} * 100)`, ``),
+					monitoringImportPanel("gpu_memory_usage", "显存使用率", "stat", "%", `(sum (node_ext_gpu_memory_used_bytes{site="$cluster",instance=~"$hostname:.*"}) / sum (node_ext_gpu_memory_total_bytes{site="$cluster",instance=~"$hostname:.*"})) * 100`, ``),
+					monitoringImportPanel("gpu_temperature", "GPU 温度", "stat", "C", `avg (node_ext_gpu_temperature_celsius{site="$cluster",instance=~"$hostname:.*"})`, ``),
+					monitoringImportPanelWithTTL("node_power", "整机功耗", "stat", "W", `avg (node_ext_ipmi_power_watts{site="$cluster",instance=~"$hostname:.*",name=~".*Total.*Power.*|.*total.*power.*|Sys_Total_Power"})`, ``, 1800),
+					monitoringImportPanelWithTTL("psu_power", "PSU 功耗", "stat", "W", `avg (node_ext_ipmi_power_watts{site="$cluster",instance=~"$hostname:.*",name=~".*PSU.*Power.*|.*PwrSupply.*|Power[0-9]+"})`, ``, 1800),
+					monitoringImportPanelWithTTL("inlet_temperature", "进风温度", "stat", "C", `avg (node_ext_ipmi_temperature_celsius{site="$cluster",instance=~"$hostname:.*",name=~".*Inlet.*Temp.*|.*inlet.*temp.*"})`, ``, 1800),
+					monitoringImportPanelWithTTL("outlet_temperature", "出风温度", "stat", "C", `avg (node_ext_ipmi_temperature_celsius{site="$cluster",instance=~"$hostname:.*",name=~".*Outlet.*Temp.*|.*outlet.*temp.*"})`, ``, 1800),
+					monitoringImportPanelWithTTL("voltage", "电压", "stat", "V", `avg (node_ext_ipmi_voltage_volts{site="$cluster",instance=~"$hostname:.*"})`, ``, 1800),
+					monitoringImportPanel("edac_errors", "内存纠错错误", "stat", "", `sum (node_ext_edac_memory_ce_count_total{site="$cluster",instance=~"$hostname:.*"} + node_ext_edac_memory_ue_count_total{site="$cluster",instance=~"$hostname:.*"})`, ``),
+					monitoringImportPanel("pcie_errors", "PCIe AER 错误", "stat", "", `sum (node_ext_pcie_aer_correctable_total{site="$cluster",instance=~"$hostname:.*"})`, ``),
+					monitoringImportPanel("collector_failures", "采集器失败数", "stat", "", `count (node_ext_exporter_collector_up{site="$cluster",instance=~"$hostname:.*"} == 0) or vector(0)`, ``),
+				},
+			},
+		},
+	})
+}
+
+func normalizeMonitoringTemplateImportItems(items []monitoringTemplateImportItem) []monitoringTemplateImportItem {
+	for index := range items {
+		if isMonitoringPanelTemplateType(items[index].Type) || items[index].Type == "node_panel" {
+			items[index].Config = monitoringConfigPreferBlocks(items[index].Config)
+		}
+	}
+	return items
 }
 
 func monitoringImportPanel(key string, title string, panelType string, unit string, query string, nodeQuery string) models.JSONB {
@@ -651,6 +1081,30 @@ func monitoringImportPanelWithTTL(key string, title string, panelType string, un
 	panel := monitoringImportPanel(key, title, panelType, unit, query, nodeQuery)
 	panel["ttl_seconds"] = ttlSeconds
 	return panel
+}
+
+func monitoringImportTableBlock(key string, title string, description string, rowKey []string, queries models.JSONB, columns []any) models.JSONB {
+	return models.JSONB{
+		"key":         key,
+		"title":       title,
+		"description": description,
+		"type":        "table",
+		"row_key":     rowKey,
+		"queries":     queries,
+		"columns":     columns,
+	}
+}
+
+func monitoringImportTableColumn(key string, title string, source string, label string, query string, format string) models.JSONB {
+	return models.JSONB{
+		"key":      key,
+		"title":    title,
+		"source":   source,
+		"label":    label,
+		"query":    query,
+		"format":   format,
+		"sortable": true,
+	}
 }
 
 func defaultMonitoringPanelGroups() []MonitoringPanelGroup {
@@ -693,10 +1147,11 @@ func monitoringPanelGroupsFromBindings(cluster models.Cluster, nodes []models.No
 			Description: binding.Template.Description,
 			Panels:      monitoringTemplatePanels(binding.Template.Config),
 		}
+		group.Blocks = monitoringTemplateBlocks(binding.Template.Config, group.Panels)
 		if title, ok := selectorString(binding.Template.Config, "title"); ok && title != "" {
 			group.Title = title
 		}
-		if len(group.Panels) == 0 {
+		if len(group.Panels) == 0 && len(group.Blocks) == 0 {
 			continue
 		}
 		groups = append(groups, group)
@@ -706,6 +1161,19 @@ func monitoringPanelGroupsFromBindings(cluster models.Cluster, nodes []models.No
 
 func monitoringPanelTemplateTypes() []string {
 	return []string{"cluster_panel", "gpu_panel", "hardware_panel", "storage_panel", "job_panel", "user_panel", "custom"}
+}
+
+func isMonitoringPanelTemplateType(templateType string) bool {
+	for _, item := range monitoringPanelTemplateTypes() {
+		if item == templateType {
+			return true
+		}
+	}
+	return false
+}
+
+func monitoringAllTemplateTypes() []string {
+	return append(monitoringPanelTemplateTypes(), "node_health_table", "node_panel")
 }
 
 func monitoringPanelGroupTitle(templateType string) string {
@@ -754,7 +1222,197 @@ func monitoringTemplatePanels(config models.JSONB) []MonitoringTemplatePanel {
 			NodeQuery: nodeQueries[panel.Key],
 		})
 	}
+	if len(result) == 0 {
+		result = monitoringTemplatePanelsFromBlocks(config)
+	}
 	return result
+}
+
+func monitoringTemplatePanelsFromBlocks(config models.JSONB) []MonitoringTemplatePanel {
+	blocks := monitoringTemplateBlocks(config, nil)
+	result := make([]MonitoringTemplatePanel, 0, len(blocks))
+	seen := map[string]struct{}{}
+	for _, block := range blocks {
+		if monitoringTemplateBlockDisplayType(block) != "line_chart" {
+			continue
+		}
+		key := blockString(block, "key")
+		query := blockString(block, "query")
+		if key == "" || query == "" {
+			continue
+		}
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		title := blockString(block, "title")
+		if title == "" {
+			title = key
+		}
+		result = append(result, MonitoringTemplatePanel{
+			Key:       key,
+			Title:     title,
+			Type:      defaultString(blockString(block, "type"), "line_chart"),
+			Unit:      blockString(block, "unit"),
+			Query:     query,
+			NodeQuery: blockString(block, "node_query"),
+		})
+	}
+	return result
+}
+
+func monitoringTemplateBlocks(config models.JSONB, panels []MonitoringTemplatePanel) []MonitoringTemplateBlock {
+	result := []MonitoringTemplateBlock{}
+	seen := map[string]struct{}{}
+
+	raw, ok := config["blocks"]
+	if ok && raw != nil {
+		if values, ok := raw.([]any); ok {
+			result = make([]MonitoringTemplateBlock, 0, len(values)+len(panels))
+			for index, value := range values {
+				blockMap, ok := jsonMap(value)
+				if !ok {
+					continue
+				}
+				key, _ := blockMap["key"].(string)
+				key = strings.TrimSpace(key)
+				if key == "" {
+					key = "block_" + strconv.Itoa(index+1)
+				}
+				if _, ok := seen[key]; ok {
+					continue
+				}
+				seen[key] = struct{}{}
+				block := MonitoringTemplateBlock{}
+				for blockKey, blockValue := range blockMap {
+					block[blockKey] = blockValue
+				}
+				block["key"] = key
+				if _, ok := block["display_type"]; !ok {
+					block["display_type"] = monitoringTemplateBlockDisplayType(block)
+				}
+				result = append(result, block)
+			}
+		}
+	}
+
+	for _, panel := range panels {
+		if panel.Key == "" || panel.Query == "" {
+			continue
+		}
+		key := strings.TrimSpace(panel.Key)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		result = append(result, monitoringTemplateLineChartBlock(panel))
+	}
+	return result
+}
+
+func monitoringTemplateLineChartBlock(panel MonitoringTemplatePanel) MonitoringTemplateBlock {
+	displayType := strings.TrimSpace(panel.Type)
+	if displayType == "" || displayType == "line" {
+		displayType = "line_chart"
+	}
+	return MonitoringTemplateBlock{
+		"key":          panel.Key,
+		"title":        panel.Title,
+		"type":         displayType,
+		"display_type": displayType,
+		"unit":         panel.Unit,
+		"query":        panel.Query,
+		"node_query":   panel.NodeQuery,
+	}
+}
+
+func monitoringConfigPreferBlocks(config models.JSONB) models.JSONB {
+	next := models.JSONB{}
+	for key, value := range config {
+		next[key] = value
+	}
+
+	blocks := []any{}
+	seen := map[string]struct{}{}
+
+	if raw, ok := config["blocks"]; ok && raw != nil {
+		if values, ok := raw.([]any); ok {
+			blocks = make([]any, 0, len(values))
+			for index, value := range values {
+				blockMap, ok := jsonMap(value)
+				if !ok {
+					continue
+				}
+				key, _ := blockMap["key"].(string)
+				if strings.TrimSpace(key) == "" {
+					key = "block_" + strconv.Itoa(index+1)
+				}
+				if _, ok := seen[strings.TrimSpace(key)]; ok {
+					continue
+				}
+				seen[strings.TrimSpace(key)] = struct{}{}
+				block := MonitoringTemplateBlock{}
+				for blockKey, blockValue := range blockMap {
+					block[blockKey] = blockValue
+				}
+				block["key"] = strings.TrimSpace(key)
+				if _, ok := block["display_type"]; !ok {
+					block["display_type"] = monitoringTemplateBlockDisplayType(block)
+				}
+				blocks = append(blocks, block)
+			}
+		}
+	}
+
+	panels := metricPanelsFrom(config, "panels")
+	nodeQueries := monitoringPanelNodeQueries(config, "panels")
+	if len(panels) == 0 {
+		panels = metricPanelsFrom(config, "trends")
+		nodeQueries = monitoringPanelNodeQueries(config, "trends")
+	}
+	for _, panel := range panels {
+		if panel.Key == "" || panel.Query == "" {
+			continue
+		}
+		key := strings.TrimSpace(panel.Key)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		blocks = append(blocks, monitoringTemplateLineChartBlock(MonitoringTemplatePanel{
+			Key:       panel.Key,
+			Title:     panel.Title,
+			Type:      panel.Type,
+			Unit:      panel.Unit,
+			Query:     panel.Query,
+			NodeQuery: nodeQueries[panel.Key],
+		}))
+	}
+
+	next["blocks"] = blocks
+	delete(next, "panels")
+	delete(next, "trends")
+	return next
+}
+
+func blockString(block MonitoringTemplateBlock, key string) string {
+	value, _ := block[key].(string)
+	return strings.TrimSpace(value)
+}
+
+func stringFromMap(values map[string]any, key string) string {
+	value, _ := values[key].(string)
+	return strings.TrimSpace(value)
+}
+
+func monitoringTemplateBlockDisplayType(block MonitoringTemplateBlock) string {
+	if displayType, _ := block["display_type"].(string); strings.TrimSpace(displayType) != "" {
+		return strings.TrimSpace(displayType)
+	}
+	if blockType, _ := block["type"].(string); strings.TrimSpace(blockType) != "" {
+		return strings.TrimSpace(blockType)
+	}
+	return "custom"
 }
 
 func monitoringPanelNodeQueries(config models.JSONB, key string) map[string]string {
@@ -768,7 +1426,7 @@ func monitoringPanelNodeQueries(config models.JSONB, key string) map[string]stri
 		return result
 	}
 	for index, value := range values {
-		panelMap, ok := value.(map[string]any)
+		panelMap, ok := jsonMap(value)
 		if !ok {
 			continue
 		}
@@ -790,7 +1448,7 @@ func metricTemplatePanelByKey(config models.JSONB, key string) (MonitoringTempla
 	if key == "" {
 		return MonitoringTemplatePanel{}, false
 	}
-	for _, listKey := range []string{"columns", "node_table_columns", "panels", "trends"} {
+	for _, listKey := range []string{"columns", "node_table_columns", "panels", "trends", "blocks"} {
 		raw, ok := config[listKey]
 		if !ok || raw == nil {
 			continue
@@ -800,7 +1458,7 @@ func metricTemplatePanelByKey(config models.JSONB, key string) (MonitoringTempla
 			continue
 		}
 		for index, value := range values {
-			panelMap, ok := value.(map[string]any)
+			panelMap, ok := jsonMap(value)
 			if !ok {
 				continue
 			}
@@ -811,11 +1469,23 @@ func metricTemplatePanelByKey(config models.JSONB, key string) (MonitoringTempla
 			if strings.TrimSpace(panelKey) != key {
 				continue
 			}
+			if listKey == "blocks" {
+				displayType := strings.TrimSpace(stringFromMap(panelMap, "display_type"))
+				if displayType == "" {
+					displayType = strings.TrimSpace(stringFromMap(panelMap, "type"))
+				}
+				if displayType != "line_chart" && displayType != "line" {
+					continue
+				}
+			}
 			title, _ := panelMap["title"].(string)
 			if strings.TrimSpace(title) == "" {
 				title = panelKey
 			}
 			panelType, _ := panelMap["type"].(string)
+			if listKey == "blocks" && strings.TrimSpace(panelType) == "" {
+				panelType = "line_chart"
+			}
 			unit, _ := panelMap["unit"].(string)
 			query, _ := panelMap["query"].(string)
 			nodeQuery, _ := panelMap["node_query"].(string)
@@ -847,17 +1517,38 @@ func mergeMonitoringPanelGroup(groups []MonitoringPanelGroup, next MonitoringPan
 			}
 			groups[index].Panels = append(groups[index].Panels, panel)
 		}
+		seenBlocks := map[string]struct{}{}
+		for _, block := range groups[index].Blocks {
+			if key, _ := block["key"].(string); strings.TrimSpace(key) != "" {
+				seenBlocks[strings.TrimSpace(key)] = struct{}{}
+			}
+		}
+		for _, block := range next.Blocks {
+			key, _ := block["key"].(string)
+			if strings.TrimSpace(key) == "" {
+				continue
+			}
+			if _, ok := seenBlocks[strings.TrimSpace(key)]; ok {
+				continue
+			}
+			groups[index].Blocks = append(groups[index].Blocks, block)
+		}
 		return groups
 	}
 	return append(groups, next)
 }
 
 func metricTemplateFromRequest(req MetricTemplateRequest) models.MetricTemplate {
+	templateType := strings.TrimSpace(req.Type)
+	config := ensureJSONB(req.Config)
+	if isMonitoringPanelTemplateType(templateType) || templateType == "node_panel" {
+		config = monitoringConfigPreferBlocks(config)
+	}
 	return models.MetricTemplate{
 		Name:        strings.TrimSpace(req.Name),
-		Type:        strings.TrimSpace(req.Type),
+		Type:        templateType,
 		Enabled:     req.Enabled,
-		Config:      ensureJSONB(req.Config),
+		Config:      config,
 		Description: strings.TrimSpace(req.Description),
 	}
 }

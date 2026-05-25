@@ -87,9 +87,9 @@
           <div class="top-panel">
             <div class="section-title">CPU TOP5</div>
             <el-table :data="response?.top_cpu || []" size="small" border>
-              <el-table-column prop="job_id" label="Job ID" min-width="110" />
-              <el-table-column prop="user" label="用户" min-width="110" show-overflow-tooltip />
-              <el-table-column label="使用核数" width="100">
+              <el-table-column prop="job_id" label="Job ID" min-width="110" sortable />
+              <el-table-column prop="user" label="用户" min-width="110" show-overflow-tooltip sortable />
+              <el-table-column prop="cpu" label="使用核数" width="100" sortable>
                 <template #default="{ row }">{{ formatCores(row.cpu) }}</template>
               </el-table-column>
             </el-table>
@@ -97,9 +97,9 @@
           <div class="top-panel">
             <div class="section-title">内存 TOP5</div>
             <el-table :data="response?.top_memory || []" size="small" border>
-              <el-table-column prop="job_id" label="Job ID" min-width="110" />
-              <el-table-column prop="user" label="用户" min-width="110" show-overflow-tooltip />
-              <el-table-column label="内存" width="110">
+              <el-table-column prop="job_id" label="Job ID" min-width="110" sortable />
+              <el-table-column prop="user" label="用户" min-width="110" show-overflow-tooltip sortable />
+              <el-table-column prop="memory" label="内存" width="110" sortable>
                 <template #default="{ row }">{{ formatBytes(row.memory) }}</template>
               </el-table-column>
             </el-table>
@@ -107,9 +107,9 @@
           <div class="top-panel">
             <div class="section-title">IO TOP5</div>
             <el-table :data="response?.top_io || []" size="small" border>
-              <el-table-column prop="job_id" label="Job ID" min-width="110" />
-              <el-table-column prop="user" label="用户" min-width="110" show-overflow-tooltip />
-              <el-table-column label="IO" width="120">
+              <el-table-column prop="job_id" label="Job ID" min-width="110" sortable />
+              <el-table-column prop="user" label="用户" min-width="110" show-overflow-tooltip sortable />
+              <el-table-column prop="io_total_bps" label="IO" width="120" sortable :sort-method="ioSortMethod">
                 <template #default="{ row }">{{ formatRate(row.read_bps + row.write_bps) }}</template>
               </el-table-column>
             </el-table>
@@ -117,59 +117,59 @@
         </div>
 
         <el-table :data="response?.items || []" v-loading="loading" border class="job-table">
-          <el-table-column prop="job_id" label="Job ID" min-width="120" fixed />
-          <el-table-column prop="user" label="用户" min-width="130" show-overflow-tooltip />
-          <el-table-column prop="job_name" label="名称" min-width="150" show-overflow-tooltip />
-          <el-table-column prop="state" label="状态" width="100">
+          <el-table-column prop="job_id" label="Job ID" min-width="120" fixed sortable />
+          <el-table-column prop="user" label="用户" min-width="130" show-overflow-tooltip sortable />
+          <el-table-column prop="job_name" label="名称" min-width="150" show-overflow-tooltip sortable />
+          <el-table-column prop="state" label="状态" width="100" sortable>
             <template #default="{ row }">
               <el-tag size="small" type="success">{{ row.state || '-' }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="健康" width="120">
+          <el-table-column prop="health" label="健康" width="120" sortable>
             <template #default="{ row }">
               <el-tooltip :content="row.health_message || '-'" placement="top">
                 <el-tag size="small" :type="healthTagType(row.health)">{{ healthText(row.health) }}</el-tag>
               </el-tooltip>
             </template>
           </el-table-column>
-          <el-table-column label="节点" min-width="220" show-overflow-tooltip>
+          <el-table-column label="节点" min-width="220" show-overflow-tooltip sortable :sort-method="listSortMethod('nodes')">
             <template #default="{ row }">{{ compactList(row.nodes) }}</template>
           </el-table-column>
-          <el-table-column label="程序" min-width="140" show-overflow-tooltip>
+          <el-table-column label="程序" min-width="140" show-overflow-tooltip sortable :sort-method="listSortMethod('programs')">
             <template #default="{ row }">{{ compactList(row.programs) }}</template>
           </el-table-column>
-          <el-table-column label="类型" min-width="100">
+          <el-table-column label="类型" min-width="100" sortable :sort-method="listSortMethod('roles')">
             <template #default="{ row }">{{ compactList(row.roles) }}</template>
           </el-table-column>
-          <el-table-column label="CPU 使用核数" width="130" sortable>
+          <el-table-column prop="cpu" label="CPU 使用核数" width="130" sortable>
             <template #default="{ row }">{{ formatCores(row.cpu) }}</template>
           </el-table-column>
-          <el-table-column label="估算申请核数" width="130">
+          <el-table-column prop="allocated_cpu" label="估算申请核数" width="130" sortable>
             <template #default="{ row }">
               <el-tooltip :content="allocationHelp(row.allocation_accuracy)" placement="top">
                 <span>{{ formatOptionalCores(row.allocated_cpu) }}</span>
               </el-tooltip>
             </template>
           </el-table-column>
-          <el-table-column label="CPU 使用率" width="120">
+          <el-table-column prop="cpu_usage_percent" label="CPU 使用率" width="120" sortable>
             <template #default="{ row }">{{ formatPercent(row.cpu_usage_percent) }}</template>
           </el-table-column>
-          <el-table-column label="RSS 内存" width="130">
+          <el-table-column prop="memory" label="RSS 内存" width="130" sortable>
             <template #default="{ row }">{{ formatBytes(row.memory) }}</template>
           </el-table-column>
-          <el-table-column label="内存申请" width="110">
+          <el-table-column prop="allocated_memory" label="内存申请" width="110" sortable>
             <template #default="{ row }">{{ row.memory_limit_set ? formatBytes(row.allocated_memory) : '未设置' }}</template>
           </el-table-column>
-          <el-table-column label="读取" width="120">
+          <el-table-column prop="read_bps" label="读取" width="120" sortable>
             <template #default="{ row }">{{ formatRate(row.read_bps) }}</template>
           </el-table-column>
-          <el-table-column label="写入" width="120">
+          <el-table-column prop="write_bps" label="写入" width="120" sortable>
             <template #default="{ row }">{{ formatRate(row.write_bps) }}</template>
           </el-table-column>
-          <el-table-column label="进程" width="90">
+          <el-table-column prop="processes" label="进程" width="90" sortable>
             <template #default="{ row }">{{ formatNumber(row.processes) }}</template>
           </el-table-column>
-          <el-table-column label="观测时间" min-width="170">
+          <el-table-column prop="observed_at" label="观测时间" min-width="170" sortable>
             <template #default="{ row }">{{ formatTime(row.observed_at) }}</template>
           </el-table-column>
         </el-table>
@@ -189,7 +189,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { getClusters, type ClusterItem } from '../api/assets'
-import { getJobMonitoring, type JobMonitoringResponse } from '../api/jobs'
+import { getJobMonitoring, type JobMonitoringItem, type JobMonitoringResponse } from '../api/jobs'
 
 const loading = ref(false)
 const clusters = ref<ClusterItem[]>([])
@@ -288,6 +288,14 @@ function compactList(values?: string[]) {
   if (!values || values.length === 0) return '-'
   if (values.length <= 4) return values.join(', ')
   return `${values.slice(0, 4).join(', ')} 等 ${values.length} 个`
+}
+
+function ioSortMethod(left: JobMonitoringItem, right: JobMonitoringItem) {
+  return left.read_bps + left.write_bps - (right.read_bps + right.write_bps)
+}
+
+function listSortMethod(field: 'nodes' | 'programs' | 'roles') {
+  return (left: JobMonitoringItem, right: JobMonitoringItem) => compactList(left[field]).localeCompare(compactList(right[field]))
 }
 
 function healthTagType(value?: string) {

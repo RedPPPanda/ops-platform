@@ -149,8 +149,8 @@ function formatValue(value: number) {
 }
 
 function formatValueWithUnit(value: number, unit: string) {
-  if (unit === 'B/s') {
-    const units = ['B/s', 'KB/s', 'MB/s', 'GB/s', 'TB/s']
+  if (unit === 'B/s' || unit === 'B') {
+    const units = unit === 'B/s' ? ['B/s', 'KB/s', 'MB/s', 'GB/s', 'TB/s'] : ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
     let current = value
     let index = 0
     while (Math.abs(current) >= 1024 && index < units.length - 1) {

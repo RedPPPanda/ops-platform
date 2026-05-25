@@ -208,6 +208,12 @@ func SetupRouter() *gin.Engine {
 				middleware.Audit("monitoring.query_range", "monitoring"),
 				api.QueryMonitoringRange,
 			)
+			monitoringRoutes.GET(
+				"/query",
+				middleware.RequirePermission("system_read_overview"),
+				middleware.Audit("monitoring.query", "monitoring"),
+				api.QueryMonitoringInstant,
+			)
 		}
 
 		jobRoutes := apiV1.Group("/jobs")

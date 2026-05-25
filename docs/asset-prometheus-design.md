@@ -163,7 +163,7 @@ Redis 缓存适合做前端可视化观测，但不建议做成可随意编辑�
 
 ### 监控模板
 
-`MetricTemplate` 是新的可复用展示模板，避免把集群面板、节点面板、节点健康列表列都塞进同一个 `MetricProfile`。
+`MetricTemplate` 是新的可复用展示模板，避免把集群面板、节点面板、节点健康列表列都塞进同一个 `MetricProfile`。新增监控展示应优先通过模板配置扩展，避免在前端页面里硬编码具体指标。
 
 当前已实现：
 
@@ -171,7 +171,10 @@ Redis 缓存适合做前端可视化观测，但不建议做成可随意编辑�
 - 绑定表：`metric_template_bindings`
 - 后端接口：`/api/v1/metric-templates`
 - 前端页面：`/metric-templates`
-- 已接入模板类型：`node_health_table`
+- 已接入模板类型：`cluster_panel`、`gpu_panel`、`hardware_panel`、`storage_panel`、`job_panel`、`node_health_table`、`node_panel`
+- 面板模板统一使用 `config.blocks`，支持 `line_chart` 趋势图和 `table` 列表展示块
+- 旧版 `panels/trends` 在导入、保存和启动迁移时会归一化为 `blocks`
+- 配置文件模板可放在 `configs/monitoring-templates/{source}.json`，导入时优先读取配置文件，缺失时回退内置模板
 
 节点健康列表读取顺序：
 
@@ -180,7 +183,7 @@ Redis 缓存适合做前端可视化观测，但不建议做成可随意编辑�
 3. 支持绑定范围：`global`、`cluster`、`role`、`node`、`label`。
 4. 没有命中新模板时，回退到兼容配置 `MetricProfile.node_table_columns`。
 
-模板配置示例：
+节点健康列表模板配置示例：
 
 ```json
 {
@@ -201,9 +204,43 @@ Redis 缓存适合做前端可视化观测，但不建议做成可随意编辑�
 }
 ```
 
+面板展示块模板示例：
+
+```json
+{
+  "blocks": [
+    {
+      "key": "cpu_usage",
+      "title": "集群平均 CPU 使用率",
+      "type": "line_chart",
+      "display_type": "line_chart",
+      "unit": "%",
+      "query": "avg by (site) (node_ext_node_cpu_usage_ratio{site=\"$cluster\"} * 100)"
+    },
+    {
+      "key": "gpfs_storage_pools",
+      "title": "GPFS Storage Pool 容量",
+      "type": "table",
+      "display_type": "table",
+      "row_key": ["filesystem", "pool"],
+      "queries": {
+        "data_total_bytes": "cluster_ext_gpfs_api_storage_pool_data_total_bytes{site=\"$cluster\"}",
+        "data_usage_ratio": "cluster_ext_gpfs_api_storage_pool_data_usage_ratio{site=\"$cluster\"}"
+      },
+      "columns": [
+        { "key": "filesystem", "title": "文件系统", "source": "label", "label": "filesystem" },
+        { "key": "pool", "title": "Pool", "source": "label", "label": "pool" },
+        { "key": "data_usage_ratio", "title": "Data 使用率", "source": "metric", "metric": "data_usage_ratio", "format": "ratio_percent" },
+        { "key": "data_total_bytes", "title": "Data 总量", "source": "metric", "metric": "data_total_bytes", "format": "bytes" }
+      ]
+    }
+  ]
+}
+```
+
 监控页拆分为：
 
-- 集群监控：展示集群级状态、异常节点、告警和资源趋势。
+- 集群监控：按绑定模板的 `blocks` 展示集群级趋势、GPFS 表格、硬件和作业等内容。
 - 节点健康：以分页列表展示节点状态，动态指标列优先复用 `node_health_table` 模板。页面只保留主机名、状态、观测时间等最小基础字段，CPU、Load、GPU、IO、文件系统等健康指标必须通过模板列配置。
 
 `MetricProfile.config.template_type` 用于模板分类，当前建议值包括 `system`、`node_table`、`gpu`、`hardware`、`storage`、`job`、`user` 和 `custom`。

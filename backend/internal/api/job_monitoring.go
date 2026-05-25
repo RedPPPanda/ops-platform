@@ -152,7 +152,7 @@ func GetJobMonitoring(c *gin.Context) {
 		return
 	}
 	if len(response.Items) == 0 {
-		response.Message = "no hpc_job_* metrics found for current filters"
+		response.Message = "no job monitoring metrics found for current filters"
 	}
 
 	if err := cache.SetJSON(c.Request.Context(), cacheKey, response, jobConfig.CacheTTL); err != nil {
@@ -165,6 +165,8 @@ func GetJobMonitoring(c *gin.Context) {
 
 func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, cluster models.Cluster, config jobMetricConfig, user string, node string, sortBy string, limit int, response *JobMonitoringResponse) error {
 	selector := jobMetricSelector(cluster.Code, config, user, node)
+	unifiedSelector := unifiedExporterJobMetricSelector(cluster.Code, user)
+	unifiedNodeSelector := unifiedExporterNodeJobMetricSelector(cluster.Code, user, node)
 	groups := map[string]*jobAggregation{}
 	schedulerAllocations, _ := loadSchedulerUserAllocations(c, dataSource, cluster.Code, user)
 
@@ -172,6 +174,16 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 		kind  string
 		query string
 	}{
+		{"cluster_info", fmt.Sprintf("max by (job_id,job_name,user,state,partition,reason) (cluster_ext_slurm_job_info{%s})", unifiedSelector)},
+		{"cluster_state", fmt.Sprintf("max by (job_id,user,state,partition) (cluster_ext_slurm_job_state{%s})", unifiedSelector)},
+		{"allocated_cpu", fmt.Sprintf("max by (job_id) (cluster_ext_slurm_job_cpus_requested{%s})", unifiedSelector)},
+		{"allocated_memory", fmt.Sprintf("max by (job_id) (cluster_ext_slurm_job_memory_requested_megabytes{%s}) * 1024 * 1024", unifiedSelector)},
+		{"cpu", fmt.Sprintf("sum by (job_id) (rate(node_ext_slurm_job_cpu_seconds_total{%s}[%s]))", unifiedNodeSelector, config.RateWindow)},
+		{"memory", fmt.Sprintf("sum by (job_id) (node_ext_slurm_job_memory_rss_bytes{%s})", unifiedNodeSelector)},
+		{"read", fmt.Sprintf("sum by (job_id) (rate(node_ext_slurm_job_read_bytes_total{%s}[%s]))", unifiedNodeSelector, config.RateWindow)},
+		{"write", fmt.Sprintf("sum by (job_id) (rate(node_ext_slurm_job_write_bytes_total{%s}[%s]))", unifiedNodeSelector, config.RateWindow)},
+		{"processes", fmt.Sprintf("sum by (job_id) (node_ext_slurm_job_processes{%s})", unifiedNodeSelector)},
+		{"program_info", fmt.Sprintf("max by (job_id,user,state,program) (node_ext_slurm_program_job_info{%s})", unifiedNodeSelector)},
 		{"cpu", fmt.Sprintf("sum by (%s) (rate(hpc_job_cpu_seconds_total{%s}[%s]))", config.JobIDLabel, selector, config.RateWindow)},
 		{"memory", fmt.Sprintf("sum by (%s) (hpc_job_memory_rss_bytes{%s})", config.JobIDLabel, selector)},
 		{"read", fmt.Sprintf("sum by (%s) (rate(hpc_job_io_read_bytes_total{%s}[%s]))", config.JobIDLabel, selector, config.RateWindow)},
@@ -261,7 +273,16 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 
 func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricConfig, kind string, sample PrometheusQueryResult) {
 	jobID := strings.TrimSpace(sample.Metric[config.JobIDLabel])
+	if jobID == "" {
+		jobID = strings.TrimSpace(sample.Metric["job_id"])
+	}
+	if jobID == "" {
+		jobID = strings.TrimSpace(sample.Metric["jobid"])
+	}
 	user := strings.TrimSpace(sample.Metric[config.UserLabel])
+	if user == "" {
+		user = strings.TrimSpace(sample.Metric["user"])
+	}
 	if jobID == "" {
 		return
 	}
@@ -304,14 +325,39 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 	case "processes":
 		group.item.Processes = value
 		group.touched = true
-	case "hpc_info", "slurm_info":
+	case "allocated_cpu":
+		allocatedCPU := value
+		group.item.AllocatedCPU = &allocatedCPU
+		group.item.AllocationSource = "cluster_ext_slurm_job_cpus_requested"
+		group.item.AllocationAccuracy = "job"
+		if allocatedCPU > 0 && group.item.CPU > 0 {
+			usage := group.item.CPU / allocatedCPU * 100
+			group.item.CPUUsagePercent = &usage
+		}
+		group.touched = true
+	case "allocated_memory":
+		allocatedMemory := value
+		group.item.AllocatedMemory = &allocatedMemory
+		group.item.MemoryLimitSet = allocatedMemory > 0
+		group.touched = true
+	case "hpc_info", "slurm_info", "cluster_info", "cluster_state", "program_info":
 		if node := strings.TrimSpace(sample.Metric[config.NodeLabel]); node != "" {
+			group.nodes[node] = struct{}{}
+		}
+		if node := hostnameFromInstance(sample.Metric["instance"]); node != "" && kind != "cluster_info" && kind != "cluster_state" {
 			group.nodes[node] = struct{}{}
 		}
 		if role := strings.TrimSpace(sample.Metric[config.RoleLabel]); role != "" {
 			group.roles[role] = struct{}{}
 		}
-		if jobName := strings.TrimSpace(sample.Metric["jobname"]); jobName != "" && group.item.JobName == "" {
+		if partition := strings.TrimSpace(sample.Metric["partition"]); partition != "" {
+			group.roles[partition] = struct{}{}
+		}
+		jobName := strings.TrimSpace(sample.Metric["job_name"])
+		if jobName == "" {
+			jobName = strings.TrimSpace(sample.Metric["jobname"])
+		}
+		if jobName != "" && group.item.JobName == "" {
 			group.item.JobName = jobName
 		}
 		if state := strings.TrimSpace(sample.Metric["state"]); state != "" {
@@ -323,7 +369,13 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 		if source := strings.TrimSpace(sample.Metric["source"]); source != "" {
 			group.sources[source] = struct{}{}
 		}
-		if kind == "slurm_info" {
+		if kind == "cluster_info" || kind == "cluster_state" {
+			group.sources["cluster_ext_slurm"] = struct{}{}
+		}
+		if kind == "program_info" {
+			group.sources["node_ext_slurm_program"] = struct{}{}
+		}
+		if kind == "slurm_info" || kind == "cluster_info" || kind == "cluster_state" || kind == "program_info" {
 			group.touched = true
 		}
 		if observedAt := prometheusSampleTimestamp(sample); observedAt != nil {
@@ -409,11 +461,20 @@ func loadSchedulerUserAllocations(c *gin.Context, dataSource models.DataSource, 
 }
 
 func applySchedulerAllocation(item *JobMonitoringItem, allocations map[string]schedulerUserAllocation) {
+	if item.AllocatedCPU != nil {
+		item.AllocationSource = defaultString(item.AllocationSource, "cluster_ext_slurm_job_cpus_requested")
+		item.AllocationAccuracy = defaultString(item.AllocationAccuracy, "job")
+		if *item.AllocatedCPU > 0 {
+			usage := item.CPU / *item.AllocatedCPU * 100
+			item.CPUUsagePercent = &usage
+		}
+		return
+	}
 	allocation, ok := allocations[item.User]
 	if !ok || allocation.RunningJobs <= 0 || allocation.Cores <= 0 {
 		item.AllocationSource = "none"
 		item.AllocationAccuracy = "none"
-		item.MemoryLimitSet = false
+		item.MemoryLimitSet = item.AllocatedMemory != nil && *item.AllocatedMemory > 0
 		return
 	}
 
@@ -438,12 +499,12 @@ func classifyJobHealth(item *JobMonitoringItem) {
 	}
 	if *item.CPUUsagePercent < 10 {
 		item.Health = "idle"
-		item.HealthMessage = "CPU 使用低于估算申请量的 10%"
+		item.HealthMessage = "CPU 使用低于申请量的 10%"
 		return
 	}
 	if *item.CPUUsagePercent > 120 {
 		item.Health = "overloaded"
-		item.HealthMessage = "CPU 使用高于估算申请量的 120%"
+		item.HealthMessage = "CPU 使用高于申请量的 120%"
 		return
 	}
 }
@@ -455,6 +516,25 @@ func jobMetricSelector(clusterCode string, config jobMetricConfig, user string, 
 	}
 	if node != "" {
 		matchers = append(matchers, config.NodeLabel+`="`+escapePrometheusLabelValue(node)+`"`)
+	}
+	return strings.Join(matchers, ",")
+}
+
+func unifiedExporterJobMetricSelector(clusterCode string, user string) string {
+	matchers := []string{`site="` + escapePrometheusLabelValue(clusterCode) + `"`}
+	if user != "" {
+		matchers = append(matchers, `user="`+escapePrometheusLabelValue(user)+`"`)
+	}
+	return strings.Join(matchers, ",")
+}
+
+func unifiedExporterNodeJobMetricSelector(clusterCode string, user string, node string) string {
+	matchers := []string{`site="` + escapePrometheusLabelValue(clusterCode) + `"`}
+	if user != "" {
+		matchers = append(matchers, `user="`+escapePrometheusLabelValue(user)+`"`)
+	}
+	if node != "" {
+		matchers = append(matchers, `instance=~"`+escapePrometheusLabelValue(node)+`:.*"`)
 	}
 	return strings.Join(matchers, ",")
 }

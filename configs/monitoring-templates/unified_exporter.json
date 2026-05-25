@@ -1,0 +1,250 @@
+{
+  "messages": ["已从配置文件加载 unified_exporter 监控模板"],
+  "templates": [
+    {
+      "name": "{{prefix}} 新 Exporter 性能监控",
+      "type": "cluster_panel",
+      "description": "基于 node_ext 指标展示集群整体平均 CPU、内存、负载和网络传输趋势",
+      "priority": 100,
+      "config": {
+        "title": "性能监控",
+        "blocks": [
+          { "key": "cpu_usage", "title": "集群平均 CPU 使用率", "type": "line_chart", "display_type": "line_chart", "unit": "%", "query": "avg by (site) (node_ext_node_cpu_usage_ratio{site=\"$cluster\"} * 100)", "node_query": "avg (node_ext_node_cpu_usage_ratio{site=\"$cluster\",instance=~\"$hostname:.*\"} * 100)" },
+          { "key": "memory_usage", "title": "集群平均内存使用率", "type": "line_chart", "display_type": "line_chart", "unit": "%", "query": "avg by (site) (node_ext_node_memory_usage_ratio{site=\"$cluster\"} * 100)", "node_query": "avg (node_ext_node_memory_usage_ratio{site=\"$cluster\",instance=~\"$hostname:.*\"} * 100)" },
+          { "key": "load1", "title": "集群平均 Load1", "type": "line_chart", "display_type": "line_chart", "unit": "", "query": "avg by (site) (node_ext_node_load1{site=\"$cluster\"})", "node_query": "node_ext_node_load1{site=\"$cluster\",instance=~\"$hostname:.*\"}" },
+          { "key": "network_rx", "title": "集群总接收带宽", "type": "line_chart", "display_type": "line_chart", "unit": "B/s", "query": "sum by (site) (node_ext_node_network_receive_bytes_per_second{site=\"$cluster\",device!~\"lo|docker.*|veth.*|br.*\"})", "node_query": "sum (node_ext_node_network_receive_bytes_per_second{site=\"$cluster\",instance=~\"$hostname:.*\",device!~\"lo|docker.*|veth.*|br.*\"})" },
+          { "key": "network_tx", "title": "集群总发送带宽", "type": "line_chart", "display_type": "line_chart", "unit": "B/s", "query": "sum by (site) (node_ext_node_network_transmit_bytes_per_second{site=\"$cluster\",device!~\"lo|docker.*|veth.*|br.*\"})", "node_query": "sum (node_ext_node_network_transmit_bytes_per_second{site=\"$cluster\",instance=~\"$hostname:.*\",device!~\"lo|docker.*|veth.*|br.*\"})" },
+          { "key": "io_wait", "title": "集群平均 IO Wait", "type": "line_chart", "display_type": "line_chart", "unit": "%", "query": "avg by (site) (node_ext_node_cpu_iowait_ratio{site=\"$cluster\"} * 100)", "node_query": "avg (node_ext_node_cpu_iowait_ratio{site=\"$cluster\",instance=~\"$hostname:.*\"} * 100)" },
+          { "key": "pressure_cpu", "title": "CPU Pressure 10s", "type": "line_chart", "display_type": "line_chart", "unit": "%", "query": "avg by (site) (node_ext_node_pressure_avg10{site=\"$cluster\",resource=\"cpu\",type=\"some\"})", "node_query": "avg (node_ext_node_pressure_avg10{site=\"$cluster\",instance=~\"$hostname:.*\",resource=\"cpu\",type=\"some\"})" },
+          { "key": "pressure_memory", "title": "内存 Pressure 10s", "type": "line_chart", "display_type": "line_chart", "unit": "%", "query": "avg by (site) (node_ext_node_pressure_avg10{site=\"$cluster\",resource=\"memory\",type=\"some\"})", "node_query": "avg (node_ext_node_pressure_avg10{site=\"$cluster\",instance=~\"$hostname:.*\",resource=\"memory\",type=\"some\"})" },
+          { "key": "pressure_io", "title": "IO Pressure 10s", "type": "line_chart", "display_type": "line_chart", "unit": "%", "query": "avg by (site) (node_ext_node_pressure_avg10{site=\"$cluster\",resource=\"io\",type=\"some\"})", "node_query": "avg (node_ext_node_pressure_avg10{site=\"$cluster\",instance=~\"$hostname:.*\",resource=\"io\",type=\"some\"})" },
+          { "key": "major_faults", "title": "主缺页速率", "type": "line_chart", "display_type": "line_chart", "unit": "ops/s", "query": "sum by (site) (rate(node_ext_node_vmstat_pgmajfault{site=\"$cluster\"}[5m]))", "node_query": "sum (rate(node_ext_node_vmstat_pgmajfault{site=\"$cluster\",instance=~\"$hostname:.*\"}[5m]))" }
+        ]
+      }
+    },
+    {
+      "name": "{{prefix}} 新 Exporter 加速卡监控",
+      "type": "gpu_panel",
+      "description": "基于 node_ext GPU 指标展示利用率、显存、温度和功率趋势",
+      "priority": 120,
+      "config": {
+        "title": "加速卡监控",
+        "blocks": [
+          { "key": "gpu_utilization", "title": "GPU 利用率", "type": "line_chart", "display_type": "line_chart", "unit": "%", "query": "avg by (site) (node_ext_gpu_utilization_ratio{site=\"$cluster\"} * 100)", "node_query": "avg (node_ext_gpu_utilization_ratio{site=\"$cluster\",instance=~\"$hostname:.*\"} * 100)" },
+          { "key": "gpu_memory_usage", "title": "显存使用率", "type": "line_chart", "display_type": "line_chart", "unit": "%", "query": "(sum by (site) (node_ext_gpu_memory_used_bytes{site=\"$cluster\"}) / sum by (site) (node_ext_gpu_memory_total_bytes{site=\"$cluster\"})) * 100", "node_query": "(sum (node_ext_gpu_memory_used_bytes{site=\"$cluster\",instance=~\"$hostname:.*\"}) / sum (node_ext_gpu_memory_total_bytes{site=\"$cluster\",instance=~\"$hostname:.*\"})) * 100" },
+          { "key": "gpu_temperature", "title": "GPU 温度", "type": "line_chart", "display_type": "line_chart", "unit": "C", "query": "avg by (site) (node_ext_gpu_temperature_celsius{site=\"$cluster\"})", "node_query": "avg (node_ext_gpu_temperature_celsius{site=\"$cluster\",instance=~\"$hostname:.*\"})" },
+          { "key": "gpu_power", "title": "GPU 功率", "type": "line_chart", "display_type": "line_chart", "unit": "W", "query": "avg by (site) (node_ext_gpu_power_watts{site=\"$cluster\"})", "node_query": "avg (node_ext_gpu_power_watts{site=\"$cluster\",instance=~\"$hostname:.*\"})" },
+          { "key": "gpu_sm_clock", "title": "GPU SM 频率", "type": "line_chart", "display_type": "line_chart", "unit": "MHz", "query": "avg by (site) (node_ext_gpu_clock_sm_mhz{site=\"$cluster\"})", "node_query": "avg (node_ext_gpu_clock_sm_mhz{site=\"$cluster\",instance=~\"$hostname:.*\"})" },
+          { "key": "gpu_memory_clock", "title": "GPU 显存频率", "type": "line_chart", "display_type": "line_chart", "unit": "MHz", "query": "avg by (site) (node_ext_gpu_clock_memory_mhz{site=\"$cluster\"})", "node_query": "avg (node_ext_gpu_clock_memory_mhz{site=\"$cluster\",instance=~\"$hostname:.*\"})" },
+          { "key": "gpu_pcie_width", "title": "GPU PCIe 宽度", "type": "line_chart", "display_type": "line_chart", "unit": "", "query": "avg by (site) (node_ext_gpu_pcie_link_width_current{site=\"$cluster\"})", "node_query": "avg (node_ext_gpu_pcie_link_width_current{site=\"$cluster\",instance=~\"$hostname:.*\"})" },
+          { "key": "gpu_process_memory", "title": "GPU 进程显存", "type": "line_chart", "display_type": "line_chart", "unit": "B", "query": "sum by (site) (node_ext_gpu_process_memory_used_bytes{site=\"$cluster\"})", "node_query": "sum (node_ext_gpu_process_memory_used_bytes{site=\"$cluster\",instance=~\"$hostname:.*\"})" }
+        ]
+      }
+    },
+    {
+      "name": "{{prefix}} 新 Exporter 硬件监控",
+      "type": "hardware_panel",
+      "description": "基于 node_ext IPMI 指标展示风扇、整机功耗和温度趋势",
+      "priority": 130,
+      "config": {
+        "title": "硬件监控",
+        "blocks": [
+          { "key": "fan_speed", "title": "风扇转速", "type": "line_chart", "display_type": "line_chart", "unit": "RPM", "query": "avg by (site) (node_ext_ipmi_fan_speed_rpm{site=\"$cluster\"})", "node_query": "avg (node_ext_ipmi_fan_speed_rpm{site=\"$cluster\",instance=~\"$hostname:.*\"})" },
+          { "key": "node_power", "title": "平均整机功耗", "type": "line_chart", "display_type": "line_chart", "unit": "W", "query": "avg by (site) (node_ext_ipmi_power_watts{site=\"$cluster\",name=~\".*Total.*Power.*|.*total.*power.*|Sys_Total_Power\"})", "node_query": "avg (node_ext_ipmi_power_watts{site=\"$cluster\",instance=~\"$hostname:.*\",name=~\".*Total.*Power.*|.*total.*power.*|Sys_Total_Power\"})", "ttl_seconds": 1800 },
+          { "key": "inlet_temperature", "title": "进风温度", "type": "line_chart", "display_type": "line_chart", "unit": "C", "query": "avg by (site) (node_ext_ipmi_temperature_celsius{site=\"$cluster\",name=~\".*Inlet.*Temp.*|.*inlet.*temp.*\"})", "node_query": "avg (node_ext_ipmi_temperature_celsius{site=\"$cluster\",instance=~\"$hostname:.*\",name=~\".*Inlet.*Temp.*|.*inlet.*temp.*\"})", "ttl_seconds": 1800 },
+          { "key": "outlet_temperature", "title": "出风温度", "type": "line_chart", "display_type": "line_chart", "unit": "C", "query": "avg by (site) (node_ext_ipmi_temperature_celsius{site=\"$cluster\",name=~\".*Outlet.*Temp.*|.*outlet.*temp.*\"})", "node_query": "avg (node_ext_ipmi_temperature_celsius{site=\"$cluster\",instance=~\"$hostname:.*\",name=~\".*Outlet.*Temp.*|.*outlet.*temp.*\"})", "ttl_seconds": 1800 },
+          { "key": "cpu_temperature", "title": "CPU 温度", "type": "line_chart", "display_type": "line_chart", "unit": "C", "query": "avg by (site) (node_ext_ipmi_temperature_celsius{site=\"$cluster\",name=~\"CPU.*Temp.*|.*CPU.*Temp.*\"})", "node_query": "avg (node_ext_ipmi_temperature_celsius{site=\"$cluster\",instance=~\"$hostname:.*\",name=~\"CPU.*Temp.*|.*CPU.*Temp.*\"})", "ttl_seconds": 1800 },
+          { "key": "psu_power", "title": "平均 PSU 功耗", "type": "line_chart", "display_type": "line_chart", "unit": "W", "query": "avg by (site) (node_ext_ipmi_power_watts{site=\"$cluster\",name=~\".*PSU.*Power.*|.*PwrSupply.*|Power[0-9]+\"})", "node_query": "avg (node_ext_ipmi_power_watts{site=\"$cluster\",instance=~\"$hostname:.*\",name=~\".*PSU.*Power.*|.*PwrSupply.*|Power[0-9]+\"})", "ttl_seconds": 1800 },
+          { "key": "psu_temperature", "title": "PSU 温度", "type": "line_chart", "display_type": "line_chart", "unit": "C", "query": "avg by (site) (node_ext_ipmi_temperature_celsius{site=\"$cluster\",name=~\".*PSU.*Temp.*\"})", "node_query": "avg (node_ext_ipmi_temperature_celsius{site=\"$cluster\",instance=~\"$hostname:.*\",name=~\".*PSU.*Temp.*\"})", "ttl_seconds": 1800 },
+          { "key": "voltage", "title": "电压", "type": "line_chart", "display_type": "line_chart", "unit": "V", "query": "avg by (site) (node_ext_ipmi_voltage_volts{site=\"$cluster\"})", "node_query": "avg (node_ext_ipmi_voltage_volts{site=\"$cluster\",instance=~\"$hostname:.*\"})", "ttl_seconds": 1800 }
+        ]
+      }
+    },
+    {
+      "name": "{{prefix}} 新 Exporter GPFS 监控",
+      "type": "storage_panel",
+      "description": "基于 cluster_ext_gpfs_api 指标展示 GPFS 集群吞吐、IOPS、延迟和容量",
+      "priority": 140,
+      "config": {
+        "title": "存储和文件系统监控",
+        "blocks": [
+          { "key": "gpfs_scrape_up", "title": "GPFS API 采集状态", "type": "line_chart", "display_type": "line_chart", "unit": "", "query": "min by (site) (cluster_ext_gpfs_api_scrape_up{site=\"$cluster\"})" },
+          { "key": "gpfs_bucket_age", "title": "GPFS 数据延迟", "type": "line_chart", "display_type": "line_chart", "unit": "s", "query": "max by (site) (time() - cluster_ext_gpfs_api_bucket_end_timestamp_seconds{site=\"$cluster\"})" },
+          { "key": "gpfs_read_bps", "title": "GPFS 读取", "type": "line_chart", "display_type": "line_chart", "unit": "B/s", "query": "sum by (site) (cluster_ext_gpfs_api_cluster_read_bps{site=\"$cluster\"})", "node_query": "sum (cluster_ext_gpfs_api_node_read_bps{site=\"$cluster\",node=\"$hostname\"})" },
+          { "key": "gpfs_write_bps", "title": "GPFS 写入", "type": "line_chart", "display_type": "line_chart", "unit": "B/s", "query": "sum by (site) (cluster_ext_gpfs_api_cluster_write_bps{site=\"$cluster\"})", "node_query": "sum (cluster_ext_gpfs_api_node_write_bps{site=\"$cluster\",node=\"$hostname\"})" },
+          { "key": "gpfs_overall_bps", "title": "GPFS 总吞吐", "type": "line_chart", "display_type": "line_chart", "unit": "B/s", "query": "sum by (site) (cluster_ext_gpfs_api_cluster_overall_bps{site=\"$cluster\"})", "node_query": "sum (cluster_ext_gpfs_api_node_overall_bps{site=\"$cluster\",node=\"$hostname\"})" },
+          { "key": "gpfs_read_iops", "title": "GPFS 读 IOPS", "type": "line_chart", "display_type": "line_chart", "unit": "IOPS", "query": "sum by (site) (cluster_ext_gpfs_api_cluster_read_iops{site=\"$cluster\"})", "node_query": "sum (cluster_ext_gpfs_api_node_read_iops{site=\"$cluster\",node=\"$hostname\"})" },
+          { "key": "gpfs_write_iops", "title": "GPFS 写 IOPS", "type": "line_chart", "display_type": "line_chart", "unit": "IOPS", "query": "sum by (site) (cluster_ext_gpfs_api_cluster_write_iops{site=\"$cluster\"})", "node_query": "sum (cluster_ext_gpfs_api_node_write_iops{site=\"$cluster\",node=\"$hostname\"})" },
+          { "key": "gpfs_overall_iops", "title": "GPFS 总 IOPS", "type": "line_chart", "display_type": "line_chart", "unit": "IOPS", "query": "sum by (site) (cluster_ext_gpfs_api_cluster_overall_iops{site=\"$cluster\"})", "node_query": "sum (cluster_ext_gpfs_api_node_overall_iops{site=\"$cluster\",node=\"$hostname\"})" },
+          { "key": "gpfs_read_latency", "title": "GPFS 读延迟", "type": "line_chart", "display_type": "line_chart", "unit": "s", "query": "avg by (site) (cluster_ext_gpfs_api_cluster_read_latency_seconds{site=\"$cluster\"})", "node_query": "avg (cluster_ext_gpfs_api_node_read_latency_seconds{site=\"$cluster\",node=\"$hostname\"})" },
+          { "key": "gpfs_write_latency", "title": "GPFS 写延迟", "type": "line_chart", "display_type": "line_chart", "unit": "s", "query": "avg by (site) (cluster_ext_gpfs_api_cluster_write_latency_seconds{site=\"$cluster\"})", "node_query": "avg (cluster_ext_gpfs_api_node_write_latency_seconds{site=\"$cluster\",node=\"$hostname\"})" },
+          { "key": "gpfs_pool_data_usage", "title": "Storage Pool 数据使用率", "type": "line_chart", "display_type": "line_chart", "unit": "%", "query": "(sum by (site) (cluster_ext_gpfs_api_storage_pool_data_used_bytes{site=\"$cluster\"}) / sum by (site) (cluster_ext_gpfs_api_storage_pool_data_total_bytes{site=\"$cluster\"})) * 100" },
+          { "key": "gpfs_pool_metadata_usage", "title": "Storage Pool 元数据使用率", "type": "line_chart", "display_type": "line_chart", "unit": "%", "query": "(sum by (site) (cluster_ext_gpfs_api_storage_pool_metadata_used_bytes{site=\"$cluster\"}) / sum by (site) (cluster_ext_gpfs_api_storage_pool_metadata_total_bytes{site=\"$cluster\"})) * 100" },
+          { "key": "gpfs_pool_data_free", "title": "Storage Pool 数据可用", "type": "line_chart", "display_type": "line_chart", "unit": "B", "query": "sum by (site) (cluster_ext_gpfs_api_storage_pool_data_free_bytes{site=\"$cluster\"})" },
+          { "key": "gpfs_pool_metadata_free", "title": "Storage Pool 元数据可用", "type": "line_chart", "display_type": "line_chart", "unit": "B", "query": "sum by (site) (cluster_ext_gpfs_api_storage_pool_metadata_free_bytes{site=\"$cluster\"})" },
+          { "key": "gpfs_pdisk_read", "title": "GPFS 物理盘读取", "type": "line_chart", "display_type": "line_chart", "unit": "B/s", "query": "sum by (site) (rate(cluster_ext_gpfs_api_pdisk_read_bytes_total{site=\"$cluster\"}[5m]))" },
+          { "key": "gpfs_pdisk_write", "title": "GPFS 物理盘写入", "type": "line_chart", "display_type": "line_chart", "unit": "B/s", "query": "sum by (site) (rate(cluster_ext_gpfs_api_pdisk_written_bytes_total{site=\"$cluster\"}[5m]))" },
+          {
+            "key": "gpfs_storage_pools",
+            "title": "GPFS Storage Pool 容量",
+            "description": "来自 cluster_ext_gpfs_api_storage_pool_*，按文件系统和 Pool 展示 Data/Meta 容量",
+            "type": "table",
+            "display_type": "table",
+            "row_key": ["filesystem", "pool"],
+            "queries": {
+              "info": "cluster_ext_gpfs_api_storage_pool_info{site=\"$cluster\"}",
+              "data_total_bytes": "cluster_ext_gpfs_api_storage_pool_data_total_bytes{site=\"$cluster\"}",
+              "data_used_bytes": "cluster_ext_gpfs_api_storage_pool_data_used_bytes{site=\"$cluster\"}",
+              "data_free_bytes": "cluster_ext_gpfs_api_storage_pool_data_free_bytes{site=\"$cluster\"}",
+              "data_usage_ratio": "cluster_ext_gpfs_api_storage_pool_data_usage_ratio{site=\"$cluster\"}",
+              "metadata_total_bytes": "cluster_ext_gpfs_api_storage_pool_metadata_total_bytes{site=\"$cluster\"}",
+              "metadata_used_bytes": "cluster_ext_gpfs_api_storage_pool_metadata_used_bytes{site=\"$cluster\"}",
+              "metadata_free_bytes": "cluster_ext_gpfs_api_storage_pool_metadata_free_bytes{site=\"$cluster\"}",
+              "metadata_usage_ratio": "cluster_ext_gpfs_api_storage_pool_metadata_usage_ratio{site=\"$cluster\"}"
+            },
+            "columns": [
+              { "key": "filesystem", "title": "文件系统", "source": "label", "label": "filesystem", "format": "text", "sortable": true },
+              { "key": "pool", "title": "Pool", "source": "label", "label": "pool", "format": "text", "sortable": true },
+              { "key": "data_usage_ratio", "title": "Data 使用率", "source": "metric", "query": "data_usage_ratio", "format": "ratio_percent", "sortable": true },
+              { "key": "data_total_bytes", "title": "Data 总量", "source": "metric", "query": "data_total_bytes", "format": "bytes", "sortable": true },
+              { "key": "data_used_bytes", "title": "Data 已用", "source": "metric", "query": "data_used_bytes", "format": "bytes", "sortable": true },
+              { "key": "data_free_bytes", "title": "Data 可用", "source": "metric", "query": "data_free_bytes", "format": "bytes", "sortable": true },
+              { "key": "metadata_usage_ratio", "title": "Meta 使用率", "source": "metric", "query": "metadata_usage_ratio", "format": "ratio_percent", "sortable": true },
+              { "key": "metadata_total_bytes", "title": "Meta 总量", "source": "metric", "query": "metadata_total_bytes", "format": "bytes", "sortable": true },
+              { "key": "metadata_used_bytes", "title": "Meta 已用", "source": "metric", "query": "metadata_used_bytes", "format": "bytes", "sortable": true },
+              { "key": "metadata_free_bytes", "title": "Meta 可用", "source": "metric", "query": "metadata_free_bytes", "format": "bytes", "sortable": true }
+            ]
+          },
+          {
+            "key": "gpfs_pdisk_status",
+            "title": "GPFS 物理盘状态",
+            "description": "来自 cluster_ext_gpfs_api_pdisk_*，按 Recovery Group 和 Pdisk 展示磁盘状态",
+            "type": "table",
+            "display_type": "table",
+            "row_key": ["recovery_group", "pdisk"],
+            "queries": {
+              "state": "cluster_ext_gpfs_api_pdisk_state{site=\"$cluster\"}",
+              "info": "cluster_ext_gpfs_api_pdisk_info{site=\"$cluster\"}",
+              "ok": "cluster_ext_gpfs_api_pdisk_ok{site=\"$cluster\"}",
+              "capacity_bytes": "cluster_ext_gpfs_api_pdisk_capacity_bytes{site=\"$cluster\"}",
+              "free_bytes": "cluster_ext_gpfs_api_pdisk_free_bytes{site=\"$cluster\"}",
+              "paths_active": "cluster_ext_gpfs_api_pdisk_paths_active{site=\"$cluster\"}",
+              "paths_total": "cluster_ext_gpfs_api_pdisk_paths_total{site=\"$cluster\"}",
+              "paths_expected_active": "cluster_ext_gpfs_api_pdisk_paths_expected_active{site=\"$cluster\"}",
+              "paths_expected_total": "cluster_ext_gpfs_api_pdisk_paths_expected_total{site=\"$cluster\"}",
+              "paths_active_wrong": "cluster_ext_gpfs_api_pdisk_paths_active_wrong{site=\"$cluster\"}",
+              "paths_total_wrong": "cluster_ext_gpfs_api_pdisk_paths_total_wrong{site=\"$cluster\"}",
+              "io_errors": "cluster_ext_gpfs_api_pdisk_io_errors_total{site=\"$cluster\"}",
+              "media_errors": "cluster_ext_gpfs_api_pdisk_media_errors_total{site=\"$cluster\"}",
+              "checksum_errors": "cluster_ext_gpfs_api_pdisk_checksum_errors_total{site=\"$cluster\"}",
+              "path_errors": "cluster_ext_gpfs_api_pdisk_path_errors_total{site=\"$cluster\"}",
+              "timeout_errors": "cluster_ext_gpfs_api_pdisk_io_timeouts_total{site=\"$cluster\"}"
+            },
+            "columns": [
+              { "key": "recovery_group", "title": "Recovery Group", "source": "label", "label": "recovery_group", "format": "text", "sortable": true },
+              { "key": "pdisk", "title": "Pdisk", "source": "label", "label": "pdisk", "format": "text", "sortable": true },
+              { "key": "state", "title": "状态", "source": "label", "label": "state", "format": "text", "sortable": true },
+              { "key": "health_state", "title": "健康", "source": "label", "label": "health_state", "format": "text", "sortable": true },
+              { "key": "ok", "title": "OK", "source": "metric", "query": "ok", "format": "status", "sortable": true },
+              { "key": "capacity_bytes", "title": "容量", "source": "metric", "query": "capacity_bytes", "format": "bytes", "sortable": true },
+              { "key": "free_bytes", "title": "可用", "source": "metric", "query": "free_bytes", "format": "bytes", "sortable": true },
+              { "key": "paths", "title": "路径", "source": "computed", "format": "path_summary", "fields": ["paths_active", "paths_total", "paths_expected_active", "paths_expected_total", "paths_active_wrong", "paths_total_wrong"], "sortable": true },
+              { "key": "errors_total", "title": "错误", "source": "computed", "compute": "sum", "fields": ["io_errors", "media_errors", "checksum_errors", "path_errors", "timeout_errors"], "format": "number", "sortable": true },
+              { "key": "server", "title": "Server", "source": "label", "label": "server", "format": "text", "sortable": true },
+              { "key": "location", "title": "Location", "source": "label", "label": "location", "format": "text", "sortable": true },
+              { "key": "state_info", "title": "说明", "source": "label", "label": "state_info", "format": "text", "sortable": true }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "{{prefix}} 新 Exporter 作业调度监控",
+      "type": "job_panel",
+      "description": "基于 cluster_ext_slurm 和 node_ext_slurm 指标展示作业状态、申请量和实际资源消耗",
+      "priority": 150,
+      "config": {
+        "title": "作业调度监控",
+        "blocks": [
+          { "key": "running_jobs", "title": "运行作业数", "type": "line_chart", "display_type": "line_chart", "unit": "", "query": "sum by (site) (cluster_ext_slurm_jobs{site=\"$cluster\",state=\"running\"})" },
+          { "key": "pending_jobs", "title": "排队作业数", "type": "line_chart", "display_type": "line_chart", "unit": "", "query": "sum by (site) (cluster_ext_slurm_jobs{site=\"$cluster\",state=\"pending\"})" },
+          { "key": "allocated_cpus", "title": "申请 CPU 核数", "type": "line_chart", "display_type": "line_chart", "unit": "cores", "query": "sum by (site) (cluster_ext_slurm_job_cpus_requested{site=\"$cluster\",state=\"running\"})" },
+          { "key": "allocated_memory", "title": "申请内存", "type": "line_chart", "display_type": "line_chart", "unit": "B", "query": "sum by (site) (cluster_ext_slurm_job_memory_requested_megabytes{site=\"$cluster\",state=\"running\"}) * 1024 * 1024" },
+          { "key": "allocated_nodes", "title": "申请节点数", "type": "line_chart", "display_type": "line_chart", "unit": "", "query": "sum by (site) (cluster_ext_slurm_job_nodes_requested{site=\"$cluster\",state=\"running\"})" },
+          { "key": "slurm_allocated_cpus", "title": "节点已分配 CPU", "type": "line_chart", "display_type": "line_chart", "unit": "cores", "query": "sum by (site) (cluster_ext_slurm_node_cpus_allocated{site=\"$cluster\"})" },
+          { "key": "slurm_allocated_memory", "title": "节点已分配内存", "type": "line_chart", "display_type": "line_chart", "unit": "B", "query": "sum by (site) (cluster_ext_slurm_node_memory_allocated_megabytes{site=\"$cluster\"}) * 1024 * 1024" },
+          { "key": "job_cpu_rate", "title": "Job 实际 CPU", "type": "line_chart", "display_type": "line_chart", "unit": "cores", "query": "sum by (site) (rate(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\"}[5m]))", "node_query": "sum (rate(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\",instance=~\"$hostname:.*\"}[5m]))" },
+          { "key": "job_memory_rss", "title": "Job RSS 内存", "type": "line_chart", "display_type": "line_chart", "unit": "B", "query": "sum by (site) (node_ext_slurm_job_memory_rss_bytes{site=\"$cluster\"})", "node_query": "sum (node_ext_slurm_job_memory_rss_bytes{site=\"$cluster\",instance=~\"$hostname:.*\"})" },
+          { "key": "job_io_read", "title": "Job 读取", "type": "line_chart", "display_type": "line_chart", "unit": "B/s", "query": "sum by (site) (rate(node_ext_slurm_job_read_bytes_total{site=\"$cluster\"}[5m]))", "node_query": "sum (rate(node_ext_slurm_job_read_bytes_total{site=\"$cluster\",instance=~\"$hostname:.*\"}[5m]))" },
+          { "key": "job_io_write", "title": "Job 写入", "type": "line_chart", "display_type": "line_chart", "unit": "B/s", "query": "sum by (site) (rate(node_ext_slurm_job_write_bytes_total{site=\"$cluster\"}[5m]))", "node_query": "sum (rate(node_ext_slurm_job_write_bytes_total{site=\"$cluster\",instance=~\"$hostname:.*\"}[5m]))" },
+          { "key": "job_gpu_memory", "title": "Job GPU 显存", "type": "line_chart", "display_type": "line_chart", "unit": "B", "query": "sum by (site) (node_ext_slurm_job_gpu_memory_used_bytes{site=\"$cluster\"})", "node_query": "sum (node_ext_slurm_job_gpu_memory_used_bytes{site=\"$cluster\",instance=~\"$hostname:.*\"})" }
+        ]
+      }
+    },
+    {
+      "name": "{{prefix}} 新 Exporter 节点监控列表",
+      "type": "node_health_table",
+      "description": "基于 node_ext 指标展示节点级 CPU、内存、网络、GPU、IPMI 和本地 IO 列表",
+      "priority": 160,
+      "config": {
+        "title": "节点监控列表",
+        "columns": [
+          { "key": "node_up", "title": "在线", "type": "status", "unit": "", "query": "node_ext_exporter_collector_up{site=\"$cluster\",collector=\"system\"}" },
+          { "key": "cpu_usage", "title": "CPU", "type": "stat", "unit": "%", "query": "node_ext_node_cpu_usage_ratio{site=\"$cluster\"} * 100" },
+          { "key": "memory_usage", "title": "内存", "type": "stat", "unit": "%", "query": "node_ext_node_memory_usage_ratio{site=\"$cluster\"} * 100" },
+          { "key": "load1", "title": "Load1", "type": "stat", "unit": "", "query": "node_ext_node_load1{site=\"$cluster\"}" },
+          { "key": "network_rx", "title": "接收带宽", "type": "stat", "unit": "B/s", "query": "sum by (instance) (node_ext_node_network_receive_bytes_per_second{site=\"$cluster\",device!~\"lo|docker.*|veth.*|br.*\"})" },
+          { "key": "network_tx", "title": "发送带宽", "type": "stat", "unit": "B/s", "query": "sum by (instance) (node_ext_node_network_transmit_bytes_per_second{site=\"$cluster\",device!~\"lo|docker.*|veth.*|br.*\"})" },
+          { "key": "gpu_utilization", "title": "GPU", "type": "stat", "unit": "%", "query": "avg by (instance) (node_ext_gpu_utilization_ratio{site=\"$cluster\"} * 100)" },
+          { "key": "gpu_temperature", "title": "GPU 温度", "type": "stat", "unit": "C", "query": "avg by (instance) (node_ext_gpu_temperature_celsius{site=\"$cluster\"})" },
+          { "key": "ipmi_inlet_temperature", "title": "进风温度", "type": "stat", "unit": "C", "query": "avg by (instance) (node_ext_ipmi_temperature_celsius{site=\"$cluster\",name=~\".*Inlet.*Temp.*|.*inlet.*temp.*\"})", "ttl_seconds": 1800 },
+          { "key": "ipmi_outlet_temperature", "title": "出风温度", "type": "stat", "unit": "C", "query": "avg by (instance) (node_ext_ipmi_temperature_celsius{site=\"$cluster\",name=~\".*Outlet.*Temp.*|.*outlet.*temp.*\"})", "ttl_seconds": 1800 },
+          { "key": "ipmi_cpu_temperature", "title": "CPU 温度", "type": "stat", "unit": "C", "query": "avg by (instance) (node_ext_ipmi_temperature_celsius{site=\"$cluster\",name=~\"CPU.*Temp.*|.*CPU.*Temp.*\"})", "ttl_seconds": 1800 },
+          { "key": "ipmi_power", "title": "整机功耗", "type": "stat", "unit": "W", "query": "avg by (instance) (node_ext_ipmi_power_watts{site=\"$cluster\",name=~\".*Total.*Power.*|.*total.*power.*|Sys_Total_Power\"})", "ttl_seconds": 1800 },
+          { "key": "psu_power", "title": "PSU 功耗", "type": "stat", "unit": "W", "query": "avg by (instance) (node_ext_ipmi_power_watts{site=\"$cluster\",name=~\".*PSU.*Power.*|.*PwrSupply.*|Power[0-9]+\"})", "ttl_seconds": 1800 },
+          { "key": "local_disk_read_iops", "title": "本地盘读 IOPS", "type": "stat", "unit": "IOPS", "query": "sum by (instance) (rate(node_ext_node_disk_reads_completed_total{site=\"$cluster\",device!~\"loop.*|dm-.*|ram.*\"}[5m]))" },
+          { "key": "local_disk_write_iops", "title": "本地盘写 IOPS", "type": "stat", "unit": "IOPS", "query": "sum by (instance) (rate(node_ext_node_disk_writes_completed_total{site=\"$cluster\",device!~\"loop.*|dm-.*|ram.*\"}[5m]))" },
+          { "key": "local_disk_read_bps", "title": "本地盘读取", "type": "stat", "unit": "B/s", "query": "sum by (instance) (rate(node_ext_node_disk_read_bytes_total{site=\"$cluster\",device!~\"loop.*|dm-.*|ram.*\"}[5m]))" },
+          { "key": "local_disk_write_bps", "title": "本地盘写入", "type": "stat", "unit": "B/s", "query": "sum by (instance) (rate(node_ext_node_disk_written_bytes_total{site=\"$cluster\",device!~\"loop.*|dm-.*|ram.*\"}[5m]))" },
+          { "key": "filesystem_usage", "title": "本地文件系统", "type": "stat", "unit": "%", "query": "max by (instance) (node_ext_node_filesystem_usage_ratio{site=\"$cluster\",mountpoint!~\"/run.*|/sys.*|/var/lib/docker.*\"} * 100)" },
+          { "key": "ib_up", "title": "IB", "type": "status", "unit": "", "query": "min by (instance) (node_ext_ib_port_up{site=\"$cluster\"})" },
+          { "key": "service_up", "title": "服务", "type": "status", "unit": "", "query": "min by (instance) (node_ext_service_up{site=\"$cluster\"})" },
+          { "key": "edac_errors", "title": "内存纠错", "type": "stat", "unit": "", "query": "sum by (instance) (node_ext_edac_memory_ce_count_total{site=\"$cluster\"} + node_ext_edac_memory_ue_count_total{site=\"$cluster\"})" },
+          { "key": "pcie_errors", "title": "PCIe AER", "type": "stat", "unit": "", "query": "sum by (instance) (node_ext_pcie_aer_correctable_total{site=\"$cluster\"})" }
+        ]
+      }
+    },
+    {
+      "name": "{{prefix}} 新 Exporter 节点详情监控",
+      "type": "node_panel",
+      "description": "基于 node_ext 指标展示单节点系统、网络、磁盘、IB、GPU、IPMI 和硬件错误细节",
+      "priority": 170,
+      "config": {
+        "title": "节点详情监控",
+        "blocks": [
+          { "key": "cpu_usage", "title": "CPU 使用率", "type": "stat", "display_type": "stat", "unit": "%", "query": "node_ext_node_cpu_usage_ratio{site=\"$cluster\",instance=~\"$hostname:.*\"} * 100" },
+          { "key": "iowait", "title": "IO Wait", "type": "stat", "display_type": "stat", "unit": "%", "query": "node_ext_node_cpu_iowait_ratio{site=\"$cluster\",instance=~\"$hostname:.*\"} * 100" },
+          { "key": "memory_usage", "title": "内存使用率", "type": "stat", "display_type": "stat", "unit": "%", "query": "node_ext_node_memory_usage_ratio{site=\"$cluster\",instance=~\"$hostname:.*\"} * 100" },
+          { "key": "swap_used", "title": "Swap 使用", "type": "stat", "display_type": "stat", "unit": "B", "query": "node_ext_node_swap_used_bytes{site=\"$cluster\",instance=~\"$hostname:.*\"}" },
+          { "key": "load1", "title": "Load1", "type": "stat", "display_type": "stat", "unit": "", "query": "node_ext_node_load1{site=\"$cluster\",instance=~\"$hostname:.*\"}" },
+          { "key": "processes", "title": "进程数", "type": "stat", "display_type": "stat", "unit": "", "query": "node_ext_node_processes_total{site=\"$cluster\",instance=~\"$hostname:.*\"}" },
+          { "key": "zombies", "title": "僵尸进程", "type": "stat", "display_type": "stat", "unit": "", "query": "node_ext_node_processes_zombie{site=\"$cluster\",instance=~\"$hostname:.*\"}" },
+          { "key": "network_rx", "title": "接收带宽", "type": "stat", "display_type": "stat", "unit": "B/s", "query": "sum (node_ext_node_network_receive_bytes_per_second{site=\"$cluster\",instance=~\"$hostname:.*\",device!~\"lo|docker.*|veth.*|br.*\"})" },
+          { "key": "network_tx", "title": "发送带宽", "type": "stat", "display_type": "stat", "unit": "B/s", "query": "sum (node_ext_node_network_transmit_bytes_per_second{site=\"$cluster\",instance=~\"$hostname:.*\",device!~\"lo|docker.*|veth.*|br.*\"})" },
+          { "key": "disk_read", "title": "本地盘读取", "type": "stat", "display_type": "stat", "unit": "B/s", "query": "sum (rate(node_ext_node_disk_read_bytes_total{site=\"$cluster\",instance=~\"$hostname:.*\",device!~\"loop.*|dm-.*|ram.*\"}[5m]))" },
+          { "key": "disk_write", "title": "本地盘写入", "type": "stat", "display_type": "stat", "unit": "B/s", "query": "sum (rate(node_ext_node_disk_written_bytes_total{site=\"$cluster\",instance=~\"$hostname:.*\",device!~\"loop.*|dm-.*|ram.*\"}[5m]))" },
+          { "key": "ib_up", "title": "IB 端口在线", "type": "status", "display_type": "status", "unit": "", "query": "min (node_ext_ib_port_up{site=\"$cluster\",instance=~\"$hostname:.*\"})" },
+          { "key": "gpu_utilization", "title": "GPU 利用率", "type": "stat", "display_type": "stat", "unit": "%", "query": "avg (node_ext_gpu_utilization_ratio{site=\"$cluster\",instance=~\"$hostname:.*\"} * 100)" },
+          { "key": "gpu_memory_usage", "title": "显存使用率", "type": "stat", "display_type": "stat", "unit": "%", "query": "(sum (node_ext_gpu_memory_used_bytes{site=\"$cluster\",instance=~\"$hostname:.*\"}) / sum (node_ext_gpu_memory_total_bytes{site=\"$cluster\",instance=~\"$hostname:.*\"})) * 100" },
+          { "key": "gpu_temperature", "title": "GPU 温度", "type": "stat", "display_type": "stat", "unit": "C", "query": "avg (node_ext_gpu_temperature_celsius{site=\"$cluster\",instance=~\"$hostname:.*\"})" },
+          { "key": "node_power", "title": "整机功耗", "type": "stat", "display_type": "stat", "unit": "W", "query": "avg (node_ext_ipmi_power_watts{site=\"$cluster\",instance=~\"$hostname:.*\",name=~\".*Total.*Power.*|.*total.*power.*|Sys_Total_Power\"})", "ttl_seconds": 1800 },
+          { "key": "psu_power", "title": "PSU 功耗", "type": "stat", "display_type": "stat", "unit": "W", "query": "avg (node_ext_ipmi_power_watts{site=\"$cluster\",instance=~\"$hostname:.*\",name=~\".*PSU.*Power.*|.*PwrSupply.*|Power[0-9]+\"})", "ttl_seconds": 1800 },
+          { "key": "inlet_temperature", "title": "进风温度", "type": "stat", "display_type": "stat", "unit": "C", "query": "avg (node_ext_ipmi_temperature_celsius{site=\"$cluster\",instance=~\"$hostname:.*\",name=~\".*Inlet.*Temp.*|.*inlet.*temp.*\"})", "ttl_seconds": 1800 },
+          { "key": "outlet_temperature", "title": "出风温度", "type": "stat", "display_type": "stat", "unit": "C", "query": "avg (node_ext_ipmi_temperature_celsius{site=\"$cluster\",instance=~\"$hostname:.*\",name=~\".*Outlet.*Temp.*|.*outlet.*temp.*\"})", "ttl_seconds": 1800 },
+          { "key": "voltage", "title": "电压", "type": "stat", "display_type": "stat", "unit": "V", "query": "avg (node_ext_ipmi_voltage_volts{site=\"$cluster\",instance=~\"$hostname:.*\"})", "ttl_seconds": 1800 },
+          { "key": "collector_failures", "title": "采集器失败数", "type": "stat", "display_type": "stat", "unit": "", "query": "count (node_ext_exporter_collector_up{site=\"$cluster\",instance=~\"$hostname:.*\"} == 0) or vector(0)" }
+        ]
+      }
+    }
+  ]
+}

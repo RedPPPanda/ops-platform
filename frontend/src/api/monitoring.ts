@@ -35,6 +35,35 @@ export interface MonitoringRangeParams {
   unit?: string
 }
 
+export interface MonitoringInstantSample {
+  metric: Record<string, string>
+  value: number
+  observed_at?: string
+}
+
+export interface MonitoringInstantResponse {
+  data_source_id: number
+  cluster_id?: number
+  node_id?: number
+  rendered_query: string
+  result_type: string
+  samples: MonitoringInstantSample[]
+  status: string
+  message: string
+}
+
+export interface MonitoringInstantParams {
+  data_source_id?: number
+  cluster_id?: number
+  node_id?: number
+  query: string
+  unit?: string
+}
+
 export async function queryMonitoringRange(params: MonitoringRangeParams): Promise<MonitoringRangeResponse> {
   return request.get('/api/v1/monitoring/query-range', { params, timeout: 45000 })
+}
+
+export async function queryMonitoringInstant(params: MonitoringInstantParams): Promise<MonitoringInstantResponse> {
+  return request.get('/api/v1/monitoring/query', { params, timeout: 30000 })
 }

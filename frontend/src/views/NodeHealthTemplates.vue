@@ -18,22 +18,22 @@
                 <template #default="{ row }">
                   <div class="template-config-preview">
                     <el-table :data="columnsFromConfig(row.config)" size="small" border>
-                      <el-table-column prop="key" label="Key" width="170" />
-                      <el-table-column prop="title" label="名称" width="140" />
-                      <el-table-column prop="type" label="类型" width="90" />
-                      <el-table-column prop="unit" label="单位" width="90" />
-                      <el-table-column prop="ttl_seconds" label="缓存(秒)" width="100" />
+                      <el-table-column prop="key" label="Key" width="170" sortable />
+                      <el-table-column prop="title" label="名称" width="140" sortable />
+                      <el-table-column prop="type" label="类型" width="90" sortable />
+                      <el-table-column prop="unit" label="单位" width="90" sortable />
+                      <el-table-column prop="ttl_seconds" label="缓存(秒)" width="100" sortable />
                       <el-table-column prop="query" label="PromQL" min-width="420" show-overflow-tooltip />
                     </el-table>
                   </div>
                 </template>
               </el-table-column>
-              <el-table-column prop="name" label="名称" min-width="180" />
-              <el-table-column label="列数" width="90">
+              <el-table-column prop="name" label="名称" min-width="180" sortable />
+              <el-table-column label="列数" width="90" sortable :sort-method="templateColumnCountSortMethod">
                 <template #default="{ row }">{{ columnsFromConfig(row.config).length }}</template>
               </el-table-column>
-              <el-table-column prop="description" label="说明" min-width="220" />
-              <el-table-column label="状态" width="90">
+              <el-table-column prop="description" label="说明" min-width="220" sortable />
+              <el-table-column prop="enabled" label="状态" width="90" sortable>
                 <template #default="{ row }">
                   <el-tag :type="row.enabled ? 'success' : 'info'">{{ row.enabled ? '启用' : '停用' }}</el-tag>
                 </template>
@@ -53,15 +53,15 @@
         <section class="panel">
           <div class="panel-body">
             <el-table :data="bindings" v-loading="loading" border>
-              <el-table-column label="配置" min-width="180">
+              <el-table-column label="配置" min-width="180" sortable :sort-method="bindingTemplateSortMethod">
                 <template #default="{ row }">{{ row.template?.name || row.template_id }}</template>
               </el-table-column>
-              <el-table-column prop="target_type" label="应用范围" width="110" />
-              <el-table-column label="目标" min-width="180">
+              <el-table-column prop="target_type" label="应用范围" width="110" sortable />
+              <el-table-column label="目标" min-width="180" sortable :sort-method="bindingTargetSortMethod">
                 <template #default="{ row }">{{ bindingTarget(row) }}</template>
               </el-table-column>
-              <el-table-column prop="priority" label="优先级" width="90" />
-              <el-table-column label="状态" width="90">
+              <el-table-column prop="priority" label="优先级" width="90" sortable />
+              <el-table-column prop="enabled" label="状态" width="90" sortable>
                 <template #default="{ row }">
                   <el-tag :type="row.enabled ? 'success' : 'info'">{{ row.enabled ? '启用' : '停用' }}</el-tag>
                 </template>
@@ -429,6 +429,10 @@ function columnsFromConfig(config: Record<string, unknown>) {
   return rawColumns.map(normalizeColumn)
 }
 
+function templateColumnCountSortMethod(left: MetricTemplateItem, right: MetricTemplateItem) {
+  return columnsFromConfig(left.config || {}).length - columnsFromConfig(right.config || {}).length
+}
+
 function normalizeColumn(raw: unknown): NodeHealthColumn {
   const item = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   return {
@@ -456,6 +460,14 @@ function bindingTarget(item: MetricTemplateBindingItem) {
   if (item.target_type === 'role') return item.role || '-'
   if (item.target_type === 'label') return JSON.stringify(item.selector || {})
   return '-'
+}
+
+function bindingTemplateSortMethod(left: MetricTemplateBindingItem, right: MetricTemplateBindingItem) {
+  return String(left.template?.name || left.template_id || '').localeCompare(String(right.template?.name || right.template_id || ''))
+}
+
+function bindingTargetSortMethod(left: MetricTemplateBindingItem, right: MetricTemplateBindingItem) {
+  return String(bindingTarget(left)).localeCompare(String(bindingTarget(right)))
 }
 
 function defaultColumns(): NodeHealthColumn[] {

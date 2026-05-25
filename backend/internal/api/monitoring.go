@@ -40,6 +40,76 @@ type MonitoringRangeResponse struct {
 	CachedAt      *time.Time              `json:"cached_at"`
 }
 
+type MonitoringInstantSample struct {
+	Metric     map[string]string `json:"metric"`
+	Value      float64           `json:"value"`
+	ObservedAt *time.Time        `json:"observed_at"`
+}
+
+type MonitoringInstantResponse struct {
+	DataSourceID  uint                      `json:"data_source_id"`
+	ClusterID     *uint                     `json:"cluster_id"`
+	NodeID        *uint                     `json:"node_id"`
+	RenderedQuery string                    `json:"rendered_query"`
+	ResultType    string                    `json:"result_type"`
+	Samples       []MonitoringInstantSample `json:"samples"`
+	Status        string                    `json:"status"`
+	Message       string                    `json:"message"`
+}
+
+func QueryMonitoringInstant(c *gin.Context) {
+	query := strings.TrimSpace(c.Query("query"))
+	if query == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "query is required"})
+		return
+	}
+
+	dataSource, config, clusterID, nodeID, err := monitoringRangeDataSource(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if dataSource.Type != "prometheus" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported data source type"})
+		return
+	}
+
+	variables := monitoringRangeVariables(clusterID, nodeID, config)
+	renderedQuery := renderMetricQueryWithVariables(query, variables)
+	unit := strings.TrimSpace(c.Query("unit"))
+	response := MonitoringInstantResponse{
+		DataSourceID:  dataSource.ID,
+		ClusterID:     clusterID,
+		NodeID:        nodeID,
+		RenderedQuery: renderedQuery,
+		Status:        "normal",
+		Samples:       []MonitoringInstantSample{},
+	}
+
+	result, err := queryPrometheus(c.Request.Context(), dataSource, renderedQuery)
+	response.ResultType = result.Data.ResultType
+	if err != nil {
+		response.Status = "error"
+		response.Message = err.Error()
+		c.JSON(http.StatusOK, response)
+		return
+	}
+	if len(result.Data.Result) == 0 {
+		response.Status = "no_data"
+		response.Message = "no data"
+		c.JSON(http.StatusOK, response)
+		return
+	}
+	for _, item := range result.Data.Result {
+		response.Samples = append(response.Samples, MonitoringInstantSample{
+			Metric:     item.Metric,
+			Value:      normalizeMetricValue(unit, prometheusSampleValue(item)),
+			ObservedAt: prometheusSampleTimestamp(item),
+		})
+	}
+	c.JSON(http.StatusOK, response)
+}
+
 func QueryMonitoringRange(c *gin.Context) {
 	query := strings.TrimSpace(c.Query("query"))
 	if query == "" {

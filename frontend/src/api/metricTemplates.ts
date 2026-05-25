@@ -38,17 +38,48 @@ export interface MonitoringTemplatePanel {
   node_query: string
 }
 
+export interface MonitoringTableColumn {
+  key: string
+  title: string
+  source?: 'label' | 'metric' | 'computed'
+  label?: string
+  query?: string
+  format?: string
+  compute?: string
+  fields?: string[]
+  sortable?: boolean
+  width?: number | string
+  min_width?: number | string
+}
+
+export interface MonitoringTemplateBlock {
+  key: string
+  title: string
+  description?: string
+  type: string
+  display_type?: string
+  unit?: string
+  query?: string
+  node_query?: string
+  row_key?: string[]
+  queries?: Record<string, string>
+  columns?: MonitoringTableColumn[]
+  height?: number | string
+}
+
 export interface MonitoringPanelGroup {
   type: string
   title: string
   description: string
   panels: MonitoringTemplatePanel[]
+  blocks?: MonitoringTemplateBlock[]
 }
 
 export interface ImportMonitoringTemplatesResponse {
   cluster_id: number
   created_templates: number
   created_bindings: number
+  disabled_bindings: number
   skipped_templates: number
   template_ids: number[]
   messages: string[]
@@ -100,8 +131,15 @@ export async function getMonitoringPanelGroups(clusterID: number): Promise<{ gro
   return request.get('/api/v1/metric-templates/monitoring-panels', { params: { cluster_id: clusterID } })
 }
 
-export async function importMonitoringPanelTemplates(clusterID: number): Promise<ImportMonitoringTemplatesResponse> {
-  return request.post('/api/v1/metric-templates/import-monitoring-panels', { cluster_id: clusterID })
+export async function importMonitoringPanelTemplates(
+  clusterID: number,
+  options?: { source?: string; replace_bindings?: boolean },
+): Promise<ImportMonitoringTemplatesResponse> {
+  return request.post('/api/v1/metric-templates/import-monitoring-panels', {
+    cluster_id: clusterID,
+    source: options?.source,
+    replace_bindings: options?.replace_bindings,
+  })
 }
 
 export async function diagnoseMetricTemplate(data: DiagnoseMetricTemplatePayload): Promise<DiagnoseMetricTemplateResponse> {
