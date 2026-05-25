@@ -1646,7 +1646,7 @@ func firstNodeInstance(node models.Node) string {
 	return node.Hostname
 }
 
-var metricVariablePattern = regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?`)
+var metricVariablePattern = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)`)
 
 func renderMetricQuery(query string, clusterCode string, hostname string, instance string) string {
 	return renderMetricQueryWithVariables(query, map[string]string{
