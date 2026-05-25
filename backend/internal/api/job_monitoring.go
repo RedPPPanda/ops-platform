@@ -286,7 +286,6 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 		group = &jobAggregation{
 			item: JobMonitoringItem{
 				JobID: jobID,
-				User:  user,
 			},
 			users:    map[string]struct{}{},
 			nodes:    map[string]struct{}{},
@@ -296,7 +295,7 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 		}
 		groups[jobID] = group
 	}
-	if user != "" {
+	if jobMetricUserUsable(kind, sample) && user != "" {
 		group.users[user] = struct{}{}
 		if group.item.User == "" || group.item.User == "unknown" {
 			group.item.User = user
@@ -345,7 +344,8 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 		if role := strings.TrimSpace(sample.Metric[config.RoleLabel]); role != "" {
 			group.roles[role] = struct{}{}
 		}
-		if partition := strings.TrimSpace(sample.Metric["partition"]); partition != "" {
+		schedulerInfoUsable := jobSchedulerInfoUsable(kind, sample)
+		if partition := strings.TrimSpace(sample.Metric["partition"]); schedulerInfoUsable && partition != "" {
 			group.item.Partition = partition
 		}
 		jobName := strings.TrimSpace(sample.Metric["job_name"])
@@ -355,10 +355,10 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 		if strings.EqualFold(jobName, "job_name") {
 			jobName = ""
 		}
-		if jobName != "" && group.item.JobName == "" {
+		if jobName != "" && group.item.JobName == "" && (schedulerInfoUsable || kind != "cluster_info") {
 			group.item.JobName = jobName
 		}
-		if state := strings.TrimSpace(sample.Metric["state"]); state != "" {
+		if state := strings.TrimSpace(sample.Metric["state"]); state != "" && (schedulerInfoUsable || kind != "cluster_state") {
 			group.item.State = state
 		}
 		if program := strings.TrimSpace(sample.Metric["program"]); program != "" {
@@ -434,6 +434,29 @@ func applyJobAllocation(item *JobMonitoringItem) {
 	item.AllocationSource = "none"
 	item.AllocationAccuracy = "none"
 	item.MemoryLimitSet = item.AllocatedMemory != nil && *item.AllocatedMemory > 0
+}
+
+func jobMetricUserUsable(kind string, sample PrometheusQueryResult) bool {
+	if kind != "cluster_info" && kind != "cluster_state" {
+		return true
+	}
+	return jobSchedulerInfoUsable(kind, sample)
+}
+
+func jobSchedulerInfoUsable(kind string, sample PrometheusQueryResult) bool {
+	if kind != "cluster_info" && kind != "cluster_state" {
+		return true
+	}
+	return validSlurmJobState(sample.Metric["state"])
+}
+
+func validSlurmJobState(value string) bool {
+	switch strings.ToUpper(strings.TrimSpace(value)) {
+	case "BOOT_FAIL", "CANCELLED", "COMPLETED", "CONFIGURING", "COMPLETING", "DEADLINE", "FAILED", "NODE_FAIL", "OUT_OF_MEMORY", "PENDING", "PREEMPTED", "REQUEUED", "RESIZING", "REVOKED", "RUNNING", "SIGNALING", "SPECIAL_EXIT", "STAGE_OUT", "STOPPED", "SUSPENDED", "TIMEOUT":
+		return true
+	default:
+		return false
+	}
 }
 
 func jobNodeRoles(clusterID uint) map[string]string {
