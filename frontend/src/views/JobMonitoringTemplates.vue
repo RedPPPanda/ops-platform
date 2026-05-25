@@ -1,11 +1,15 @@
 <template>
   <section class="panel">
-    <div class="table-toolbar">
-      <el-select v-model="selectedTemplateID" placeholder="选择作业监控模板" filterable class="template-select" @change="loadTemplateConfig">
-        <el-option v-for="template in templates" :key="template.id" :label="template.name" :value="template.id" />
-      </el-select>
-      <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
-      <el-button type="primary" :loading="saving" :disabled="!currentTemplate" @click="saveConfig">保存配置</el-button>
+    <div class="table-toolbar job-template-toolbar">
+      <div class="toolbar-left">
+        <el-select v-model="selectedTemplateID" placeholder="选择作业监控模板" filterable class="template-select" @change="loadTemplateConfig">
+          <el-option v-for="template in templates" :key="template.id" :label="template.name" :value="template.id" />
+        </el-select>
+        <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
+      </div>
+      <div class="toolbar-right">
+        <el-button type="primary" :loading="saving" :disabled="!currentTemplate" @click="saveConfig">保存配置</el-button>
+      </div>
     </div>
 
     <div class="panel-body">
@@ -27,8 +31,8 @@
               </el-form-item>
             </div>
 
-            <el-tabs class="config-subtabs">
-              <el-tab-pane label="展示字段">
+            <el-tabs v-model="activeConfigTab" class="config-subtabs" stretch>
+              <el-tab-pane label="展示字段" name="columns">
                 <div class="section-header">
                   <span>字段与悬浮提示</span>
                   <div class="section-actions">
@@ -36,34 +40,36 @@
                     <el-button size="small" @click="restoreDefaultColumns">恢复默认字段</el-button>
                   </div>
                 </div>
-                <el-table :data="config.columns" border size="small">
-                  <el-table-column prop="enabled" label="显示" width="90">
+                <div class="table-scroll">
+                  <el-table :data="config.columns" border size="small" class="config-table column-table" :fit="false">
+                  <el-table-column prop="enabled" label="显示" width="82" fixed="left">
                     <template #default="{ row }"><el-switch v-model="row.enabled" @change="syncVisualToJSON" /></template>
                   </el-table-column>
-                  <el-table-column prop="key" label="字段" min-width="180" sortable>
+                  <el-table-column prop="key" label="字段" width="220" sortable>
                     <template #default="{ row }">
                       <el-select v-model="row.key" filterable allow-create default-first-option class="full-width" @change="handleColumnKeyChange(row)">
                         <el-option v-for="item in knownColumnOptions" :key="item.key" :label="`${item.key} / ${item.title}`" :value="item.key" />
                       </el-select>
                     </template>
                   </el-table-column>
-                  <el-table-column prop="title" label="显示名称" min-width="180">
+                  <el-table-column prop="title" label="显示名称" width="180">
                     <template #default="{ row }"><el-input v-model="row.title" @input="syncVisualToJSON" /></template>
                   </el-table-column>
-                  <el-table-column prop="tooltip_template" label="悬浮提示模板" min-width="260">
+                  <el-table-column prop="tooltip_template" label="悬浮提示模板" width="280">
                     <template #default="{ row }"><el-input v-model="row.tooltip_template" placeholder="例如 {{items}}" @input="syncVisualToJSON" /></template>
                   </el-table-column>
-                  <el-table-column prop="tooltip_variables_text" label="悬浮变量配置" min-width="360">
+                  <el-table-column prop="tooltip_variables_text" label="悬浮变量配置" width="520">
                     <template #default="{ row }">
                       <el-input v-model="row.tooltip_variables_text" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" @input="syncVisualToJSON" />
                     </template>
                   </el-table-column>
-                  <el-table-column label="操作" width="90">
+                  <el-table-column label="操作" width="88" fixed="right">
                     <template #default="{ $index }"><el-button size="small" type="danger" @click="removeColumn($index)">删除</el-button></template>
                   </el-table-column>
-                </el-table>
+                  </el-table>
+                </div>
               </el-tab-pane>
-              <el-tab-pane label="派生字段">
+              <el-tab-pane label="派生字段" name="derived">
                 <div class="section-header">
                   <span>规则生成字段</span>
                   <div class="section-actions">
@@ -71,11 +77,12 @@
                     <el-button size="small" @click="restoreDefaultDerivedFields">恢复默认派生字段</el-button>
                   </div>
                 </div>
-                <el-table :data="config.derived_fields" border size="small" row-key="key">
-                  <el-table-column prop="key" label="字段" min-width="150">
+                <div class="table-scroll">
+                  <el-table :data="config.derived_fields" border size="small" row-key="key" class="config-table derived-table" :fit="false">
+                  <el-table-column prop="key" label="字段" width="180" fixed="left">
                     <template #default="{ row }"><el-input v-model="row.key" @input="syncVisualToJSON" /></template>
                   </el-table-column>
-                  <el-table-column prop="title" label="名称" min-width="160">
+                  <el-table-column prop="title" label="名称" width="180">
                     <template #default="{ row }"><el-input v-model="row.title" @input="syncVisualToJSON" /></template>
                   </el-table-column>
                   <el-table-column prop="type" label="类型" width="130">
@@ -86,23 +93,24 @@
                       </el-select>
                     </template>
                   </el-table-column>
-                  <el-table-column prop="template" label="模板" min-width="280">
+                  <el-table-column prop="template" label="模板" width="340">
                     <template #default="{ row }"><el-input v-model="row.template" @input="syncVisualToJSON" /></template>
                   </el-table-column>
-                  <el-table-column prop="default_value" label="默认值" min-width="240">
+                  <el-table-column prop="default_value" label="默认值" width="320">
                     <template #default="{ row }"><el-input v-model="row.default_value" @input="syncVisualToJSON" /></template>
                   </el-table-column>
-                  <el-table-column prop="rules_text" label="规则 JSON" min-width="420">
+                  <el-table-column prop="rules_text" label="规则 JSON" width="520">
                     <template #default="{ row }">
                       <el-input v-model="row.rules_text" type="textarea" :autosize="{ minRows: 2, maxRows: 8 }" @input="syncVisualToJSON" />
                     </template>
                   </el-table-column>
-                  <el-table-column label="操作" width="90">
+                  <el-table-column label="操作" width="88" fixed="right">
                     <template #default="{ $index }"><el-button size="small" type="danger" @click="removeDerivedField($index)">删除</el-button></template>
                   </el-table-column>
-                </el-table>
+                  </el-table>
+                </div>
               </el-tab-pane>
-              <el-tab-pane label="查询配置">
+              <el-tab-pane label="查询配置" name="queries">
                 <div class="section-header">
                   <span>PromQL 查询</span>
                   <div class="section-actions">
@@ -110,30 +118,32 @@
                     <el-button size="small" @click="restoreDefaultQueries">恢复默认查询</el-button>
                   </div>
                 </div>
-                <el-table :data="config.queries" border size="small" row-key="kind">
-                  <el-table-column prop="enabled" label="启用" width="80">
+                <div class="table-scroll">
+                  <el-table :data="config.queries" border size="small" row-key="kind" class="config-table query-table" :fit="false">
+                  <el-table-column prop="enabled" label="启用" width="78" fixed="left">
                     <template #default="{ row }"><el-switch v-model="row.enabled" @change="syncVisualToJSON" /></template>
                   </el-table-column>
-                  <el-table-column prop="kind" label="处理器" min-width="150">
+                  <el-table-column prop="kind" label="处理器" width="220">
                     <template #default="{ row }">
                       <el-select v-model="row.kind" filterable allow-create default-first-option class="full-width" @change="handleQueryKindChange(row)">
                         <el-option v-for="item in knownQueryKinds" :key="item.kind" :label="`${item.kind} / ${item.title}`" :value="item.kind" />
                       </el-select>
                     </template>
                   </el-table-column>
-                  <el-table-column prop="title" label="名称" min-width="170">
+                  <el-table-column prop="title" label="名称" width="190">
                     <template #default="{ row }"><el-input v-model="row.title" @input="syncVisualToJSON" /></template>
                   </el-table-column>
-                  <el-table-column prop="query" label="PromQL" min-width="360">
+                  <el-table-column prop="query" label="PromQL" width="560">
                     <template #default="{ row }"><el-input v-model="row.query" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" @input="syncVisualToJSON" /></template>
                   </el-table-column>
-                  <el-table-column prop="description" label="说明" min-width="220">
+                  <el-table-column prop="description" label="说明" width="260">
                     <template #default="{ row }"><el-input v-model="row.description" @input="syncVisualToJSON" /></template>
                   </el-table-column>
-                  <el-table-column label="操作" width="90">
+                  <el-table-column label="操作" width="88" fixed="right">
                     <template #default="{ $index }"><el-button size="small" type="danger" @click="removeQuery($index)">删除</el-button></template>
                   </el-table-column>
-                </el-table>
+                  </el-table>
+                </div>
               </el-tab-pane>
             </el-tabs>
           </div>
@@ -255,6 +265,7 @@ const knownQueryKinds = [
 const config = reactive<JobConfig>(defaultConfig())
 const configText = ref('')
 const editorMode = ref<'visual' | 'json'>('visual')
+const activeConfigTab = ref<'columns' | 'derived' | 'queries'>('columns')
 
 const currentTemplate = computed(() => templates.value.find((item) => item.id === selectedTemplateID.value))
 
@@ -725,8 +736,43 @@ onMounted(loadData)
 </script>
 
 <style scoped>
+.job-template-toolbar {
+  align-items: center;
+}
+
+.toolbar-left,
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.toolbar-left {
+  min-width: 0;
+  flex: 1 1 420px;
+}
+
+.toolbar-right {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
 .template-select {
-  width: 280px;
+  width: min(360px, 100%);
+  flex: 0 1 360px;
+}
+
+.panel-body,
+.config-tabs,
+.job-config,
+.config-subtabs {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.config-tabs :deep(.el-tabs__content),
+.config-subtabs :deep(.el-tabs__content) {
+  overflow: hidden;
 }
 
 .job-config {
@@ -758,11 +804,44 @@ onMounted(loadData)
   justify-content: space-between;
   gap: 12px;
   font-weight: 600;
+  margin-bottom: 10px;
+  min-width: 0;
 }
 
 .section-actions {
   display: flex;
   gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.table-scroll {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.config-table {
+  width: max-content;
+}
+
+.column-table {
+  min-width: 1378px;
+}
+
+.derived-table {
+  min-width: 1758px;
+}
+
+.query-table {
+  min-width: 1396px;
+}
+
+.table-scroll :deep(.el-textarea__inner) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+  line-height: 1.45;
 }
 
 .full-width {
@@ -770,6 +849,34 @@ onMounted(loadData)
 }
 
 @media (max-width: 900px) {
+  .job-template-toolbar {
+    align-items: stretch;
+  }
+
+  .toolbar-left,
+  .toolbar-right {
+    width: 100%;
+    flex-basis: 100%;
+  }
+
+  .toolbar-right {
+    margin-left: 0;
+    justify-content: flex-end;
+  }
+
+  .template-select {
+    flex: 1 1 auto;
+  }
+
+  .section-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .section-actions {
+    justify-content: flex-start;
+  }
+
   .form-grid {
     grid-template-columns: 1fr;
   }
