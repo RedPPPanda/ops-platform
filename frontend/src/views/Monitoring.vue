@@ -707,20 +707,6 @@ function formatRatioPercent(value?: number) {
   return `${formatMetricValue(value * 100)}%`
 }
 
-function pathSummary(row: TableBlockRow) {
-  const active = formatMetricValue(numberValue(row.paths_active))
-  const total = formatMetricValue(numberValue(row.paths_total))
-  if (active === '-' && total === '-') return '-'
-  const expected = formatMetricValue(numberValue(row.paths_expected_active))
-  const expectedTotal = formatMetricValue(numberValue(row.paths_expected_total))
-  const wrong = (numberValue(row.paths_active_wrong) || 0) + (numberValue(row.paths_total_wrong) || 0)
-  const base = `${active}/${total}`
-  const hasExpected = (numberValue(row.paths_expected_active) || 0) > 0 || (numberValue(row.paths_expected_total) || 0) > 0
-  const expectedText = hasExpected ? ` 期望${expected}/${expectedTotal}` : ''
-  const wrongText = wrong > 0 ? ` 异常${formatMetricValue(wrong)}` : ''
-  return `${base}${expectedText}${wrongText}`
-}
-
 function buildTableBlockRows(block: MonitoringTemplateBlock, groups: Record<string, MonitoringInstantSample[]>): TableBlockRow[] {
   const rowKeys = block.row_key?.length ? block.row_key : ['instance']
   const rows = new Map<string, TableBlockRow>()
@@ -751,10 +737,6 @@ function buildTableBlockRows(block: MonitoringTemplateBlock, groups: Record<stri
 function applyComputedColumns(row: TableBlockRow, columns: MonitoringTableColumn[]) {
   for (const column of columns) {
     if (column.source !== 'computed') continue
-    if (column.format === 'path_summary') {
-      row[column.key] = pathSummary(row)
-      continue
-    }
     if (column.compute === 'sum') {
       row[column.key] = (column.fields || []).reduce((sum, field) => sum + (numberValue(row[field]) || 0), 0)
     }

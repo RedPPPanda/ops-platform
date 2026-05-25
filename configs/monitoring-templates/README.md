@@ -43,6 +43,6 @@
 - `node_health_table` 使用 `config.columns`。
 - `display_type: "line_chart"` 使用 `query_range` 查询，适合 CPU、内存、GPU、GPFS 吞吐等趋势。
 - `display_type: "table"` 使用一组 instant query 合并成表格，适合 Storage Pool、物理盘、Fileset 等带标签维度的数据。
-- 表格列支持 `format: "bytes"`、`ratio_percent`、`percent`、`number`、`status`、`path_summary` 等前端格式化。
+- 表格列支持 `format: "bytes"`、`ratio_percent`、`percent`、`number`、`status` 等前端格式化。
 
 新模板文件只维护 `blocks`。历史数据库里的旧 `panels/trends` 会在后端启动迁移中一次性转成 `blocks`，后续不再作为运行时配置格式维护。
