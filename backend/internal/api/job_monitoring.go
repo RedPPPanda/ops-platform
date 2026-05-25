@@ -35,6 +35,7 @@ type JobMonitoringItem struct {
 	Users              []string   `json:"users"`
 	JobName            string     `json:"job_name"`
 	State              string     `json:"state"`
+	Partition          string     `json:"partition"`
 	Programs           []string   `json:"programs"`
 	Sources            []string   `json:"sources"`
 	Nodes              []string   `json:"nodes"`
@@ -87,11 +88,6 @@ type jobAggregation struct {
 	programs map[string]struct{}
 	sources  map[string]struct{}
 	touched  bool
-}
-
-type schedulerUserAllocation struct {
-	RunningJobs float64
-	Cores       float64
 }
 
 func GetJobMonitoring(c *gin.Context) {
@@ -168,8 +164,6 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 	unifiedSelector := unifiedExporterJobMetricSelector(cluster.Code, user)
 	unifiedNodeSelector := unifiedExporterNodeJobMetricSelector(cluster.Code, user, node)
 	groups := map[string]*jobAggregation{}
-	schedulerAllocations, _ := loadSchedulerUserAllocations(c, dataSource, cluster.Code, user)
-
 	queries := []struct {
 		kind  string
 		query string
@@ -218,6 +212,7 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 
 	items := make([]JobMonitoringItem, 0, len(groups))
 	users := map[string]struct{}{}
+	nodeRoles := jobNodeRoles(cluster.ID)
 	for _, group := range groups {
 		if group.item.JobID == "" || !group.touched {
 			continue
@@ -230,13 +225,13 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 		}
 		group.item.Users = sortedSet(group.users)
 		group.item.Nodes = sortedSet(group.nodes)
-		group.item.Roles = sortedSet(group.roles)
+		group.item.Roles = jobRolesForNodes(group.nodes, nodeRoles, group.roles)
 		group.item.Programs = sortedSet(group.programs)
 		group.item.Sources = sortedSet(group.sources)
 		if group.item.User == "" && len(group.item.Users) > 0 {
 			group.item.User = group.item.Users[0]
 		}
-		applySchedulerAllocation(&group.item, schedulerAllocations)
+		applyJobAllocation(&group.item)
 		classifyJobHealth(&group.item)
 		items = append(items, group.item)
 		for _, itemUser := range group.item.Users {
@@ -351,11 +346,14 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 			group.roles[role] = struct{}{}
 		}
 		if partition := strings.TrimSpace(sample.Metric["partition"]); partition != "" {
-			group.roles[partition] = struct{}{}
+			group.item.Partition = partition
 		}
 		jobName := strings.TrimSpace(sample.Metric["job_name"])
 		if jobName == "" {
 			jobName = strings.TrimSpace(sample.Metric["jobname"])
+		}
+		if strings.EqualFold(jobName, "job_name") {
+			jobName = ""
 		}
 		if jobName != "" && group.item.JobName == "" {
 			group.item.JobName = jobName
@@ -423,44 +421,7 @@ func parseJobMetricConfig(config models.JSONB) jobMetricConfig {
 	}
 }
 
-func loadSchedulerUserAllocations(c *gin.Context, dataSource models.DataSource, clusterCode string, user string) (map[string]schedulerUserAllocation, error) {
-	selector := `cluster="` + escapePrometheusLabelValue(clusterCode) + `"`
-	if user != "" {
-		selector += `,user="` + escapePrometheusLabelValue(user) + `"`
-	}
-	queries := []struct {
-		kind  string
-		query string
-	}{
-		{"jobs", fmt.Sprintf("sum by (user) (slurm_queue_running{%s})", selector)},
-		{"cores", fmt.Sprintf("sum by (user) (slurm_cores_running{%s})", selector)},
-	}
-
-	values := map[string]schedulerUserAllocation{}
-	for _, item := range queries {
-		result, err := queryPrometheus(c.Request.Context(), dataSource, item.query)
-		if err != nil {
-			return values, err
-		}
-		for _, sample := range result.Data.Result {
-			userLabel := strings.TrimSpace(sample.Metric["user"])
-			if userLabel == "" {
-				continue
-			}
-			current := values[userLabel]
-			switch item.kind {
-			case "jobs":
-				current.RunningJobs = prometheusSampleValue(sample)
-			case "cores":
-				current.Cores = prometheusSampleValue(sample)
-			}
-			values[userLabel] = current
-		}
-	}
-	return values, nil
-}
-
-func applySchedulerAllocation(item *JobMonitoringItem, allocations map[string]schedulerUserAllocation) {
+func applyJobAllocation(item *JobMonitoringItem) {
 	if item.AllocatedCPU != nil {
 		item.AllocationSource = defaultString(item.AllocationSource, "cluster_ext_slurm_job_cpus_requested")
 		item.AllocationAccuracy = defaultString(item.AllocationAccuracy, "job")
@@ -470,23 +431,57 @@ func applySchedulerAllocation(item *JobMonitoringItem, allocations map[string]sc
 		}
 		return
 	}
-	allocation, ok := allocations[item.User]
-	if !ok || allocation.RunningJobs <= 0 || allocation.Cores <= 0 {
-		item.AllocationSource = "none"
-		item.AllocationAccuracy = "none"
-		item.MemoryLimitSet = item.AllocatedMemory != nil && *item.AllocatedMemory > 0
-		return
-	}
+	item.AllocationSource = "none"
+	item.AllocationAccuracy = "none"
+	item.MemoryLimitSet = item.AllocatedMemory != nil && *item.AllocatedMemory > 0
+}
 
-	allocatedCPU := allocation.Cores / allocation.RunningJobs
-	item.AllocatedCPU = &allocatedCPU
-	item.AllocationSource = "slurm_cores_running/slurm_queue_running"
-	item.AllocationAccuracy = "user_average"
-	if allocatedCPU > 0 {
-		usage := item.CPU / allocatedCPU * 100
-		item.CPUUsagePercent = &usage
+func jobNodeRoles(clusterID uint) map[string]string {
+	var nodes []models.Node
+	if err := database.DB.Select("hostname", "role").Where("cluster_id = ?", clusterID).Find(&nodes).Error; err != nil {
+		return map[string]string{}
 	}
-	item.MemoryLimitSet = false
+	roles := make(map[string]string, len(nodes))
+	for _, node := range nodes {
+		hostname := strings.TrimSpace(node.Hostname)
+		role := strings.TrimSpace(node.Role)
+		if hostname != "" && role != "" {
+			roles[hostname] = role
+		}
+	}
+	return roles
+}
+
+func jobRolesForNodes(nodes map[string]struct{}, nodeRoles map[string]string, fallback map[string]struct{}) []string {
+	roles := map[string]struct{}{}
+	for node := range nodes {
+		if role := strings.TrimSpace(nodeRoles[node]); role != "" {
+			roles[role] = struct{}{}
+		}
+	}
+	if len(roles) == 0 {
+		for role := range fallback {
+			if isLikelyNodeRole(role) {
+				roles[role] = struct{}{}
+			}
+		}
+	}
+	return sortedSet(roles)
+}
+
+func isLikelyNodeRole(value string) bool {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return false
+	}
+	switch {
+	case strings.HasSuffix(value, "node"):
+		return true
+	case strings.Contains(value, "CPU-"), strings.Contains(value, "GPU-"):
+		return true
+	default:
+		return false
+	}
 }
 
 func classifyJobHealth(item *JobMonitoringItem) {

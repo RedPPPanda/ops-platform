@@ -20,6 +20,7 @@ export interface JobMonitoringItem {
   users: string[]
   job_name: string
   state: string
+  partition: string
   programs: string[]
   sources: string[]
   nodes: string[]

@@ -3,7 +3,7 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">作业监控</h1>
-        <p class="page-subtitle">基于 hpc_job_* 指标展示当前作业资源占用</p>
+        <p class="page-subtitle">基于 Slurm 与节点侧 Job 指标展示当前作业资源占用</p>
       </div>
       <el-space>
         <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
@@ -54,7 +54,7 @@
             <strong>{{ formatCores(summary.total_cpu) }}</strong>
           </div>
           <div class="summary-item">
-            <span>估算申请核数</span>
+            <span>申请核数</span>
             <strong>{{ formatCores(summary.total_allocated_cpu) }}</strong>
           </div>
           <div class="summary-item">
@@ -138,13 +138,14 @@
           <el-table-column label="程序" min-width="140" show-overflow-tooltip sortable :sort-method="listSortMethod('programs')">
             <template #default="{ row }">{{ compactList(row.programs) }}</template>
           </el-table-column>
-          <el-table-column label="类型" min-width="100" sortable :sort-method="listSortMethod('roles')">
+          <el-table-column prop="partition" label="分区" min-width="100" show-overflow-tooltip sortable />
+          <el-table-column label="节点类型" min-width="120" sortable :sort-method="listSortMethod('roles')">
             <template #default="{ row }">{{ compactList(row.roles) }}</template>
           </el-table-column>
           <el-table-column prop="cpu" label="CPU 使用核数" width="130" sortable>
             <template #default="{ row }">{{ formatCores(row.cpu) }}</template>
           </el-table-column>
-          <el-table-column prop="allocated_cpu" label="估算申请核数" width="130" sortable>
+          <el-table-column prop="allocated_cpu" label="申请核数" width="120" sortable>
             <template #default="{ row }">
               <el-tooltip :content="allocationHelp(row.allocation_accuracy)" placement="top">
                 <span>{{ formatOptionalCores(row.allocated_cpu) }}</span>
@@ -313,7 +314,7 @@ function healthText(value?: string) {
 }
 
 function allocationHelp(value?: string) {
-  if (value === 'user_average') return '当前没有 Job 级申请 CPU，按该用户 Slurm 总运行核数 / 运行 Job 数估算。'
+  if (value === 'job') return '来自 Job 级 Slurm 申请 CPU 指标。'
   return '缺少 Slurm 申请量指标。'
 }
 
