@@ -72,6 +72,9 @@ type JobMonitoringResponse struct {
 	CacheHit   bool                 `json:"cache_hit"`
 	ObservedAt *time.Time           `json:"observed_at"`
 	RateWindow string               `json:"rate_window"`
+	Total      int                  `json:"total"`
+	Page       int                  `json:"page"`
+	PageSize   int                  `json:"page_size"`
 	Summary    JobMonitoringSummary `json:"summary"`
 	Items      []JobMonitoringItem  `json:"items"`
 	TopCPU     []JobMonitoringItem  `json:"top_cpu"`
@@ -125,15 +128,23 @@ func GetJobMonitoring(c *gin.Context) {
 	if sortBy == "" {
 		sortBy = "cpu"
 	}
-	limit := queryInt(c, "limit", 50)
-	if limit <= 0 {
-		limit = 50
+	sortOrder := strings.ToLower(strings.TrimSpace(c.Query("sort_order")))
+	if sortOrder != "asc" {
+		sortOrder = "desc"
 	}
-	if limit > 500 {
-		limit = 500
+	page := queryInt(c, "page", 1)
+	if page <= 0 {
+		page = 1
+	}
+	pageSize := queryInt(c, "page_size", queryInt(c, "limit", 50))
+	if pageSize <= 0 {
+		pageSize = 50
+	}
+	if pageSize > 500 {
+		pageSize = 500
 	}
 
-	cacheKey := jobMonitoringCacheKey(cluster.ID, user, node, sortBy, limit, jobConfig.RateWindow)
+	cacheKey := jobMonitoringCacheKey(cluster.ID, user, node, sortBy, sortOrder, page, pageSize, jobConfig.RateWindow)
 	var cached JobMonitoringResponse
 	if ok, err := cache.GetJSON(c.Request.Context(), cacheKey, &cached); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load job monitoring cache failed"})
@@ -150,13 +161,15 @@ func GetJobMonitoring(c *gin.Context) {
 		Source:     dataSource.Name,
 		CacheKey:   cacheKey,
 		RateWindow: jobConfig.RateWindow,
+		Page:       page,
+		PageSize:   pageSize,
 		Items:      []JobMonitoringItem{},
 		TopCPU:     []JobMonitoringItem{},
 		TopMemory:  []JobMonitoringItem{},
 		TopIO:      []JobMonitoringItem{},
 		TopGPU:     []JobMonitoringItem{},
 	}
-	if err := fillJobMonitoringResponse(c, dataSource, cluster, jobConfig, user, node, sortBy, limit, &response); err != nil {
+	if err := fillJobMonitoringResponse(c, dataSource, cluster, jobConfig, user, node, sortBy, sortOrder, page, pageSize, &response); err != nil {
 		response.Message = err.Error()
 		c.JSON(http.StatusOK, response)
 		return
@@ -173,7 +186,7 @@ func GetJobMonitoring(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
-func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, cluster models.Cluster, config jobMetricConfig, user string, node string, sortBy string, limit int, response *JobMonitoringResponse) error {
+func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, cluster models.Cluster, config jobMetricConfig, user string, node string, sortBy string, sortOrder string, page int, pageSize int, response *JobMonitoringResponse) error {
 	selector := jobMetricSelector(cluster.Code, config, user, node)
 	unifiedSelector := unifiedExporterJobMetricSelector(cluster.Code, user)
 	unifiedNodeSelector := unifiedExporterNodeJobMetricSelector(cluster.Code, user, node)
@@ -291,7 +304,8 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 	response.TopMemory = topJobs(items, "memory", 5)
 	response.TopIO = topJobs(items, "io", 5)
 	response.TopGPU = topPositiveJobs(items, "gpu_memory", 5)
-	response.Items = topJobs(items, sortBy, limit)
+	response.Total = len(items)
+	response.Items = pageJobs(sortJobs(items, sortBy, sortOrder), page, pageSize)
 	return nil
 }
 
@@ -666,19 +680,29 @@ func escapePrometheusLabelValue(value string) string {
 	return value
 }
 
-func jobMonitoringCacheKey(clusterID uint, user string, node string, sortBy string, limit int, rateWindow string) string {
+func jobMonitoringCacheKey(clusterID uint, user string, node string, sortBy string, sortOrder string, page int, pageSize int, rateWindow string) string {
 	parts := []string{
 		fmt.Sprintf("ops:jobs:monitoring:v2:%d", clusterID),
 		strings.ReplaceAll(user, ":", "_"),
 		strings.ReplaceAll(node, ":", "_"),
 		strings.ReplaceAll(sortBy, ":", "_"),
-		strconv.Itoa(limit),
+		strings.ReplaceAll(sortOrder, ":", "_"),
+		strconv.Itoa(page),
+		strconv.Itoa(pageSize),
 		strings.ReplaceAll(rateWindow, ":", "_"),
 	}
 	return strings.Join(parts, ":")
 }
 
 func topJobs(items []JobMonitoringItem, sortBy string, limit int) []JobMonitoringItem {
+	copied := sortJobs(items, sortBy, "desc")
+	if limit > 0 && len(copied) > limit {
+		copied = copied[:limit]
+	}
+	return copied
+}
+
+func sortJobs(items []JobMonitoringItem, sortBy string, sortOrder string) []JobMonitoringItem {
 	copied := append([]JobMonitoringItem{}, items...)
 	sort.SliceStable(copied, func(i, j int) bool {
 		left := jobSortValue(copied[i], sortBy)
@@ -686,12 +710,30 @@ func topJobs(items []JobMonitoringItem, sortBy string, limit int) []JobMonitorin
 		if left == right {
 			return copied[i].JobID < copied[j].JobID
 		}
+		if sortOrder == "asc" {
+			return left < right
+		}
 		return left > right
 	})
-	if limit > 0 && len(copied) > limit {
-		copied = copied[:limit]
-	}
 	return copied
+}
+
+func pageJobs(items []JobMonitoringItem, page int, pageSize int) []JobMonitoringItem {
+	if page <= 0 {
+		page = 1
+	}
+	if pageSize <= 0 {
+		pageSize = 50
+	}
+	start := (page - 1) * pageSize
+	if start >= len(items) {
+		return []JobMonitoringItem{}
+	}
+	end := start + pageSize
+	if end > len(items) {
+		end = len(items)
+	}
+	return items[start:end]
 }
 
 func topPositiveJobs(items []JobMonitoringItem, sortBy string, limit int) []JobMonitoringItem {
@@ -711,8 +753,18 @@ func jobSortValue(item JobMonitoringItem, sortBy string) float64 {
 			return -1
 		}
 		return *item.CPUUsagePercent
+	case "allocated_cpu":
+		if item.AllocatedCPU == nil {
+			return -1
+		}
+		return *item.AllocatedCPU
 	case "memory":
 		return item.Memory
+	case "allocated_memory":
+		if item.AllocatedMemory == nil {
+			return -1
+		}
+		return *item.AllocatedMemory
 	case "read":
 		return item.ReadBPS
 	case "write":

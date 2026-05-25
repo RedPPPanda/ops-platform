@@ -20,7 +20,7 @@
         </el-select>
         <el-input v-model="user" placeholder="用户" clearable class="filter-input" />
         <el-input v-model="node" placeholder="节点" clearable class="filter-input" />
-        <el-select v-model="sortBy" placeholder="排序" class="filter-select">
+        <el-select v-model="sortBy" placeholder="排序" class="filter-select" @change="handleSortByChange">
           <el-option label="CPU 使用核数" value="cpu" />
           <el-option label="CPU 使用率" value="cpu_usage" />
           <el-option label="内存" value="memory" />
@@ -123,12 +123,12 @@
       <div class="table-header">
         <div>
           <div class="section-title">作业明细</div>
-          <div class="section-meta">{{ response?.items?.length || 0 }} 条</div>
+          <div class="section-meta">共 {{ response?.total || 0 }} 条，当前 {{ response?.items?.length || 0 }} 条</div>
         </div>
         <el-checkbox v-model="showGPUUUID">显示 GPU UUID</el-checkbox>
       </div>
       <div class="panel-body">
-        <el-table :data="response?.items || []" v-loading="loading" border class="job-table" size="small">
+        <el-table :data="response?.items || []" v-loading="loading" border class="job-table" size="small" @sort-change="handleJobTableSort">
           <el-table-column prop="job_id" label="Job ID" min-width="120" fixed sortable />
           <el-table-column prop="user" label="用户" min-width="130" show-overflow-tooltip sortable />
           <el-table-column prop="job_name" label="名称" min-width="150" show-overflow-tooltip sortable />
@@ -154,41 +154,41 @@
           <el-table-column label="节点类型" min-width="120" sortable :sort-method="listSortMethod('roles')">
             <template #default="{ row }">{{ compactList(row.roles) }}</template>
           </el-table-column>
-          <el-table-column prop="cpu" label="CPU 使用核数" width="130" sortable>
+          <el-table-column prop="cpu" label="CPU 使用核数" width="130" sortable="custom">
             <template #default="{ row }">{{ formatCores(row.cpu) }}</template>
           </el-table-column>
-          <el-table-column prop="allocated_cpu" label="申请核数" width="120" sortable>
+          <el-table-column prop="allocated_cpu" label="申请核数" width="120" sortable="custom">
             <template #default="{ row }">
               <el-tooltip :content="allocationHelp(row.allocation_accuracy)" placement="top">
                 <span>{{ formatOptionalCores(row.allocated_cpu) }}</span>
               </el-tooltip>
             </template>
           </el-table-column>
-          <el-table-column prop="cpu_usage_percent" label="CPU 使用率" width="120" sortable>
+          <el-table-column prop="cpu_usage_percent" label="CPU 使用率" width="120" sortable="custom">
             <template #default="{ row }">{{ formatPercent(row.cpu_usage_percent) }}</template>
           </el-table-column>
-          <el-table-column prop="memory" label="RSS 内存" width="130" sortable>
+          <el-table-column prop="memory" label="RSS 内存" width="130" sortable="custom">
             <template #default="{ row }">{{ formatBytes(row.memory) }}</template>
           </el-table-column>
-          <el-table-column prop="allocated_memory" label="内存申请" width="110" sortable>
+          <el-table-column prop="allocated_memory" label="内存申请" width="110" sortable="custom">
             <template #default="{ row }">{{ row.memory_limit_set ? formatBytes(row.allocated_memory) : '未设置' }}</template>
           </el-table-column>
-          <el-table-column prop="read_bps" label="读取" width="120" sortable>
+          <el-table-column prop="read_bps" label="读取" width="120" sortable="custom">
             <template #default="{ row }">{{ formatRate(row.read_bps) }}</template>
           </el-table-column>
-          <el-table-column prop="write_bps" label="写入" width="120" sortable>
+          <el-table-column prop="write_bps" label="写入" width="120" sortable="custom">
             <template #default="{ row }">{{ formatRate(row.write_bps) }}</template>
           </el-table-column>
-          <el-table-column prop="processes" label="进程" width="90" sortable>
+          <el-table-column prop="processes" label="进程" width="90" sortable="custom">
             <template #default="{ row }">{{ formatInteger(row.processes) }}</template>
           </el-table-column>
-          <el-table-column prop="allocated_gpu" label="申请 GPU" width="110" sortable :sort-method="optionalNumberSortMethod('allocated_gpu')">
+          <el-table-column prop="allocated_gpu" label="申请 GPU" width="110" sortable="custom">
             <template #default="{ row }">{{ formatOptionalGPUCount(row.allocated_gpu) }}</template>
           </el-table-column>
-          <el-table-column prop="gpu_memory" label="GPU 显存" width="120" sortable>
+          <el-table-column prop="gpu_memory" label="GPU 显存" width="120" sortable="custom">
             <template #default="{ row }">{{ formatOptionalBytes(row.gpu_memory) }}</template>
           </el-table-column>
-          <el-table-column prop="gpu_processes" label="GPU 进程" width="110" sortable>
+          <el-table-column prop="gpu_processes" label="GPU 进程" width="110" sortable="custom">
             <template #default="{ row }">{{ formatOptionalPositiveInteger(row.gpu_processes) }}</template>
           </el-table-column>
           <el-table-column
@@ -204,6 +204,18 @@
             <template #default="{ row }">{{ formatTime(row.observed_at) }}</template>
           </el-table-column>
         </el-table>
+        <div class="pagination">
+          <el-pagination
+            background
+            layout="total, sizes, prev, pager, next"
+            :total="response?.total || 0"
+            :page-sizes="[50, 100, 200, 500]"
+            v-model:current-page="jobPage"
+            v-model:page-size="jobPageSize"
+            @current-change="loadData"
+            @size-change="handleJobPageSizeChange"
+          />
+        </div>
         <div class="meta-line">
           <span>来源：{{ response?.source || '-' }}</span>
           <span>窗口：{{ response?.rate_window || '5m' }}</span>
@@ -228,9 +240,12 @@ const clusterID = ref<number>()
 const user = ref('')
 const node = ref('')
 const sortBy = ref('cpu')
+const sortOrder = ref<'asc' | 'desc'>('desc')
 const showGPUUUID = ref(false)
 const rankingTab = ref<'cpu' | 'memory' | 'io' | 'gpu'>('cpu')
 const response = ref<JobMonitoringResponse | null>(null)
+const jobPage = ref(1)
+const jobPageSize = ref(100)
 
 const summary = computed(() => response.value?.summary || {
   running_jobs: 0,
@@ -281,13 +296,32 @@ async function loadData() {
       user: user.value || undefined,
       node: node.value || undefined,
       sort: sortBy.value,
-      limit: 100,
+      sort_order: sortOrder.value,
+      page: jobPage.value,
+      page_size: jobPageSize.value,
     })
   } catch (error) {
     ElMessage.error('加载作业监控失败')
   } finally {
     loading.value = false
   }
+}
+
+function handleJobPageSizeChange() {
+  jobPage.value = 1
+  loadData()
+}
+
+function handleSortByChange() {
+  sortOrder.value = 'desc'
+}
+
+function handleJobTableSort(event: { prop?: string; order?: 'ascending' | 'descending' | null }) {
+  const nextSort = jobTableSortField(event.prop)
+  if (!nextSort || !event.order) return
+  sortBy.value = nextSort
+  sortOrder.value = event.order === 'ascending' ? 'asc' : 'desc'
+  jobPage.value = 1
 }
 
 function formatNumber(value?: number) {
@@ -383,13 +417,21 @@ function rankingMetricValue(row: JobMonitoringItem) {
   return formatCores(row.cpu)
 }
 
-function optionalNumberSortMethod(field: 'allocated_gpu') {
-  return (left: JobMonitoringItem, right: JobMonitoringItem) => optionalNumberSortValue(left[field]) - optionalNumberSortValue(right[field])
-}
-
-function optionalNumberSortValue(value?: number) {
-  if (typeof value !== 'number' || value <= 0) return -1
-  return value
+function jobTableSortField(prop?: string) {
+  const map: Record<string, string> = {
+    cpu: 'cpu',
+    allocated_cpu: 'allocated_cpu',
+    cpu_usage_percent: 'cpu_usage',
+    memory: 'memory',
+    allocated_memory: 'allocated_memory',
+    read_bps: 'read',
+    write_bps: 'write',
+    processes: 'processes',
+    allocated_gpu: 'allocated_gpu',
+    gpu_memory: 'gpu_memory',
+    gpu_processes: 'gpu_processes',
+  }
+  return prop ? map[prop] : undefined
 }
 
 function listSortMethod(field: 'nodes' | 'programs' | 'roles' | 'gpu_indexes' | 'gpu_uuids') {
@@ -419,7 +461,8 @@ function allocationHelp(value?: string) {
   return '缺少 Slurm 申请量指标。'
 }
 
-watch([clusterID, user, node, sortBy], () => {
+watch([clusterID, user, node, sortBy, sortOrder], () => {
+  jobPage.value = 1
   loadData()
 })
 
@@ -567,6 +610,12 @@ onMounted(async () => {
   gap: 14px;
   color: var(--ops-text-muted);
   font-size: 12px;
+  margin-top: 12px;
+}
+
+.pagination {
+  display: flex;
+  justify-content: flex-end;
   margin-top: 12px;
 }
 

@@ -87,7 +87,14 @@
                     </div>
                     <el-button size="small" :loading="tableBlockLoading[block.key]" @click="loadTableBlock(block)">刷新</el-button>
                   </div>
-                  <el-table :data="tableBlockRows[block.key] || []" v-loading="tableBlockLoading[block.key]" size="small" border :height="block.height">
+                  <el-table
+                    :data="pagedTableBlockRows(block)"
+                    v-loading="tableBlockLoading[block.key]"
+                    size="small"
+                    border
+                    :height="block.height"
+                    @sort-change="handleTableBlockSort(block, $event)"
+                  >
                     <el-table-column
                       v-for="column in block.columns"
                       :key="column.key"
@@ -95,7 +102,7 @@
                       :label="column.title || column.key"
                       :width="column.width"
                       :min-width="column.min_width || 120"
-                      :sortable="column.sortable !== false"
+                      :sortable="column.sortable === false ? false : 'custom'"
                       show-overflow-tooltip
                     >
                       <template #default="{ row }">
@@ -104,6 +111,18 @@
                       </template>
                     </el-table-column>
                   </el-table>
+                  <div v-if="tableBlockRows[block.key]?.length > tableBlockPageSize(block)" class="pagination">
+                    <el-pagination
+                      background
+                      layout="total, sizes, prev, pager, next"
+                      :total="tableBlockRows[block.key]?.length || 0"
+                      :page-sizes="[20, 50, 100, 200]"
+                      :current-page="tableBlockPage(block)"
+                      :page-size="tableBlockPageSize(block)"
+                      @current-change="setTableBlockPage(block, $event)"
+                      @size-change="setTableBlockPageSize(block, $event)"
+                    />
+                  </div>
                 </section>
               </el-tab-pane>
             </el-tabs>
@@ -305,6 +324,9 @@ const trendLegend = computed(() => selectedCluster.value?.name || '集群')
 const trendCards = ref<TrendCard[]>(defaultTrendCards())
 const tableBlockRows = ref<Record<string, TableBlockRow[]>>({})
 const tableBlockLoading = ref<Record<string, boolean>>({})
+const tableBlockPages = ref<Record<string, number>>({})
+const tableBlockPageSizes = ref<Record<string, number>>({})
+const tableBlockSorts = ref<Record<string, { prop: string; order: 'ascending' | 'descending' | null }>>({})
 
 type TableBlockRow = Record<string, string | number | undefined>
 
@@ -375,6 +397,7 @@ async function loadMonitoring(options: { silent?: boolean } = {}) {
     trendCards.value = defaultTrendCards()
     tableBlockRows.value = {}
     tableBlockLoading.value = {}
+    resetTableBlockPagination()
     return
   }
   const requestSeq = ++monitoringRequestSeq
@@ -464,6 +487,7 @@ async function loadTrends(options: { silent?: boolean } = {}) {
     trendCards.value = defaultTrendCards()
     tableBlockRows.value = {}
     tableBlockLoading.value = {}
+    resetTableBlockPagination()
     return
   }
   const clusterID = selectedClusterID.value
@@ -472,6 +496,7 @@ async function loadTrends(options: { silent?: boolean } = {}) {
     trendCards.value = []
     tableBlockRows.value = {}
     tableBlockLoading.value = {}
+    resetTableBlockPagination()
     trendsLoading.value = false
     return
   }
@@ -562,6 +587,9 @@ async function loadTableBlock(block: MonitoringTemplateBlock, options: { silent?
     if (selectedClusterID.value !== clusterID || monitorMode.value !== 'cluster' || activeTrendGroup.value !== group) return
     const rows = buildTableBlockRows(block, Object.fromEntries(entries))
     tableBlockRows.value = { ...tableBlockRows.value, [block.key]: rows }
+    if (!tableBlockPages.value[block.key]) {
+      tableBlockPages.value = { ...tableBlockPages.value, [block.key]: 1 }
+    }
     if (hasWarmingQuery) {
       window.setTimeout(() => {
         if (selectedClusterID.value === clusterID && monitorMode.value === 'cluster' && activeTrendGroup.value === group) {
@@ -572,6 +600,7 @@ async function loadTableBlock(block: MonitoringTemplateBlock, options: { silent?
   } catch {
     if (selectedClusterID.value === clusterID) {
       tableBlockRows.value = { ...tableBlockRows.value, [block.key]: [] }
+      tableBlockPages.value = { ...tableBlockPages.value, [block.key]: 1 }
       ElMessage.error(`加载${block.title || block.key}失败`)
     }
   } finally {
@@ -579,6 +608,74 @@ async function loadTableBlock(block: MonitoringTemplateBlock, options: { silent?
       tableBlockLoading.value = { ...tableBlockLoading.value, [block.key]: false }
     }
   }
+}
+
+function resetTableBlockPagination() {
+  tableBlockPages.value = {}
+  tableBlockPageSizes.value = {}
+  tableBlockSorts.value = {}
+}
+
+function tableBlockPage(block: MonitoringTemplateBlock) {
+  return tableBlockPages.value[block.key] || 1
+}
+
+function tableBlockPageSize(block: MonitoringTemplateBlock) {
+  return tableBlockPageSizes.value[block.key] || 50
+}
+
+function setTableBlockPage(block: MonitoringTemplateBlock, page: number) {
+  tableBlockPages.value = { ...tableBlockPages.value, [block.key]: page }
+}
+
+function setTableBlockPageSize(block: MonitoringTemplateBlock, size: number) {
+  tableBlockPageSizes.value = { ...tableBlockPageSizes.value, [block.key]: size }
+  setTableBlockPage(block, 1)
+}
+
+function handleTableBlockSort(block: MonitoringTemplateBlock, event: { prop?: string; order?: 'ascending' | 'descending' | null }) {
+  if (!event.prop || !event.order) {
+    const next = { ...tableBlockSorts.value }
+    delete next[block.key]
+    tableBlockSorts.value = next
+  } else {
+    tableBlockSorts.value = { ...tableBlockSorts.value, [block.key]: { prop: event.prop, order: event.order } }
+  }
+  setTableBlockPage(block, 1)
+}
+
+function pagedTableBlockRows(block: MonitoringTemplateBlock) {
+  const rows = sortedTableBlockRows(block)
+  const pageSize = tableBlockPageSize(block)
+  const page = tableBlockPage(block)
+  const start = (page - 1) * pageSize
+  return rows.slice(start, start + pageSize)
+}
+
+function sortedTableBlockRows(block: MonitoringTemplateBlock) {
+  const rows = [...(tableBlockRows.value[block.key] || [])]
+  const sortState = tableBlockSorts.value[block.key]
+  if (!sortState?.prop || !sortState.order) return rows
+  const column = (block.columns || []).find((item) => item.key === sortState.prop)
+  rows.sort((left, right) => {
+    const result = compareTableBlockValues(tableBlockSortValue(left, column, sortState.prop), tableBlockSortValue(right, column, sortState.prop))
+    return sortState.order === 'descending' ? -result : result
+  })
+  return rows
+}
+
+function tableBlockSortValue(row: TableBlockRow, column: MonitoringTableColumn | undefined, prop: string) {
+  if (!column) return row[prop]
+  return tableCellValue(row, column)
+}
+
+function compareTableBlockValues(left: string | number | undefined, right: string | number | undefined) {
+  const leftNumber = numberValue(left)
+  const rightNumber = numberValue(right)
+  if (leftNumber !== undefined || rightNumber !== undefined) {
+    return compareOptionalNumbers(leftNumber, rightNumber)
+  }
+  return String(left ?? '').localeCompare(String(right ?? ''))
 }
 
 async function runWithConcurrency<T, R>(items: T[], limit: number, worker: (item: T) => Promise<R>): Promise<R[]> {

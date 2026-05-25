@@ -57,6 +57,9 @@ export interface JobMonitoringResponse {
   cache_hit: boolean
   observed_at?: string
   rate_window: string
+  total: number
+  page: number
+  page_size: number
   summary: JobMonitoringSummary
   items: JobMonitoringItem[]
   top_cpu: JobMonitoringItem[]
@@ -71,6 +74,9 @@ export async function getJobMonitoring(params: {
   user?: string
   node?: string
   sort?: string
+  sort_order?: 'asc' | 'desc'
+  page?: number
+  page_size?: number
   limit?: number
 }): Promise<JobMonitoringResponse> {
   return request.get('/api/v1/jobs/metrics', { params })
