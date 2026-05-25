@@ -286,7 +286,7 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 	response.TopCPU = topJobs(items, "cpu", 5)
 	response.TopMemory = topJobs(items, "memory", 5)
 	response.TopIO = topJobs(items, "io", 5)
-	response.TopGPU = topJobs(items, "gpu_memory", 5)
+	response.TopGPU = topPositiveJobs(items, "gpu_memory", 5)
 	response.Items = topJobs(items, sortBy, limit)
 	return nil
 }
@@ -641,6 +641,16 @@ func topJobs(items []JobMonitoringItem, sortBy string, limit int) []JobMonitorin
 		copied = copied[:limit]
 	}
 	return copied
+}
+
+func topPositiveJobs(items []JobMonitoringItem, sortBy string, limit int) []JobMonitoringItem {
+	filtered := make([]JobMonitoringItem, 0, len(items))
+	for _, item := range items {
+		if jobSortValue(item, sortBy) > 0 {
+			filtered = append(filtered, item)
+		}
+	}
+	return topJobs(filtered, sortBy, limit)
 }
 
 func jobSortValue(item JobMonitoringItem, sortBy string) float64 {

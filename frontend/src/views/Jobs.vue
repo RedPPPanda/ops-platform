@@ -135,7 +135,7 @@
               <el-table-column prop="job_id" label="Job ID" min-width="110" sortable />
               <el-table-column prop="user" label="用户" min-width="110" show-overflow-tooltip sortable />
               <el-table-column prop="gpu_memory" label="显存" width="110" sortable>
-                <template #default="{ row }">{{ formatBytes(row.gpu_memory) }}</template>
+                <template #default="{ row }">{{ formatOptionalBytes(row.gpu_memory) }}</template>
               </el-table-column>
             </el-table>
           </div>
@@ -199,10 +199,10 @@
             <template #default="{ row }">{{ formatOptionalGPUCount(row.allocated_gpu) }}</template>
           </el-table-column>
           <el-table-column prop="gpu_memory" label="GPU 显存" width="120" sortable>
-            <template #default="{ row }">{{ formatBytes(row.gpu_memory) }}</template>
+            <template #default="{ row }">{{ formatOptionalBytes(row.gpu_memory) }}</template>
           </el-table-column>
           <el-table-column prop="gpu_processes" label="GPU 进程" width="110" sortable>
-            <template #default="{ row }">{{ formatNumber(row.gpu_processes) }}</template>
+            <template #default="{ row }">{{ formatOptionalPositiveNumber(row.gpu_processes) }}</template>
           </el-table-column>
           <el-table-column label="GPU UUID" min-width="180" show-overflow-tooltip sortable :sort-method="listSortMethod('gpu_uuids')">
             <template #default="{ row }">{{ compactList(row.gpu_uuids) }}</template>
@@ -323,6 +323,16 @@ function formatBytes(value?: number) {
     index += 1
   }
   return `${formatNumber(next)} ${units[index]}`
+}
+
+function formatOptionalBytes(value?: number) {
+  if (typeof value !== 'number' || value <= 0) return '-'
+  return formatBytes(value)
+}
+
+function formatOptionalPositiveNumber(value?: number) {
+  if (typeof value !== 'number' || value <= 0) return '-'
+  return formatNumber(value)
 }
 
 function formatRate(value?: number) {
