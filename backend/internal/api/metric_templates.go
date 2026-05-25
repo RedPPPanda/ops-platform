@@ -1141,6 +1141,19 @@ func jobMonitoringTemplateColumn(key string, title string) models.JSONB {
 	if tooltip := defaultJobMonitoringColumnTooltip(key); tooltip != "" {
 		column["tooltip_template"] = tooltip
 	}
+	if variables := defaultJobMonitoringTooltipVariables(key); len(variables) > 0 {
+		items := make([]any, 0, len(variables))
+		for _, variable := range variables {
+			items = append(items, models.JSONB{
+				"name":   variable.Name,
+				"title":  variable.Title,
+				"source": variable.Source,
+				"format": variable.Format,
+				"join":   variable.Join,
+			})
+		}
+		column["tooltip_variables"] = items
+	}
 	return column
 }
 

@@ -348,7 +348,7 @@ const defaultJobColumns = [
   ['gpu_processes', 'GPU 进程'],
   ['gpu_identity', 'GPU 序号'],
   ['observed_at', '观测时间'],
-].map(([key, title]) => ({ key, title, enabled: true, tooltip_template: defaultColumnTooltip(key) }))
+].map(([key, title]) => ({ key, title, enabled: true, tooltip_template: defaultColumnTooltip(key), tooltip_variables: defaultColumnTooltipVariables(key) }))
 const jobConfig = computed(() => response.value?.config || {
   idle_cpu_usage_percent: 10,
   overloaded_cpu_usage_percent: 120,
@@ -447,7 +447,8 @@ function columnTitle(key: string) {
 
 function columnTooltip(key: string, row: JobMonitoringItem, fallback = '') {
   const template = jobColumnMap.value[key]?.tooltip_template ?? defaultColumnTooltip(key)
-  const rendered = template ? renderJobTemplate(template, row) : fallback
+  const variables = jobColumnMap.value[key]?.tooltip_variables || defaultColumnTooltipVariables(key)
+  const rendered = template ? renderJobTemplate(template, row, variables) : fallback
   return rendered || fallback
 }
 
@@ -473,11 +474,16 @@ function fullList(values?: string[]) {
   return values.join(', ')
 }
 
-function renderJobTemplate(template: string, row: JobMonitoringItem) {
-  return template.replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g, (_, key: string) => stringifyJobTemplateValue(key, row))
+function renderJobTemplate(template: string, row: JobMonitoringItem, variables: { name: string; source: string; format?: string; join?: string }[]) {
+  const variableMap = Object.fromEntries(variables.map((item) => [item.name, item]))
+  return template.replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g, (_, name: string) => {
+    const variable = variableMap[name]
+    if (variable) return stringifyJobTemplateValue(variable.source, row, variable)
+    return stringifyJobTemplateValue(name, row)
+  })
 }
 
-function stringifyJobTemplateValue(key: string, row: JobMonitoringItem) {
+function stringifyJobTemplateValue(key: string, row: JobMonitoringItem, variable?: { format?: string; join?: string }) {
   const derived: Record<string, unknown> = {
     allocation_help: allocationHelp(row.allocation_accuracy),
     gpu_identity: gpuIdentityValues(row),
@@ -485,8 +491,16 @@ function stringifyJobTemplateValue(key: string, row: JobMonitoringItem) {
     observed_time: formatTime(row.observed_at),
   }
   const value = key in derived ? derived[key] : (row as unknown as Record<string, unknown>)[key]
-  if (Array.isArray(value)) return fullList(value.map((item) => String(item)))
-  if (typeof value === 'number') return String(value)
+  const format = variable?.format || ''
+  if (Array.isArray(value)) return value.length ? value.map((item) => String(item)).join(variable?.join || ', ') : '-'
+  if (typeof value === 'number') {
+    if (format === 'bytes') return formatBytes(value)
+    if (format === 'cores') return formatCores(value)
+    if (format === 'percent') return formatPercent(value)
+    if (format === 'rate') return formatRate(value)
+    if (format === 'integer') return formatInteger(value)
+    return String(value)
+  }
   if (typeof value === 'boolean') return value ? 'true' : 'false'
   if (value === null || value === undefined || value === '') return '-'
   return String(value)
@@ -494,17 +508,32 @@ function stringifyJobTemplateValue(key: string, row: JobMonitoringItem) {
 
 function defaultColumnTooltip(key: string) {
   const tooltips: Record<string, string> = {
-    user: '{{user}}',
-    job_name: '{{job_name}}',
-    health: '{{health_message}}',
-    nodes: '{{nodes}}',
-    programs: '{{programs}}',
-    partition: '{{partition}}',
-    roles: '{{roles}}',
-    allocated_cpu: '{{allocation_help}}',
-    gpu_identity: '{{gpu_identity}}',
+    user: '{{value}}',
+    job_name: '{{value}}',
+    health: '{{message}}',
+    nodes: '{{items}}',
+    programs: '{{items}}',
+    partition: '{{value}}',
+    roles: '{{items}}',
+    allocated_cpu: '{{help}}',
+    gpu_identity: '{{items}}',
   }
   return tooltips[key] || ''
+}
+
+function defaultColumnTooltipVariables(key: string) {
+  const variables: Record<string, { name: string; title?: string; source: string; format?: string; join?: string }[]> = {
+    user: [{ name: 'value', title: '用户', source: 'user' }],
+    job_name: [{ name: 'value', title: '作业名称', source: 'job_name' }],
+    health: [{ name: 'message', title: '健康说明', source: 'health_message' }],
+    nodes: [{ name: 'items', title: '完整节点列表', source: 'nodes', format: 'list', join: ', ' }],
+    programs: [{ name: 'items', title: '完整程序列表', source: 'programs', format: 'list', join: ', ' }],
+    partition: [{ name: 'value', title: '分区', source: 'partition' }],
+    roles: [{ name: 'items', title: '完整节点类型列表', source: 'roles', format: 'list', join: ', ' }],
+    allocated_cpu: [{ name: 'help', title: '申请核数说明', source: 'allocation_help' }],
+    gpu_identity: [{ name: 'items', title: 'GPU 序号或 UUID', source: 'gpu_identity', format: 'list', join: ', ' }],
+  }
+  return variables[key] || []
 }
 
 function hasHiddenListItems(values?: string[]) {

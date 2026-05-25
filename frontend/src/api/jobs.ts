@@ -22,6 +22,15 @@ export interface JobMonitoringColumn {
   title: string
   enabled: boolean
   tooltip_template?: string
+  tooltip_variables?: JobMonitoringTooltipVariable[]
+}
+
+export interface JobMonitoringTooltipVariable {
+  name: string
+  title?: string
+  source: string
+  format?: string
+  join?: string
 }
 
 export interface JobMonitoringQuery {

@@ -46,7 +46,18 @@
                 <template #default="{ row }"><el-input v-model="row.title" @input="syncVisualToJSON" /></template>
               </el-table-column>
               <el-table-column prop="tooltip_template" label="悬浮提示模板" min-width="260">
-                <template #default="{ row }"><el-input v-model="row.tooltip_template" placeholder="例如 {{nodes}}" @input="syncVisualToJSON" /></template>
+                <template #default="{ row }"><el-input v-model="row.tooltip_template" placeholder="例如 {{items}}" @input="syncVisualToJSON" /></template>
+              </el-table-column>
+              <el-table-column prop="tooltip_variables_text" label="悬浮变量配置" min-width="360">
+                <template #default="{ row }">
+                  <el-input
+                    v-model="row.tooltip_variables_text"
+                    type="textarea"
+                    :autosize="{ minRows: 2, maxRows: 6 }"
+                    placeholder="定义模板变量、来源字段和格式"
+                    @input="syncVisualToJSON"
+                  />
+                </template>
               </el-table-column>
               <el-table-column label="操作" width="90">
                 <template #default="{ $index }"><el-button size="small" type="danger" @click="removeColumn($index)">删除</el-button></template>
@@ -105,6 +116,16 @@ interface JobColumnConfig {
   title: string
   enabled: boolean
   tooltip_template?: string
+  tooltip_variables: TooltipVariableConfig[]
+  tooltip_variables_text: string
+}
+
+interface TooltipVariableConfig {
+  name: string
+  title?: string
+  source: string
+  format?: string
+  join?: string
 }
 
 interface JobQueryConfig {
@@ -255,7 +276,13 @@ function serializedConfig() {
     idle_cpu_usage_percent: config.idle_cpu_usage_percent,
     overloaded_cpu_usage_percent: config.overloaded_cpu_usage_percent,
     show_unbounded_memory: config.show_unbounded_memory,
-    columns: config.columns.map((item) => ({ key: item.key, title: item.title, enabled: item.enabled, tooltip_template: item.tooltip_template || '' })),
+    columns: config.columns.map((item) => ({
+      key: item.key,
+      title: item.title,
+      enabled: item.enabled,
+      tooltip_template: item.tooltip_template || '',
+      tooltip_variables: parseTooltipVariablesText(item.tooltip_variables_text, item.tooltip_variables),
+    })),
     queries: config.queries.map((item) => ({
       kind: item.kind,
       title: item.title,
@@ -285,11 +312,14 @@ function normalizeColumns(rawColumns: unknown[]) {
     const item = raw as Record<string, unknown>
     const key = String(item.key || '')
     if (!key) continue
+    const tooltipVariables = normalizeTooltipVariables(Array.isArray(item.tooltip_variables) ? item.tooltip_variables : defaultColumnTooltipVariables(key))
     columns.push({
       key,
       title: String(item.title || defaultColumnTitle(key)),
       enabled: item.enabled !== false,
       tooltip_template: String(item.tooltip_template || defaultColumnTooltip(key)),
+      tooltip_variables: tooltipVariables,
+      tooltip_variables_text: JSON.stringify(tooltipVariables, null, 2),
     })
   }
   return columns.length ? columns : defaultColumns()
@@ -311,11 +341,20 @@ function defaultConfig(): JobConfig {
 }
 
 function defaultColumns(): JobColumnConfig[] {
-  return knownColumnOptions.map((item) => ({ ...item, enabled: true, tooltip_template: defaultColumnTooltip(item.key) }))
+  return knownColumnOptions.map((item) => {
+    const tooltipVariables = defaultColumnTooltipVariables(item.key)
+    return {
+      ...item,
+      enabled: true,
+      tooltip_template: defaultColumnTooltip(item.key),
+      tooltip_variables: tooltipVariables,
+      tooltip_variables_text: JSON.stringify(tooltipVariables, null, 2),
+    }
+  })
 }
 
 function addColumn() {
-  config.columns.push({ key: 'custom_field', title: '自定义字段', enabled: true, tooltip_template: '' })
+  config.columns.push({ key: 'custom_field', title: '自定义字段', enabled: true, tooltip_template: '', tooltip_variables: [], tooltip_variables_text: '[]' })
   syncVisualToJSON()
 }
 
@@ -335,6 +374,11 @@ function handleColumnKeyChange(row: JobColumnConfig) {
   }
   if (!row.tooltip_template) {
     row.tooltip_template = defaultColumnTooltip(row.key)
+  }
+  if (!row.tooltip_variables_text || row.tooltip_variables_text === '[]') {
+    const tooltipVariables = defaultColumnTooltipVariables(row.key)
+    row.tooltip_variables = tooltipVariables
+    row.tooltip_variables_text = JSON.stringify(tooltipVariables, null, 2)
   }
   syncVisualToJSON()
 }
@@ -450,17 +494,61 @@ function defaultColumnTitle(key: string) {
 
 function defaultColumnTooltip(key: string) {
   const tooltips: Record<string, string> = {
-    user: '{{user}}',
-    job_name: '{{job_name}}',
-    health: '{{health_message}}',
-    nodes: '{{nodes}}',
-    programs: '{{programs}}',
-    partition: '{{partition}}',
-    roles: '{{roles}}',
-    allocated_cpu: '{{allocation_help}}',
-    gpu_identity: '{{gpu_identity}}',
+    user: '{{value}}',
+    job_name: '{{value}}',
+    health: '{{message}}',
+    nodes: '{{items}}',
+    programs: '{{items}}',
+    partition: '{{value}}',
+    roles: '{{items}}',
+    allocated_cpu: '{{help}}',
+    gpu_identity: '{{items}}',
   }
   return tooltips[key] || ''
+}
+
+function defaultColumnTooltipVariables(key: string): TooltipVariableConfig[] {
+  const variables: Record<string, TooltipVariableConfig[]> = {
+    user: [{ name: 'value', title: '用户', source: 'user' }],
+    job_name: [{ name: 'value', title: '作业名称', source: 'job_name' }],
+    health: [{ name: 'message', title: '健康说明', source: 'health_message' }],
+    nodes: [{ name: 'items', title: '完整节点列表', source: 'nodes', format: 'list', join: ', ' }],
+    programs: [{ name: 'items', title: '完整程序列表', source: 'programs', format: 'list', join: ', ' }],
+    partition: [{ name: 'value', title: '分区', source: 'partition' }],
+    roles: [{ name: 'items', title: '完整节点类型列表', source: 'roles', format: 'list', join: ', ' }],
+    allocated_cpu: [{ name: 'help', title: '申请核数说明', source: 'allocation_help' }],
+    gpu_identity: [{ name: 'items', title: 'GPU 序号或 UUID', source: 'gpu_identity', format: 'list', join: ', ' }],
+  }
+  return variables[key] || []
+}
+
+function normalizeTooltipVariables(rawVariables: unknown[]) {
+  const variables: TooltipVariableConfig[] = []
+  for (const raw of rawVariables) {
+    if (!raw || typeof raw !== 'object') continue
+    const item = raw as Record<string, unknown>
+    const name = String(item.name || '')
+    const source = String(item.source || '')
+    if (!name || !source) continue
+    variables.push({
+      name,
+      title: String(item.title || ''),
+      source,
+      format: String(item.format || ''),
+      join: String(item.join || ', '),
+    })
+  }
+  return variables
+}
+
+function parseTooltipVariablesText(text: string, fallback: TooltipVariableConfig[]) {
+  try {
+    const parsed = JSON.parse(text || '[]')
+    if (!Array.isArray(parsed)) return fallback
+    return normalizeTooltipVariables(parsed)
+  } catch {
+    return fallback
+  }
 }
 
 onMounted(loadData)

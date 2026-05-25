@@ -33,10 +33,19 @@ type JobMonitoringSummary struct {
 }
 
 type JobMonitoringColumn struct {
-	Key             string `json:"key"`
-	Title           string `json:"title"`
-	Enabled         bool   `json:"enabled"`
-	TooltipTemplate string `json:"tooltip_template,omitempty"`
+	Key              string                         `json:"key"`
+	Title            string                         `json:"title"`
+	Enabled          bool                           `json:"enabled"`
+	TooltipTemplate  string                         `json:"tooltip_template,omitempty"`
+	TooltipVariables []JobMonitoringTooltipVariable `json:"tooltip_variables,omitempty"`
+}
+
+type JobMonitoringTooltipVariable struct {
+	Name   string `json:"name"`
+	Title  string `json:"title,omitempty"`
+	Source string `json:"source"`
+	Format string `json:"format,omitempty"`
+	Join   string `json:"join,omitempty"`
 }
 
 type JobMonitoringQuery struct {
@@ -585,10 +594,11 @@ func parseJobMonitoringColumns(raw any) []JobMonitoringColumn {
 			title = defaultJobMonitoringColumnTitle(key)
 		}
 		columns = append(columns, JobMonitoringColumn{
-			Key:             key,
-			Title:           title,
-			Enabled:         configBool(item, "enabled", true),
-			TooltipTemplate: defaultString(configText(item, "tooltip_template"), defaultJobMonitoringColumnTooltip(key)),
+			Key:              key,
+			Title:            title,
+			Enabled:          configBool(item, "enabled", true),
+			TooltipTemplate:  defaultString(configText(item, "tooltip_template"), defaultJobMonitoringColumnTooltip(key)),
+			TooltipVariables: parseJobMonitoringTooltipVariables(item["tooltip_variables"], key),
 		})
 	}
 	if len(columns) == 0 {
@@ -605,9 +615,45 @@ func defaultJobMonitoringColumns() []JobMonitoringColumn {
 	}
 	columns := make([]JobMonitoringColumn, 0, len(keys))
 	for _, key := range keys {
-		columns = append(columns, JobMonitoringColumn{Key: key, Title: defaultJobMonitoringColumnTitle(key), Enabled: true, TooltipTemplate: defaultJobMonitoringColumnTooltip(key)})
+		columns = append(columns, JobMonitoringColumn{
+			Key:              key,
+			Title:            defaultJobMonitoringColumnTitle(key),
+			Enabled:          true,
+			TooltipTemplate:  defaultJobMonitoringColumnTooltip(key),
+			TooltipVariables: defaultJobMonitoringTooltipVariables(key),
+		})
 	}
 	return columns
+}
+
+func parseJobMonitoringTooltipVariables(raw any, columnKey string) []JobMonitoringTooltipVariable {
+	items, ok := raw.([]any)
+	if !ok || len(items) == 0 {
+		return defaultJobMonitoringTooltipVariables(columnKey)
+	}
+	variables := make([]JobMonitoringTooltipVariable, 0, len(items))
+	for _, rawItem := range items {
+		item, ok := rawItem.(map[string]any)
+		if !ok {
+			continue
+		}
+		name := configText(item, "name")
+		source := configText(item, "source")
+		if name == "" || source == "" {
+			continue
+		}
+		variables = append(variables, JobMonitoringTooltipVariable{
+			Name:   name,
+			Title:  configText(item, "title"),
+			Source: source,
+			Format: configText(item, "format"),
+			Join:   defaultString(configText(item, "join"), ", "),
+		})
+	}
+	if len(variables) == 0 {
+		return defaultJobMonitoringTooltipVariables(columnKey)
+	}
+	return variables
 }
 
 func defaultJobMonitoringColumnTitle(key string) string {
@@ -643,17 +689,32 @@ func defaultJobMonitoringColumnTitle(key string) string {
 
 func defaultJobMonitoringColumnTooltip(key string) string {
 	tooltips := map[string]string{
-		"user":          "{{user}}",
-		"job_name":      "{{job_name}}",
-		"health":        "{{health_message}}",
-		"nodes":         "{{nodes}}",
-		"programs":      "{{programs}}",
-		"partition":     "{{partition}}",
-		"roles":         "{{roles}}",
-		"allocated_cpu": "{{allocation_help}}",
-		"gpu_identity":  "{{gpu_identity}}",
+		"user":          "{{value}}",
+		"job_name":      "{{value}}",
+		"health":        "{{message}}",
+		"nodes":         "{{items}}",
+		"programs":      "{{items}}",
+		"partition":     "{{value}}",
+		"roles":         "{{items}}",
+		"allocated_cpu": "{{help}}",
+		"gpu_identity":  "{{items}}",
 	}
 	return tooltips[key]
+}
+
+func defaultJobMonitoringTooltipVariables(key string) []JobMonitoringTooltipVariable {
+	variables := map[string][]JobMonitoringTooltipVariable{
+		"user":          {{Name: "value", Title: "用户", Source: "user"}},
+		"job_name":      {{Name: "value", Title: "作业名称", Source: "job_name"}},
+		"health":        {{Name: "message", Title: "健康说明", Source: "health_message"}},
+		"nodes":         {{Name: "items", Title: "完整节点列表", Source: "nodes", Format: "list", Join: ", "}},
+		"programs":      {{Name: "items", Title: "完整程序列表", Source: "programs", Format: "list", Join: ", "}},
+		"partition":     {{Name: "value", Title: "分区", Source: "partition"}},
+		"roles":         {{Name: "items", Title: "完整节点类型列表", Source: "roles", Format: "list", Join: ", "}},
+		"allocated_cpu": {{Name: "help", Title: "申请核数说明", Source: "allocation_help"}},
+		"gpu_identity":  {{Name: "items", Title: "GPU 序号或 UUID", Source: "gpu_identity", Format: "list", Join: ", "}},
+	}
+	return variables[key]
 }
 
 func defaultJobMonitoringQueries() []JobMonitoringQuery {
