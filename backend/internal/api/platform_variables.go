@@ -419,9 +419,10 @@ func collectPlatformVariablePreviewSamples(ctx context.Context, variable models.
 type transformVariableSource struct{}
 
 type transformInputConfig struct {
-	Key      string
-	Alias    string
-	Required bool
+	Key       string
+	Alias     string
+	Required  bool
+	Aggregate string
 }
 
 type transformInputSample struct {
@@ -436,7 +437,7 @@ type transformGroup struct {
 	SubjectKey  string
 	Labels      models.JSONB
 	ObservedAt  time.Time
-	Inputs      map[string]transformInputSample
+	Inputs      map[string][]transformInputSample
 }
 
 func (transformVariableSource) Preview(ctx context.Context, variable models.PlatformVariable, opts platformVariablePreviewOptions) ([]PlatformVariablePreviewSample, []PlatformVariablePreviewColumn, error) {
@@ -482,9 +483,10 @@ func transformRuleInputs(config models.JSONB) []transformInputConfig {
 			alias = transformAliasFromKey(key)
 		}
 		inputs = append(inputs, transformInputConfig{
-			Key:      key,
-			Alias:    alias,
-			Required: item["required"] == nil || fmt.Sprint(item["required"]) != "false",
+			Key:       key,
+			Alias:     alias,
+			Required:  item["required"] == nil || fmt.Sprint(item["required"]) != "false",
+			Aggregate: defaultString(strings.TrimSpace(fmt.Sprint(item["aggregate"])), "last"),
 		})
 	}
 	return inputs
@@ -584,7 +586,7 @@ func buildTransformGroups(inputs []transformInputConfig, variables map[string]mo
 					SubjectKey:  sample.SubjectKey,
 					Labels:      ensureJSONB(sample.Labels),
 					ObservedAt:  sample.ObservedAt,
-					Inputs:      map[string]transformInputSample{},
+					Inputs:      map[string][]transformInputSample{},
 				}
 				groups[key] = group
 			}
@@ -592,13 +594,13 @@ func buildTransformGroups(inputs []transformInputConfig, variables map[string]mo
 				group.ObservedAt = sample.ObservedAt
 			}
 			mergeJSONBInto(group.Labels, sample.Labels)
-			group.Inputs[input.Alias] = transformInputSample{Variable: variable, Sample: sample}
+			group.Inputs[input.Alias] = append(group.Inputs[input.Alias], transformInputSample{Variable: variable, Sample: sample})
 		}
 	}
 	for key, group := range groups {
 		for _, input := range inputs {
 			if input.Required {
-				if _, ok := group.Inputs[input.Alias]; !ok {
+				if len(group.Inputs[input.Alias]) == 0 {
 					delete(groups, key)
 					break
 				}
@@ -638,10 +640,10 @@ func applyTransformRule(variable models.PlatformVariable, inputs []transformInpu
 	statusRules := transformRuleList(rule, "status_rules")
 	valueRules := transformRuleList(rule, "rules")
 	for _, group := range groups {
-		if !transformGroupMatchesFilters(group, transformRuleList(rule, "filters")) {
+		if !transformGroupMatchesFilters(group, inputs, transformRuleList(rule, "filters")) {
 			continue
 		}
-		values := transformGroupValues(group)
+		values := transformGroupValues(group, inputs)
 		labels := ensureJSONB(group.Labels)
 		for key, template := range labelTemplates {
 			if rendered := renderTransformTemplate(template, values, labels); rendered != "" {
@@ -655,26 +657,80 @@ func applyTransformRule(variable models.PlatformVariable, inputs []transformInpu
 			samples[len(samples)-1].Status = status
 		}
 	}
-	_ = inputs
 	return samples
 }
 
-func transformGroupValues(group *transformGroup) map[string]float64 {
+func transformGroupValues(group *transformGroup, inputs []transformInputConfig) map[string]float64 {
 	values := map[string]float64{}
-	for alias, input := range group.Inputs {
-		if input.Sample.ValueNumber != nil {
-			values[alias] = *input.Sample.ValueNumber
-			continue
-		}
-		if input.Sample.ValueBool != nil {
-			if *input.Sample.ValueBool {
-				values[alias] = 1
-			} else {
-				values[alias] = 0
+	aggregateByAlias := map[string]string{}
+	for _, input := range inputs {
+		aggregateByAlias[input.Alias] = input.Aggregate
+	}
+	for alias, samples := range group.Inputs {
+		numbers := make([]float64, 0, len(samples))
+		for _, input := range samples {
+			if input.Sample.ValueNumber != nil {
+				numbers = append(numbers, *input.Sample.ValueNumber)
+				continue
+			}
+			if input.Sample.ValueBool != nil {
+				if *input.Sample.ValueBool {
+					numbers = append(numbers, 1)
+				} else {
+					numbers = append(numbers, 0)
+				}
 			}
 		}
+		if len(numbers) == 0 {
+			continue
+		}
+		values[alias] = aggregateFloatValues(numbers, aggregateByAlias[alias])
 	}
 	return values
+}
+
+func aggregateFloatValues(values []float64, aggregate string) float64 {
+	if len(values) == 0 {
+		return 0
+	}
+	switch strings.TrimSpace(aggregate) {
+	case "sum":
+		var total float64
+		for _, value := range values {
+			total += value
+		}
+		return total
+	case "avg", "mean":
+		var total float64
+		for _, value := range values {
+			total += value
+		}
+		return total / float64(len(values))
+	case "min":
+		result := values[0]
+		for _, value := range values[1:] {
+			if value < result {
+				result = value
+			}
+		}
+		return result
+	case "max":
+		result := values[0]
+		for _, value := range values[1:] {
+			if value > result {
+				result = value
+			}
+		}
+		return result
+	case "count":
+		return float64(len(values))
+	case "first":
+		return values[len(values)-1]
+	case "last", "":
+		return values[0]
+	default:
+		return values[0]
+	}
 }
 
 func transformRuleOutputValue(variable models.PlatformVariable, values map[string]float64, labels models.JSONB, expression string, defaultValue string, rules []models.JSONB) (*float64, string, *bool) {
@@ -682,7 +738,7 @@ func transformRuleOutputValue(variable models.PlatformVariable, values map[strin
 		if condition := configString(rule, "condition", ""); condition != "" && !evaluateTransformCondition(condition, values) {
 			continue
 		}
-		return transformRuleLiteralValue(variable, renderTransformTemplate(configString(rule, "value", ""), values, labels), values)
+		return transformRuleLiteralValue(variable, renderTransformTemplate(configString(rule, "value", ""), values, labels), values, rule)
 	}
 	if expression == "" {
 		expression = defaultValue
@@ -690,10 +746,11 @@ func transformRuleOutputValue(variable models.PlatformVariable, values map[strin
 	if expression == "" {
 		return nil, "", nil
 	}
-	return transformRuleLiteralValue(variable, renderTransformTemplate(expression, values, labels), values)
+	return transformRuleLiteralValue(variable, renderTransformTemplate(expression, values, labels), values, models.JSONB{})
 }
 
-func transformRuleLiteralValue(variable models.PlatformVariable, value string, values map[string]float64) (*float64, string, *bool) {
+func transformRuleLiteralValue(variable models.PlatformVariable, value string, values map[string]float64, rule models.JSONB) (*float64, string, *bool) {
+	value = transformRuleLookupValue(value, rule)
 	switch variable.ValueType {
 	case "number":
 		result, err := evalNumericExpression(value, values)
@@ -710,6 +767,24 @@ func transformRuleLiteralValue(variable models.PlatformVariable, value string, v
 	}
 }
 
+func transformRuleLookupValue(value string, rule models.JSONB) string {
+	raw, ok := rule["lookup"]
+	if !ok || raw == nil {
+		return value
+	}
+	lookup, ok := jsonMap(raw)
+	if !ok {
+		return value
+	}
+	if mapped, ok := lookup[value]; ok {
+		return strings.TrimSpace(fmt.Sprint(mapped))
+	}
+	if mapped, ok := lookup["default"]; ok {
+		return strings.TrimSpace(fmt.Sprint(mapped))
+	}
+	return value
+}
+
 func transformRuleStatus(values map[string]float64, labels models.JSONB, rules []models.JSONB) string {
 	for _, rule := range rules {
 		if condition := configString(rule, "condition", ""); condition != "" && !evaluateTransformCondition(condition, values) {
@@ -722,8 +797,8 @@ func transformRuleStatus(values map[string]float64, labels models.JSONB, rules [
 	return ""
 }
 
-func transformGroupMatchesFilters(group *transformGroup, filters []models.JSONB) bool {
-	values := transformGroupValues(group)
+func transformGroupMatchesFilters(group *transformGroup, inputs []transformInputConfig, filters []models.JSONB) bool {
+	values := transformGroupValues(group, inputs)
 	for _, filter := range filters {
 		if condition := configString(filter, "condition", ""); condition != "" && !evaluateTransformCondition(condition, values) {
 			return false
@@ -814,6 +889,9 @@ type numericExpressionParser struct {
 }
 
 func evalNumericExpression(expression string, values map[string]float64) (float64, error) {
+	if value, ok, err := evalNumericFunctionExpression(strings.TrimSpace(expression), values); ok || err != nil {
+		return value, err
+	}
 	parser := numericExpressionParser{tokens: tokenizeNumericExpression(expression), values: values}
 	if len(parser.tokens) == 0 {
 		return 0, fmt.Errorf("empty expression")
@@ -828,6 +906,94 @@ func evalNumericExpression(expression string, values map[string]float64) (float6
 	return value, nil
 }
 
+func evalNumericFunctionExpression(expression string, values map[string]float64) (float64, bool, error) {
+	open := strings.Index(expression, "(")
+	if open <= 0 || !strings.HasSuffix(expression, ")") {
+		return 0, false, nil
+	}
+	name := strings.TrimSpace(expression[:open])
+	args := splitFunctionArgs(expression[open+1 : len(expression)-1])
+	if len(args) == 0 {
+		return 0, true, fmt.Errorf("empty function arguments")
+	}
+	argValues := make([]float64, 0, len(args))
+	for _, arg := range args {
+		value, err := evalNumericExpression(arg, values)
+		if err != nil {
+			if name == "fallback" {
+				continue
+			}
+			return 0, true, err
+		}
+		argValues = append(argValues, value)
+	}
+	if len(argValues) == 0 {
+		return 0, true, fmt.Errorf("no usable function arguments")
+	}
+	value, err := applyNumericFunction(name, argValues)
+	if err != nil {
+		return 0, false, nil
+	}
+	return value, true, nil
+}
+
+func applyNumericFunction(name string, values []float64) (float64, error) {
+	if len(values) == 0 {
+		return 0, fmt.Errorf("no usable function arguments")
+	}
+	switch strings.TrimSpace(name) {
+	case "fallback", "coalesce", "first":
+		return values[0], nil
+	case "sum":
+		var total float64
+		for _, value := range values {
+			total += value
+		}
+		return total, nil
+	case "avg", "mean":
+		var total float64
+		for _, value := range values {
+			total += value
+		}
+		return total / float64(len(values)), nil
+	case "min":
+		return aggregateFloatValues(values, "min"), nil
+	case "max":
+		return aggregateFloatValues(values, "max"), nil
+	case "count":
+		return float64(len(values)), nil
+	default:
+		return 0, fmt.Errorf("unknown function %s", name)
+	}
+}
+
+func splitFunctionArgs(raw string) []string {
+	args := []string{}
+	depth := 0
+	start := 0
+	for index, ch := range raw {
+		switch ch {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				if value := strings.TrimSpace(raw[start:index]); value != "" {
+					args = append(args, value)
+				}
+				start = index + 1
+			}
+		}
+	}
+	if value := strings.TrimSpace(raw[start:]); value != "" {
+		args = append(args, value)
+	}
+	return args
+}
+
 func tokenizeNumericExpression(expression string) []string {
 	tokens := []string{}
 	for index := 0; index < len(expression); {
@@ -836,7 +1002,7 @@ func tokenizeNumericExpression(expression string) []string {
 			index++
 			continue
 		}
-		if strings.ContainsRune("+-*/()", rune(ch)) {
+		if strings.ContainsRune("+-*/(),", rune(ch)) {
 			tokens = append(tokens, string(ch))
 			index++
 			continue
@@ -844,7 +1010,7 @@ func tokenizeNumericExpression(expression string) []string {
 		start := index
 		for index < len(expression) {
 			next := expression[index]
-			if next == ' ' || next == '\t' || next == '\n' || strings.ContainsRune("+-*/()", rune(next)) {
+			if next == ' ' || next == '\t' || next == '\n' || strings.ContainsRune("+-*/(),", rune(next)) {
 				break
 			}
 			index++
@@ -919,6 +1085,33 @@ func (parser *numericExpressionParser) parseFactor() (float64, error) {
 	parser.pos++
 	if value, err := strconv.ParseFloat(token, 64); err == nil {
 		return value, nil
+	}
+	if parser.match("(") {
+		values := []float64{}
+		if parser.match(")") {
+			return 0, fmt.Errorf("empty function arguments")
+		}
+		for {
+			value, err := parser.parseExpression()
+			if err != nil {
+				if token == "fallback" || token == "coalesce" {
+					for parser.pos < len(parser.tokens) && parser.tokens[parser.pos] != "," && parser.tokens[parser.pos] != ")" {
+						parser.pos++
+					}
+				} else {
+					return 0, err
+				}
+			} else {
+				values = append(values, value)
+			}
+			if parser.match(")") {
+				break
+			}
+			if !parser.match(",") {
+				return 0, fmt.Errorf("missing function argument separator")
+			}
+		}
+		return applyNumericFunction(token, values)
 	}
 	if value, ok := parser.values[token]; ok {
 		return value, nil

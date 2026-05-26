@@ -119,10 +119,12 @@
 
 - 新增 `source_type=transform`，支持读取已有平台变量样本并生成新的平台变量样本。
 - `config.inputs` 声明输入变量，包含 `key`、`alias`、`required`，规则表达式使用 alias 引用输入值。
+- `config.inputs[].aggregate` 支持 `last`、`first`、`sum`、`avg`、`min`、`max`、`count`，用于把同一分组内多条输入样本归并成一个 alias 值。
 - `config.transform_rule.group_by` 支持按 `cluster_id`、`node_id`、`subject_type`、`subject_key`、`label.xxx` 分组。
-- `config.transform_rule.value` 支持基础算术表达式，例如 `cpu / allocated_cpu * 100`。
+- `config.transform_rule.value` 支持基础算术表达式，例如 `cpu / allocated_cpu * 100`，并支持 `sum()`、`avg()`、`min()`、`max()`、`count()`、`fallback()`。
 - `config.transform_rule.filters` 支持条件过滤，例如 `allocated_cpu > 0`。
 - `config.transform_rule.rules` 支持条件输出，适合生成健康状态、等级、文本说明等枚举/字符串变量。
+- `config.transform_rule.rules[].lookup` 支持枚举映射，例如把状态码映射为 `ok/error/unknown`。
 - `config.transform_rule.status_rules` 支持按条件设置样本状态。
 - `config.transform_rule.labels` 支持为输出样本补充标准化标签。
 - 后台采样任务会先写入原始变量样本，再采样 transform 变量，避免转换变量读不到本轮输入样本。

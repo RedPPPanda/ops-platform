@@ -581,7 +581,7 @@ function configExplainItems(item: PlatformVariableItem) {
     query: 'PromQL 查询语句，适用于 PromQL 变量或作业查询变量。',
     extract_rule: 'Prometheus 样本提取规则，声明 subject_type、subject_key、node_key、labels、value 和 filters，把标准 Prometheus 样本转换成平台变量样本。',
     inputs: '转换变量的输入变量列表。每项包含 key、alias、required，规则表达式用 alias 引用输入值。',
-    transform_rule: '平台变量转换规则，支持 group_by、filters、value、rules、status_rules、labels，把已有变量样本计算成新变量样本。',
+    transform_rule: '平台变量转换规则，支持 group_by、filters、value、rules、status_rules、labels、lookup；输入支持 aggregate，表达式支持 sum/avg/min/max/count/fallback。',
     node_query: '节点详情场景使用的 PromQL 查询语句。',
     kind: '作业监控处理类型。job_query 和 job_aggregation 使用同一个 kind 关联查询来源和聚合规则。',
     actions: '作业聚合动作列表，例如 set_number 写入数值字段，collect_label 收集标签，touch 标记作业被观测到。',
