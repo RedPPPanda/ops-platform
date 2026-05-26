@@ -13,6 +13,7 @@
         <el-input v-model="keyword" placeholder="搜索变量" clearable class="keyword-input" @keyup.enter="loadItems" />
         <el-select v-model="sourceType" placeholder="来源" clearable class="filter-select">
           <el-option label="PromQL" value="promql" />
+          <el-option label="转换变量" value="transform" />
           <el-option label="作业监控" value="job_monitoring" />
           <el-option label="节点健康" value="node_health" />
           <el-option label="监控表格" value="monitoring_table" />
@@ -71,6 +72,7 @@
           <el-form-item label="来源">
             <el-select v-model="form.source_type" @change="applySourceDefaults">
               <el-option label="PromQL" value="promql" />
+              <el-option label="转换变量" value="transform" />
               <el-option label="作业监控" value="job_monitoring" />
               <el-option label="节点健康" value="node_health" />
               <el-option label="监控表格" value="monitoring_table" />
@@ -332,6 +334,21 @@ function applySourceDefaults() {
         labels: { site: '{{labels.site}}' },
       },
     }
+  } else if (form.source_type === 'transform') {
+    form.value_type = 'number'
+    form.scope_type = 'job'
+    form.config = {
+      inputs: [
+        { key: 'job.cpu_usage_cores', alias: 'cpu', required: true },
+        { key: 'job.allocated_cpu_cores', alias: 'allocated_cpu', required: true },
+      ],
+      transform_rule: {
+        group_by: ['cluster_id', 'subject_type', 'subject_key'],
+        value: 'cpu / allocated_cpu * 100',
+        filters: [{ condition: 'allocated_cpu > 0' }],
+        labels: { source: 'transform_rule' },
+      },
+    }
   } else if (form.source_type === 'job_monitoring') {
     form.value_type = 'enum'
     form.scope_type = 'job'
@@ -546,6 +563,9 @@ function variableSourceDescription(item: PlatformVariableItem) {
   if (item.source_type === 'promql') {
     return '执行 config.query 中的 PromQL，再按 extract_rule 把返回样本转换成平台变量样本；页面、告警和后台采样都复用同一套规则。'
   }
+  if (item.source_type === 'transform') {
+    return '读取 config.inputs 指定的平台变量样本，再按 transform_rule 分组、过滤、计算，生成新的平台变量样本。'
+  }
   return '按变量来源类型解析 config，并生成可缓存、可告警、可复用的样本。'
 }
 
@@ -560,6 +580,8 @@ function configExplainItems(item: PlatformVariableItem) {
     formatter: '前端显示格式，例如 bytes、percent、duration、time、integer、list。',
     query: 'PromQL 查询语句，适用于 PromQL 变量或作业查询变量。',
     extract_rule: 'Prometheus 样本提取规则，声明 subject_type、subject_key、node_key、labels、value 和 filters，把标准 Prometheus 样本转换成平台变量样本。',
+    inputs: '转换变量的输入变量列表。每项包含 key、alias、required，规则表达式用 alias 引用输入值。',
+    transform_rule: '平台变量转换规则，支持 group_by、filters、value、rules、status_rules、labels，把已有变量样本计算成新变量样本。',
     node_query: '节点详情场景使用的 PromQL 查询语句。',
     kind: '作业监控处理类型。job_query 和 job_aggregation 使用同一个 kind 关联查询来源和聚合规则。',
     actions: '作业聚合动作列表，例如 set_number 写入数值字段，collect_label 收集标签，touch 标记作业被观测到。',
@@ -589,7 +611,7 @@ function previewValue(row: PlatformVariablePreviewSample) {
 }
 
 function sourceTypeText(value: string) {
-  return ({ promql: 'PromQL', job_monitoring: '作业监控', node_health: '节点健康', monitoring_table: '监控表格' } as Record<string, string>)[value] || value
+  return ({ promql: 'PromQL', transform: '转换变量', job_monitoring: '作业监控', node_health: '节点健康', monitoring_table: '监控表格' } as Record<string, string>)[value] || value
 }
 
 function valueTypeText(value: string) {

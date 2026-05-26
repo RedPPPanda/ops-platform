@@ -547,19 +547,25 @@ func samplePlatformVariables(ctx context.Context, config models.JSONB) (taskRunR
 		if len(clusterVariables) == 0 {
 			continue
 		}
-		samples, err := api.CollectPlatformVariablesSamples(ctx, clusterVariables, clusterID, maxSamples)
-		if err != nil {
-			errorsCount++
+		rawVariables, transformVariables := splitTransformVariables(clusterVariables)
+		for _, batch := range [][]models.PlatformVariable{rawVariables, transformVariables} {
+			if len(batch) == 0 {
+				continue
+			}
+			samples, err := api.CollectPlatformVariablesSamples(ctx, batch, clusterID, maxSamples)
+			if err != nil {
+				errorsCount++
+			}
+			if len(samples) == 0 {
+				continue
+			}
+			if err := database.DB.CreateInBatches(samples, 500).Error; err != nil {
+				errorsCount++
+				continue
+			}
+			insertedSamples += len(samples)
+			sampledVariables += countUniqueSampledVariables(samples)
 		}
-		if len(samples) == 0 {
-			continue
-		}
-		if err := database.DB.CreateInBatches(samples, 500).Error; err != nil {
-			errorsCount++
-			continue
-		}
-		insertedSamples += len(samples)
-		sampledVariables += countUniqueSampledVariables(samples)
 	}
 
 	var deleted int64
@@ -580,6 +586,19 @@ func samplePlatformVariables(ctx context.Context, config models.JSONB) (taskRunR
 		return taskRunResult{Message: message}, errors.New(message)
 	}
 	return taskRunResult{Message: message}, nil
+}
+
+func splitTransformVariables(variables []models.PlatformVariable) ([]models.PlatformVariable, []models.PlatformVariable) {
+	rawVariables := make([]models.PlatformVariable, 0, len(variables))
+	transformVariables := []models.PlatformVariable{}
+	for _, variable := range variables {
+		if variable.SourceType == "transform" {
+			transformVariables = append(transformVariables, variable)
+			continue
+		}
+		rawVariables = append(rawVariables, variable)
+	}
+	return rawVariables, transformVariables
 }
 
 func mapPlatformVariableIDs(variables []models.PlatformVariable) []uint {

@@ -92,6 +92,7 @@ type platformVariableSource interface {
 
 var platformVariableSources = map[string]platformVariableSource{
 	"promql":           promQLVariableSource{},
+	"transform":        transformVariableSource{},
 	"job_monitoring":   jobMonitoringVariableSource{},
 	"node_health":      nodeHealthVariableSource{},
 	"monitoring_table": nodeHealthVariableSource{},
@@ -413,6 +414,547 @@ func collectPlatformVariablePreviewSamples(ctx context.Context, variable models.
 		samples = samples[:limit]
 	}
 	return samples, columns, nil
+}
+
+type transformVariableSource struct{}
+
+type transformInputConfig struct {
+	Key      string
+	Alias    string
+	Required bool
+}
+
+type transformInputSample struct {
+	Variable models.PlatformVariable
+	Sample   models.PlatformVariableSample
+}
+
+type transformGroup struct {
+	ClusterID   *uint
+	NodeID      *uint
+	SubjectType string
+	SubjectKey  string
+	Labels      models.JSONB
+	ObservedAt  time.Time
+	Inputs      map[string]transformInputSample
+}
+
+func (transformVariableSource) Preview(ctx context.Context, variable models.PlatformVariable, opts platformVariablePreviewOptions) ([]PlatformVariablePreviewSample, []PlatformVariablePreviewColumn, error) {
+	_ = ctx
+	inputs := transformRuleInputs(variable.Config)
+	if len(inputs) == 0 {
+		return nil, nil, fmt.Errorf("config.inputs is required")
+	}
+	inputVariables, err := loadTransformInputVariables(inputs)
+	if err != nil {
+		return nil, nil, err
+	}
+	latest, err := loadLatestTransformInputSamples(inputVariables, opts.ClusterID, opts.NodeID, maxInt(opts.Limit*len(inputs)*20, 1000))
+	if err != nil {
+		return nil, nil, err
+	}
+	rule, _ := configMap(variable.Config, "transform_rule")
+	groups := buildTransformGroups(inputs, inputVariables, latest, transformGroupBy(rule))
+	samples := applyTransformRule(variable, inputs, groups, rule)
+	sort.SliceStable(samples, func(i, j int) bool {
+		return samples[i].ObservedAt.After(samples[j].ObservedAt)
+	})
+	return samples, defaultPlatformVariablePreviewColumns(), nil
+}
+
+func transformRuleInputs(config models.JSONB) []transformInputConfig {
+	raw, ok := config["inputs"].([]any)
+	if !ok {
+		return nil
+	}
+	inputs := []transformInputConfig{}
+	for _, rawItem := range raw {
+		item, ok := jsonMap(rawItem)
+		if !ok {
+			continue
+		}
+		key := strings.TrimSpace(fmt.Sprint(item["key"]))
+		if key == "" {
+			continue
+		}
+		alias := strings.TrimSpace(fmt.Sprint(item["alias"]))
+		if alias == "" {
+			alias = transformAliasFromKey(key)
+		}
+		inputs = append(inputs, transformInputConfig{
+			Key:      key,
+			Alias:    alias,
+			Required: item["required"] == nil || fmt.Sprint(item["required"]) != "false",
+		})
+	}
+	return inputs
+}
+
+func transformAliasFromKey(key string) string {
+	key = strings.TrimSpace(key)
+	if index := strings.LastIndex(key, "."); index >= 0 && index < len(key)-1 {
+		return key[index+1:]
+	}
+	return strings.NewReplacer("-", "_", ".", "_").Replace(key)
+}
+
+func loadTransformInputVariables(inputs []transformInputConfig) (map[string]models.PlatformVariable, error) {
+	keys := make([]string, 0, len(inputs))
+	for _, input := range inputs {
+		keys = append(keys, input.Key)
+	}
+	var variables []models.PlatformVariable
+	if err := database.DB.Where("enabled = ? AND key IN ?", true, keys).Find(&variables).Error; err != nil {
+		return nil, err
+	}
+	byKey := map[string]models.PlatformVariable{}
+	for _, variable := range variables {
+		byKey[variable.Key] = variable
+	}
+	for _, input := range inputs {
+		if _, ok := byKey[input.Key]; !ok && input.Required {
+			return nil, fmt.Errorf("input variable %s not found", input.Key)
+		}
+	}
+	return byKey, nil
+}
+
+func loadLatestTransformInputSamples(variables map[string]models.PlatformVariable, clusterID *uint, nodeID *uint, limit int) (map[uint][]models.PlatformVariableSample, error) {
+	if len(variables) == 0 {
+		return map[uint][]models.PlatformVariableSample{}, nil
+	}
+	ids := make([]uint, 0, len(variables))
+	for _, variable := range variables {
+		ids = append(ids, variable.ID)
+	}
+	query := database.DB.Model(&models.PlatformVariableSample{}).Where("variable_id IN ?", ids)
+	if clusterID != nil && *clusterID > 0 {
+		query = query.Where("cluster_id = ?", *clusterID)
+	}
+	if nodeID != nil && *nodeID > 0 {
+		query = query.Where("node_id = ?", *nodeID)
+	}
+	if limit <= 0 {
+		limit = 5000
+	}
+	var samples []models.PlatformVariableSample
+	if err := query.Order("observed_at DESC, id DESC").Limit(limit).Find(&samples).Error; err != nil {
+		return nil, err
+	}
+	latest := latestPlatformVariableSamples(samples)
+	byVariable := map[uint][]models.PlatformVariableSample{}
+	for _, sample := range latest {
+		byVariable[sample.VariableID] = append(byVariable[sample.VariableID], sample)
+	}
+	return byVariable, nil
+}
+
+func transformGroupBy(rule models.JSONB) []string {
+	raw, ok := rule["group_by"].([]any)
+	if !ok || len(raw) == 0 {
+		return []string{"cluster_id", "node_id", "subject_type", "subject_key"}
+	}
+	values := []string{}
+	for _, item := range raw {
+		if value := strings.TrimSpace(fmt.Sprint(item)); value != "" {
+			values = append(values, value)
+		}
+	}
+	if len(values) == 0 {
+		return []string{"cluster_id", "node_id", "subject_type", "subject_key"}
+	}
+	return values
+}
+
+func buildTransformGroups(inputs []transformInputConfig, variables map[string]models.PlatformVariable, latest map[uint][]models.PlatformVariableSample, groupBy []string) map[string]*transformGroup {
+	groups := map[string]*transformGroup{}
+	for _, input := range inputs {
+		variable, ok := variables[input.Key]
+		if !ok {
+			continue
+		}
+		for _, sample := range latest[variable.ID] {
+			key := transformSampleGroupKey(sample, groupBy)
+			group := groups[key]
+			if group == nil {
+				group = &transformGroup{
+					ClusterID:   sample.ClusterID,
+					NodeID:      sample.NodeID,
+					SubjectType: sample.SubjectType,
+					SubjectKey:  sample.SubjectKey,
+					Labels:      ensureJSONB(sample.Labels),
+					ObservedAt:  sample.ObservedAt,
+					Inputs:      map[string]transformInputSample{},
+				}
+				groups[key] = group
+			}
+			if sample.ObservedAt.After(group.ObservedAt) {
+				group.ObservedAt = sample.ObservedAt
+			}
+			mergeJSONBInto(group.Labels, sample.Labels)
+			group.Inputs[input.Alias] = transformInputSample{Variable: variable, Sample: sample}
+		}
+	}
+	for key, group := range groups {
+		for _, input := range inputs {
+			if input.Required {
+				if _, ok := group.Inputs[input.Alias]; !ok {
+					delete(groups, key)
+					break
+				}
+			}
+		}
+	}
+	return groups
+}
+
+func transformSampleGroupKey(sample models.PlatformVariableSample, groupBy []string) string {
+	parts := make([]string, 0, len(groupBy))
+	for _, key := range groupBy {
+		switch {
+		case key == "cluster_id":
+			parts = append(parts, fmt.Sprintf("cluster_id=%d", uintPointerValue(sample.ClusterID)))
+		case key == "node_id":
+			parts = append(parts, fmt.Sprintf("node_id=%d", uintPointerValue(sample.NodeID)))
+		case key == "subject_type":
+			parts = append(parts, "subject_type="+sample.SubjectType)
+		case key == "subject_key":
+			parts = append(parts, "subject_key="+sample.SubjectKey)
+		case strings.HasPrefix(key, "label."):
+			label := strings.TrimPrefix(key, "label.")
+			parts = append(parts, label+"="+strings.TrimSpace(fmt.Sprint(sample.Labels[label])))
+		default:
+			parts = append(parts, key+"=")
+		}
+	}
+	return strings.Join(parts, "|")
+}
+
+func applyTransformRule(variable models.PlatformVariable, inputs []transformInputConfig, groups map[string]*transformGroup, rule models.JSONB) []PlatformVariablePreviewSample {
+	samples := make([]PlatformVariablePreviewSample, 0, len(groups))
+	valueExpression := configString(rule, "value", "")
+	defaultValue := configString(rule, "default_value", "")
+	labelTemplates := transformRuleStringMap(rule, "labels")
+	statusRules := transformRuleList(rule, "status_rules")
+	valueRules := transformRuleList(rule, "rules")
+	for _, group := range groups {
+		if !transformGroupMatchesFilters(group, transformRuleList(rule, "filters")) {
+			continue
+		}
+		values := transformGroupValues(group)
+		labels := ensureJSONB(group.Labels)
+		for key, template := range labelTemplates {
+			if rendered := renderTransformTemplate(template, values, labels); rendered != "" {
+				labels[key] = rendered
+			}
+		}
+		number, text, boolValue := transformRuleOutputValue(variable, values, labels, valueExpression, defaultValue, valueRules)
+		status := transformRuleStatus(values, labels, statusRules)
+		samples = append(samples, platformVariableSample(variable, group.ClusterID, group.NodeID, defaultString(configString(rule, "subject_type", ""), group.SubjectType), group.SubjectKey, labels, number, text, boolValue, group.ObservedAt))
+		if status != "" {
+			samples[len(samples)-1].Status = status
+		}
+	}
+	_ = inputs
+	return samples
+}
+
+func transformGroupValues(group *transformGroup) map[string]float64 {
+	values := map[string]float64{}
+	for alias, input := range group.Inputs {
+		if input.Sample.ValueNumber != nil {
+			values[alias] = *input.Sample.ValueNumber
+			continue
+		}
+		if input.Sample.ValueBool != nil {
+			if *input.Sample.ValueBool {
+				values[alias] = 1
+			} else {
+				values[alias] = 0
+			}
+		}
+	}
+	return values
+}
+
+func transformRuleOutputValue(variable models.PlatformVariable, values map[string]float64, labels models.JSONB, expression string, defaultValue string, rules []models.JSONB) (*float64, string, *bool) {
+	for _, rule := range rules {
+		if condition := configString(rule, "condition", ""); condition != "" && !evaluateTransformCondition(condition, values) {
+			continue
+		}
+		return transformRuleLiteralValue(variable, renderTransformTemplate(configString(rule, "value", ""), values, labels), values)
+	}
+	if expression == "" {
+		expression = defaultValue
+	}
+	if expression == "" {
+		return nil, "", nil
+	}
+	return transformRuleLiteralValue(variable, renderTransformTemplate(expression, values, labels), values)
+}
+
+func transformRuleLiteralValue(variable models.PlatformVariable, value string, values map[string]float64) (*float64, string, *bool) {
+	switch variable.ValueType {
+	case "number":
+		result, err := evalNumericExpression(value, values)
+		if err != nil {
+			return nil, value, nil
+		}
+		result = normalizeMetricValue(variable.Unit, result)
+		return &result, "", nil
+	case "bool":
+		parsed := strings.EqualFold(value, "true") || value == "1" || strings.EqualFold(value, "yes") || strings.EqualFold(value, "ok")
+		return nil, "", &parsed
+	default:
+		return nil, value, nil
+	}
+}
+
+func transformRuleStatus(values map[string]float64, labels models.JSONB, rules []models.JSONB) string {
+	for _, rule := range rules {
+		if condition := configString(rule, "condition", ""); condition != "" && !evaluateTransformCondition(condition, values) {
+			continue
+		}
+		if status := renderTransformTemplate(configString(rule, "status", ""), values, labels); status != "" {
+			return status
+		}
+	}
+	return ""
+}
+
+func transformGroupMatchesFilters(group *transformGroup, filters []models.JSONB) bool {
+	values := transformGroupValues(group)
+	for _, filter := range filters {
+		if condition := configString(filter, "condition", ""); condition != "" && !evaluateTransformCondition(condition, values) {
+			return false
+		}
+	}
+	return true
+}
+
+func transformRuleStringMap(rule models.JSONB, key string) map[string]string {
+	return extractRuleStringMap(rule, key)
+}
+
+func transformRuleList(rule models.JSONB, key string) []models.JSONB {
+	raw, ok := rule[key].([]any)
+	if !ok {
+		return nil
+	}
+	items := []models.JSONB{}
+	for _, rawItem := range raw {
+		if item, ok := jsonMap(rawItem); ok {
+			items = append(items, models.JSONB(item))
+		}
+	}
+	return items
+}
+
+func renderTransformTemplate(template string, values map[string]float64, labels models.JSONB) string {
+	template = strings.TrimSpace(template)
+	if template == "" {
+		return ""
+	}
+	re := regexp.MustCompile(`\{\{\s*([^{}]+?)\s*\}\}`)
+	return re.ReplaceAllStringFunc(template, func(match string) string {
+		parts := re.FindStringSubmatch(match)
+		if len(parts) < 2 {
+			return ""
+		}
+		expr := strings.TrimSpace(parts[1])
+		if strings.HasPrefix(expr, "labels.") {
+			return strings.TrimSpace(fmt.Sprint(labels[strings.TrimPrefix(expr, "labels.")]))
+		}
+		if value, ok := values[expr]; ok {
+			return strconv.FormatFloat(value, 'f', -1, 64)
+		}
+		result, err := evalNumericExpression(expr, values)
+		if err != nil {
+			return ""
+		}
+		return strconv.FormatFloat(result, 'f', -1, 64)
+	})
+}
+
+func evaluateTransformCondition(condition string, values map[string]float64) bool {
+	operators := []string{">=", "<=", "==", "!=", ">", "<"}
+	for _, operator := range operators {
+		if index := strings.Index(condition, operator); index > 0 {
+			left := strings.TrimSpace(condition[:index])
+			right := strings.TrimSpace(condition[index+len(operator):])
+			leftValue, leftErr := evalNumericExpression(left, values)
+			rightValue, rightErr := evalNumericExpression(right, values)
+			if leftErr != nil || rightErr != nil {
+				return false
+			}
+			switch operator {
+			case ">=":
+				return leftValue >= rightValue
+			case "<=":
+				return leftValue <= rightValue
+			case "==":
+				return leftValue == rightValue
+			case "!=":
+				return leftValue != rightValue
+			case ">":
+				return leftValue > rightValue
+			case "<":
+				return leftValue < rightValue
+			}
+		}
+	}
+	value, err := evalNumericExpression(condition, values)
+	return err == nil && value != 0
+}
+
+type numericExpressionParser struct {
+	tokens []string
+	pos    int
+	values map[string]float64
+}
+
+func evalNumericExpression(expression string, values map[string]float64) (float64, error) {
+	parser := numericExpressionParser{tokens: tokenizeNumericExpression(expression), values: values}
+	if len(parser.tokens) == 0 {
+		return 0, fmt.Errorf("empty expression")
+	}
+	value, err := parser.parseExpression()
+	if err != nil {
+		return 0, err
+	}
+	if parser.pos < len(parser.tokens) {
+		return 0, fmt.Errorf("unexpected token %s", parser.tokens[parser.pos])
+	}
+	return value, nil
+}
+
+func tokenizeNumericExpression(expression string) []string {
+	tokens := []string{}
+	for index := 0; index < len(expression); {
+		ch := expression[index]
+		if ch == ' ' || ch == '\t' || ch == '\n' {
+			index++
+			continue
+		}
+		if strings.ContainsRune("+-*/()", rune(ch)) {
+			tokens = append(tokens, string(ch))
+			index++
+			continue
+		}
+		start := index
+		for index < len(expression) {
+			next := expression[index]
+			if next == ' ' || next == '\t' || next == '\n' || strings.ContainsRune("+-*/()", rune(next)) {
+				break
+			}
+			index++
+		}
+		tokens = append(tokens, expression[start:index])
+	}
+	return tokens
+}
+
+func (parser *numericExpressionParser) parseExpression() (float64, error) {
+	value, err := parser.parseTerm()
+	if err != nil {
+		return 0, err
+	}
+	for parser.match("+") || parser.match("-") {
+		operator := parser.tokens[parser.pos-1]
+		right, err := parser.parseTerm()
+		if err != nil {
+			return 0, err
+		}
+		if operator == "+" {
+			value += right
+		} else {
+			value -= right
+		}
+	}
+	return value, nil
+}
+
+func (parser *numericExpressionParser) parseTerm() (float64, error) {
+	value, err := parser.parseFactor()
+	if err != nil {
+		return 0, err
+	}
+	for parser.match("*") || parser.match("/") {
+		operator := parser.tokens[parser.pos-1]
+		right, err := parser.parseFactor()
+		if err != nil {
+			return 0, err
+		}
+		if operator == "*" {
+			value *= right
+		} else {
+			if right == 0 {
+				return 0, fmt.Errorf("division by zero")
+			}
+			value /= right
+		}
+	}
+	return value, nil
+}
+
+func (parser *numericExpressionParser) parseFactor() (float64, error) {
+	if parser.match("-") {
+		value, err := parser.parseFactor()
+		return -value, err
+	}
+	if parser.match("(") {
+		value, err := parser.parseExpression()
+		if err != nil {
+			return 0, err
+		}
+		if !parser.match(")") {
+			return 0, fmt.Errorf("missing closing parenthesis")
+		}
+		return value, nil
+	}
+	if parser.pos >= len(parser.tokens) {
+		return 0, fmt.Errorf("unexpected end")
+	}
+	token := parser.tokens[parser.pos]
+	parser.pos++
+	if value, err := strconv.ParseFloat(token, 64); err == nil {
+		return value, nil
+	}
+	if value, ok := parser.values[token]; ok {
+		return value, nil
+	}
+	return 0, fmt.Errorf("unknown variable %s", token)
+}
+
+func (parser *numericExpressionParser) match(token string) bool {
+	if parser.pos >= len(parser.tokens) || parser.tokens[parser.pos] != token {
+		return false
+	}
+	parser.pos++
+	return true
+}
+
+func mergeJSONBInto(target models.JSONB, source models.JSONB) {
+	for key, value := range source {
+		if _, exists := target[key]; exists {
+			continue
+		}
+		target[key] = value
+	}
+}
+
+func uintPointerValue(value *uint) uint {
+	if value == nil {
+		return 0
+	}
+	return *value
+}
+
+func maxInt(left int, right int) int {
+	if left > right {
+		return left
+	}
+	return right
 }
 
 func collectVariablesIndividually(ctx context.Context, variables []models.PlatformVariable, clusterID *uint, limit int) ([]models.PlatformVariableSample, error) {
@@ -1066,6 +1608,25 @@ func platformVariableLineage(variable models.PlatformVariable) []PlatformVariabl
 			})
 		}
 		return lineage
+	case "transform":
+		lineage := []PlatformVariableLineageItem{}
+		for _, input := range transformRuleInputs(variable.Config) {
+			lineage = append(lineage, PlatformVariableLineageItem{
+				Stage:       "transform_input",
+				Title:       input.Alias,
+				VariableKey: input.Key,
+				Description: "转换变量输入样本，表达式和模板通过 alias 引用该输入值。",
+			})
+		}
+		if rule, ok := configMap(variable.Config, "transform_rule"); ok && len(rule) > 0 {
+			lineage = append(lineage, PlatformVariableLineageItem{
+				Stage:       "transform_rule",
+				Title:       "转换规则",
+				Query:       platformVariableRuleSummary(rule),
+				Description: "按 transform_rule 对输入变量样本分组、过滤、计算，并生成新的平台变量样本。",
+			})
+		}
+		return lineage
 	default:
 		return nil
 	}
@@ -1235,6 +1796,8 @@ func platformVariablePreviewMessage(variable models.PlatformVariable, samples []
 			return "该变量执行 config.query 中的 PromQL，并按 extract_rule 转换成平台变量样本。"
 		}
 		return "该变量直接执行 config.query 中的 PromQL；未配置 extract_rule 时会使用 subject_label 等旧字段生成样本。"
+	case "transform":
+		return "该变量读取 inputs 指定的平台变量样本，并按 transform_rule 生成新的平台变量样本。"
 	}
 	return ""
 }

@@ -105,8 +105,32 @@
 
 仍需继续收口：
 
-- 聚合/转换变量还需要从作业监控内部逻辑中抽出，形成 `inputs + transform_rule`，让聚合结果也物化为平台变量样本。
+- 更多复杂字符串函数和 lookup 映射可以继续扩展到模板 pipe 中。
+
+### 平台变量转换规则
+
+位置：
+
+- `backend/internal/api/platform_variables.go`
+- `backend/internal/jobs/scheduler.go`
+- `frontend/src/views/PlatformVariables.vue`
+
+已完成：
+
+- 新增 `source_type=transform`，支持读取已有平台变量样本并生成新的平台变量样本。
+- `config.inputs` 声明输入变量，包含 `key`、`alias`、`required`，规则表达式使用 alias 引用输入值。
+- `config.transform_rule.group_by` 支持按 `cluster_id`、`node_id`、`subject_type`、`subject_key`、`label.xxx` 分组。
+- `config.transform_rule.value` 支持基础算术表达式，例如 `cpu / allocated_cpu * 100`。
+- `config.transform_rule.filters` 支持条件过滤，例如 `allocated_cpu > 0`。
+- `config.transform_rule.rules` 支持条件输出，适合生成健康状态、等级、文本说明等枚举/字符串变量。
+- `config.transform_rule.status_rules` 支持按条件设置样本状态。
+- `config.transform_rule.labels` 支持为输出样本补充标准化标签。
+- 后台采样任务会先写入原始变量样本，再采样 transform 变量，避免转换变量读不到本轮输入样本。
+
+仍需继续收口：
+
 - 作业监控页面仍在实时组装 Job 对象，后续应改为优先读取平台变量样本。
+- 现有 `job_monitoring` 内部派生字段需要逐步迁到 `source_type=transform`。
 
 ## 保留在监控模板中的内容
 
