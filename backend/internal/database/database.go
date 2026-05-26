@@ -2,7 +2,10 @@ package database
 
 import (
 	"context"
+	"encoding/json"
 	"log"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -49,6 +52,10 @@ func InitPostgres(cfg *config.Config) error {
 	}
 
 	if err := normalizeMetricTemplateConfigs(); err != nil {
+		return err
+	}
+
+	if err := seedDefaultPlatformVariables(); err != nil {
 		return err
 	}
 
@@ -171,6 +178,75 @@ func seedDefaultRoles() error {
 	}
 
 	return nil
+}
+
+func seedDefaultPlatformVariables() error {
+	bytes, err := readDefaultPlatformVariables()
+	if err != nil {
+		if os.IsNotExist(err) {
+			log.Printf("platform variable defaults not found: %v", err)
+			return nil
+		}
+		return err
+	}
+
+	var defaults []models.PlatformVariable
+	if err := json.Unmarshal(bytes, &defaults); err != nil {
+		return err
+	}
+
+	for _, item := range defaults {
+		key := strings.TrimSpace(item.Key)
+		if key == "" {
+			continue
+		}
+		var count int64
+		if err := DB.Model(&models.PlatformVariable{}).Where("key = ?", key).Count(&count).Error; err != nil {
+			return err
+		}
+		if count > 0 {
+			continue
+		}
+		item.ID = 0
+		item.Key = key
+		item.Enabled = true
+		if item.RefreshSeconds <= 0 {
+			item.RefreshSeconds = 60
+		}
+		if item.RetentionSeconds <= 0 {
+			item.RetentionSeconds = 7 * 24 * 3600
+		}
+		if item.Priority <= 0 {
+			item.Priority = 100
+		}
+		if item.Dimensions == nil {
+			item.Dimensions = models.JSONB{}
+		}
+		if item.Config == nil {
+			item.Config = models.JSONB{}
+		}
+		if err := DB.Create(&item).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func readDefaultPlatformVariables() ([]byte, error) {
+	candidates := []string{
+		filepath.Join("configs", "platform-variables", "defaults.json"),
+		filepath.Join("..", "configs", "platform-variables", "defaults.json"),
+		filepath.Join("..", "..", "configs", "platform-variables", "defaults.json"),
+	}
+	var lastErr error
+	for _, candidate := range candidates {
+		bytes, err := os.ReadFile(candidate)
+		if err == nil {
+			return bytes, nil
+		}
+		lastErr = err
+	}
+	return nil, lastErr
 }
 
 func normalizeMetricTemplateConfigs() error {
