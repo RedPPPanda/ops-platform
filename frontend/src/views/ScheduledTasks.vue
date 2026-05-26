@@ -153,6 +153,7 @@ const configForm = reactive({
 const taskTypeOptions = [
   { label: 'Prometheus 状态同步', value: 'prometheus_status_sync' },
   { label: '监控缓存预热', value: 'monitoring_cache_warmup' },
+  { label: '平台变量采样', value: 'platform_variable_sampling' },
 ]
 
 const parsedConfigForSummary = computed(() => {
@@ -327,12 +328,16 @@ function configSummaryFrom(type: string, config: Record<string, unknown>) {
   if (type === 'monitoring_cache_warmup') {
     return `集群：${scopeText(config.cluster_ids)}；集群监控：${booleanText(config.warm_cluster_monitoring, true)}；节点表格：${booleanText(config.warm_node_table_metrics, false)}；TTL：${booleanText(config.use_template_cache_ttl, true) ? '模板配置' : `${numberText(config.fallback_cache_ttl_seconds, 120)}s`}`
   }
+  if (type === 'platform_variable_sampling') {
+    return `变量：${scopeText(config.variable_ids)}；集群：${scopeText(config.cluster_ids)}；来源：${scopeText(config.source_types)}；单变量上限：${numberText(config.max_samples_per_variable, 1000)}`
+  }
   return JSON.stringify(config)
 }
 
 function taskDescriptionByType(type: string) {
   if (type === 'prometheus_status_sync') return '按配置的数据源和集群周期查询 Prometheus，刷新集群状态缓存。'
   if (type === 'monitoring_cache_warmup') return '按配置的集群提前构建监控页缓存，减少用户打开页面时的等待。'
+  if (type === 'platform_variable_sampling') return '按平台变量配置周期采样变量值，写入变量样本表，供告警、分析和报表复用。'
   return '自定义后台任务。'
 }
 
@@ -356,6 +361,17 @@ function configHelpByType(type: string) {
       'fallback_cache_ttl_seconds: 不使用模板 TTL 时的兜底 TTL。',
     ]
   }
+  if (type === 'platform_variable_sampling') {
+    return [
+      '执行逻辑：调度器读取启用的平台变量，按变量自身 refresh_seconds 判断是否需要采样，然后调用变量来源适配器写入 platform_variable_samples。',
+      'cluster_ids: 空数组表示全部集群，填写 ID 数组表示仅采样指定集群。',
+      'variable_ids: 空数组表示全部启用变量，填写 ID 数组表示仅采样指定变量。',
+      'source_types: 空数组表示全部来源，可填写 job_monitoring、node_health、promql 等来源类型。',
+      'max_samples_per_variable: 单个变量每个集群最多写入多少条样本，避免大表一次性写入过多。',
+      'respect_variable_refresh: 是否遵守变量自身 refresh_seconds。',
+      'cleanup_expired_samples: 是否清理超过变量 retention_seconds 的样本。',
+    ]
+  }
   return ['配置 JSON 会原样传给任务执行器。']
 }
 
@@ -375,6 +391,17 @@ function defaultTaskConfig(type: string) {
       warm_node_table_metrics: false,
       use_template_cache_ttl: true,
       fallback_cache_ttl_seconds: 120,
+    }
+  }
+  if (type === 'platform_variable_sampling') {
+    return {
+      cluster_ids: [],
+      variable_ids: [],
+      source_types: [],
+      max_samples_per_variable: 1000,
+      respect_variable_refresh: true,
+      cleanup_expired_samples: true,
+      cleanup_batch_size: 5000,
     }
   }
   return {}

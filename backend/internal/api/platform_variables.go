@@ -255,28 +255,211 @@ func previewVariableFromRequest(c *gin.Context, req PlatformVariablePreviewReque
 }
 
 func previewPlatformVariable(ctx context.Context, variable models.PlatformVariable, req PlatformVariablePreviewRequest) (PlatformVariablePreviewResponse, error) {
+	samples, columns, err := collectPlatformVariablePreviewSamples(ctx, variable, req.ClusterID, req.NodeID, req.Limit, 200)
+	if err != nil {
+		return PlatformVariablePreviewResponse{}, err
+	}
+	return PlatformVariablePreviewResponse{Variable: variable, Samples: samples, Columns: columns}, nil
+}
+
+func CollectPlatformVariableSamples(ctx context.Context, variable models.PlatformVariable, clusterID *uint, nodeID *uint, limit int) ([]models.PlatformVariableSample, error) {
+	samples, _, err := collectPlatformVariablePreviewSamples(ctx, variable, clusterID, nodeID, limit, 5000)
+	if err != nil {
+		return nil, err
+	}
+	return platformVariablePreviewSamplesToModels(variable, samples), nil
+}
+
+func CollectPlatformVariablesSamples(ctx context.Context, variables []models.PlatformVariable, clusterID *uint, limit int) ([]models.PlatformVariableSample, error) {
+	if len(variables) == 0 {
+		return []models.PlatformVariableSample{}, nil
+	}
+	grouped := map[string][]models.PlatformVariable{}
+	for _, variable := range variables {
+		grouped[variable.SourceType] = append(grouped[variable.SourceType], variable)
+	}
+	samples := []models.PlatformVariableSample{}
+	var firstErr error
+	for sourceType, items := range grouped {
+		var collected []models.PlatformVariableSample
+		var err error
+		switch sourceType {
+		case "job_monitoring":
+			collected, err = collectJobMonitoringVariablesSamples(ctx, items, clusterID, limit)
+		case "node_health", "monitoring_table":
+			collected, err = collectNodeHealthVariablesSamples(ctx, items, clusterID, limit)
+		default:
+			collected, err = collectVariablesIndividually(ctx, items, clusterID, limit)
+		}
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+		samples = append(samples, collected...)
+	}
+	return samples, firstErr
+}
+
+func collectPlatformVariablePreviewSamples(ctx context.Context, variable models.PlatformVariable, clusterID *uint, nodeID *uint, requestedLimit int, maxLimit int) ([]PlatformVariablePreviewSample, []PlatformVariablePreviewColumn, error) {
 	source, ok := platformVariableSources[variable.SourceType]
 	if !ok {
-		return PlatformVariablePreviewResponse{}, fmt.Errorf("unsupported source_type")
+		return nil, nil, fmt.Errorf("unsupported source_type")
 	}
-	limit := req.Limit
+	limit := requestedLimit
 	if limit <= 0 {
 		limit = configInt(variable.Config, "limit", 20)
 	}
 	if limit <= 0 {
 		limit = 20
 	}
-	if limit > 200 {
-		limit = 200
+	if maxLimit > 0 && limit > maxLimit {
+		limit = maxLimit
 	}
-	samples, columns, err := source.Preview(ctx, variable, platformVariablePreviewOptions{ClusterID: req.ClusterID, NodeID: req.NodeID, Limit: limit})
+	samples, columns, err := source.Preview(ctx, variable, platformVariablePreviewOptions{ClusterID: clusterID, NodeID: nodeID, Limit: limit})
 	if err != nil {
-		return PlatformVariablePreviewResponse{}, err
+		return nil, nil, err
 	}
 	if len(samples) > limit {
 		samples = samples[:limit]
 	}
-	return PlatformVariablePreviewResponse{Variable: variable, Samples: samples, Columns: columns}, nil
+	return samples, columns, nil
+}
+
+func collectVariablesIndividually(ctx context.Context, variables []models.PlatformVariable, clusterID *uint, limit int) ([]models.PlatformVariableSample, error) {
+	samples := []models.PlatformVariableSample{}
+	var firstErr error
+	for _, variable := range variables {
+		collected, err := CollectPlatformVariableSamples(ctx, variable, clusterID, nil, limit)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		samples = append(samples, collected...)
+	}
+	return samples, firstErr
+}
+
+func collectJobMonitoringVariablesSamples(ctx context.Context, variables []models.PlatformVariable, clusterID *uint, limit int) ([]models.PlatformVariableSample, error) {
+	if clusterID == nil || *clusterID == 0 {
+		return nil, fmt.Errorf("cluster_id is required")
+	}
+	cluster, dataSource, config, err := variableClusterMonitoringContext(clusterID)
+	if err != nil {
+		return nil, err
+	}
+	templateConfig := jobMonitoringTemplateConfig(cluster)
+	jobConfig := parseJobMetricConfig(config, templateConfig)
+	response := JobMonitoringResponse{Items: []JobMonitoringItem{}}
+	ginCtx := &gin.Context{Request: &http.Request{}}
+	if err := fillJobMonitoringResponse(ginCtx, dataSource, cluster, jobConfig, "", "", "cpu", "desc", 1, limit, &response); err != nil {
+		return nil, err
+	}
+	clusterIDValue := cluster.ID
+	samples := []models.PlatformVariableSample{}
+	for _, variable := range variables {
+		field := configString(variable.Config, "field", "")
+		if field == "" {
+			continue
+		}
+		previewSamples := make([]PlatformVariablePreviewSample, 0, len(response.Items))
+		for _, item := range response.Items {
+			number, text, boolValue, ok := jobVariableValue(item, field)
+			if !ok {
+				continue
+			}
+			labels := models.JSONB{
+				"job_id":      item.JobID,
+				"user":        item.User,
+				"state":       item.State,
+				"partition":   item.Partition,
+				"nodes":       item.Nodes,
+				"roles":       item.Roles,
+				"gpu_indexes": item.GPUIndexes,
+			}
+			observedAt := time.Now()
+			if item.ObservedAt != nil {
+				observedAt = *item.ObservedAt
+			}
+			previewSamples = append(previewSamples, platformVariableSample(variable, &clusterIDValue, nil, "job", item.JobID, labels, number, text, boolValue, observedAt))
+		}
+		samples = append(samples, platformVariablePreviewSamplesToModels(variable, previewSamples)...)
+	}
+	return samples, nil
+}
+
+func collectNodeHealthVariablesSamples(ctx context.Context, variables []models.PlatformVariable, clusterID *uint, limit int) ([]models.PlatformVariableSample, error) {
+	if clusterID == nil || *clusterID == 0 {
+		return nil, fmt.Errorf("cluster_id is required")
+	}
+	cluster, dataSource, config, err := variableClusterMonitoringContext(clusterID)
+	if err != nil {
+		return nil, err
+	}
+	var nodes []models.Node
+	query := database.DB.Where("cluster_id = ?", cluster.ID).Order("hostname ASC")
+	if limit > 0 {
+		query = query.Limit(limit)
+	}
+	if err := query.Find(&nodes).Error; err != nil {
+		return nil, err
+	}
+	columns, templateSource := nodeHealthTableColumns(cluster, nodes, config)
+	response, _ := buildNodeTableMetricsResponse(ctx, cluster, nodes, dataSource, config, columns, templateSource, "")
+	clusterIDValue := cluster.ID
+	samples := []models.PlatformVariableSample{}
+	for _, variable := range variables {
+		field := configString(variable.Config, "field", "")
+		if field == "" {
+			continue
+		}
+		previewSamples := make([]PlatformVariablePreviewSample, 0, len(response.Rows))
+		for _, row := range response.Rows {
+			value, ok := row.Values[field]
+			if !ok {
+				continue
+			}
+			labels := models.JSONB{"hostname": row.Hostname}
+			observedAt := time.Now()
+			if value.ObservedAt != nil {
+				observedAt = *value.ObservedAt
+			}
+			text := value.Status
+			if value.Message != "" {
+				labels["message"] = value.Message
+			}
+			previewSamples = append(previewSamples, platformVariableSample(variable, &clusterIDValue, &row.NodeID, "node", row.Hostname, labels, value.Value, text, nil, observedAt))
+		}
+		samples = append(samples, platformVariablePreviewSamplesToModels(variable, previewSamples)...)
+	}
+	return samples, nil
+}
+
+func platformVariablePreviewSamplesToModels(variable models.PlatformVariable, samples []PlatformVariablePreviewSample) []models.PlatformVariableSample {
+	now := time.Now()
+	var expiresAt *time.Time
+	if variable.RetentionSeconds > 0 {
+		value := now.Add(time.Duration(variable.RetentionSeconds) * time.Second)
+		expiresAt = &value
+	}
+	modelsSamples := make([]models.PlatformVariableSample, 0, len(samples))
+	for _, sample := range samples {
+		modelsSamples = append(modelsSamples, models.PlatformVariableSample{
+			VariableID:  variable.ID,
+			ClusterID:   sample.ClusterID,
+			NodeID:      sample.NodeID,
+			SubjectType: sample.SubjectType,
+			SubjectKey:  sample.SubjectKey,
+			Labels:      ensureJSONB(sample.Labels),
+			ValueNumber: sample.ValueNumber,
+			ValueString: sample.ValueString,
+			ValueBool:   sample.ValueBool,
+			Status:      defaultString(sample.Status, "normal"),
+			ObservedAt:  sample.ObservedAt,
+			ExpiresAt:   expiresAt,
+		})
+	}
+	return modelsSamples
 }
 
 func validPlatformVariableValueType(value string) bool {

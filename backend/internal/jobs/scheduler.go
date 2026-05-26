@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,8 +23,9 @@ import (
 )
 
 const (
-	TaskPrometheusStatusSync = "prometheus_status_sync"
-	TaskMonitoringCacheWarm  = "monitoring_cache_warmup"
+	TaskPrometheusStatusSync   = "prometheus_status_sync"
+	TaskMonitoringCacheWarm    = "monitoring_cache_warmup"
+	TaskPlatformVariableSample = "platform_variable_sampling"
 )
 
 var runningTasks sync.Map
@@ -72,6 +74,15 @@ func EnsureDefaultTasks() error {
 			Enabled:         true,
 			IntervalSeconds: 60,
 			Config:          defaultTaskConfig(TaskMonitoringCacheWarm),
+			Status:          "idle",
+		},
+		{
+			Key:             "platform_variable_sampling",
+			Name:            "平台变量采样",
+			Type:            TaskPlatformVariableSample,
+			Enabled:         true,
+			IntervalSeconds: 60,
+			Config:          defaultTaskConfig(TaskPlatformVariableSample),
 			Status:          "idle",
 		},
 	}
@@ -281,6 +292,8 @@ func executeTask(ctx context.Context, task models.ScheduledTask) (taskRunResult,
 		return syncPrometheusStatus(ctx, task.Config)
 	case TaskMonitoringCacheWarm:
 		return warmMonitoringCache(ctx, task.Config)
+	case TaskPlatformVariableSample:
+		return samplePlatformVariables(ctx, task.Config)
 	default:
 		return taskRunResult{}, fmt.Errorf("unsupported task type: %s", task.Type)
 	}
@@ -338,7 +351,7 @@ func taskFromRequest(req TaskUpdateRequest, existing *models.ScheduledTask) (mod
 
 func supportedTaskType(taskType string) bool {
 	switch taskType {
-	case TaskPrometheusStatusSync, TaskMonitoringCacheWarm:
+	case TaskPrometheusStatusSync, TaskMonitoringCacheWarm, TaskPlatformVariableSample:
 		return true
 	default:
 		return false
@@ -361,6 +374,16 @@ func defaultTaskConfig(taskType string) models.JSONB {
 			"warm_node_table_metrics":    false,
 			"use_template_cache_ttl":     true,
 			"fallback_cache_ttl_seconds": 120,
+		}
+	case TaskPlatformVariableSample:
+		return models.JSONB{
+			"cluster_ids":              []any{},
+			"variable_ids":             []any{},
+			"source_types":             []any{},
+			"max_samples_per_variable": 1000,
+			"respect_variable_refresh": true,
+			"cleanup_expired_samples":  true,
+			"cleanup_batch_size":       5000,
 		}
 	default:
 		return models.JSONB{}
@@ -458,6 +481,139 @@ func warmMonitoringCache(ctx context.Context, config models.JSONB) (taskRunResul
 		}
 	}
 	return taskRunResult{Message: fmt.Sprintf("warmed cluster_monitoring=%d, node_table_metrics=%t", warmedClusterMonitoring, configBool(config, "warm_node_table_metrics", false))}, nil
+}
+
+func samplePlatformVariables(ctx context.Context, config models.JSONB) (taskRunResult, error) {
+	var variables []models.PlatformVariable
+	query := database.DB.Where("enabled = ?", true).Order("priority ASC, id ASC")
+	if ids := configUintSet(config, "variable_ids"); len(ids) > 0 {
+		query = query.Where("id IN ?", mapKeys(ids))
+	}
+	if sourceTypes := configStringSet(config, "source_types"); len(sourceTypes) > 0 {
+		query = query.Where("source_type IN ?", mapStringKeys(sourceTypes))
+	}
+	if err := query.Find(&variables).Error; err != nil {
+		return taskRunResult{}, err
+	}
+	if len(variables) == 0 {
+		return taskRunResult{Message: "no enabled platform variables matched"}, nil
+	}
+
+	var clusters []models.Cluster
+	clusterQuery := database.DB.Order("id ASC")
+	if ids := configUintSet(config, "cluster_ids"); len(ids) > 0 {
+		clusterQuery = clusterQuery.Where("id IN ?", mapKeys(ids))
+	}
+	if err := clusterQuery.Find(&clusters).Error; err != nil {
+		return taskRunResult{}, err
+	}
+
+	maxSamples := configInt(config, "max_samples_per_variable", 1000)
+	if maxSamples <= 0 {
+		maxSamples = 1000
+	}
+	if maxSamples > 5000 {
+		maxSamples = 5000
+	}
+	respectRefresh := configBool(config, "respect_variable_refresh", true)
+	now := time.Now()
+	var sampledVariables int
+	var insertedSamples int
+	var skippedVariables int
+	var errorsCount int
+
+	dueVariables := make([]models.PlatformVariable, 0, len(variables))
+	for _, variable := range variables {
+		if respectRefresh && !platformVariableDue(variable, now) {
+			skippedVariables++
+			continue
+		}
+		dueVariables = append(dueVariables, variable)
+	}
+	targetClusters := clusters
+	if len(targetClusters) == 0 {
+		targetClusters = []models.Cluster{{}}
+	}
+	for _, cluster := range targetClusters {
+		var clusterID *uint
+		if cluster.ID > 0 {
+			id := cluster.ID
+			clusterID = &id
+		}
+		clusterVariables := platformVariablesForCluster(dueVariables, clusterID)
+		if len(clusterVariables) == 0 {
+			continue
+		}
+		samples, err := api.CollectPlatformVariablesSamples(ctx, clusterVariables, clusterID, maxSamples)
+		if err != nil {
+			errorsCount++
+		}
+		if len(samples) == 0 {
+			continue
+		}
+		if err := database.DB.CreateInBatches(samples, 500).Error; err != nil {
+			errorsCount++
+			continue
+		}
+		insertedSamples += len(samples)
+		sampledVariables += countUniqueSampledVariables(samples)
+	}
+
+	var deleted int64
+	if configBool(config, "cleanup_expired_samples", true) {
+		batchSize := configInt(config, "cleanup_batch_size", 5000)
+		if batchSize <= 0 {
+			batchSize = 5000
+		}
+		result := database.DB.Where("expires_at IS NOT NULL AND expires_at < ?", now).Limit(batchSize).Delete(&models.PlatformVariableSample{})
+		if result.Error != nil {
+			return taskRunResult{}, result.Error
+		}
+		deleted = result.RowsAffected
+	}
+
+	message := fmt.Sprintf("sampled variables=%d, samples=%d, skipped=%d, errors=%d, cleaned=%d", sampledVariables, insertedSamples, skippedVariables, errorsCount, deleted)
+	if errorsCount > 0 && insertedSamples == 0 {
+		return taskRunResult{Message: message}, errors.New(message)
+	}
+	return taskRunResult{Message: message}, nil
+}
+
+func platformVariableDue(variable models.PlatformVariable, now time.Time) bool {
+	refreshSeconds := variable.RefreshSeconds
+	if refreshSeconds <= 0 {
+		refreshSeconds = 60
+	}
+	var latest sql.NullTime
+	if err := database.DB.Model(&models.PlatformVariableSample{}).Select("max(observed_at)").Where("variable_id = ?", variable.ID).Scan(&latest).Error; err != nil {
+		return true
+	}
+	if !latest.Valid {
+		return true
+	}
+	return now.Sub(latest.Time) >= time.Duration(refreshSeconds)*time.Second
+}
+
+func platformVariablesForCluster(variables []models.PlatformVariable, clusterID *uint) []models.PlatformVariable {
+	result := make([]models.PlatformVariable, 0, len(variables))
+	for _, variable := range variables {
+		if clusterID != nil {
+			result = append(result, variable)
+			continue
+		}
+		if variable.SourceType == "promql" && variable.DataSourceID != nil && !strings.Contains(fmt.Sprint(variable.Config["query"]), "$cluster") {
+			result = append(result, variable)
+		}
+	}
+	return result
+}
+
+func countUniqueSampledVariables(samples []models.PlatformVariableSample) int {
+	seen := map[uint]struct{}{}
+	for _, sample := range samples {
+		seen[sample.VariableID] = struct{}{}
+	}
+	return len(seen)
 }
 
 func queryPrometheus(ctx context.Context, dataSource models.DataSource, query string) (prometheusQueryResponse, error) {
@@ -600,6 +756,25 @@ func configUintSet(config models.JSONB, key string) map[uint]struct{} {
 	return result
 }
 
+func configStringSet(config models.JSONB, key string) map[string]struct{} {
+	result := map[string]struct{}{}
+	raw, ok := config[key]
+	if !ok || raw == nil {
+		return result
+	}
+	values, ok := raw.([]any)
+	if !ok {
+		return result
+	}
+	for _, item := range values {
+		value := strings.TrimSpace(fmt.Sprint(item))
+		if value != "" {
+			result[value] = struct{}{}
+		}
+	}
+	return result
+}
+
 func numberToUint(value any) (uint, bool) {
 	switch typed := value.(type) {
 	case uint:
@@ -621,6 +796,14 @@ func mapKeys(values map[uint]struct{}) []uint {
 		result = append(result, value)
 	}
 	return result
+}
+
+func mapStringKeys(values map[string]struct{}) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	return keys
 }
 
 func observedTargetStatus(value float64, observedAt *time.Time, now time.Time, staleAfter time.Duration, offlineAfter time.Duration) string {
