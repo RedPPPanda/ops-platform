@@ -188,6 +188,85 @@ func PreviewPlatformVariable(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
+func ListPlatformVariableSamples(c *gin.Context) {
+	var variable models.PlatformVariable
+	if err := database.DB.Where("id = ?", c.Param("id")).First(&variable).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "platform variable not found"})
+		return
+	}
+
+	page, pageSize := pagination(c)
+	query := database.DB.Model(&models.PlatformVariableSample{}).
+		Preload("Variable").
+		Preload("Cluster").
+		Preload("Node").
+		Where("variable_id = ?", variable.ID)
+	if clusterID := strings.TrimSpace(c.Query("cluster_id")); clusterID != "" {
+		query = query.Where("cluster_id = ?", clusterID)
+	}
+	if nodeID := strings.TrimSpace(c.Query("node_id")); nodeID != "" {
+		query = query.Where("node_id = ?", nodeID)
+	}
+	if subjectType := strings.TrimSpace(c.Query("subject_type")); subjectType != "" {
+		query = query.Where("subject_type = ?", subjectType)
+	}
+	if subjectKey := strings.TrimSpace(c.Query("subject_key")); subjectKey != "" {
+		query = query.Where("subject_key = ?", subjectKey)
+	}
+	if since := strings.TrimSpace(c.Query("since")); since != "" {
+		if parsed, err := time.Parse(time.RFC3339, since); err == nil {
+			query = query.Where("observed_at >= ?", parsed)
+		}
+	}
+	if latest := strings.TrimSpace(c.Query("latest")); latest == "true" || latest == "1" {
+		var items []models.PlatformVariableSample
+		limit := pageSize
+		if limit <= 0 || limit > 1000 {
+			limit = 200
+		}
+		err := query.
+			Order("variable_id, cluster_id, node_id, subject_type, subject_key, observed_at DESC").
+			Limit(5000).
+			Find(&items).Error
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "list platform variable samples failed"})
+			return
+		}
+		latestItems := latestPlatformVariableSamples(items)
+		if len(latestItems) > limit {
+			latestItems = latestItems[:limit]
+		}
+		c.JSON(http.StatusOK, gin.H{"items": latestItems, "total": len(latestItems), "page": 1, "page_size": limit})
+		return
+	}
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "count platform variable samples failed"})
+		return
+	}
+	var items []models.PlatformVariableSample
+	if err := query.Order("observed_at DESC, id DESC").Limit(pageSize).Offset((page - 1) * pageSize).Find(&items).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "list platform variable samples failed"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": total, "page": page, "page_size": pageSize})
+}
+
+func latestPlatformVariableSamples(items []models.PlatformVariableSample) []models.PlatformVariableSample {
+	seen := map[string]struct{}{}
+	result := make([]models.PlatformVariableSample, 0, len(items))
+	for _, item := range items {
+		key := platformVariableSampleIdentity(item)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		result = append(result, item)
+	}
+	return result
+}
+
 func platformVariableFromRequest(req PlatformVariableRequest, existing *models.PlatformVariable) (models.PlatformVariable, error) {
 	key := strings.TrimSpace(req.Key)
 	if key == "" {
@@ -474,6 +553,14 @@ func validPlatformVariableValueType(value string) bool {
 func metricTemplateExists(id uint) bool {
 	var count int64
 	if err := database.DB.Model(&models.MetricTemplate{}).Where("id = ?", id).Count(&count).Error; err != nil {
+		return false
+	}
+	return count > 0
+}
+
+func platformVariableExists(id uint) bool {
+	var count int64
+	if err := database.DB.Model(&models.PlatformVariable{}).Where("id = ?", id).Count(&count).Error; err != nil {
 		return false
 	}
 	return count > 0

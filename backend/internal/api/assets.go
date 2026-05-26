@@ -1918,7 +1918,7 @@ func monitoringRulesForCluster(cluster models.Cluster, config models.JSONB) []mo
 	rules := monitoringRulesFrom(config)
 
 	var dbRules []models.AlertRule
-	if err := database.DB.Where("enabled = ? AND data_source_id IN (?)", true, clusterAlertDataSourceIDs(cluster.ID)).
+	if err := database.DB.Where("enabled = ? AND rule_type = ? AND data_source_id IN (?)", true, "promql", clusterAlertDataSourceIDs(cluster.ID)).
 		Order("priority ASC, id ASC").
 		Find(&dbRules).Error; err != nil {
 		return rules

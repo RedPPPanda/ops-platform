@@ -164,18 +164,28 @@
 
 该表用于判断“持续超过 N 分钟”，避免每次评估只看瞬时值。
 
-## 第一阶段实现顺序
+## 第一阶段实现状态
+
+已完成：
 
 1. 后端数据模型和文档。
 2. 变量定义 API：列表、新建、编辑、删除、预览。
-3. 变量采样服务：
-   - 先支持 `job_monitoring` 和 `node_health`。
+3. 变量样本 API：支持按变量读取历史样本和最新样本。
+4. 变量采样服务：
+   - 支持 `job_monitoring` 和 `node_health`。
    - 样本写入 `platform_variable_samples`。
    - 过期数据按 `retention_seconds` 清理。
-4. 调度任务新增 `sample_platform_variables`。
-5. 告警规则支持 `rule_type=variable` 和 `for_seconds`。
-6. 告警评估引用变量样本和 `alert_rule_states`。
-7. 前端新增“平台变量”页面，并改造告警规则页面。
+5. 调度任务新增 `platform_variable_sampling`。
+6. 告警规则支持 `rule_type=promql` 和 `rule_type=variable`。
+7. 变量告警支持 `for_seconds`，通过 `alert_rule_states` 判断持续时间。
+8. 告警事件继续写入 `alert_events`，并补充 `value_text` 存储字符串、枚举、布尔变量值。
+9. 前端已新增“平台变量”页面，并改造“告警规则”页面支持变量规则配置。
+
+仍需继续收口：
+
+1. 作业监控页面的默认字段、派生字段、悬浮提示模板继续从平台变量或后端元数据读取。
+2. 节点健康配置页的默认列继续从平台变量目录或后端元数据读取。
+3. 监控模板 blocks 与平台变量之间建立更明确的引用关系，避免展示字段和复用变量重复维护。
 
 ## 第一批推荐内置变量
 

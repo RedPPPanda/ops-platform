@@ -437,6 +437,12 @@ func SetupRouter() *gin.Engine {
 				middleware.Audit("platform_variable.preview", "platform_variable"),
 				api.PreviewPlatformVariable,
 			)
+			platformVariableRoutes.GET(
+				"/:id/samples",
+				middleware.RequirePermission("metric_profile_read_list"),
+				middleware.Audit("platform_variable.samples", "platform_variable"),
+				api.ListPlatformVariableSamples,
+			)
 		}
 
 		assetRoutes := apiV1.Group("/assets")

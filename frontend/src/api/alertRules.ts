@@ -1,13 +1,17 @@
 import request from './request'
 import type { ClusterItem, NodeItem, PageResponse } from './assets'
 import type { DataSourceItem } from './datasources'
+import type { PlatformVariableItem } from './platformVariables'
 
 export interface AlertRuleItem {
   id: number
   name: string
   key: string
-  data_source_id: number
+  rule_type: 'promql' | 'variable'
+  data_source_id?: number
   data_source?: DataSourceItem
+  variable_id?: number
+  variable?: PlatformVariableItem
   scope_type: 'global' | 'cluster' | 'node' | 'label'
   cluster_id?: number
   cluster?: ClusterItem
@@ -17,6 +21,9 @@ export interface AlertRuleItem {
   query: string
   operator: string
   threshold: number
+  value_string: string
+  for_seconds: number
+  group_by: Record<string, unknown>
   severity: string
   unit: string
   limit: number
@@ -44,6 +51,7 @@ export interface AlertEventItem {
   severity: string
   status: string
   value: number
+  value_text: string
   unit: string
   message: string
   first_fired_at: string

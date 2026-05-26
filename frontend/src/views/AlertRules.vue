@@ -3,7 +3,7 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">告警规则</h1>
-        <p class="page-subtitle">按全局、集群、节点或标签选择器绑定 Prometheus 告警</p>
+        <p class="page-subtitle">支持 PromQL 和平台变量两类规则，平台变量可复用作业、节点、监控模板的采样数据</p>
       </div>
       <el-space>
         <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
@@ -25,15 +25,23 @@
         <el-table :data="items" v-loading="loading" border>
           <el-table-column prop="name" label="名称" min-width="160" />
           <el-table-column prop="key" label="标识" min-width="130" />
-          <el-table-column label="数据源" min-width="150">
-            <template #default="{ row }">{{ row.data_source?.name || row.data_source_id }}</template>
+          <el-table-column label="类型" width="110">
+            <template #default="{ row }">
+              <el-tag :type="row.rule_type === 'variable' ? 'success' : 'info'">{{ row.rule_type === 'variable' ? '平台变量' : 'PromQL' }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="来源" min-width="190">
+            <template #default="{ row }">{{ sourceText(row) }}</template>
           </el-table-column>
           <el-table-column prop="scope_type" label="范围" width="100" />
           <el-table-column label="绑定" min-width="160">
             <template #default="{ row }">{{ bindText(row) }}</template>
           </el-table-column>
           <el-table-column label="条件" min-width="130">
-            <template #default="{ row }">{{ row.operator }} {{ row.threshold }}{{ row.unit || '' }}</template>
+            <template #default="{ row }">{{ conditionText(row) }}</template>
+          </el-table-column>
+          <el-table-column label="持续" width="90">
+            <template #default="{ row }">{{ row.for_seconds ? `${row.for_seconds}s` : '立即' }}</template>
           </el-table-column>
           <el-table-column prop="severity" label="等级" width="100">
             <template #default="{ row }">
@@ -60,9 +68,17 @@
         <div class="form-grid">
           <el-form-item label="名称"><el-input v-model="form.name" /></el-form-item>
           <el-form-item label="标识"><el-input v-model="form.key" /></el-form-item>
-          <el-form-item label="数据源">
+          <el-form-item label="规则类型">
+            <el-segmented v-model="form.rule_type" :options="ruleTypeOptions" />
+          </el-form-item>
+          <el-form-item v-if="form.rule_type === 'promql'" label="数据源">
             <el-select v-model="form.data_source_id" class="full-width">
               <el-option v-for="item in dataSources" :key="item.id" :label="item.name" :value="item.id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item v-if="form.rule_type === 'variable'" label="平台变量">
+            <el-select v-model="form.variable_id" class="full-width" filterable>
+              <el-option v-for="item in variables" :key="item.id" :label="`${item.name}（${item.key}）`" :value="item.id" />
             </el-select>
           </el-form-item>
           <el-form-item label="范围">
@@ -93,9 +109,15 @@
               <el-option label="<=" value="<=" />
               <el-option label="==" value="==" />
               <el-option label="!=" value="!=" />
+              <el-option v-if="form.rule_type === 'variable'" label="包含" value="contains" />
+              <el-option v-if="form.rule_type === 'variable'" label="不包含" value="!contains" />
+              <el-option v-if="form.rule_type === 'variable'" label="正则匹配" value="regex" />
+              <el-option v-if="form.rule_type === 'variable'" label="正则不匹配" value="!regex" />
             </el-select>
           </el-form-item>
-          <el-form-item label="阈值"><el-input-number v-model="form.threshold" controls-position="right" class="full-width" /></el-form-item>
+          <el-form-item v-if="selectedVariableValueType === 'number' || form.rule_type === 'promql'" label="阈值"><el-input-number v-model="form.threshold" controls-position="right" class="full-width" /></el-form-item>
+          <el-form-item v-else label="匹配值"><el-input v-model="form.value_string" /></el-form-item>
+          <el-form-item label="持续时间"><el-input-number v-model="form.for_seconds" :min="0" :max="86400" controls-position="right" class="full-width" /></el-form-item>
           <el-form-item label="单位"><el-input v-model="form.unit" /></el-form-item>
           <el-form-item label="展示数量"><el-input-number v-model="form.limit" :min="1" :max="100" controls-position="right" class="full-width" /></el-form-item>
           <el-form-item label="优先级"><el-input-number v-model="form.priority" :min="1" :max="10000" controls-position="right" class="full-width" /></el-form-item>
@@ -103,8 +125,11 @@
         <el-form-item v-if="form.scope_type === 'label'" label="标签选择">
           <el-input v-model="selectorText" type="textarea" :rows="4" placeholder='{"role":"gpu"}' />
         </el-form-item>
-        <el-form-item label="PromQL">
+        <el-form-item v-if="form.rule_type === 'promql'" label="PromQL">
           <el-input v-model="form.query" type="textarea" :rows="4" />
+        </el-form-item>
+        <el-form-item v-if="form.rule_type === 'variable'" label="分组配置">
+          <el-input v-model="groupByText" type="textarea" :rows="3" placeholder='{"fields":["user","state"]}' />
         </el-form-item>
         <el-form-item label="说明"><el-input v-model="form.description" /></el-form-item>
       </el-form>
@@ -117,11 +142,12 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { getClusters, getNodes, type ClusterItem, type NodeItem } from '../api/assets'
 import { getDataSources, type DataSourceItem } from '../api/datasources'
+import { getPlatformVariables, type PlatformVariableItem } from '../api/platformVariables'
 import {
   createAlertRule,
   deleteAlertRule,
@@ -143,7 +169,13 @@ const items = ref<AlertRuleItem[]>([])
 const dataSources = ref<DataSourceItem[]>([])
 const clusters = ref<ClusterItem[]>([])
 const nodes = ref<NodeItem[]>([])
+const variables = ref<PlatformVariableItem[]>([])
 const selectorText = ref('{}')
+const groupByText = ref('{}')
+const ruleTypeOptions = [
+  { label: '平台变量', value: 'variable' },
+  { label: 'PromQL', value: 'promql' },
+]
 const scopeOptions = [
   { label: '全局', value: 'global' },
   { label: '集群', value: 'cluster' },
@@ -154,7 +186,9 @@ const scopeOptions = [
 const form = reactive<AlertRulePayload>({
   name: '',
   key: '',
-  data_source_id: 0,
+  rule_type: 'variable',
+  data_source_id: undefined,
+  variable_id: undefined,
   scope_type: 'cluster',
   cluster_id: undefined,
   node_id: undefined,
@@ -162,6 +196,9 @@ const form = reactive<AlertRulePayload>({
   query: '',
   operator: '>',
   threshold: 0,
+  value_string: '',
+  for_seconds: 0,
+  group_by: {},
   severity: 'warning',
   unit: '',
   limit: 10,
@@ -170,19 +207,24 @@ const form = reactive<AlertRulePayload>({
   description: '',
 })
 
+const selectedVariable = computed(() => variables.value.find((item) => item.id === form.variable_id))
+const selectedVariableValueType = computed(() => selectedVariable.value?.value_type || 'number')
+
 async function loadData() {
   loading.value = true
   try {
-    const [rulesRes, sourcesRes, clustersRes, nodesRes] = await Promise.all([
+    const [rulesRes, sourcesRes, clustersRes, nodesRes, variablesRes] = await Promise.all([
       getAlertRules({ page: 1, page_size: pageSize, keyword: keyword.value, scope_type: scopeType.value }),
       getDataSources({ page: 1, page_size: 100 }),
       getClusters({ page: 1, page_size: 100 }),
       getNodes({ page: 1, page_size: 200, sort_by: 'hostname', sort_order: 'asc' }),
+      getPlatformVariables({ page: 1, page_size: 500, enabled: true }),
     ])
     items.value = rulesRes.items
     dataSources.value = sourcesRes.items
     clusters.value = clustersRes.items
     nodes.value = nodesRes.items
+    variables.value = variablesRes.items
   } catch (error) {
     ElMessage.error('加载告警规则失败')
   } finally {
@@ -195,14 +237,19 @@ function openCreate() {
   Object.assign(form, {
     name: '',
     key: '',
-    data_source_id: dataSources.value[0]?.id || 0,
+    rule_type: 'variable',
+    data_source_id: dataSources.value[0]?.id,
+    variable_id: variables.value[0]?.id,
     scope_type: 'cluster',
     cluster_id: clusters.value[0]?.id,
     node_id: undefined,
     selector: {},
     query: '',
-    operator: '>',
+    operator: '==',
     threshold: 0,
+    value_string: '',
+    for_seconds: 0,
+    group_by: {},
     severity: 'warning',
     unit: '',
     limit: 10,
@@ -211,6 +258,7 @@ function openCreate() {
     description: '',
   })
   selectorText.value = '{}'
+  groupByText.value = '{}'
   dialogVisible.value = true
 }
 
@@ -219,7 +267,9 @@ function openEdit(item: AlertRuleItem) {
   Object.assign(form, {
     name: item.name,
     key: item.key,
+    rule_type: item.rule_type || 'promql',
     data_source_id: item.data_source_id,
+    variable_id: item.variable_id,
     scope_type: item.scope_type,
     cluster_id: item.cluster_id,
     node_id: item.node_id,
@@ -227,6 +277,9 @@ function openEdit(item: AlertRuleItem) {
     query: item.query,
     operator: item.operator || '>',
     threshold: item.threshold,
+    value_string: item.value_string || '',
+    for_seconds: item.for_seconds || 0,
+    group_by: item.group_by || {},
     severity: item.severity || 'warning',
     unit: item.unit || '',
     limit: item.limit || 10,
@@ -235,6 +288,7 @@ function openEdit(item: AlertRuleItem) {
     description: item.description || '',
   })
   selectorText.value = JSON.stringify(item.selector || {}, null, 2)
+  groupByText.value = JSON.stringify(item.group_by || {}, null, 2)
   dialogVisible.value = true
 }
 
@@ -250,11 +304,31 @@ async function save() {
     ElMessage.error('标签选择必须是 JSON 对象')
     return
   }
+  let groupBy: Record<string, unknown> = {}
+  try {
+    groupBy = JSON.parse(groupByText.value || '{}')
+  } catch (error) {
+    ElMessage.error('分组配置必须是合法 JSON')
+    return
+  }
+  if (!groupBy || typeof groupBy !== 'object' || Array.isArray(groupBy)) {
+    ElMessage.error('分组配置必须是 JSON 对象')
+    return
+  }
 
-  const payload = { ...form, selector }
+  const payload = { ...form, selector, group_by: groupBy }
   if (payload.scope_type !== 'cluster') payload.cluster_id = undefined
   if (payload.scope_type !== 'node') payload.node_id = undefined
   if (payload.scope_type !== 'label') payload.selector = {}
+  if (payload.rule_type === 'promql') {
+    payload.variable_id = undefined
+    payload.value_string = ''
+    payload.group_by = {}
+  } else {
+    payload.data_source_id = undefined
+    payload.query = ''
+    if (selectedVariableValueType.value === 'number') payload.value_string = ''
+  }
 
   saving.value = true
   try {
@@ -305,6 +379,19 @@ function bindText(item: AlertRuleItem) {
   if (item.scope_type === 'node') return item.node?.hostname || item.node_id || '-'
   if (item.scope_type === 'label') return JSON.stringify(item.selector || {})
   return '-'
+}
+
+function sourceText(item: AlertRuleItem) {
+  if (item.rule_type === 'variable') return item.variable ? `${item.variable.name}（${item.variable.key}）` : item.variable_id || '-'
+  return item.data_source?.name || item.data_source_id || '-'
+}
+
+function conditionText(item: AlertRuleItem) {
+  const variableValueType = item.variable?.value_type
+  if (item.rule_type === 'variable' && variableValueType && variableValueType !== 'number') {
+    return `${item.operator || '=='} ${item.value_string || '-'}`
+  }
+  return `${item.operator || '>'} ${item.threshold}${item.unit || ''}`
 }
 
 watch([keyword, scopeType], () => {

@@ -78,28 +78,34 @@ type MetricTemplateBinding struct {
 }
 
 type AlertRule struct {
-	ID           uint       `gorm:"primaryKey" json:"id"`
-	Name         string     `gorm:"size:128;not null" json:"name"`
-	Key          string     `gorm:"size:128;not null;index" json:"key"`
-	DataSourceID uint       `gorm:"index;not null" json:"data_source_id"`
-	DataSource   DataSource `json:"data_source,omitempty"`
-	ScopeType    string     `gorm:"size:32;default:global;index" json:"scope_type"`
-	ClusterID    *uint      `gorm:"index" json:"cluster_id"`
-	Cluster      *Cluster   `json:"cluster,omitempty"`
-	NodeID       *uint      `gorm:"index" json:"node_id"`
-	Node         *Node      `json:"node,omitempty"`
-	Selector     JSONB      `gorm:"type:jsonb;default:'{}'" json:"selector"`
-	Query        string     `gorm:"type:text;not null" json:"query"`
-	Operator     string     `gorm:"size:8;default:>" json:"operator"`
-	Threshold    float64    `json:"threshold"`
-	Severity     string     `gorm:"size:32;default:warning" json:"severity"`
-	Unit         string     `gorm:"size:32" json:"unit"`
-	Limit        int        `gorm:"default:10" json:"limit"`
-	Priority     int        `gorm:"default:100" json:"priority"`
-	Enabled      bool       `gorm:"default:true" json:"enabled"`
-	Description  string     `gorm:"size:255" json:"description"`
-	CreatedAt    time.Time  `json:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
+	ID           uint              `gorm:"primaryKey" json:"id"`
+	Name         string            `gorm:"size:128;not null" json:"name"`
+	Key          string            `gorm:"size:128;not null;index" json:"key"`
+	RuleType     string            `gorm:"size:32;default:promql;index" json:"rule_type"`
+	DataSourceID *uint             `gorm:"index" json:"data_source_id"`
+	DataSource   *DataSource       `json:"data_source,omitempty"`
+	VariableID   *uint             `gorm:"index" json:"variable_id"`
+	Variable     *PlatformVariable `json:"variable,omitempty"`
+	ScopeType    string            `gorm:"size:32;default:global;index" json:"scope_type"`
+	ClusterID    *uint             `gorm:"index" json:"cluster_id"`
+	Cluster      *Cluster          `json:"cluster,omitempty"`
+	NodeID       *uint             `gorm:"index" json:"node_id"`
+	Node         *Node             `json:"node,omitempty"`
+	Selector     JSONB             `gorm:"type:jsonb;default:'{}'" json:"selector"`
+	Query        string            `gorm:"type:text" json:"query"`
+	Operator     string            `gorm:"size:16;default:>" json:"operator"`
+	Threshold    float64           `json:"threshold"`
+	ValueString  string            `gorm:"size:512" json:"value_string"`
+	ForSeconds   int               `gorm:"default:0" json:"for_seconds"`
+	GroupBy      JSONB             `gorm:"type:jsonb;default:'{}'" json:"group_by"`
+	Severity     string            `gorm:"size:32;default:warning" json:"severity"`
+	Unit         string            `gorm:"size:32" json:"unit"`
+	Limit        int               `gorm:"default:10" json:"limit"`
+	Priority     int               `gorm:"default:100" json:"priority"`
+	Enabled      bool              `gorm:"default:true" json:"enabled"`
+	Description  string            `gorm:"size:255" json:"description"`
+	CreatedAt    time.Time         `json:"created_at"`
+	UpdatedAt    time.Time         `json:"updated_at"`
 }
 
 type PlatformVariable struct {
@@ -183,6 +189,7 @@ type AlertEvent struct {
 	Severity       string     `gorm:"size:32;index" json:"severity"`
 	Status         string     `gorm:"size:32;index" json:"status"`
 	Value          float64    `json:"value"`
+	ValueText      string     `gorm:"size:512" json:"value_text"`
 	Unit           string     `gorm:"size:32" json:"unit"`
 	Message        string     `gorm:"size:512" json:"message"`
 	FirstFiredAt   time.Time  `json:"first_fired_at"`

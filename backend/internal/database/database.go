@@ -43,6 +43,10 @@ func InitPostgres(cfg *config.Config) error {
 		return err
 	}
 
+	if err := normalizeAlertRuleSchema(); err != nil {
+		return err
+	}
+
 	if err := seedDefaultRoles(); err != nil {
 		return err
 	}
@@ -91,6 +95,20 @@ func autoMigrate() error {
 		&models.AlertRuleState{},
 		&models.AlertEvent{},
 	)
+}
+
+func normalizeAlertRuleSchema() error {
+	statements := []string{
+		"ALTER TABLE alert_rules ALTER COLUMN data_source_id DROP NOT NULL",
+		"ALTER TABLE alert_rules ALTER COLUMN query DROP NOT NULL",
+		"UPDATE alert_rules SET rule_type = 'promql' WHERE rule_type IS NULL OR rule_type = ''",
+	}
+	for _, statement := range statements {
+		if err := DB.Exec(statement).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func seedAdminUser() error {

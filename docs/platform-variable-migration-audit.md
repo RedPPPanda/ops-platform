@@ -149,26 +149,26 @@
 - `backend/internal/api/alert_rules.go`
 - `frontend/src/views/AlertRules.vue`
 
-仍存在：
+已迁移：
 
-- PromQL-only 规则结构
-- 数值阈值限定
-- 无 `for_seconds`
-- 无变量 labels/group_by
+- 告警规则支持 `rule_type=promql` 和 `rule_type=variable`。
+- PromQL 规则继续使用数据源和 PromQL 查询。
+- 变量规则引用 `platform_variables.variable_id`，不再需要数据源和 PromQL。
+- 变量规则支持数字、字符串、枚举、布尔判断。
+- 变量规则支持 `for_seconds`，状态写入 `alert_rule_states`。
+- 告警事件复用 `alert_events`，变量文本值写入 `value_text`。
+- 前端告警规则页面支持选择规则类型、平台变量、匹配值、持续时间、分组配置。
 
-下一步应扩展为：
+仍需继续完善：
 
-- `rule_type=promql`
-- `rule_type=variable`
-- `for_seconds`
-- `variable_key`
-- `group_by`
-- 字符串/枚举/布尔判断
+- 变量规则的 `group_by` 当前作为配置字段保存，评估侧下一步需要按分组配置生成更细的 fingerprint。
+- 变量规则条件当前是一条结构化条件，后续可扩展为多条件组合。
+- 告警规则页面可以继续补变量样本预览，便于创建规则时确认实际值。
 
 ## 后续迁移顺序
 
-1. 将平台变量种子配置接入数据库，形成可编辑的变量基线。
-2. 将变量采样任务接入调度器，写入 `platform_variable_samples`。
-3. 将告警规则扩展为变量告警，使用 `alert_rule_states` 判断持续时间。
-4. 再移除前端作业监控配置、节点健康配置中的重复默认字段硬编码。
+1. 将作业监控页面的默认字段、派生字段、tooltip 模板改为读取平台变量或后端元数据。
+2. 将节点健康配置页的默认列改为读取平台变量或后端元数据。
+3. 梳理监控模板 blocks 与平台变量的引用关系，减少同一指标在模板和变量中重复定义。
+4. 扩展变量告警的 `group_by` 和多条件组合能力。
 5. 最后清理后端作业监控默认 query/derived_fields 的重复定义，只保留必要兜底。
