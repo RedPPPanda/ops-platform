@@ -883,6 +883,15 @@ func monitoringBlockVariablePatches() []platformVariableConfigPatch {
 				"display_section": "monitoring_block",
 				"display_type":    "line_chart",
 				"display_order":   item.order,
+				"extract_rule": models.JSONB{
+					"subject_type":       "cluster",
+					"subject_key":        "{{labels.site}}",
+					"value":              "{{value}}",
+					"include_raw_labels": true,
+					"labels": models.JSONB{
+						"site": "{{labels.site}}",
+					},
+				},
 			},
 			Description: item.name + "监控变量。",
 		})

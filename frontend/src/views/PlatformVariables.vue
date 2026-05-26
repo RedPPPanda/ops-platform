@@ -117,6 +117,18 @@
         <el-form-item label="配置 JSON">
           <el-input v-model="configText" type="textarea" :rows="8" spellcheck="false" />
         </el-form-item>
+        <el-form-item v-if="form.source_type === 'promql'" label="规则辅助">
+          <div class="rule-helper">
+            <div class="rule-helper-text">
+              PromQL 返回 metric labels、value、timestamp。extract_rule 用模板把这些样本转换成平台变量样本，例如 <code v-pre>{{ labels.instance|hostname }}</code>、<code v-pre>{{ value }}</code>。
+            </div>
+            <div class="rule-helper-actions">
+              <el-button size="small" @click="applyClusterExtractRule">集群变量规则</el-button>
+              <el-button size="small" @click="applyNodeExtractRule">节点变量规则</el-button>
+              <el-button size="small" @click="applyJobExtractRule">作业变量规则</el-button>
+            </div>
+          </div>
+        </el-form-item>
         <el-form-item label="维度 JSON">
           <el-input v-model="dimensionsText" type="textarea" :rows="4" spellcheck="false" />
         </el-form-item>
@@ -310,7 +322,16 @@ function applySourceDefaults() {
   if (form.source_type === 'promql') {
     form.value_type = 'number'
     form.scope_type = 'cluster'
-    form.config = { query: '', subject_type: 'cluster' }
+    form.config = {
+      query: '',
+      extract_rule: {
+        subject_type: 'cluster',
+        subject_key: '{{labels.site}}',
+        value: '{{value}}',
+        include_raw_labels: true,
+        labels: { site: '{{labels.site}}' },
+      },
+    }
   } else if (form.source_type === 'job_monitoring') {
     form.value_type = 'enum'
     form.scope_type = 'job'
@@ -321,6 +342,73 @@ function applySourceDefaults() {
     form.config = { field: 'cpu_usage' }
   }
   syncTextFromForm()
+}
+
+function applyClusterExtractRule() {
+  const config = currentConfigObject()
+  form.scope_type = 'cluster'
+  form.config = {
+    ...config,
+    extract_rule: {
+      subject_type: 'cluster',
+      subject_key: '{{labels.site}}',
+      value: '{{value}}',
+      include_raw_labels: true,
+      labels: { site: '{{labels.site}}' },
+    },
+  }
+  syncTextFromForm()
+}
+
+function applyNodeExtractRule() {
+  const config = currentConfigObject()
+  form.scope_type = 'node'
+  form.config = {
+    ...config,
+    extract_rule: {
+      subject_type: 'node',
+      subject_key: '{{labels.instance|hostname}}',
+      node_key: '{{labels.instance|hostname}}',
+      value: '{{value}}',
+      include_raw_labels: true,
+      labels: {
+        instance: '{{labels.instance}}',
+        hostname: '{{labels.instance|hostname}}',
+        site: '{{labels.site}}',
+      },
+    },
+  }
+  syncTextFromForm()
+}
+
+function applyJobExtractRule() {
+  const config = currentConfigObject()
+  form.scope_type = 'job'
+  form.config = {
+    ...config,
+    extract_rule: {
+      subject_type: 'job',
+      subject_key: '{{labels.job_id|or:jobid}}',
+      value: '{{value}}',
+      include_raw_labels: true,
+      labels: {
+        job_id: '{{labels.job_id|or:jobid}}',
+        user: '{{labels.user}}',
+        node: '{{labels.instance|hostname}}',
+        state: '{{labels.state}}',
+      },
+    },
+  }
+  syncTextFromForm()
+}
+
+function currentConfigObject() {
+  try {
+    const parsed = JSON.parse(configText.value || '{}')
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+  } catch {
+    return form.config || {}
+  }
 }
 
 function syncTextFromForm() {
@@ -456,7 +544,7 @@ function variableSourceDescription(item: PlatformVariableItem) {
     return '按节点健康模板的列配置查询节点级指标，再从每个节点行读取 config.field 指定的列值。'
   }
   if (item.source_type === 'promql') {
-    return '直接执行 config.query 中的 PromQL，按标签生成变量样本；监控模板引用该变量时会复用这里的名称、单位、查询和缓存配置。'
+    return '执行 config.query 中的 PromQL，再按 extract_rule 把返回样本转换成平台变量样本；页面、告警和后台采样都复用同一套规则。'
   }
   return '按变量来源类型解析 config，并生成可缓存、可告警、可复用的样本。'
 }
@@ -471,6 +559,7 @@ function configExplainItems(item: PlatformVariableItem) {
     preview_field: '变量预览时优先展示哪个聚合字段。作业查询变量和聚合规则变量通常用它说明预览值来自哪里。',
     formatter: '前端显示格式，例如 bytes、percent、duration、time、integer、list。',
     query: 'PromQL 查询语句，适用于 PromQL 变量或作业查询变量。',
+    extract_rule: 'Prometheus 样本提取规则，声明 subject_type、subject_key、node_key、labels、value 和 filters，把标准 Prometheus 样本转换成平台变量样本。',
     node_query: '节点详情场景使用的 PromQL 查询语句。',
     kind: '作业监控处理类型。job_query 和 job_aggregation 使用同一个 kind 关联查询来源和聚合规则。',
     actions: '作业聚合动作列表，例如 set_number 写入数值字段，collect_label 收集标签，touch 标记作业被观测到。',
@@ -537,6 +626,35 @@ function formatTime(value?: string) {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0 16px;
+}
+
+.rule-helper {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #dcdfe6;
+  border-radius: 6px;
+  background: #fafafa;
+}
+
+.rule-helper-text {
+  color: #606266;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.rule-helper-text code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #eef2f7;
+  color: #303133;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+}
+
+.rule-helper-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
 }
 
 .preview-toolbar {

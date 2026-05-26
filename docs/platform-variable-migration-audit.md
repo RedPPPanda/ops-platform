@@ -84,6 +84,30 @@
 
 这部分覆盖集群平均 GPU 利用率和设备级 GPU 温度。作业级 GPU 使用已通过 `job.gpu_*` 变量覆盖。
 
+## 当前规则化方向
+
+### Prometheus 样本提取规则
+
+位置：
+
+- `backend/internal/api/platform_variables.go`
+- `frontend/src/views/PlatformVariables.vue`
+
+已完成：
+
+- `source_type=promql` 的平台变量支持 `config.extract_rule`，用同一套规则把 Prometheus 的 `labels/value/timestamp` 转成平台变量样本。
+- `extract_rule.subject_type` / `subject_key` 定义对象类型和对象主键，例如 job、node、cluster、storage_pool；`node_key` 可把样本关联到资产节点。
+- `extract_rule.labels` 定义标准化标签映射，支持 `{{labels.xxx}}`、`{{labels.instance|hostname}}`、`{{labels.job_id|or:jobid}}` 这类模板。
+- `extract_rule.value` 定义变量值来源，默认使用 `{{value}}`。
+- `extract_rule.filters` 支持基础样本过滤。
+- 平台变量页面新增 PromQL 规则辅助入口，可一键生成集群、节点、作业三类基础提取规则。
+- 内置监控 block 变量默认写入 `extract_rule`，后续后台采样、预览和页面引用会走同一套提取规则。
+
+仍需继续收口：
+
+- 聚合/转换变量还需要从作业监控内部逻辑中抽出，形成 `inputs + transform_rule`，让聚合结果也物化为平台变量样本。
+- 作业监控页面仍在实时组装 Job 对象，后续应改为优先读取平台变量样本。
+
 ## 保留在监控模板中的内容
 
 以下内容暂时保留在监控模板中，不直接迁成变量：
