@@ -254,7 +254,6 @@ const formatterOptions = [
   { key: 'time', title: 'Unix 秒时间戳' },
   { key: 'duration', title: '秒数时长' },
 ]
-const config = reactive<JobConfig>(defaultConfig())
 const configText = ref('')
 const editorMode = ref<'visual' | 'json'>('visual')
 const activeConfigTab = ref<'columns' | 'derived' | 'queries'>('columns')
@@ -268,6 +267,7 @@ const knownColumnOptions = computed(() =>
     .map((item) => ({ key: String(item.config?.field || item.key), title: item.name, variable: item })),
 )
 const knownQueryKinds = computed<Array<{ kind: string; title: string }>>(() => [])
+const config = reactive<JobConfig>(emptyConfig())
 
 function variableDisplayOrder(variable: PlatformVariableItem) {
   const order = Number(variable.config?.display_order)
@@ -411,6 +411,17 @@ function defaultConfig(): JobConfig {
     overloaded_cpu_usage_percent: 120,
     show_unbounded_memory: false,
     columns: defaultColumns(),
+    queries: [],
+    derived_fields: [],
+  }
+}
+
+function emptyConfig(): JobConfig {
+  return {
+    idle_cpu_usage_percent: 10,
+    overloaded_cpu_usage_percent: 120,
+    show_unbounded_memory: false,
+    columns: [],
     queries: [],
     derived_fields: [],
   }
