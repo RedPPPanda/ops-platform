@@ -1364,6 +1364,9 @@ func monitoringConfigPreferBlocks(config models.JSONB) models.JSONB {
 	}
 
 	next["blocks"] = blocks
+	if jobConfig, changed := monitoringJobConfigPreferPlatformVariables(next["job_monitoring"]); changed {
+		next["job_monitoring"] = jobConfig
+	}
 	delete(next, "panels")
 	delete(next, "trends")
 	return next
@@ -1430,6 +1433,62 @@ func monitoringBlockRemoveVariableOwnedFields(block MonitoringTemplateBlock) Mon
 	delete(next, "title")
 	delete(next, "unit")
 	return next
+}
+
+func monitoringJobConfigPreferPlatformVariables(raw any) (models.JSONB, bool) {
+	jobConfig, ok := jsonMap(raw)
+	if !ok {
+		return nil, false
+	}
+	byKind := map[string]jobMonitoringQueryVariable{}
+	byQuery := map[string]jobMonitoringQueryVariable{}
+	for _, item := range jobMonitoringQueryVariables() {
+		byKind[item.Kind] = item
+		byQuery[normalizePromQLForLookup(item.Query)] = item
+	}
+	next := models.JSONB{}
+	for key, value := range jobConfig {
+		next[key] = value
+	}
+	rawQueries, ok := jobConfig["queries"].([]any)
+	if !ok || len(rawQueries) == 0 {
+		return next, false
+	}
+	changed := false
+	queries := make([]any, 0, len(rawQueries))
+	for _, rawQuery := range rawQueries {
+		queryMap, ok := jsonMap(rawQuery)
+		if !ok {
+			continue
+		}
+		nextQuery := models.JSONB{}
+		for key, value := range queryMap {
+			nextQuery[key] = value
+		}
+		if strings.TrimSpace(stringFromMap(map[string]any(nextQuery), "variable_key")) == "" {
+			variable, matched := byKind[stringFromMap(map[string]any(nextQuery), "kind")]
+			if !matched {
+				variable, matched = byQuery[normalizePromQLForLookup(stringFromMap(map[string]any(nextQuery), "query"))]
+			}
+			if matched {
+				nextQuery["variable_key"] = variable.VariableKey
+				changed = true
+			}
+		}
+		if strings.TrimSpace(stringFromMap(map[string]any(nextQuery), "variable_key")) != "" {
+			for _, key := range []string{"query", "title", "description"} {
+				if _, exists := nextQuery[key]; exists {
+					delete(nextQuery, key)
+					changed = true
+				}
+			}
+		}
+		queries = append(queries, nextQuery)
+	}
+	if changed {
+		next["queries"] = queries
+	}
+	return next, changed
 }
 
 func normalizePromQLForLookup(query string) string {

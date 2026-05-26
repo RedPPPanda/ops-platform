@@ -459,6 +459,70 @@ func jobPlatformVariablePatches() []platformVariableConfigPatch {
 			},
 		},
 	)
+	patches = append(patches, jobMonitoringQueryVariablePatches()...)
+	return patches
+}
+
+func jobMonitoringQueryVariablePatches() []platformVariableConfigPatch {
+	items := []struct {
+		key         string
+		kind        string
+		name        string
+		query       string
+		order       int
+		description string
+	}{
+		{"job.query.cluster_info", "cluster_info", "Slurm 作业信息", `max by (job_id,job_name,user,state,partition,reason) (cluster_ext_slurm_job_info{$unified_selector})`, 100, "补充 Job 名称、用户、状态、分区。"},
+		{"job.query.cluster_state", "cluster_state", "Slurm 作业状态", `max by (job_id,user,state,partition) (cluster_ext_slurm_job_state{$unified_selector})`, 101, "补充调度状态。"},
+		{"job.query.allocated_cpu", "allocated_cpu", "申请 CPU", `max by (job_id) (cluster_ext_slurm_job_cpus_requested{$unified_selector})`, 102, "Job 级申请核数。"},
+		{"job.query.allocated_memory", "allocated_memory", "申请内存", `max by (job_id) (cluster_ext_slurm_job_memory_requested_megabytes{$unified_selector}) * 1024 * 1024`, 103, "Job 级申请内存，单位转换为 bytes。"},
+		{"job.query.allocated_gpu", "allocated_gpu", "申请 GPU", `max by (job_id) (cluster_ext_slurm_job_gpus_requested{$unified_selector})`, 104, "Job 级申请 GPU 数。"},
+		{"job.query.submit_time", "submit_time", "提交时间", `max by (job_id) (cluster_ext_slurm_job_submit_timestamp_seconds{$unified_selector})`, 105, "Job 提交时间戳，Unix 秒。"},
+		{"job.query.start_time", "start_time", "开始时间", `max by (job_id) (cluster_ext_slurm_job_start_timestamp_seconds{$unified_selector})`, 106, "Job 开始时间戳，Unix 秒。"},
+		{"job.query.elapsed_seconds", "elapsed_seconds", "运行时长", `max by (job_id) (cluster_ext_slurm_job_elapsed_seconds{$unified_selector})`, 107, "Job 已运行秒数。"},
+		{"job.query.queue_seconds", "queue_seconds", "排队时长", `max by (job_id) (cluster_ext_slurm_job_queue_duration_seconds{$unified_selector})`, 108, "Job 排队秒数。"},
+		{"job.query.time_limit_seconds", "time_limit_seconds", "时间限制", `max by (job_id) (cluster_ext_slurm_job_time_limit_seconds{$unified_selector})`, 109, "Job 时间限制秒数。"},
+		{"job.query.time_left_seconds", "time_left_seconds", "剩余时间", `max by (job_id) (cluster_ext_slurm_job_time_left_seconds{$unified_selector})`, 110, "Job 剩余运行秒数。"},
+		{"job.query.cpu", "cpu", "实际 CPU 使用核数", `sum by (job_id) (rate(node_ext_slurm_job_cpu_seconds_total{$unified_node_selector}[$rate_window]))`, 120, "节点 exporter 采集的 Job CPU seconds rate。"},
+		{"job.query.memory_rss", "memory_rss", "RSS 内存", `sum by (job_id) (node_ext_slurm_job_memory_rss_bytes{$unified_node_selector})`, 121, "进程 RSS 内存兜底值。"},
+		{"job.query.memory_cgroup", "memory_cgroup", "Cgroup 当前内存", `sum by (job_id) (node_ext_slurm_job_cgroup_memory_current_bytes{$unified_node_selector})`, 122, "优先作为作业内存使用量。"},
+		{"job.query.read", "read", "读取速率", `sum by (job_id) (rate(node_ext_slurm_job_read_bytes_total{$unified_node_selector}[$rate_window]))`, 123, "Job 读取速率。"},
+		{"job.query.write", "write", "写入速率", `sum by (job_id) (rate(node_ext_slurm_job_write_bytes_total{$unified_node_selector}[$rate_window]))`, 124, "Job 写入速率。"},
+		{"job.query.processes", "processes", "进程数", `sum by (job_id) (node_ext_slurm_job_processes{$unified_node_selector})`, 125, "Job 进程数。"},
+		{"job.query.gpu_memory", "gpu_memory", "GPU 显存", `sum by (job_id) (node_ext_slurm_job_gpu_memory_used_bytes{$unified_node_selector})`, 130, "Job GPU 显存。"},
+		{"job.query.gpu_processes", "gpu_processes", "GPU 进程", `sum by (job_id) (node_ext_slurm_job_gpu_processes{$unified_node_selector})`, 131, "Job GPU 进程数。"},
+		{"job.query.gpu_process_memory", "gpu_process_memory", "GPU 进程显存兜底", `sum by (job_id) (node_ext_gpu_process_memory_used_bytes{$unified_node_selector})`, 132, "GPU 进程显存兜底。"},
+		{"job.query.gpu_info", "gpu_info", "GPU 分配信息", `max by (job_id,user,uuid,process,instance,cuda_visible_devices,slurm_step_gpus,slurm_job_gpus) (node_ext_slurm_job_gpu_allocation_info{$unified_node_selector})`, 133, "补充 GPU UUID、序号和进程名。"},
+		{"job.query.program_info", "program_info", "程序信息", `max by (job_id,user,state,program) (node_ext_slurm_program_job_info{$unified_node_selector})`, 140, "节点侧程序信息。"},
+		{"job.query.hpc_cpu", "cpu", "HPC CPU 兼容", `sum by ($job_id_label) (rate(hpc_job_cpu_seconds_total{$hpc_selector}[$rate_window]))`, 200, "兼容 hpc_job_cpu_seconds_total。"},
+		{"job.query.hpc_memory_rss", "memory_rss", "HPC RSS 内存兼容", `sum by ($job_id_label) (hpc_job_memory_rss_bytes{$hpc_selector})`, 201, "兼容 hpc_job_memory_rss_bytes。"},
+		{"job.query.hpc_read", "read", "HPC 读取兼容", `sum by ($job_id_label) (rate(hpc_job_io_read_bytes_total{$hpc_selector}[$rate_window]))`, 202, "兼容 hpc_job_io_read_bytes_total。"},
+		{"job.query.hpc_write", "write", "HPC 写入兼容", `sum by ($job_id_label) (rate(hpc_job_io_write_bytes_total{$hpc_selector}[$rate_window]))`, 203, "兼容 hpc_job_io_write_bytes_total。"},
+		{"job.query.hpc_processes", "processes", "HPC 进程数兼容", `sum by ($job_id_label) (hpc_job_processes{$hpc_selector})`, 204, "兼容 hpc_job_processes。"},
+		{"job.query.hpc_info", "hpc_info", "HPC 标签信息兼容", `max by ($job_id_label,$user_label,$node_label,$role_label) (hpc_job_processes{$hpc_selector})`, 205, "兼容 HPC 标签信息。"},
+		{"job.query.legacy_slurm_info", "slurm_info", "旧 Slurm 程序信息兼容", `max by ($job_id_label,$user_label,$node_label,$role_label,jobname,state,program,source) (slurm_real_program_local_job_info{$hpc_selector})`, 206, "兼容旧 Slurm 程序信息。"},
+	}
+	patches := make([]platformVariableConfigPatch, 0, len(items))
+	for _, item := range items {
+		patches = append(patches, platformVariableConfigPatch{
+			Key:              item.key,
+			Name:             item.name,
+			SourceType:       "job_monitoring",
+			ValueType:        "query",
+			ScopeType:        "job",
+			Priority:         item.order,
+			Description:      item.description,
+			RefreshSeconds:   60,
+			RetentionSeconds: 7 * 24 * 3600,
+			Config: models.JSONB{
+				"kind":            item.kind,
+				"query":           item.query,
+				"display_section": "job_query",
+				"display_order":   item.order,
+				"display_enabled": true,
+			},
+		})
+	}
 	return patches
 }
 
@@ -646,21 +710,37 @@ func normalizeMetricTemplateConfigs() error {
 }
 
 type metricTemplateVariableLookup struct {
-	byBlockKey map[string]models.PlatformVariable
-	byQuery    map[string]models.PlatformVariable
+	byBlockKey      map[string]models.PlatformVariable
+	byQuery         map[string]models.PlatformVariable
+	jobQueryByKind  map[string]models.PlatformVariable
+	jobQueryByQuery map[string]models.PlatformVariable
 }
 
 func metricTemplateVariableIndex() (metricTemplateVariableLookup, error) {
 	index := metricTemplateVariableLookup{
-		byBlockKey: map[string]models.PlatformVariable{},
-		byQuery:    map[string]models.PlatformVariable{},
+		byBlockKey:      map[string]models.PlatformVariable{},
+		byQuery:         map[string]models.PlatformVariable{},
+		jobQueryByKind:  map[string]models.PlatformVariable{},
+		jobQueryByQuery: map[string]models.PlatformVariable{},
 	}
 	var variables []models.PlatformVariable
-	if err := DB.Where("enabled = ? AND source_type = ?", true, "promql").Find(&variables).Error; err != nil {
+	if err := DB.Where("enabled = ? AND source_type IN ?", true, []string{"promql", "job_monitoring"}).Find(&variables).Error; err != nil {
 		return index, err
 	}
 	for _, variable := range variables {
 		config := ensureModelJSONB(variable.Config)
+		if variable.SourceType == "job_monitoring" && stringValue(config["display_section"]) == "job_query" {
+			if kind := stringValue(config["kind"]); kind != "" {
+				index.jobQueryByKind[kind] = variable
+			}
+			if query := normalizePromQLForMatch(stringValue(config["query"])); query != "" {
+				index.jobQueryByQuery[query] = variable
+			}
+			continue
+		}
+		if variable.SourceType != "promql" {
+			continue
+		}
 		for _, key := range []string{
 			stringValue(config["block_key"]),
 			stringValue(config["field"]),
@@ -733,6 +813,10 @@ func metricTemplateConfigPreferBlocks(config models.JSONB, variableIndex metricT
 		return config, false
 	}
 	next["blocks"] = blocks
+	if migratedJobMonitoring, blockChanged := metricTemplateJobMonitoringPreferVariables(next["job_monitoring"], variableIndex); blockChanged {
+		next["job_monitoring"] = migratedJobMonitoring
+		changed = true
+	}
 	if hasList(config, "panels") {
 		delete(next, "panels")
 		changed = true
@@ -740,6 +824,56 @@ func metricTemplateConfigPreferBlocks(config models.JSONB, variableIndex metricT
 	if hasList(config, "trends") {
 		delete(next, "trends")
 		changed = true
+	}
+	return next, changed
+}
+
+func metricTemplateJobMonitoringPreferVariables(raw any, variableIndex metricTemplateVariableLookup) (models.JSONB, bool) {
+	jobConfig, ok := jsonMap(raw)
+	if !ok {
+		return nil, false
+	}
+	next := models.JSONB{}
+	for key, value := range jobConfig {
+		next[key] = value
+	}
+	rawQueries, ok := jobConfig["queries"].([]any)
+	if !ok || len(rawQueries) == 0 {
+		return next, false
+	}
+	changed := false
+	queries := make([]any, 0, len(rawQueries))
+	for _, rawQuery := range rawQueries {
+		queryMap, ok := jsonMap(rawQuery)
+		if !ok {
+			continue
+		}
+		nextQuery := models.JSONB{}
+		for key, value := range queryMap {
+			nextQuery[key] = value
+		}
+		if strings.TrimSpace(stringValue(nextQuery["variable_key"])) == "" {
+			variable, matched := variableIndex.jobQueryByKind[strings.TrimSpace(stringValue(nextQuery["kind"]))]
+			if !matched {
+				variable, matched = variableIndex.jobQueryByQuery[normalizePromQLForMatch(stringValue(nextQuery["query"]))]
+			}
+			if matched {
+				nextQuery["variable_key"] = variable.Key
+				changed = true
+			}
+		}
+		if strings.TrimSpace(stringValue(nextQuery["variable_key"])) != "" {
+			for _, key := range []string{"query", "title", "description"} {
+				if _, exists := nextQuery[key]; exists {
+					delete(nextQuery, key)
+					changed = true
+				}
+			}
+		}
+		queries = append(queries, nextQuery)
+	}
+	if changed {
+		next["queries"] = queries
 	}
 	return next, changed
 }

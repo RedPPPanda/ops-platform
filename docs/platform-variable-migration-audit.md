@@ -111,11 +111,13 @@
 - 作业监控展示字段默认来源改为 `source_type=job_monitoring` 且 `config.display_section=job_table` 的平台变量。
 - 作业监控字段名称、展示顺序、tooltip 模板、tooltip 变量、formatter 等元数据由平台变量配置提供。
 - 作业健康和健康说明的默认派生规则迁入平台变量配置，后端默认派生字段优先读取平台变量。
-- 作业监控配置页不再暴露“查询配置/派生字段”作为用户主入口，避免用户误以为字段由作业配置生产。
+- 作业监控查询项默认来源改为 `source_type=job_monitoring` 且 `config.display_section=job_query` 的平台变量。
+- 作业监控配置页的查询配置改为选择平台变量，模板中只保存 `variable_key` 和启用状态。
+- 后端启动归一化和统一 exporter 模板导入会把旧 `job_monitoring.queries` 中能匹配到的 PromQL 自动补齐 `variable_key`，并清理 query/title/description。
 
 仍需继续收口：
 
-- 作业监控底层查询处理器仍在后端 source adapter 中维护。下一步应把这部分定义移动到平台变量 source adapter 元数据，或形成独立的采集适配器配置，避免 `job_monitoring.go` 内继续持有大段默认 PromQL。
+- 作业监控底层查询处理器的 `kind` 合并逻辑仍在后端 source adapter 中维护。后续应把每个 `kind` 的字段映射和合并策略继续配置化。
 - 作业监控页面本身仍有少量字段格式化兜底，后续应统一复用平台变量 formatter。
 
 ### 节点健康前端默认列
@@ -188,6 +190,6 @@
 
 1. 把已有节点健康模板中的纯 PromQL 列自动匹配并补齐 `variable_key`。
 2. 把已有监控模板中的纯 PromQL block 自动匹配并补齐 `variable_key`。
-3. 将作业监控底层查询处理器从页面配置彻底迁出，沉淀为平台变量 source adapter 元数据。
+3. 将作业监控底层 `kind` 合并处理器继续拆成可配置 source adapter 元数据。
 4. 扩展变量告警的 `group_by` 和多条件组合能力。
 5. 清理后端作业监控默认 query 的重复定义，只保留必要 source adapter 兜底。

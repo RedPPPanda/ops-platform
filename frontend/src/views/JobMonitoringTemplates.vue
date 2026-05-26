@@ -134,9 +134,9 @@
                   </el-table>
                 </div>
               </el-tab-pane>
-              <el-tab-pane v-if="false" label="查询配置" name="queries">
+              <el-tab-pane label="查询变量" name="queries">
                 <div class="section-header">
-                  <span>PromQL 查询</span>
+                  <span>作业数据来源</span>
                   <div class="section-actions">
                     <el-button size="small" type="primary" @click="addQuery">新增查询</el-button>
                     <el-button size="small" @click="restoreDefaultQueries">恢复默认查询</el-button>
@@ -147,21 +147,28 @@
                   <el-table-column prop="enabled" label="启用" width="78" fixed="left">
                     <template #default="{ row }"><el-switch v-model="row.enabled" @change="syncVisualToJSON" /></template>
                   </el-table-column>
+                  <el-table-column prop="variable_key" label="平台变量" width="300">
+                    <template #default="{ row }">
+                      <el-select v-model="row.variable_key" filterable clearable class="full-width" @change="applyQueryVariable(row)">
+                        <el-option v-for="item in knownQueryKinds" :key="item.variable.key" :label="`${item.variable.name}（${item.variable.key}）`" :value="item.variable.key" />
+                      </el-select>
+                    </template>
+                  </el-table-column>
                   <el-table-column prop="kind" label="处理器" width="220">
                     <template #default="{ row }">
-                      <el-select v-model="row.kind" filterable allow-create default-first-option class="full-width" @change="handleQueryKindChange(row)">
+                      <el-select v-model="row.kind" filterable allow-create default-first-option class="full-width" :disabled="Boolean(row.variable_key)" @change="handleQueryKindChange(row)">
                         <el-option v-for="item in knownQueryKinds" :key="item.kind" :label="`${item.kind} / ${item.title}`" :value="item.kind" />
                       </el-select>
                     </template>
                   </el-table-column>
                   <el-table-column prop="title" label="名称" width="190">
-                    <template #default="{ row }"><el-input v-model="row.title" @input="syncVisualToJSON" /></template>
+                    <template #default="{ row }"><el-input v-model="row.title" :disabled="Boolean(row.variable_key)" @input="syncVisualToJSON" /></template>
                   </el-table-column>
                   <el-table-column prop="query" label="PromQL" width="560">
-                    <template #default="{ row }"><el-input v-model="row.query" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" @input="syncVisualToJSON" /></template>
+                    <template #default="{ row }"><el-input v-model="row.query" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" :disabled="Boolean(row.variable_key)" @input="syncVisualToJSON" /></template>
                   </el-table-column>
                   <el-table-column prop="description" label="说明" width="260">
-                    <template #default="{ row }"><el-input v-model="row.description" @input="syncVisualToJSON" /></template>
+                    <template #default="{ row }"><el-input v-model="row.description" :disabled="Boolean(row.variable_key)" @input="syncVisualToJSON" /></template>
                   </el-table-column>
                   <el-table-column label="操作" width="88" fixed="right">
                     <template #default="{ $index }"><el-button size="small" type="danger" @click="removeQuery($index)">删除</el-button></template>
@@ -206,6 +213,7 @@ interface TooltipVariableConfig {
 
 interface JobQueryConfig {
   kind: string
+  variable_key?: string
   title: string
   query: string
   enabled: boolean
@@ -266,7 +274,18 @@ const knownColumnOptions = computed(() =>
     .sort((left, right) => variableDisplayOrder(left) - variableDisplayOrder(right))
     .map((item) => ({ key: String(item.config?.field || item.key), title: item.name, variable: item })),
 )
-const knownQueryKinds = computed<Array<{ kind: string; title: string }>>(() => [])
+const knownQueryVariables = computed(() =>
+  platformVariables.value
+    .filter((item) => item.config?.display_section === 'job_query' && typeof item.config?.query === 'string' && item.config.query.trim())
+    .sort((left, right) => variableDisplayOrder(left) - variableDisplayOrder(right)),
+)
+const knownQueryKinds = computed<Array<{ kind: string; title: string; variable: PlatformVariableItem }>>(() =>
+  knownQueryVariables.value.map((item) => ({
+    kind: String(item.config?.kind || item.key),
+    title: item.name,
+    variable: item,
+  })),
+)
 const config = reactive<JobConfig>(emptyConfig())
 
 function variableDisplayOrder(variable: PlatformVariableItem) {
@@ -364,6 +383,20 @@ function serializedConfig() {
       tooltip_template: item.tooltip_template || '',
       tooltip_variables: parseTooltipVariablesText(item.tooltip_variables_text, item.tooltip_variables),
     })),
+    queries: config.queries.map((item) => {
+      const query: Record<string, unknown> = {
+        kind: item.kind,
+        enabled: item.enabled,
+      }
+      if (item.variable_key) {
+        query.variable_key = item.variable_key
+      } else {
+        query.title = item.title
+        query.query = item.query
+        query.description = item.description || ''
+      }
+      return query
+    }),
   }
 }
 
@@ -375,9 +408,30 @@ function normalizeConfig(raw: unknown): JobConfig {
     overloaded_cpu_usage_percent: normalizedNumber(source.overloaded_cpu_usage_percent, defaults.overloaded_cpu_usage_percent),
     show_unbounded_memory: typeof source.show_unbounded_memory === 'boolean' ? source.show_unbounded_memory : defaults.show_unbounded_memory,
     columns: normalizeColumns(Array.isArray(source.columns) ? source.columns : defaultColumns()),
-    queries: [],
+    queries: normalizeQueries(Array.isArray(source.queries) ? source.queries : defaultQueries()),
     derived_fields: [],
   }
+}
+
+function normalizeQueries(rawQueries: unknown[]) {
+  const queries: JobQueryConfig[] = []
+  for (const raw of rawQueries) {
+    if (!raw || typeof raw !== 'object') continue
+    const item = raw as Record<string, unknown>
+    const variableKey = String(item.variable_key || '')
+    const variable = knownQueryVariables.value.find((entry) => entry.key === variableKey)
+    const kind = String(item.kind || variable?.config?.kind || '')
+    if (!kind && !variableKey) continue
+    queries.push({
+      kind,
+      variable_key: variableKey,
+      title: String(item.title || variable?.name || defaultQueryTitle(kind)),
+      query: String(item.query || variable?.config?.query || ''),
+      enabled: item.enabled !== false,
+      description: String(item.description || variable?.description || ''),
+    })
+  }
+  return queries.length ? queries : defaultQueries()
 }
 
 function normalizeColumns(rawColumns: unknown[]) {
@@ -411,7 +465,7 @@ function defaultConfig(): JobConfig {
     overloaded_cpu_usage_percent: 120,
     show_unbounded_memory: false,
     columns: defaultColumns(),
-    queries: [],
+    queries: defaultQueries(),
     derived_fields: [],
   }
 }
@@ -440,6 +494,17 @@ function defaultColumns(): JobColumnConfig[] {
       tooltip_variables_text: JSON.stringify(tooltipVariables, null, 2),
     }
   })
+}
+
+function defaultQueries(): JobQueryConfig[] {
+  return knownQueryVariables.value.map((variable) => ({
+    kind: String(variable.config?.kind || variable.key),
+    variable_key: variable.key,
+    title: variable.name,
+    query: String(variable.config?.query || ''),
+    enabled: variable.config?.display_enabled !== false,
+    description: variable.description || '',
+  }))
 }
 
 function addColumn() {
@@ -494,42 +559,8 @@ function restoreConfigScroll() {
   })
 }
 
-function defaultQueries(): JobQueryConfig[] {
-  return [
-    { kind: 'cluster_info', title: 'Slurm 作业信息', enabled: true, description: '补充 Job 名称、用户、状态、分区', query: 'max by (job_id,job_name,user,state,partition,reason) (cluster_ext_slurm_job_info{$unified_selector})' },
-    { kind: 'cluster_state', title: 'Slurm 作业状态', enabled: true, description: '补充调度状态', query: 'max by (job_id,user,state,partition) (cluster_ext_slurm_job_state{$unified_selector})' },
-    { kind: 'allocated_cpu', title: '申请 CPU', enabled: true, description: 'Job 级申请核数', query: 'max by (job_id) (cluster_ext_slurm_job_cpus_requested{$unified_selector})' },
-    { kind: 'allocated_memory', title: '申请内存', enabled: true, description: 'Job 级申请内存，单位转换为 bytes', query: 'max by (job_id) (cluster_ext_slurm_job_memory_requested_megabytes{$unified_selector}) * 1024 * 1024' },
-    { kind: 'allocated_gpu', title: '申请 GPU', enabled: true, description: 'Job 级申请 GPU 数', query: 'max by (job_id) (cluster_ext_slurm_job_gpus_requested{$unified_selector})' },
-    { kind: 'submit_time', title: '提交时间', enabled: true, description: 'Job 提交时间戳，Unix 秒', query: 'max by (job_id) (cluster_ext_slurm_job_submit_timestamp_seconds{$unified_selector})' },
-    { kind: 'start_time', title: '开始时间', enabled: true, description: 'Job 开始时间戳，Unix 秒', query: 'max by (job_id) (cluster_ext_slurm_job_start_timestamp_seconds{$unified_selector})' },
-    { kind: 'elapsed_seconds', title: '运行时长', enabled: true, description: 'Job 已运行秒数', query: 'max by (job_id) (cluster_ext_slurm_job_elapsed_seconds{$unified_selector})' },
-    { kind: 'queue_seconds', title: '排队时长', enabled: true, description: 'Job 排队秒数', query: 'max by (job_id) (cluster_ext_slurm_job_queue_duration_seconds{$unified_selector})' },
-    { kind: 'time_limit_seconds', title: '时间限制', enabled: true, description: 'Job 时间限制秒数', query: 'max by (job_id) (cluster_ext_slurm_job_time_limit_seconds{$unified_selector})' },
-    { kind: 'time_left_seconds', title: '剩余时间', enabled: true, description: 'Job 剩余运行秒数', query: 'max by (job_id) (cluster_ext_slurm_job_time_left_seconds{$unified_selector})' },
-    { kind: 'cpu', title: '实际 CPU 使用核数', enabled: true, description: '节点 exporter 采集的 Job CPU seconds rate', query: 'sum by (job_id) (rate(node_ext_slurm_job_cpu_seconds_total{$unified_node_selector}[$rate_window]))' },
-    { kind: 'memory_rss', title: 'RSS 内存', enabled: true, description: '进程 RSS 内存兜底值', query: 'sum by (job_id) (node_ext_slurm_job_memory_rss_bytes{$unified_node_selector})' },
-    { kind: 'memory_cgroup', title: 'Cgroup 当前内存', enabled: true, description: '优先作为作业内存使用量', query: 'sum by (job_id) (node_ext_slurm_job_cgroup_memory_current_bytes{$unified_node_selector})' },
-    { kind: 'read', title: '读取速率', enabled: true, query: 'sum by (job_id) (rate(node_ext_slurm_job_read_bytes_total{$unified_node_selector}[$rate_window]))' },
-    { kind: 'write', title: '写入速率', enabled: true, query: 'sum by (job_id) (rate(node_ext_slurm_job_write_bytes_total{$unified_node_selector}[$rate_window]))' },
-    { kind: 'processes', title: '进程数', enabled: true, query: 'sum by (job_id) (node_ext_slurm_job_processes{$unified_node_selector})' },
-    { kind: 'gpu_memory', title: 'GPU 显存', enabled: true, query: 'sum by (job_id) (node_ext_slurm_job_gpu_memory_used_bytes{$unified_node_selector})' },
-    { kind: 'gpu_processes', title: 'GPU 进程', enabled: true, query: 'sum by (job_id) (node_ext_slurm_job_gpu_processes{$unified_node_selector})' },
-    { kind: 'gpu_process_memory', title: 'GPU 进程显存兜底', enabled: true, query: 'sum by (job_id) (node_ext_gpu_process_memory_used_bytes{$unified_node_selector})' },
-    { kind: 'gpu_info', title: 'GPU 分配信息', enabled: true, description: '补充 GPU UUID、序号和进程名', query: 'max by (job_id,user,uuid,process,instance,cuda_visible_devices,slurm_step_gpus,slurm_job_gpus) (node_ext_slurm_job_gpu_allocation_info{$unified_node_selector})' },
-    { kind: 'program_info', title: '程序信息', enabled: true, query: 'max by (job_id,user,state,program) (node_ext_slurm_program_job_info{$unified_node_selector})' },
-    { kind: 'cpu', title: 'HPC CPU 兼容', enabled: true, query: 'sum by ($job_id_label) (rate(hpc_job_cpu_seconds_total{$hpc_selector}[$rate_window]))' },
-    { kind: 'memory_rss', title: 'HPC RSS 内存兼容', enabled: true, query: 'sum by ($job_id_label) (hpc_job_memory_rss_bytes{$hpc_selector})' },
-    { kind: 'read', title: 'HPC 读取兼容', enabled: true, query: 'sum by ($job_id_label) (rate(hpc_job_io_read_bytes_total{$hpc_selector}[$rate_window]))' },
-    { kind: 'write', title: 'HPC 写入兼容', enabled: true, query: 'sum by ($job_id_label) (rate(hpc_job_io_write_bytes_total{$hpc_selector}[$rate_window]))' },
-    { kind: 'processes', title: 'HPC 进程数兼容', enabled: true, query: 'sum by ($job_id_label) (hpc_job_processes{$hpc_selector})' },
-    { kind: 'hpc_info', title: 'HPC 标签信息兼容', enabled: true, query: 'max by ($job_id_label,$user_label,$node_label,$role_label) (hpc_job_processes{$hpc_selector})' },
-    { kind: 'slurm_info', title: '旧 Slurm 程序信息兼容', enabled: true, query: 'max by ($job_id_label,$user_label,$node_label,$role_label,jobname,state,program,source) (slurm_real_program_local_job_info{$hpc_selector})' },
-  ]
-}
-
 function addQuery() {
-  config.queries.push({ kind: 'custom', title: '自定义查询', enabled: true, query: '', description: '' })
+  config.queries.push({ kind: 'custom', variable_key: '', title: '自定义查询', enabled: true, query: '', description: '' })
   syncVisualToJSON()
 }
 
@@ -634,9 +665,28 @@ function restoreDefaultDerivedFields() {
 }
 
 function handleQueryKindChange(row: JobQueryConfig) {
+  const variable = knownQueryKinds.value.find((item) => item.kind === row.kind)?.variable
+  if (variable && !row.variable_key) {
+    row.variable_key = variable.key
+    applyQueryVariable(row)
+    return
+  }
   if (!row.title || row.title === '自定义查询') {
     row.title = defaultQueryTitle(row.kind)
   }
+  syncVisualToJSON()
+}
+
+function applyQueryVariable(row: JobQueryConfig) {
+  const variable = knownQueryVariables.value.find((item) => item.key === row.variable_key)
+  if (!variable) {
+    syncVisualToJSON()
+    return
+  }
+  row.kind = String(variable.config?.kind || row.kind || variable.key)
+  row.title = variable.name
+  row.query = String(variable.config?.query || '')
+  row.description = variable.description || ''
   syncVisualToJSON()
 }
 

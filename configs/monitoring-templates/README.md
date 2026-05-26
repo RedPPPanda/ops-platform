@@ -48,7 +48,7 @@
 - `job_panel.config.job_monitoring` 用于作业监控页配置，支持 `idle_cpu_usage_percent`、`overloaded_cpu_usage_percent`、`show_unbounded_memory`、`columns` 和 `queries`。
 - `job_monitoring.columns` 支持 `tooltip_template` 和 `tooltip_variables`。`tooltip_template` 配置文案结构，`tooltip_variables` 配置变量名、来源字段、格式和列表分隔符，例如 `{"name":"items","source":"nodes","format":"list","join":", "}` 后可在模板中使用 `{{items}}`。
 - `job_monitoring.derived_fields` 用于定义作业明细派生字段，例如 `health`、`health_message`、`allocation_help`。支持按字段条件匹配后输出固定值或模板文案，模板变量格式为 `{{cpu|cores}}`、`{{allocated_cpu|cores}}`、`{{cpu_usage_percent|percent}}`。
-- `job_monitoring.queries` 定义作业明细聚合用的 PromQL，每项包含 `kind`、`title`、`query`、`enabled`、`description`；后端按 `kind` 将多条查询结果归并到同一个 Job。
+- `job_monitoring.queries` 定义作业明细聚合用的数据来源。新配置优先保存 `variable_key`，由平台变量提供 `kind`、`title`、`query`、`description`；后端按 `kind` 将多条查询结果归并到同一个 Job。
 - 作业查询支持变量：`$cluster`、`$rate_window`、`$job_id_label`、`$user_label`、`$node_label`、`$role_label`、`$hpc_selector`、`$unified_selector`、`$unified_node_selector`。
 
 新模板文件只维护 `blocks`。历史数据库里的旧 `panels/trends` 会在后端启动迁移中一次性转成 `blocks`，后续不再作为运行时配置格式维护。

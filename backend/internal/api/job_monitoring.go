@@ -54,6 +54,7 @@ type JobMonitoringTooltipVariable struct {
 
 type JobMonitoringQuery struct {
 	Kind        string `json:"kind"`
+	VariableKey string `json:"variable_key,omitempty"`
 	Title       string `json:"title"`
 	Query       string `json:"query"`
 	Enabled     bool   `json:"enabled"`
@@ -606,23 +607,116 @@ func parseJobMonitoringQueries(raw any) []JobMonitoringQuery {
 		if !ok {
 			continue
 		}
-		kind := configText(item, "kind")
-		query := configText(item, "query")
+		queryConfig := resolveJobMonitoringQueryConfig(configText(item, "variable_key"), configText(item, "kind"), configText(item, "query"))
+		kind := defaultString(configText(item, "kind"), queryConfig.Kind)
+		query := defaultString(queryConfig.Query, configText(item, "query"))
 		if kind == "" || query == "" {
 			continue
 		}
 		queries = append(queries, JobMonitoringQuery{
 			Kind:        kind,
-			Title:       defaultString(configText(item, "title"), defaultJobMonitoringQueryTitle(kind)),
+			VariableKey: queryConfig.VariableKey,
+			Title:       defaultString(queryConfig.Title, defaultString(configText(item, "title"), defaultJobMonitoringQueryTitle(kind))),
 			Query:       query,
 			Enabled:     configBool(item, "enabled", true),
-			Description: configText(item, "description"),
+			Description: defaultString(queryConfig.Description, configText(item, "description")),
 		})
 	}
 	if len(queries) == 0 {
 		return defaults
 	}
 	return queries
+}
+
+type jobMonitoringQueryVariable struct {
+	Kind        string
+	VariableKey string
+	Title       string
+	Query       string
+	Description string
+	Order       int
+}
+
+func resolveJobMonitoringQueryConfig(variableKey string, kind string, query string) jobMonitoringQueryVariable {
+	variableKey = strings.TrimSpace(variableKey)
+	if variableKey != "" {
+		if item, ok := jobMonitoringQueryVariableByKey(variableKey); ok {
+			return item
+		}
+	}
+	if kind != "" {
+		if item, ok := jobMonitoringQueryVariableByKind(kind); ok {
+			return item
+		}
+	}
+	if query != "" {
+		if item, ok := jobMonitoringQueryVariableByQuery(query); ok {
+			return item
+		}
+	}
+	return jobMonitoringQueryVariable{}
+}
+
+func jobMonitoringQueryVariableByKey(key string) (jobMonitoringQueryVariable, bool) {
+	var variable models.PlatformVariable
+	if err := database.DB.Where("enabled = ? AND key = ?", true, key).First(&variable).Error; err != nil {
+		return jobMonitoringQueryVariable{}, false
+	}
+	item := jobMonitoringQueryVariableFromPlatformVariable(variable)
+	return item, item.Kind != "" && item.Query != ""
+}
+
+func jobMonitoringQueryVariableByKind(kind string) (jobMonitoringQueryVariable, bool) {
+	var variable models.PlatformVariable
+	if err := database.DB.
+		Where("enabled = ? AND source_type = ? AND config->>'display_section' = ? AND config->>'kind' = ?", true, "job_monitoring", "job_query", kind).
+		First(&variable).Error; err != nil {
+		return jobMonitoringQueryVariable{}, false
+	}
+	item := jobMonitoringQueryVariableFromPlatformVariable(variable)
+	return item, item.Kind != "" && item.Query != ""
+}
+
+func jobMonitoringQueryVariableByQuery(query string) (jobMonitoringQueryVariable, bool) {
+	normalized := normalizePromQLForJobQuery(query)
+	if normalized == "" {
+		return jobMonitoringQueryVariable{}, false
+	}
+	for _, item := range jobMonitoringQueryVariables() {
+		if normalizePromQLForJobQuery(item.Query) == normalized {
+			return item, true
+		}
+	}
+	return jobMonitoringQueryVariable{}, false
+}
+
+func jobMonitoringQueryVariableFromPlatformVariable(variable models.PlatformVariable) jobMonitoringQueryVariable {
+	return jobMonitoringQueryVariable{
+		Kind:        configString(variable.Config, "kind", ""),
+		VariableKey: variable.Key,
+		Title:       defaultString(variable.Name, configString(variable.Config, "title", "")),
+		Query:       configString(variable.Config, "query", ""),
+		Description: defaultString(variable.Description, configString(variable.Config, "description", "")),
+		Order:       configInt(variable.Config, "display_order", variable.Priority),
+	}
+}
+
+func jobMonitoringQueryVariables() []jobMonitoringQueryVariable {
+	var variables []models.PlatformVariable
+	if err := database.DB.Where("enabled = ? AND source_type = ? AND config->>'display_section' = ?", true, "job_monitoring", "job_query").
+		Order("(config->>'display_order')::int ASC, priority ASC, id ASC").
+		Find(&variables).Error; err != nil {
+		return nil
+	}
+	items := make([]jobMonitoringQueryVariable, 0, len(variables))
+	for _, variable := range variables {
+		item := jobMonitoringQueryVariableFromPlatformVariable(variable)
+		if item.Kind == "" || item.Query == "" {
+			continue
+		}
+		items = append(items, item)
+	}
+	return items
 }
 
 func parseJobMonitoringDerivedFields(raw any) []JobMonitoringDerivedField {
@@ -985,6 +1079,20 @@ func defaultJobMonitoringDerivedFields() []JobMonitoringDerivedField {
 }
 
 func defaultJobMonitoringQueries() []JobMonitoringQuery {
+	if variables := jobMonitoringQueryVariables(); len(variables) > 0 {
+		queries := make([]JobMonitoringQuery, 0, len(variables))
+		for _, variable := range variables {
+			queries = append(queries, JobMonitoringQuery{
+				Kind:        variable.Kind,
+				VariableKey: variable.VariableKey,
+				Title:       variable.Title,
+				Query:       variable.Query,
+				Enabled:     true,
+				Description: variable.Description,
+			})
+		}
+		return queries
+	}
 	return []JobMonitoringQuery{
 		{Kind: "cluster_info", Title: "Slurm 作业信息", Enabled: true, Description: "补充 Job 名称、用户、状态、分区", Query: `max by (job_id,job_name,user,state,partition,reason) (cluster_ext_slurm_job_info{$unified_selector})`},
 		{Kind: "cluster_state", Title: "Slurm 作业状态", Enabled: true, Description: "补充调度状态", Query: `max by (job_id,user,state,partition) (cluster_ext_slurm_job_state{$unified_selector})`},
@@ -1016,6 +1124,10 @@ func defaultJobMonitoringQueries() []JobMonitoringQuery {
 		{Kind: "hpc_info", Title: "HPC 标签信息兼容", Enabled: true, Query: `max by ($job_id_label,$user_label,$node_label,$role_label) (hpc_job_processes{$hpc_selector})`},
 		{Kind: "slurm_info", Title: "旧 Slurm 程序信息兼容", Enabled: true, Query: `max by ($job_id_label,$user_label,$node_label,$role_label,jobname,state,program,source) (slurm_real_program_local_job_info{$hpc_selector})`},
 	}
+}
+
+func normalizePromQLForJobQuery(query string) string {
+	return strings.Join(strings.Fields(strings.TrimSpace(query)), " ")
 }
 
 func defaultJobMonitoringQueryTitle(kind string) string {
