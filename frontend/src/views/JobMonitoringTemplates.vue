@@ -176,6 +176,47 @@
                   </el-table>
                 </div>
               </el-tab-pane>
+              <el-tab-pane label="聚合规则" name="aggregation">
+                <div class="section-header">
+                  <span>查询结果如何合并成作业</span>
+                  <div class="section-actions">
+                    <el-button size="small" type="primary" @click="addAggregationRule">新增规则</el-button>
+                    <el-button size="small" @click="restoreDefaultAggregationRules">恢复默认规则</el-button>
+                  </div>
+                </div>
+                <div class="table-scroll">
+                  <el-table :data="config.aggregation_rules" border size="small" row-key="kind" class="config-table aggregation-table" :fit="false">
+                  <el-table-column prop="variable_key" label="规则变量" width="300" fixed="left">
+                    <template #default="{ row }">
+                      <el-select v-model="row.variable_key" filterable clearable class="full-width" @change="applyAggregationVariable(row)">
+                        <el-option v-for="item in knownAggregationKinds" :key="item.variable.key" :label="`${item.variable.name}（${item.variable.key}）`" :value="item.variable.key" />
+                      </el-select>
+                    </template>
+                  </el-table-column>
+                  <el-table-column prop="kind" label="Kind" width="180">
+                    <template #default="{ row }">
+                      <el-select v-model="row.kind" filterable allow-create default-first-option class="full-width" :disabled="Boolean(row.variable_key)" @change="handleAggregationKindChange(row)">
+                        <el-option v-for="item in knownAggregationKinds" :key="item.kind" :label="`${item.kind} / ${item.title}`" :value="item.kind" />
+                      </el-select>
+                    </template>
+                  </el-table-column>
+                  <el-table-column prop="title" label="名称" width="220">
+                    <template #default="{ row }"><el-input v-model="row.title" :disabled="Boolean(row.variable_key)" @input="syncVisualToJSON" /></template>
+                  </el-table-column>
+                  <el-table-column prop="actions_text" label="动作配置" width="640">
+                    <template #default="{ row }">
+                      <el-input v-model="row.actions_text" type="textarea" :autosize="{ minRows: 2, maxRows: 8 }" :disabled="Boolean(row.variable_key)" @input="syncVisualToJSON" />
+                    </template>
+                  </el-table-column>
+                  <el-table-column prop="description" label="说明" width="280">
+                    <template #default="{ row }"><el-input v-model="row.description" :disabled="Boolean(row.variable_key)" @input="syncVisualToJSON" /></template>
+                  </el-table-column>
+                  <el-table-column label="操作" width="88" fixed="right">
+                    <template #default="{ $index }"><el-button size="small" type="danger" @click="removeAggregationRule($index)">删除</el-button></template>
+                  </el-table-column>
+                  </el-table>
+                </div>
+              </el-tab-pane>
             </el-tabs>
           </div>
         </el-tab-pane>
@@ -220,6 +261,24 @@ interface JobQueryConfig {
   description?: string
 }
 
+interface AggregationActionConfig {
+  op: string
+  target?: string
+  label?: string
+  value?: string
+  source?: string
+  accuracy?: string
+}
+
+interface AggregationRuleConfig {
+  kind: string
+  variable_key?: string
+  title: string
+  description?: string
+  actions: AggregationActionConfig[]
+  actions_text: string
+}
+
 interface DerivedRuleConfig {
   field?: string
   operator?: string
@@ -244,6 +303,7 @@ interface JobConfig {
   show_unbounded_memory: boolean
   columns: JobColumnConfig[]
   queries: JobQueryConfig[]
+  aggregation_rules: AggregationRuleConfig[]
   derived_fields: DerivedFieldConfig[]
 }
 
@@ -264,7 +324,7 @@ const formatterOptions = [
 ]
 const configText = ref('')
 const editorMode = ref<'visual' | 'json'>('visual')
-const activeConfigTab = ref<'columns' | 'derived' | 'queries'>('columns')
+const activeConfigTab = ref<'columns' | 'derived' | 'queries' | 'aggregation'>('columns')
 const configTabScrollTop = ref(0)
 
 const currentTemplate = computed(() => templates.value.find((item) => item.id === selectedTemplateID.value))
@@ -281,6 +341,18 @@ const knownQueryVariables = computed(() =>
 )
 const knownQueryKinds = computed<Array<{ kind: string; title: string; variable: PlatformVariableItem }>>(() =>
   knownQueryVariables.value.map((item) => ({
+    kind: String(item.config?.kind || item.key),
+    title: item.name,
+    variable: item,
+  })),
+)
+const knownAggregationVariables = computed(() =>
+  platformVariables.value
+    .filter((item) => item.config?.display_section === 'job_aggregation' && Array.isArray(item.config?.actions))
+    .sort((left, right) => variableDisplayOrder(left) - variableDisplayOrder(right)),
+)
+const knownAggregationKinds = computed<Array<{ kind: string; title: string; variable: PlatformVariableItem }>>(() =>
+  knownAggregationVariables.value.map((item) => ({
     kind: String(item.config?.kind || item.key),
     title: item.name,
     variable: item,
@@ -397,6 +469,19 @@ function serializedConfig() {
       }
       return query
     }),
+    aggregation_rules: config.aggregation_rules.map((item) => {
+      const rule: Record<string, unknown> = {
+        kind: item.kind,
+      }
+      if (item.variable_key) {
+        rule.variable_key = item.variable_key
+      } else {
+        rule.title = item.title
+        rule.description = item.description || ''
+        rule.actions = parseAggregationActionsText(item.actions_text, item.actions)
+      }
+      return rule
+    }),
   }
 }
 
@@ -409,6 +494,7 @@ function normalizeConfig(raw: unknown): JobConfig {
     show_unbounded_memory: typeof source.show_unbounded_memory === 'boolean' ? source.show_unbounded_memory : defaults.show_unbounded_memory,
     columns: normalizeColumns(Array.isArray(source.columns) ? source.columns : defaultColumns()),
     queries: normalizeQueries(Array.isArray(source.queries) ? source.queries : defaultQueries()),
+    aggregation_rules: normalizeAggregationRules(Array.isArray(source.aggregation_rules) ? source.aggregation_rules : defaultAggregationRules()),
     derived_fields: [],
   }
 }
@@ -432,6 +518,46 @@ function normalizeQueries(rawQueries: unknown[]) {
     })
   }
   return queries.length ? queries : defaultQueries()
+}
+
+function normalizeAggregationRules(rawRules: unknown[]) {
+  const rules: AggregationRuleConfig[] = []
+  for (const raw of rawRules) {
+    if (!raw || typeof raw !== 'object') continue
+    const item = raw as Record<string, unknown>
+    const variableKey = String(item.variable_key || '')
+    const variable = knownAggregationVariables.value.find((entry) => entry.key === variableKey)
+    const kind = String(item.kind || variable?.config?.kind || '')
+    if (!kind && !variableKey) continue
+    const actions = normalizeAggregationActions(Array.isArray(item.actions) ? item.actions : Array.isArray(variable?.config?.actions) ? variable.config.actions : [])
+    rules.push({
+      kind,
+      variable_key: variableKey,
+      title: String(item.title || variable?.name || defaultAggregationTitle(kind)),
+      description: String(item.description || variable?.description || ''),
+      actions,
+      actions_text: JSON.stringify(actions, null, 2),
+    })
+  }
+  return rules.length ? rules : defaultAggregationRules()
+}
+
+function normalizeAggregationActions(rawActions: unknown[]) {
+  const actions: AggregationActionConfig[] = []
+  for (const raw of rawActions) {
+    if (!raw || typeof raw !== 'object') continue
+    const item = raw as Record<string, unknown>
+    const op = String(item.op || '')
+    if (!op) continue
+    const next: AggregationActionConfig = { op }
+    for (const key of ['target', 'label', 'value', 'source', 'accuracy'] as const) {
+      if (item[key] !== undefined && item[key] !== null && String(item[key]) !== '') {
+        next[key] = String(item[key])
+      }
+    }
+    actions.push(next)
+  }
+  return actions
 }
 
 function normalizeColumns(rawColumns: unknown[]) {
@@ -466,6 +592,7 @@ function defaultConfig(): JobConfig {
     show_unbounded_memory: false,
     columns: defaultColumns(),
     queries: defaultQueries(),
+    aggregation_rules: defaultAggregationRules(),
     derived_fields: [],
   }
 }
@@ -477,6 +604,7 @@ function emptyConfig(): JobConfig {
     show_unbounded_memory: false,
     columns: [],
     queries: [],
+    aggregation_rules: [],
     derived_fields: [],
   }
 }
@@ -505,6 +633,20 @@ function defaultQueries(): JobQueryConfig[] {
     enabled: variable.config?.display_enabled !== false,
     description: variable.description || '',
   }))
+}
+
+function defaultAggregationRules(): AggregationRuleConfig[] {
+  return knownAggregationVariables.value.map((variable) => {
+    const actions = normalizeAggregationActions(Array.isArray(variable.config?.actions) ? variable.config.actions : [])
+    return {
+      kind: String(variable.config?.kind || variable.key),
+      variable_key: variable.key,
+      title: variable.name,
+      description: variable.description || '',
+      actions,
+      actions_text: JSON.stringify(actions, null, 2),
+    }
+  })
 }
 
 function addColumn() {
@@ -571,6 +713,49 @@ function removeQuery(index: number) {
 
 function restoreDefaultQueries() {
   config.queries = defaultQueries()
+  syncVisualToJSON()
+}
+
+function addAggregationRule() {
+  config.aggregation_rules.push({ kind: 'custom', variable_key: '', title: '自定义聚合规则', description: '', actions: [], actions_text: '[]' })
+  syncVisualToJSON()
+}
+
+function removeAggregationRule(index: number) {
+  config.aggregation_rules.splice(index, 1)
+  syncVisualToJSON()
+}
+
+function restoreDefaultAggregationRules() {
+  config.aggregation_rules = defaultAggregationRules()
+  syncVisualToJSON()
+}
+
+function handleAggregationKindChange(row: AggregationRuleConfig) {
+  const variable = knownAggregationKinds.value.find((item) => item.kind === row.kind)?.variable
+  if (variable && !row.variable_key) {
+    row.variable_key = variable.key
+    applyAggregationVariable(row)
+    return
+  }
+  if (!row.title || row.title === '自定义聚合规则') {
+    row.title = defaultAggregationTitle(row.kind)
+  }
+  syncVisualToJSON()
+}
+
+function applyAggregationVariable(row: AggregationRuleConfig) {
+  const variable = knownAggregationVariables.value.find((item) => item.key === row.variable_key)
+  if (!variable) {
+    syncVisualToJSON()
+    return
+  }
+  const actions = normalizeAggregationActions(Array.isArray(variable.config?.actions) ? variable.config.actions : [])
+  row.kind = String(variable.config?.kind || row.kind || variable.key)
+  row.title = variable.name
+  row.description = variable.description || ''
+  row.actions = actions
+  row.actions_text = JSON.stringify(actions, null, 2)
   syncVisualToJSON()
 }
 
@@ -692,6 +877,21 @@ function applyQueryVariable(row: JobQueryConfig) {
 
 function defaultQueryTitle(kind: string) {
   return knownQueryKinds.value.find((item) => item.kind === kind)?.title || kind
+}
+
+function defaultAggregationTitle(kind: string) {
+  return knownAggregationKinds.value.find((item) => item.kind === kind)?.title || kind
+}
+
+function parseAggregationActionsText(text: string, fallback: AggregationActionConfig[]) {
+  try {
+    const parsed = JSON.parse(text || '[]')
+    if (!Array.isArray(parsed)) return fallback
+    const actions = normalizeAggregationActions(parsed)
+    return actions.length ? actions : fallback
+  } catch {
+    return fallback
+  }
 }
 
 function defaultColumnTitle(key: string) {
@@ -950,6 +1150,10 @@ onMounted(loadData)
 
 .query-table {
   min-width: 1396px;
+}
+
+.aggregation-table {
+  min-width: 1716px;
 }
 
 .table-scroll :deep(.el-textarea__inner) {

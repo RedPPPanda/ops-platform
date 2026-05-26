@@ -644,7 +644,7 @@ func (jobMonitoringVariableSource) Preview(ctx context.Context, variable models.
 	if err := fillJobMonitoringResponse(ginCtx, dataSource, cluster, jobConfig, configString(variable.Config, "user", ""), configString(variable.Config, "node", ""), sortBy, sortOrder, 1, opts.Limit, &response); err != nil {
 		return nil, nil, err
 	}
-	field := configString(variable.Config, "field", "")
+	field := jobPreviewFieldForVariable(variable)
 	if field == "" {
 		return nil, nil, fmt.Errorf("config.field is required")
 	}
@@ -670,6 +670,57 @@ func (jobMonitoringVariableSource) Preview(ctx context.Context, variable models.
 		samples = append(samples, platformVariableSample(variable, &clusterID, nil, "job", item.JobID, labels, number, text, boolValue, observedAt))
 	}
 	return samples, defaultPlatformVariablePreviewColumns(), nil
+}
+
+func jobPreviewFieldForVariable(variable models.PlatformVariable) string {
+	if field := configString(variable.Config, "field", ""); field != "" {
+		return field
+	}
+	if field := configString(variable.Config, "preview_field", ""); field != "" {
+		return field
+	}
+	switch configString(variable.Config, "kind", "") {
+	case "cpu":
+		return "cpu"
+	case "memory_cgroup", "memory_rss":
+		return "memory"
+	case "read":
+		return "read_bps"
+	case "write":
+		return "write_bps"
+	case "processes":
+		return "processes"
+	case "allocated_cpu":
+		return "allocated_cpu"
+	case "allocated_memory":
+		return "allocated_memory"
+	case "allocated_gpu":
+		return "allocated_gpu"
+	case "gpu_memory", "gpu_process_memory":
+		return "gpu_memory"
+	case "gpu_processes":
+		return "gpu_processes"
+	case "submit_time":
+		return "submit_time"
+	case "start_time":
+		return "start_time"
+	case "elapsed_seconds":
+		return "elapsed_seconds"
+	case "queue_seconds":
+		return "queue_seconds"
+	case "time_limit_seconds":
+		return "time_limit_seconds"
+	case "time_left_seconds":
+		return "time_left_seconds"
+	case "cluster_info", "hpc_info", "slurm_info", "program_info":
+		return "job_name"
+	case "cluster_state":
+		return "state"
+	case "gpu_info":
+		return "gpu_indexes"
+	default:
+		return "job_id"
+	}
 }
 
 type nodeHealthVariableSource struct{}
@@ -771,7 +822,21 @@ func jobMonitoringVariableLineage(variable models.PlatformVariable) []PlatformVa
 			VariableKey: variable.Key,
 			Kind:        configString(variable.Config, "kind", ""),
 			Query:       configString(variable.Config, "query", ""),
-			Description: "这是作业聚合的输入查询。kind 决定查询结果如何合并到 Job 对象。",
+			Description: "这是作业聚合的输入查询。kind 会匹配作业监控模板里的聚合规则；聚合规则决定查询样本写入 Job 对象的哪个字段。",
+		})
+		if aggregation := jobAggregationRuleLineage(configString(variable.Config, "kind", "")); aggregation != nil {
+			lineage = append(lineage, *aggregation)
+		}
+		return lineage
+	}
+	if section == "job_aggregation" {
+		lineage = append(lineage, PlatformVariableLineageItem{
+			Stage:       "job_aggregation_rule",
+			Title:       defaultString(variable.Name, variable.Key),
+			VariableKey: variable.Key,
+			Kind:        configString(variable.Config, "kind", ""),
+			Query:       jobAggregationRuleSummary(variable.Config["actions"]),
+			Description: "这是作业聚合规则变量。作业监控模板通过 variable_key 引用它，用 actions 声明查询样本如何写入 Job 字段、标签集合或观测时间。",
 		})
 		return lineage
 	}
@@ -795,14 +860,53 @@ func jobMonitoringVariableLineage(variable models.PlatformVariable) []PlatformVa
 		if derived := jobDerivedFieldLineage(field); derived != nil {
 			lineage = append(lineage, *derived)
 		}
-		lineage = append(lineage, PlatformVariableLineageItem{
-			Stage:       "backend_aggregation",
-			Title:       "后端聚合处理",
-			Description: "后端按 job_id 分组，按 query kind 合并 CPU、内存、IO、GPU、Slurm 申请量、节点和程序标签，然后计算派生字段。当前合并规则在 job_monitoring.go 的 applyJobMetricSample、applyJobAllocation、applyJobDerivedFields 中实现。",
-		})
+		for _, rule := range defaultJobMonitoringAggregationRules() {
+			lineage = append(lineage, PlatformVariableLineageItem{
+				Stage:       "job_aggregation_rule",
+				Title:       defaultString(rule.Title, rule.Kind),
+				VariableKey: rule.VariableKey,
+				Kind:        rule.Kind,
+				Query:       jobAggregationActionsSummary(rule.Actions),
+				Description: defaultString(rule.Description, "作业监控模板通过该规则把同 kind 的查询样本合并到 Job 对象。"),
+			})
+		}
 		return lineage
 	}
 	return lineage
+}
+
+func jobAggregationRuleLineage(kind string) *PlatformVariableLineageItem {
+	if kind == "" {
+		return nil
+	}
+	for _, rule := range defaultJobMonitoringAggregationRules() {
+		if rule.Kind != kind {
+			continue
+		}
+		return &PlatformVariableLineageItem{
+			Stage:       "job_aggregation_rule",
+			Title:       defaultString(rule.Title, rule.Kind),
+			VariableKey: rule.VariableKey,
+			Kind:        rule.Kind,
+			Query:       jobAggregationActionsSummary(rule.Actions),
+			Description: defaultString(rule.Description, "作业监控模板通过该规则把同 kind 的查询样本合并到 Job 对象。"),
+		}
+	}
+	return nil
+}
+
+func jobAggregationRuleSummary(raw any) string {
+	return jobAggregationActionsSummary(parseJobMonitoringAggregationActions(raw))
+}
+
+func jobAggregationActionsSummary(actions []JobMonitoringAggregationAction) string {
+	if len(actions) == 0 {
+		return ""
+	}
+	if bytes, err := json.Marshal(actions); err == nil {
+		return string(bytes)
+	}
+	return ""
 }
 
 func jobDerivedFieldLineage(field string) *PlatformVariableLineageItem {
@@ -851,7 +955,10 @@ func platformVariablePreviewMessage(variable models.PlatformVariable, samples []
 			return "该变量从作业监控聚合后的 Job 明细字段读取，不直接执行单独的 PromQL。"
 		}
 		if configString(variable.Config, "display_section", "") == "job_query" {
-			return "该变量作为作业监控查询源参与 Job 聚合，预览展示聚合后的字段样本。"
+			return "该变量作为作业监控查询源参与 Job 聚合，预览展示聚合后的字段样本；具体如何合并由同 kind 的聚合规则变量控制。"
+		}
+		if configString(variable.Config, "display_section", "") == "job_aggregation" {
+			return "该变量定义作业监控聚合动作，不直接查询 Prometheus；预览展示应用聚合后的作业样本。"
 		}
 	case "node_health":
 		return "该变量从节点健康表格列读取，查询逻辑由节点健康模板列和平台变量共同决定。"

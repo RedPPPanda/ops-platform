@@ -78,13 +78,31 @@ type JobMonitoringDerivedRule struct {
 	Template string `json:"template,omitempty"`
 }
 
+type JobMonitoringAggregationRule struct {
+	Kind        string                           `json:"kind"`
+	VariableKey string                           `json:"variable_key,omitempty"`
+	Title       string                           `json:"title,omitempty"`
+	Description string                           `json:"description,omitempty"`
+	Actions     []JobMonitoringAggregationAction `json:"actions,omitempty"`
+}
+
+type JobMonitoringAggregationAction struct {
+	Op       string `json:"op"`
+	Target   string `json:"target,omitempty"`
+	Label    string `json:"label,omitempty"`
+	Value    string `json:"value,omitempty"`
+	Source   string `json:"source,omitempty"`
+	Accuracy string `json:"accuracy,omitempty"`
+}
+
 type JobMonitoringViewConfig struct {
-	IdleCPUUsagePercent       float64                     `json:"idle_cpu_usage_percent"`
-	OverloadedCPUUsagePercent float64                     `json:"overloaded_cpu_usage_percent"`
-	ShowUnboundedMemory       bool                        `json:"show_unbounded_memory"`
-	Columns                   []JobMonitoringColumn       `json:"columns"`
-	Queries                   []JobMonitoringQuery        `json:"queries"`
-	DerivedFields             []JobMonitoringDerivedField `json:"derived_fields"`
+	IdleCPUUsagePercent       float64                        `json:"idle_cpu_usage_percent"`
+	OverloadedCPUUsagePercent float64                        `json:"overloaded_cpu_usage_percent"`
+	ShowUnboundedMemory       bool                           `json:"show_unbounded_memory"`
+	Columns                   []JobMonitoringColumn          `json:"columns"`
+	Queries                   []JobMonitoringQuery           `json:"queries"`
+	DerivedFields             []JobMonitoringDerivedField    `json:"derived_fields"`
+	AggregationRules          []JobMonitoringAggregationRule `json:"aggregation_rules"`
 }
 
 type JobMonitoringItem struct {
@@ -149,15 +167,16 @@ type JobMonitoringResponse struct {
 }
 
 type jobMetricConfig struct {
-	JobIDLabel    string
-	UserLabel     string
-	NodeLabel     string
-	RoleLabel     string
-	RateWindow    string
-	CacheTTL      time.Duration
-	View          JobMonitoringViewConfig
-	Queries       []JobMonitoringQuery
-	DerivedFields []JobMonitoringDerivedField
+	JobIDLabel       string
+	UserLabel        string
+	NodeLabel        string
+	RoleLabel        string
+	RateWindow       string
+	CacheTTL         time.Duration
+	View             JobMonitoringViewConfig
+	Queries          []JobMonitoringQuery
+	DerivedFields    []JobMonitoringDerivedField
+	AggregationRules map[string]JobMonitoringAggregationRule
 }
 
 type jobAggregation struct {
@@ -275,7 +294,7 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 			return err
 		}
 		for _, sample := range result.Data.Result {
-			applyJobMetricSample(groups, config, item.Kind, sample, gpuDevices)
+			applyJobMetricSample(groups, config, item.Kind, sample, gpuDevices, config.AggregationRules[item.Kind])
 			if observedAt := prometheusSampleTimestamp(sample); observedAt != nil {
 				if response.ObservedAt == nil || observedAt.After(*response.ObservedAt) {
 					response.ObservedAt = observedAt
@@ -359,7 +378,7 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 	return nil
 }
 
-func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricConfig, kind string, sample PrometheusQueryResult, gpuDevices map[string]gpuDeviceSnapshot) {
+func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricConfig, kind string, sample PrometheusQueryResult, gpuDevices map[string]gpuDeviceSnapshot, rule JobMonitoringAggregationRule) {
 	jobID := strings.TrimSpace(sample.Metric[config.JobIDLabel])
 	if jobID == "" {
 		jobID = strings.TrimSpace(sample.Metric["job_id"])
@@ -399,106 +418,65 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 		}
 	}
 
-	value := prometheusSampleValue(sample)
-	switch kind {
-	case "cpu":
-		group.item.CPU = value
-		group.touched = true
-	case "memory_cgroup":
-		group.item.Memory = value
-		group.touched = true
-	case "memory_rss":
-		if group.item.Memory <= 0 {
-			group.item.Memory = value
-		}
-		group.touched = true
-	case "read":
-		group.item.ReadBPS = value
-		group.touched = true
-	case "write":
-		group.item.WriteBPS = value
-		group.touched = true
-	case "processes":
-		group.item.Processes = value
-		group.touched = true
-	case "allocated_gpu":
-		allocatedGPU := value
-		group.item.AllocatedGPU = &allocatedGPU
-		group.touched = true
-	case "gpu_memory":
-		group.item.GPUMemory = value
-		group.touched = true
-	case "gpu_process_memory":
-		if group.item.GPUMemory <= 0 {
-			group.item.GPUMemory = value
-		}
-		group.touched = true
-	case "gpu_processes":
-		group.item.GPUProcesses = value
-		group.touched = true
-	case "allocated_cpu":
+	if len(rule.Actions) == 0 {
+		rule = fallbackJobAggregationRule(kind)
+	}
+	for _, action := range rule.Actions {
+		applyJobAggregationAction(group, config, kind, sample, prometheusSampleValue(sample), gpuDevices, action)
+	}
+}
+
+func applyJobAggregationAction(group *jobAggregation, config jobMetricConfig, kind string, sample PrometheusQueryResult, value float64, gpuDevices map[string]gpuDeviceSnapshot, action JobMonitoringAggregationAction) {
+	switch strings.TrimSpace(action.Op) {
+	case "set_number":
+		setJobNumberField(&group.item, action.Target, value, false)
+	case "set_number_if_zero":
+		setJobNumberField(&group.item, action.Target, value, true)
+	case "set_pointer":
+		setJobPointerField(&group.item, action.Target, value)
+	case "set_allocated_cpu":
 		allocatedCPU := value
 		group.item.AllocatedCPU = &allocatedCPU
-		group.item.AllocationSource = "cluster_ext_slurm_job_cpus_requested"
-		group.item.AllocationAccuracy = "job"
+		group.item.AllocationSource = defaultString(action.Source, "cluster_ext_slurm_job_cpus_requested")
+		group.item.AllocationAccuracy = defaultString(action.Accuracy, "job")
 		if allocatedCPU > 0 && group.item.CPU > 0 {
 			usage := group.item.CPU / allocatedCPU * 100
 			group.item.CPUUsagePercent = &usage
 		}
-		group.touched = true
-	case "allocated_memory":
+	case "set_allocated_memory":
 		allocatedMemory := value
 		group.item.AllocatedMemory = &allocatedMemory
 		group.item.MemoryLimitSet = allocatedMemory > 0
-		group.touched = true
-	case "submit_time":
-		group.item.SubmitTime = unixSecondsTime(value)
-		group.touched = true
-	case "start_time":
-		group.item.StartTime = unixSecondsTime(value)
-		group.touched = true
-	case "elapsed_seconds":
-		group.item.ElapsedSeconds = finitePointer(value)
-		group.touched = true
-	case "queue_seconds":
-		group.item.QueueSeconds = finitePointer(value)
-		group.touched = true
-	case "time_limit_seconds":
-		group.item.TimeLimitSeconds = finitePointer(value)
-		group.touched = true
-	case "time_left_seconds":
-		group.item.TimeLeftSeconds = finitePointer(value)
-		group.touched = true
-	case "hpc_info", "slurm_info", "cluster_info", "cluster_state", "program_info", "gpu_info":
-		if node := strings.TrimSpace(sample.Metric[config.NodeLabel]); node != "" {
-			group.nodes[node] = struct{}{}
+	case "set_time":
+		setJobTimeField(&group.item, action.Target, value)
+	case "set_float_pointer":
+		setJobFloatPointerField(&group.item, action.Target, value)
+	case "collect_label":
+		collectJobLabel(group, action.Target, resolveJobAggregationLabel(action.Label, config), sample)
+	case "collect_instance_hostname":
+		if node := hostnameFromInstance(sample.Metric["instance"]); node != "" {
+			collectJobSet(group, action.Target, node)
 		}
-		if node := hostnameFromInstance(sample.Metric["instance"]); node != "" && kind != "cluster_info" && kind != "cluster_state" {
-			group.nodes[node] = struct{}{}
+	case "set_string":
+		if jobAggregationSchedulerLabelUsable(kind, action.Target, sample) {
+			setJobStringField(&group.item, action.Target, strings.TrimSpace(sample.Metric[resolveJobAggregationLabel(action.Label, config)]), false)
 		}
-		if role := strings.TrimSpace(sample.Metric[config.RoleLabel]); role != "" {
-			group.roles[role] = struct{}{}
+	case "set_string_if_empty":
+		if jobAggregationSchedulerLabelUsable(kind, action.Target, sample) {
+			setJobStringField(&group.item, action.Target, strings.TrimSpace(sample.Metric[resolveJobAggregationLabel(action.Label, config)]), true)
 		}
-		schedulerInfoUsable := jobSchedulerInfoUsable(kind, sample)
-		if partition := strings.TrimSpace(sample.Metric["partition"]); schedulerInfoUsable && partition != "" {
-			group.item.Partition = partition
+	case "set_job_name_if_empty":
+		if !jobAggregationSchedulerLabelUsable(kind, "job_name", sample) {
+			return
 		}
 		jobName := strings.TrimSpace(sample.Metric["job_name"])
 		if jobName == "" {
 			jobName = strings.TrimSpace(sample.Metric["jobname"])
 		}
-		if strings.EqualFold(jobName, "job_name") {
-			jobName = ""
-		}
-		if jobName != "" && group.item.JobName == "" && (schedulerInfoUsable || kind != "cluster_info") {
+		if !strings.EqualFold(jobName, "job_name") && jobName != "" && group.item.JobName == "" {
 			group.item.JobName = jobName
 		}
-		if state := strings.TrimSpace(sample.Metric["state"]); state != "" && (schedulerInfoUsable || kind != "cluster_state") {
-			group.item.State = state
-		}
-		if program := strings.TrimSpace(sample.Metric["program"]); program != "" {
-			group.programs[program] = struct{}{}
-		}
+	case "collect_gpu_device":
 		hasDeviceIndex := false
 		if uuid := strings.TrimSpace(sample.Metric["uuid"]); uuid != "" {
 			group.gpus[uuid] = struct{}{}
@@ -512,29 +490,160 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 		if !hasDeviceIndex {
 			collectGPUIndexes(group.gpuIdx, sample.Metric["cuda_visible_devices"], sample.Metric["slurm_step_gpus"], sample.Metric["slurm_job_gpus"])
 		}
-		if process := strings.TrimSpace(sample.Metric["process"]); process != "" {
-			group.gpuProcs[process] = struct{}{}
+	case "collect_gpu_indexes":
+		collectGPUIndexes(group.gpuIdx, sample.Metric["cuda_visible_devices"], sample.Metric["slurm_step_gpus"], sample.Metric["slurm_job_gpus"])
+	case "add_source":
+		if value := strings.TrimSpace(action.Value); value != "" {
+			group.sources[value] = struct{}{}
 		}
-		if source := strings.TrimSpace(sample.Metric["source"]); source != "" {
-			group.sources[source] = struct{}{}
-		}
-		if kind == "cluster_info" || kind == "cluster_state" {
-			group.sources["cluster_ext_slurm"] = struct{}{}
-		}
-		if kind == "program_info" {
-			group.sources["node_ext_slurm_program"] = struct{}{}
-		}
-		if kind == "gpu_info" {
-			group.sources["node_ext_gpu"] = struct{}{}
-		}
-		if kind == "slurm_info" || kind == "cluster_info" || kind == "cluster_state" || kind == "program_info" || kind == "gpu_info" {
-			group.touched = true
-		}
+	case "touch":
+		group.touched = true
+	case "update_observed_at":
 		if observedAt := prometheusSampleTimestamp(sample); observedAt != nil {
 			if group.item.ObservedAt == nil || observedAt.After(*group.item.ObservedAt) {
 				group.item.ObservedAt = observedAt
 			}
 		}
+	}
+}
+
+func jobAggregationSchedulerLabelUsable(kind string, target string, sample PrometheusQueryResult) bool {
+	if kind != "cluster_info" && kind != "cluster_state" {
+		return true
+	}
+	switch target {
+	case "partition", "job_name", "state":
+		return jobSchedulerInfoUsable(kind, sample)
+	default:
+		return true
+	}
+}
+
+func setJobNumberField(item *JobMonitoringItem, target string, value float64, onlyIfZero bool) {
+	switch target {
+	case "cpu":
+		if !onlyIfZero || item.CPU <= 0 {
+			item.CPU = value
+		}
+	case "memory":
+		if !onlyIfZero || item.Memory <= 0 {
+			item.Memory = value
+		}
+	case "read_bps":
+		if !onlyIfZero || item.ReadBPS <= 0 {
+			item.ReadBPS = value
+		}
+	case "write_bps":
+		if !onlyIfZero || item.WriteBPS <= 0 {
+			item.WriteBPS = value
+		}
+	case "processes":
+		if !onlyIfZero || item.Processes <= 0 {
+			item.Processes = value
+		}
+	case "gpu_memory":
+		if !onlyIfZero || item.GPUMemory <= 0 {
+			item.GPUMemory = value
+		}
+	case "gpu_processes":
+		if !onlyIfZero || item.GPUProcesses <= 0 {
+			item.GPUProcesses = value
+		}
+	}
+}
+
+func setJobPointerField(item *JobMonitoringItem, target string, value float64) {
+	switch target {
+	case "allocated_gpu":
+		item.AllocatedGPU = &value
+	case "allocated_cpu":
+		item.AllocatedCPU = &value
+	case "allocated_memory":
+		item.AllocatedMemory = &value
+	}
+}
+
+func setJobTimeField(item *JobMonitoringItem, target string, value float64) {
+	switch target {
+	case "submit_time":
+		item.SubmitTime = unixSecondsTime(value)
+	case "start_time":
+		item.StartTime = unixSecondsTime(value)
+	}
+}
+
+func setJobFloatPointerField(item *JobMonitoringItem, target string, value float64) {
+	switch target {
+	case "elapsed_seconds":
+		item.ElapsedSeconds = finitePointer(value)
+	case "queue_seconds":
+		item.QueueSeconds = finitePointer(value)
+	case "time_limit_seconds":
+		item.TimeLimitSeconds = finitePointer(value)
+	case "time_left_seconds":
+		item.TimeLeftSeconds = finitePointer(value)
+	}
+}
+
+func setJobStringField(item *JobMonitoringItem, target string, value string, onlyIfEmpty bool) {
+	if value == "" {
+		return
+	}
+	switch target {
+	case "partition":
+		if !onlyIfEmpty || item.Partition == "" {
+			item.Partition = value
+		}
+	case "job_name":
+		if !onlyIfEmpty || item.JobName == "" {
+			item.JobName = value
+		}
+	case "state":
+		if !onlyIfEmpty || item.State == "" {
+			item.State = value
+		}
+	}
+}
+
+func collectJobLabel(group *jobAggregation, target string, label string, sample PrometheusQueryResult) {
+	if label == "" {
+		return
+	}
+	collectJobSet(group, target, strings.TrimSpace(sample.Metric[label]))
+}
+
+func collectJobSet(group *jobAggregation, target string, value string) {
+	if value == "" {
+		return
+	}
+	switch target {
+	case "nodes":
+		group.nodes[value] = struct{}{}
+	case "roles":
+		group.roles[value] = struct{}{}
+	case "programs":
+		group.programs[value] = struct{}{}
+	case "sources":
+		group.sources[value] = struct{}{}
+	case "gpu_uuids":
+		group.gpus[value] = struct{}{}
+	case "gpu_process_names":
+		group.gpuProcs[value] = struct{}{}
+	}
+}
+
+func resolveJobAggregationLabel(label string, config jobMetricConfig) string {
+	switch strings.TrimSpace(label) {
+	case "$node_label":
+		return config.NodeLabel
+	case "$role_label":
+		return config.RoleLabel
+	case "$user_label":
+		return config.UserLabel
+	case "$job_id_label":
+		return config.JobIDLabel
+	default:
+		return strings.TrimSpace(label)
 	}
 }
 
@@ -569,18 +678,21 @@ func parseJobMetricConfig(config models.JSONB, templateConfig models.JSONB) jobM
 	view := parseJobMonitoringViewConfig(templateJobConfig)
 	queries := parseJobMonitoringQueries(templateJobConfig["queries"])
 	derivedFields := parseJobMonitoringDerivedFields(templateJobConfig["derived_fields"])
+	aggregationRules := parseJobMonitoringAggregationRules(templateJobConfig["aggregation_rules"])
 	view.Queries = queries
 	view.DerivedFields = derivedFields
+	view.AggregationRules = aggregationRules
 	return jobMetricConfig{
-		JobIDLabel:    configString(jobConfig, "job_id_label", "jobid"),
-		UserLabel:     configString(jobConfig, "user_label", "user"),
-		NodeLabel:     configString(jobConfig, "node_label", "node"),
-		RoleLabel:     configString(jobConfig, "role_label", "role"),
-		RateWindow:    rateWindow,
-		CacheTTL:      time.Duration(ttlSeconds) * time.Second,
-		View:          view,
-		Queries:       queries,
-		DerivedFields: derivedFields,
+		JobIDLabel:       configString(jobConfig, "job_id_label", "jobid"),
+		UserLabel:        configString(jobConfig, "user_label", "user"),
+		NodeLabel:        configString(jobConfig, "node_label", "node"),
+		RoleLabel:        configString(jobConfig, "role_label", "role"),
+		RateWindow:       rateWindow,
+		CacheTTL:         time.Duration(ttlSeconds) * time.Second,
+		View:             view,
+		Queries:          queries,
+		DerivedFields:    derivedFields,
+		AggregationRules: jobMonitoringAggregationRuleMap(aggregationRules),
 	}
 }
 
@@ -592,6 +704,7 @@ func parseJobMonitoringViewConfig(config models.JSONB) JobMonitoringViewConfig {
 		Columns:                   parseJobMonitoringColumns(config["columns"]),
 		Queries:                   parseJobMonitoringQueries(config["queries"]),
 		DerivedFields:             parseJobMonitoringDerivedFields(config["derived_fields"]),
+		AggregationRules:          parseJobMonitoringAggregationRules(config["aggregation_rules"]),
 	}
 }
 
@@ -773,6 +886,165 @@ func parseJobMonitoringDerivedRules(raw any) []JobMonitoringDerivedRule {
 		})
 	}
 	return rules
+}
+
+func parseJobMonitoringAggregationRules(raw any) []JobMonitoringAggregationRule {
+	defaults := defaultJobMonitoringAggregationRules()
+	items, ok := raw.([]any)
+	if !ok || len(items) == 0 {
+		return defaults
+	}
+	rules := make([]JobMonitoringAggregationRule, 0, len(items))
+	for _, rawItem := range items {
+		item, ok := rawItem.(map[string]any)
+		if !ok {
+			continue
+		}
+		kind := configText(item, "kind")
+		if kind == "" {
+			continue
+		}
+		actions := parseJobMonitoringAggregationActions(item["actions"])
+		if len(actions) == 0 {
+			continue
+		}
+		rules = append(rules, JobMonitoringAggregationRule{
+			Kind:        kind,
+			VariableKey: configText(item, "variable_key"),
+			Title:       configText(item, "title"),
+			Description: configText(item, "description"),
+			Actions:     actions,
+		})
+	}
+	if len(rules) == 0 {
+		return defaults
+	}
+	return rules
+}
+
+func parseJobMonitoringAggregationActions(raw any) []JobMonitoringAggregationAction {
+	items, ok := raw.([]any)
+	if !ok || len(items) == 0 {
+		return nil
+	}
+	actions := make([]JobMonitoringAggregationAction, 0, len(items))
+	for _, rawItem := range items {
+		item, ok := rawItem.(map[string]any)
+		if !ok {
+			continue
+		}
+		op := configText(item, "op")
+		if op == "" {
+			continue
+		}
+		actions = append(actions, JobMonitoringAggregationAction{
+			Op:       op,
+			Target:   configText(item, "target"),
+			Label:    configText(item, "label"),
+			Value:    configText(item, "value"),
+			Source:   configText(item, "source"),
+			Accuracy: configText(item, "accuracy"),
+		})
+	}
+	return actions
+}
+
+func defaultJobMonitoringAggregationRules() []JobMonitoringAggregationRule {
+	var variables []models.PlatformVariable
+	if err := database.DB.Where("enabled = ? AND source_type = ? AND config->>'display_section' = ?", true, "job_monitoring", "job_aggregation").
+		Order("(config->>'display_order')::int ASC, priority ASC, id ASC").
+		Find(&variables).Error; err == nil && len(variables) > 0 {
+		rules := make([]JobMonitoringAggregationRule, 0, len(variables))
+		for _, variable := range variables {
+			rule := JobMonitoringAggregationRule{
+				Kind:        configString(variable.Config, "kind", ""),
+				VariableKey: variable.Key,
+				Title:       variable.Name,
+				Description: variable.Description,
+				Actions:     parseJobMonitoringAggregationActions(variable.Config["actions"]),
+			}
+			if rule.Kind != "" && len(rule.Actions) > 0 {
+				rules = append(rules, rule)
+			}
+		}
+		if len(rules) > 0 {
+			return rules
+		}
+	}
+	return fallbackJobAggregationRules()
+}
+
+func jobMonitoringAggregationRuleMap(rules []JobMonitoringAggregationRule) map[string]JobMonitoringAggregationRule {
+	result := map[string]JobMonitoringAggregationRule{}
+	for _, rule := range rules {
+		if rule.Kind == "" {
+			continue
+		}
+		result[rule.Kind] = rule
+	}
+	return result
+}
+
+func fallbackJobAggregationRule(kind string) JobMonitoringAggregationRule {
+	for _, rule := range fallbackJobAggregationRules() {
+		if rule.Kind == kind {
+			return rule
+		}
+	}
+	return JobMonitoringAggregationRule{}
+}
+
+func fallbackJobAggregationRules() []JobMonitoringAggregationRule {
+	return []JobMonitoringAggregationRule{
+		{Kind: "cpu", Actions: []JobMonitoringAggregationAction{{Op: "set_number", Target: "cpu"}, {Op: "touch"}}},
+		{Kind: "memory_cgroup", Actions: []JobMonitoringAggregationAction{{Op: "set_number", Target: "memory"}, {Op: "touch"}}},
+		{Kind: "memory_rss", Actions: []JobMonitoringAggregationAction{{Op: "set_number_if_zero", Target: "memory"}, {Op: "touch"}}},
+		{Kind: "read", Actions: []JobMonitoringAggregationAction{{Op: "set_number", Target: "read_bps"}, {Op: "touch"}}},
+		{Kind: "write", Actions: []JobMonitoringAggregationAction{{Op: "set_number", Target: "write_bps"}, {Op: "touch"}}},
+		{Kind: "processes", Actions: []JobMonitoringAggregationAction{{Op: "set_number", Target: "processes"}, {Op: "touch"}}},
+		{Kind: "allocated_cpu", Actions: []JobMonitoringAggregationAction{{Op: "set_allocated_cpu", Source: "cluster_ext_slurm_job_cpus_requested", Accuracy: "job"}, {Op: "touch"}}},
+		{Kind: "allocated_memory", Actions: []JobMonitoringAggregationAction{{Op: "set_allocated_memory"}, {Op: "touch"}}},
+		{Kind: "allocated_gpu", Actions: []JobMonitoringAggregationAction{{Op: "set_pointer", Target: "allocated_gpu"}, {Op: "touch"}}},
+		{Kind: "gpu_memory", Actions: []JobMonitoringAggregationAction{{Op: "set_number", Target: "gpu_memory"}, {Op: "touch"}}},
+		{Kind: "gpu_process_memory", Actions: []JobMonitoringAggregationAction{{Op: "set_number_if_zero", Target: "gpu_memory"}, {Op: "touch"}}},
+		{Kind: "gpu_processes", Actions: []JobMonitoringAggregationAction{{Op: "set_number", Target: "gpu_processes"}, {Op: "touch"}}},
+		{Kind: "submit_time", Actions: []JobMonitoringAggregationAction{{Op: "set_time", Target: "submit_time"}, {Op: "touch"}}},
+		{Kind: "start_time", Actions: []JobMonitoringAggregationAction{{Op: "set_time", Target: "start_time"}, {Op: "touch"}}},
+		{Kind: "elapsed_seconds", Actions: []JobMonitoringAggregationAction{{Op: "set_float_pointer", Target: "elapsed_seconds"}, {Op: "touch"}}},
+		{Kind: "queue_seconds", Actions: []JobMonitoringAggregationAction{{Op: "set_float_pointer", Target: "queue_seconds"}, {Op: "touch"}}},
+		{Kind: "time_limit_seconds", Actions: []JobMonitoringAggregationAction{{Op: "set_float_pointer", Target: "time_limit_seconds"}, {Op: "touch"}}},
+		{Kind: "time_left_seconds", Actions: []JobMonitoringAggregationAction{{Op: "set_float_pointer", Target: "time_left_seconds"}, {Op: "touch"}}},
+		{Kind: "cluster_info", Actions: fallbackInfoAggregationActions(false, "cluster_ext_slurm")},
+		{Kind: "cluster_state", Actions: fallbackInfoAggregationActions(false, "cluster_ext_slurm")},
+		{Kind: "hpc_info", Actions: fallbackInfoAggregationActions(true, "")},
+		{Kind: "slurm_info", Actions: fallbackInfoAggregationActions(true, "")},
+		{Kind: "program_info", Actions: fallbackInfoAggregationActions(true, "node_ext_slurm_program")},
+		{Kind: "gpu_info", Actions: fallbackInfoAggregationActions(true, "node_ext_gpu")},
+	}
+}
+
+func fallbackInfoAggregationActions(includeInstanceNode bool, source string) []JobMonitoringAggregationAction {
+	actions := []JobMonitoringAggregationAction{
+		{Op: "collect_label", Target: "nodes", Label: "$node_label"},
+		{Op: "collect_label", Target: "roles", Label: "$role_label"},
+		{Op: "set_string_if_empty", Target: "partition", Label: "partition"},
+		{Op: "set_job_name_if_empty"},
+		{Op: "set_string", Target: "state", Label: "state"},
+		{Op: "collect_label", Target: "programs", Label: "program"},
+		{Op: "collect_gpu_device"},
+		{Op: "collect_gpu_indexes"},
+		{Op: "collect_label", Target: "gpu_process_names", Label: "process"},
+		{Op: "collect_label", Target: "sources", Label: "source"},
+		{Op: "touch"},
+		{Op: "update_observed_at"},
+	}
+	if includeInstanceNode {
+		actions = append(actions, JobMonitoringAggregationAction{Op: "collect_instance_hostname", Target: "nodes"})
+	}
+	if source != "" {
+		actions = append(actions, JobMonitoringAggregationAction{Op: "add_source", Value: source})
+	}
+	return actions
 }
 
 func parseJobMonitoringColumns(raw any) []JobMonitoringColumn {

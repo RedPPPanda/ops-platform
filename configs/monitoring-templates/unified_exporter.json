@@ -238,6 +238,32 @@
             { "kind": "processes", "variable_key": "job.query.hpc_processes", "enabled": true },
             { "kind": "hpc_info", "variable_key": "job.query.hpc_info", "enabled": true },
             { "kind": "slurm_info", "variable_key": "job.query.legacy_slurm_info", "enabled": true }
+          ],
+          "aggregation_rules": [
+            { "kind": "cpu", "variable_key": "job.aggregation.cpu" },
+            { "kind": "memory_cgroup", "variable_key": "job.aggregation.memory_cgroup" },
+            { "kind": "memory_rss", "variable_key": "job.aggregation.memory_rss" },
+            { "kind": "read", "variable_key": "job.aggregation.read" },
+            { "kind": "write", "variable_key": "job.aggregation.write" },
+            { "kind": "processes", "variable_key": "job.aggregation.processes" },
+            { "kind": "allocated_cpu", "variable_key": "job.aggregation.allocated_cpu" },
+            { "kind": "allocated_memory", "variable_key": "job.aggregation.allocated_memory" },
+            { "kind": "allocated_gpu", "variable_key": "job.aggregation.allocated_gpu" },
+            { "kind": "gpu_memory", "variable_key": "job.aggregation.gpu_memory" },
+            { "kind": "gpu_process_memory", "variable_key": "job.aggregation.gpu_process_memory" },
+            { "kind": "gpu_processes", "variable_key": "job.aggregation.gpu_processes" },
+            { "kind": "submit_time", "variable_key": "job.aggregation.submit_time" },
+            { "kind": "start_time", "variable_key": "job.aggregation.start_time" },
+            { "kind": "elapsed_seconds", "variable_key": "job.aggregation.elapsed_seconds" },
+            { "kind": "queue_seconds", "variable_key": "job.aggregation.queue_seconds" },
+            { "kind": "time_limit_seconds", "variable_key": "job.aggregation.time_limit_seconds" },
+            { "kind": "time_left_seconds", "variable_key": "job.aggregation.time_left_seconds" },
+            { "kind": "cluster_info", "variable_key": "job.aggregation.cluster_info" },
+            { "kind": "cluster_state", "variable_key": "job.aggregation.cluster_state" },
+            { "kind": "hpc_info", "variable_key": "job.aggregation.hpc_info" },
+            { "kind": "slurm_info", "variable_key": "job.aggregation.legacy_slurm_info" },
+            { "kind": "program_info", "variable_key": "job.aggregation.program_info" },
+            { "kind": "gpu_info", "variable_key": "job.aggregation.gpu_info" }
           ]
         }
       }

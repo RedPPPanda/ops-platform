@@ -447,7 +447,10 @@ function variableSourceDescription(item: PlatformVariableItem) {
     return '先按作业监控配置执行 job.query.* 查询，聚合出作业明细列表，再从每个 Job 对象读取 config.field 指定的字段。'
   }
   if (item.source_type === 'job_monitoring' && section === 'job_query') {
-    return '这是作业监控的数据源查询变量，PromQL 查询结果会按 config.kind 合并到作业明细中。'
+    return '这是作业监控的数据源查询变量，PromQL 查询结果会按 config.kind 匹配聚合规则，再合并到作业明细中。'
+  }
+  if (item.source_type === 'job_monitoring' && section === 'job_aggregation') {
+    return '这是作业监控聚合规则变量，config.actions 决定同 kind 查询样本写入 Job 对象的字段、集合或时间。'
   }
   if (item.source_type === 'node_health') {
     return '按节点健康模板的列配置查询节点级指标，再从每个节点行读取 config.field 指定的列值。'
@@ -461,14 +464,16 @@ function variableSourceDescription(item: PlatformVariableItem) {
 function configExplainItems(item: PlatformVariableItem) {
   const config = item.config || {}
   const labels: Record<string, string> = {
-    display_section: '这个变量在平台里的使用区域，例如 job_table 表示作业明细字段，job_query 表示作业查询源，monitoring_block 表示监控图表块。',
+    display_section: '这个变量在平台里的使用区域，例如 job_table 表示作业明细字段，job_query 表示作业查询源，job_aggregation 表示作业聚合规则，monitoring_block 表示监控图表块。',
     display_order: '默认展示排序，数字越小越靠前。',
     display_enabled: '是否默认在对应页面展示；关闭后变量仍可存在，但默认配置不会显示。',
     field: '从聚合后的对象里读取哪个字段，例如 job_id 表示读取作业明细的 job_id 字段。',
+    preview_field: '变量预览时优先展示哪个聚合字段。作业查询变量和聚合规则变量通常用它说明预览值来自哪里。',
     formatter: '前端显示格式，例如 bytes、percent、duration、time、integer、list。',
     query: 'PromQL 查询语句，适用于 PromQL 变量或作业查询变量。',
     node_query: '节点详情场景使用的 PromQL 查询语句。',
-    kind: '作业监控查询归并类型，后端用它决定查询结果如何合并到 Job 对象。',
+    kind: '作业监控处理类型。job_query 和 job_aggregation 使用同一个 kind 关联查询来源和聚合规则。',
+    actions: '作业聚合动作列表，例如 set_number 写入数值字段，collect_label 收集标签，touch 标记作业被观测到。',
     block_key: '监控模板 block 的稳定 key，用于把旧模板或展示块匹配到该变量。',
     column_type: '节点健康列或监控块的展示类型，例如 stat、status、line_chart。',
     ttl_seconds: '该字段单独的缓存保鲜时间，适合 IPMI 这类低频采集指标。',

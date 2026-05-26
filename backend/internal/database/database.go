@@ -355,6 +355,7 @@ func normalizePlatformVariableConfigs() error {
 
 func builtinPlatformVariableConfigPatches() []platformVariableConfigPatch {
 	patches := append(jobPlatformVariablePatches(), nodePlatformVariablePatches()...)
+	patches = append(patches, jobAggregationRuleVariablePatches()...)
 	patches = append(patches, nodeExtPlatformVariablePatches()...)
 	patches = append(patches, monitoringBlockVariablePatches()...)
 	return patches
@@ -535,6 +536,7 @@ func jobMonitoringQueryVariablePatches() []platformVariableConfigPatch {
 			Config: models.JSONB{
 				"kind":            item.kind,
 				"query":           item.query,
+				"preview_field":   jobMonitoringPreviewFieldForKind(item.kind),
 				"display_section": "job_query",
 				"display_order":   item.order,
 				"display_enabled": true,
@@ -542,6 +544,134 @@ func jobMonitoringQueryVariablePatches() []platformVariableConfigPatch {
 		})
 	}
 	return patches
+}
+
+func jobAggregationRuleVariablePatches() []platformVariableConfigPatch {
+	rules := []struct {
+		key         string
+		name        string
+		kind        string
+		order       int
+		description string
+		actions     []any
+	}{
+		{"job.aggregation.cpu", "聚合 CPU 使用核数", "cpu", 300, "把 CPU seconds rate 查询结果写入作业 CPU 使用核数。", []any{models.JSONB{"op": "set_number", "target": "cpu"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.memory_cgroup", "聚合 Cgroup 内存", "memory_cgroup", 301, "优先把 cgroup 当前内存写入作业内存。", []any{models.JSONB{"op": "set_number", "target": "memory"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.memory_rss", "聚合 RSS 内存", "memory_rss", 302, "当 cgroup 内存不存在时使用 RSS 内存兜底。", []any{models.JSONB{"op": "set_number_if_zero", "target": "memory"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.read", "聚合读取速率", "read", 303, "把读取速率写入作业读取字段。", []any{models.JSONB{"op": "set_number", "target": "read_bps"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.write", "聚合写入速率", "write", 304, "把写入速率写入作业写入字段。", []any{models.JSONB{"op": "set_number", "target": "write_bps"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.processes", "聚合进程数", "processes", 305, "把进程数写入作业进程字段。", []any{models.JSONB{"op": "set_number", "target": "processes"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.allocated_cpu", "聚合申请 CPU", "allocated_cpu", 306, "把 Slurm Job 级申请 CPU 写入申请核数，并据此计算 CPU 利用率。", []any{models.JSONB{"op": "set_allocated_cpu", "source": "cluster_ext_slurm_job_cpus_requested", "accuracy": "job"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.allocated_memory", "聚合申请内存", "allocated_memory", 307, "把 Slurm Job 级申请内存写入申请内存。", []any{models.JSONB{"op": "set_allocated_memory"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.allocated_gpu", "聚合申请 GPU", "allocated_gpu", 308, "把 Slurm Job 级申请 GPU 写入申请 GPU 数。", []any{models.JSONB{"op": "set_pointer", "target": "allocated_gpu"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.gpu_memory", "聚合 GPU 显存", "gpu_memory", 309, "把 Job GPU 显存写入作业 GPU 显存字段。", []any{models.JSONB{"op": "set_number", "target": "gpu_memory"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.gpu_process_memory", "聚合 GPU 进程显存兜底", "gpu_process_memory", 310, "当 Job GPU 显存为空时使用 GPU 进程显存兜底。", []any{models.JSONB{"op": "set_number_if_zero", "target": "gpu_memory"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.gpu_processes", "聚合 GPU 进程数", "gpu_processes", 311, "把 GPU 进程数写入作业 GPU 进程字段。", []any{models.JSONB{"op": "set_number", "target": "gpu_processes"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.submit_time", "聚合提交时间", "submit_time", 312, "把 Unix 秒时间戳转换为作业提交时间。", []any{models.JSONB{"op": "set_time", "target": "submit_time"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.start_time", "聚合开始时间", "start_time", 313, "把 Unix 秒时间戳转换为作业开始时间。", []any{models.JSONB{"op": "set_time", "target": "start_time"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.elapsed_seconds", "聚合运行时长", "elapsed_seconds", 314, "把运行时长秒数写入作业运行时长字段。", []any{models.JSONB{"op": "set_float_pointer", "target": "elapsed_seconds"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.queue_seconds", "聚合排队时长", "queue_seconds", 315, "把排队秒数写入作业排队时长字段。", []any{models.JSONB{"op": "set_float_pointer", "target": "queue_seconds"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.time_limit_seconds", "聚合时间限制", "time_limit_seconds", 316, "把时间限制秒数写入作业时间限制字段。", []any{models.JSONB{"op": "set_float_pointer", "target": "time_limit_seconds"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.time_left_seconds", "聚合剩余时间", "time_left_seconds", 317, "把剩余秒数写入作业剩余时间字段。", []any{models.JSONB{"op": "set_float_pointer", "target": "time_left_seconds"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.cluster_info", "聚合 Slurm 作业信息", "cluster_info", 320, "从 Slurm 作业信息标签补充名称、用户、状态、分区等字段。", jobInfoAggregationActions(false, "cluster_ext_slurm")},
+		{"job.aggregation.cluster_state", "聚合 Slurm 作业状态", "cluster_state", 321, "从 Slurm 状态标签补充作业状态。", jobInfoAggregationActions(false, "cluster_ext_slurm")},
+		{"job.aggregation.hpc_info", "聚合 HPC 标签信息", "hpc_info", 322, "从 hpc_job 兼容标签补充节点、用户、角色等字段。", jobInfoAggregationActions(true, "")},
+		{"job.aggregation.legacy_slurm_info", "聚合旧 Slurm 程序信息", "slurm_info", 323, "从旧 Slurm 程序信息标签补充程序、状态和来源。", jobInfoAggregationActions(true, "")},
+		{"job.aggregation.program_info", "聚合程序信息", "program_info", 324, "从节点侧程序信息补充程序列表。", jobInfoAggregationActions(true, "node_ext_slurm_program")},
+		{"job.aggregation.gpu_info", "聚合 GPU 分配信息", "gpu_info", 325, "从 GPU 分配信息补充 GPU 序号、UUID 和进程名。", jobInfoAggregationActions(true, "node_ext_gpu")},
+	}
+	patches := make([]platformVariableConfigPatch, 0, len(rules))
+	for _, rule := range rules {
+		patches = append(patches, platformVariableConfigPatch{
+			Key:              rule.key,
+			Name:             rule.name,
+			SourceType:       "job_monitoring",
+			ValueType:        "table",
+			ScopeType:        "job",
+			Priority:         rule.order,
+			Description:      rule.description,
+			RefreshSeconds:   60,
+			RetentionSeconds: 7 * 24 * 3600,
+			Config: models.JSONB{
+				"display_section": "job_aggregation",
+				"display_order":   rule.order,
+				"display_enabled": true,
+				"kind":            rule.kind,
+				"preview_field":   jobMonitoringPreviewFieldForKind(rule.kind),
+				"actions":         rule.actions,
+			},
+		})
+	}
+	return patches
+}
+
+func jobMonitoringPreviewFieldForKind(kind string) string {
+	switch kind {
+	case "cpu":
+		return "cpu"
+	case "memory_cgroup", "memory_rss":
+		return "memory"
+	case "read":
+		return "read_bps"
+	case "write":
+		return "write_bps"
+	case "processes":
+		return "processes"
+	case "allocated_cpu":
+		return "allocated_cpu"
+	case "allocated_memory":
+		return "allocated_memory"
+	case "allocated_gpu":
+		return "allocated_gpu"
+	case "gpu_memory", "gpu_process_memory":
+		return "gpu_memory"
+	case "gpu_processes":
+		return "gpu_processes"
+	case "submit_time":
+		return "submit_time"
+	case "start_time":
+		return "start_time"
+	case "elapsed_seconds":
+		return "elapsed_seconds"
+	case "queue_seconds":
+		return "queue_seconds"
+	case "time_limit_seconds":
+		return "time_limit_seconds"
+	case "time_left_seconds":
+		return "time_left_seconds"
+	case "cluster_info", "hpc_info", "slurm_info", "program_info":
+		return "job_name"
+	case "cluster_state":
+		return "state"
+	case "gpu_info":
+		return "gpu_indexes"
+	default:
+		return "job_id"
+	}
+}
+
+func jobInfoAggregationActions(includeInstanceNode bool, source string) []any {
+	actions := []any{
+		models.JSONB{"op": "collect_label", "target": "nodes", "label": "$node_label"},
+		models.JSONB{"op": "collect_label", "target": "roles", "label": "$role_label"},
+		models.JSONB{"op": "set_string_if_empty", "target": "partition", "label": "partition"},
+		models.JSONB{"op": "set_job_name_if_empty"},
+		models.JSONB{"op": "set_string", "target": "state", "label": "state"},
+		models.JSONB{"op": "collect_label", "target": "programs", "label": "program"},
+		models.JSONB{"op": "collect_gpu_device"},
+		models.JSONB{"op": "collect_gpu_indexes"},
+		models.JSONB{"op": "collect_label", "target": "gpu_process_names", "label": "process"},
+		models.JSONB{"op": "collect_label", "target": "sources", "label": "source"},
+		models.JSONB{"op": "touch"},
+		models.JSONB{"op": "update_observed_at"},
+	}
+	if includeInstanceNode {
+		actions = append(actions, models.JSONB{"op": "collect_instance_hostname", "target": "nodes"})
+	}
+	if source != "" {
+		actions = append(actions, models.JSONB{"op": "add_source", "value": source})
+	}
+	return actions
 }
 
 func addJobTooltipConfig(config models.JSONB, field string) {

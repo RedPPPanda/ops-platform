@@ -113,11 +113,13 @@
 - 作业健康和健康说明的默认派生规则迁入平台变量配置，后端默认派生字段优先读取平台变量。
 - 作业监控查询项默认来源改为 `source_type=job_monitoring` 且 `config.display_section=job_query` 的平台变量。
 - 作业监控配置页的查询配置改为选择平台变量，模板中只保存 `variable_key` 和启用状态。
+- 作业监控聚合规则默认来源改为 `source_type=job_monitoring` 且 `config.display_section=job_aggregation` 的平台变量。
+- 作业监控配置页新增“聚合规则”，模板中优先保存聚合规则 `variable_key`，具体 actions 由平台变量维护。
+- 平台变量预览链路现在会展示“查询变量 -> 聚合规则 -> 派生/展示字段”，查询变量和聚合规则不再只显示一个固定字段模板。
 - 后端启动归一化和统一 exporter 模板导入会把旧 `job_monitoring.queries` 中能匹配到的 PromQL 自动补齐 `variable_key`，并清理 query/title/description。
 
 仍需继续收口：
 
-- 作业监控底层查询处理器的 `kind` 合并逻辑仍在后端 source adapter 中维护。后续应把每个 `kind` 的字段映射和合并策略继续配置化。
 - 作业监控页面本身仍有少量字段格式化兜底，后续应统一复用平台变量 formatter。
 
 ### 节点健康前端默认列
