@@ -88,6 +88,25 @@ type JobMonitoringAggregationRule struct {
 	Actions     []JobMonitoringAggregationAction `json:"actions,omitempty"`
 }
 
+type JobMonitoringSupportQuery struct {
+	Kind        string            `json:"kind"`
+	VariableKey string            `json:"variable_key,omitempty"`
+	Title       string            `json:"title,omitempty"`
+	Query       string            `json:"query"`
+	Labels      map[string]string `json:"labels,omitempty"`
+	Enabled     bool              `json:"enabled"`
+}
+
+type JobMonitoringTopConfig struct {
+	Key          string `json:"key"`
+	Title        string `json:"title,omitempty"`
+	ResponseKey  string `json:"response_key"`
+	SortBy       string `json:"sort_by"`
+	Limit        int    `json:"limit"`
+	PositiveOnly bool   `json:"positive_only"`
+	Enabled      bool   `json:"enabled"`
+}
+
 type JobMonitoringAggregationAction struct {
 	Op       string `json:"op"`
 	Target   string `json:"target,omitempty"`
@@ -105,6 +124,8 @@ type JobMonitoringViewConfig struct {
 	Queries                   []JobMonitoringQuery           `json:"queries"`
 	DerivedFields             []JobMonitoringDerivedField    `json:"derived_fields"`
 	AggregationRules          []JobMonitoringAggregationRule `json:"aggregation_rules"`
+	SupportQueries            []JobMonitoringSupportQuery    `json:"support_queries"`
+	TopConfigs                []JobMonitoringTopConfig       `json:"top_configs"`
 }
 
 type JobMonitoringItem struct {
@@ -179,6 +200,8 @@ type jobMetricConfig struct {
 	Queries          []JobMonitoringQuery
 	DerivedFields    []JobMonitoringDerivedField
 	AggregationRules map[string]JobMonitoringAggregationRule
+	SupportQueries   map[string]JobMonitoringSupportQuery
+	TopConfigs       []JobMonitoringTopConfig
 }
 
 type jobAggregation struct {
@@ -239,7 +262,7 @@ func GetJobMonitoring(c *gin.Context) {
 		pageSize = 500
 	}
 
-	cacheKey := jobMonitoringCacheKey(cluster.ID, user, node, sortBy, sortOrder, page, pageSize, jobConfig.RateWindow, jobMonitoringConfigSignature(jobConfig.Queries, jobConfig.DerivedFields))
+	cacheKey := jobMonitoringCacheKey(cluster.ID, user, node, sortBy, sortOrder, page, pageSize, jobConfig.RateWindow, jobMonitoringConfigSignature(jobConfig))
 	var cached JobMonitoringResponse
 	if ok, err := cache.GetJSON(c.Request.Context(), cacheKey, &cached); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load job monitoring cache failed"})
@@ -284,7 +307,7 @@ func GetJobMonitoring(c *gin.Context) {
 
 func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, cluster models.Cluster, config jobMetricConfig, user string, node string, sortBy string, sortOrder string, page int, pageSize int, response *JobMonitoringResponse) error {
 	groups := map[string]*jobAggregation{}
-	gpuDevices := queryGPUDeviceSnapshots(c, dataSource, cluster.Code, node)
+	gpuDevices := queryGPUDeviceSnapshots(c, dataSource, cluster.Code, node, config)
 
 	for _, item := range config.Queries {
 		if !item.Enabled || strings.TrimSpace(item.Kind) == "" || strings.TrimSpace(item.Query) == "" {
@@ -371,10 +394,7 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 	}
 	response.Summary.RunningJobs = len(items)
 	response.Summary.ActiveUsers = len(users)
-	response.TopCPU = topJobs(items, "cpu", 5)
-	response.TopMemory = topJobs(items, "memory", 5)
-	response.TopIO = topJobs(items, "io", 5)
-	response.TopGPU = topPositiveJobs(items, "gpu_memory", 5)
+	applyJobTopConfigs(response, items, config.TopConfigs)
 	response.Total = len(items)
 	response.Items = pageJobs(sortJobs(items, sortBy, sortOrder), page, pageSize)
 	return nil
@@ -677,9 +697,13 @@ func parseJobMetricConfig(config models.JSONB, templateConfig models.JSONB) jobM
 	queries := parseJobMonitoringQueries(templateJobConfig["queries"])
 	derivedFields := parseJobMonitoringDerivedFields(templateJobConfig["derived_fields"])
 	aggregationRules := parseJobMonitoringAggregationRules(templateJobConfig["aggregation_rules"])
+	supportQueries := defaultJobMonitoringSupportQueries()
+	topConfigs := defaultJobMonitoringTopConfigs()
 	view.Queries = queries
 	view.DerivedFields = derivedFields
 	view.AggregationRules = aggregationRules
+	view.SupportQueries = supportQueries
+	view.TopConfigs = topConfigs
 	return jobMetricConfig{
 		JobIDLabel:       configString(jobConfig, "job_id_label", "jobid"),
 		UserLabel:        configString(jobConfig, "user_label", "user"),
@@ -691,6 +715,8 @@ func parseJobMetricConfig(config models.JSONB, templateConfig models.JSONB) jobM
 		Queries:          queries,
 		DerivedFields:    derivedFields,
 		AggregationRules: jobMonitoringAggregationRuleMap(aggregationRules),
+		SupportQueries:   jobMonitoringSupportQueryMap(supportQueries),
+		TopConfigs:       topConfigs,
 	}
 }
 
@@ -703,6 +729,8 @@ func parseJobMonitoringViewConfig(config models.JSONB) JobMonitoringViewConfig {
 		Queries:                   parseJobMonitoringQueries(config["queries"]),
 		DerivedFields:             parseJobMonitoringDerivedFields(config["derived_fields"]),
 		AggregationRules:          parseJobMonitoringAggregationRules(config["aggregation_rules"]),
+		SupportQueries:            defaultJobMonitoringSupportQueries(),
+		TopConfigs:                defaultJobMonitoringTopConfigs(),
 	}
 }
 
@@ -975,6 +1003,70 @@ func defaultJobMonitoringAggregationRules() []JobMonitoringAggregationRule {
 		}
 	}
 	return nil
+}
+
+func defaultJobMonitoringSupportQueries() []JobMonitoringSupportQuery {
+	var variables []models.PlatformVariable
+	if err := database.DB.Where("enabled = ? AND source_type = ? AND config->>'display_section' = ?", true, "job_monitoring", "job_support_query").
+		Order("(config->>'display_order')::int ASC, priority ASC, id ASC").
+		Find(&variables).Error; err != nil {
+		return nil
+	}
+	queries := make([]JobMonitoringSupportQuery, 0, len(variables))
+	for _, variable := range variables {
+		kind := configString(variable.Config, "kind", "")
+		query := configString(variable.Config, "query", "")
+		if kind == "" || query == "" {
+			continue
+		}
+		queries = append(queries, JobMonitoringSupportQuery{
+			Kind:        kind,
+			VariableKey: variable.Key,
+			Title:       defaultString(variable.Name, kind),
+			Query:       query,
+			Labels:      transformRuleStringMap(variable.Config, "labels"),
+			Enabled:     configBool(variable.Config, "display_enabled", true),
+		})
+	}
+	return queries
+}
+
+func jobMonitoringSupportQueryMap(queries []JobMonitoringSupportQuery) map[string]JobMonitoringSupportQuery {
+	result := map[string]JobMonitoringSupportQuery{}
+	for _, query := range queries {
+		if query.Kind == "" || !query.Enabled {
+			continue
+		}
+		result[query.Kind] = query
+	}
+	return result
+}
+
+func defaultJobMonitoringTopConfigs() []JobMonitoringTopConfig {
+	var variables []models.PlatformVariable
+	if err := database.DB.Where("enabled = ? AND source_type = ? AND config->>'display_section' = ?", true, "job_monitoring", "job_top").
+		Order("(config->>'display_order')::int ASC, priority ASC, id ASC").
+		Find(&variables).Error; err != nil {
+		return nil
+	}
+	configs := make([]JobMonitoringTopConfig, 0, len(variables))
+	for _, variable := range variables {
+		responseKey := configString(variable.Config, "response_key", "")
+		sortBy := configString(variable.Config, "sort_by", "")
+		if responseKey == "" || sortBy == "" {
+			continue
+		}
+		configs = append(configs, JobMonitoringTopConfig{
+			Key:          variable.Key,
+			Title:        defaultString(variable.Name, responseKey),
+			ResponseKey:  responseKey,
+			SortBy:       sortBy,
+			Limit:        maxInt(configInt(variable.Config, "limit", 5), 1),
+			PositiveOnly: configBool(variable.Config, "positive_only", false),
+			Enabled:      configBool(variable.Config, "display_enabled", true),
+		})
+	}
+	return configs
 }
 
 func jobMonitoringAggregationRuleMap(rules []JobMonitoringAggregationRule) map[string]JobMonitoringAggregationRule {
@@ -1871,33 +1963,40 @@ func renderJobMonitoringQuery(query string, clusterCode string, config jobMetric
 	return renderMetricQueryWithVariables(query, variables)
 }
 
-func queryGPUDeviceSnapshots(c *gin.Context, dataSource models.DataSource, clusterCode string, node string) map[string]gpuDeviceSnapshot {
-	matchers := []string{`site="` + escapePrometheusLabelValue(clusterCode) + `"`}
-	if node != "" {
-		matchers = append(matchers, `instance=~"`+escapePrometheusLabelValue(node)+`:.*"`)
+func queryGPUDeviceSnapshots(c *gin.Context, dataSource models.DataSource, clusterCode string, node string, config jobMetricConfig) map[string]gpuDeviceSnapshot {
+	infoConfig, ok := config.SupportQueries["gpu_device_info"]
+	if !ok || strings.TrimSpace(infoConfig.Query) == "" {
+		return map[string]gpuDeviceSnapshot{}
 	}
-	infoQuery := fmt.Sprintf("max by (instance,uuid,index) (node_ext_gpu_info{%s})", strings.Join(matchers, ","))
+	infoQuery := renderJobMonitoringQuery(infoConfig.Query, clusterCode, config, "", node)
 	infoResult, err := queryPrometheus(c.Request.Context(), dataSource, infoQuery)
 	if err != nil {
 		return map[string]gpuDeviceSnapshot{}
 	}
+	infoUUIDLabel := defaultString(infoConfig.Labels["uuid"], "uuid")
+	infoIndexLabel := defaultString(infoConfig.Labels["index"], "index")
 	devices := map[string]gpuDeviceSnapshot{}
 	for _, sample := range infoResult.Data.Result {
-		uuid := strings.TrimSpace(sample.Metric["uuid"])
-		index := strings.TrimSpace(sample.Metric["index"])
+		uuid := strings.TrimSpace(sample.Metric[infoUUIDLabel])
+		index := strings.TrimSpace(sample.Metric[infoIndexLabel])
 		if uuid != "" && index != "" {
 			device := devices[uuid]
 			device.index = index
 			devices[uuid] = device
 		}
 	}
-	utilQuery := fmt.Sprintf("max by (instance,uuid) (node_ext_gpu_utilization_ratio{%s} * 100)", strings.Join(matchers, ","))
+	utilConfig, ok := config.SupportQueries["gpu_device_utilization"]
+	if !ok || strings.TrimSpace(utilConfig.Query) == "" {
+		return devices
+	}
+	utilQuery := renderJobMonitoringQuery(utilConfig.Query, clusterCode, config, "", node)
 	utilResult, err := queryPrometheus(c.Request.Context(), dataSource, utilQuery)
 	if err != nil {
 		return devices
 	}
+	utilUUIDLabel := defaultString(utilConfig.Labels["uuid"], "uuid")
 	for _, sample := range utilResult.Data.Result {
-		uuid := strings.TrimSpace(sample.Metric["uuid"])
+		uuid := strings.TrimSpace(sample.Metric[utilUUIDLabel])
 		if uuid == "" {
 			continue
 		}
@@ -1947,13 +2046,34 @@ func jobMonitoringCacheKey(clusterID uint, user string, node string, sortBy stri
 	return strings.Join(parts, ":")
 }
 
-func jobMonitoringConfigSignature(queries []JobMonitoringQuery, derivedFields []JobMonitoringDerivedField) string {
-	parts := make([]string, 0, len(queries)+len(derivedFields))
-	for _, item := range queries {
+func jobMonitoringConfigSignature(config jobMetricConfig) string {
+	parts := make([]string, 0, len(config.Queries)+len(config.DerivedFields)+len(config.AggregationRules)+len(config.SupportQueries)+len(config.TopConfigs))
+	for _, item := range config.Queries {
 		parts = append(parts, fmt.Sprintf("%s:%t:%s", item.Kind, item.Enabled, item.Query))
 	}
-	for _, item := range derivedFields {
-		parts = append(parts, fmt.Sprintf("derived:%s:%s:%s:%s:%v", item.Key, item.Type, item.Template, item.DefaultValue, item.Rules))
+	for _, item := range config.DerivedFields {
+		parts = append(parts, fmt.Sprintf("derived:%s:%s:%s:%s:%s:%v", item.Key, item.Type, item.Expression, item.Template, item.DefaultValue, item.Rules))
+	}
+	aggregationKinds := make([]string, 0, len(config.AggregationRules))
+	for kind := range config.AggregationRules {
+		aggregationKinds = append(aggregationKinds, kind)
+	}
+	sort.Strings(aggregationKinds)
+	for _, kind := range aggregationKinds {
+		item := config.AggregationRules[kind]
+		parts = append(parts, fmt.Sprintf("aggregation:%s:%s:%v", kind, item.VariableKey, item.Actions))
+	}
+	supportKinds := make([]string, 0, len(config.SupportQueries))
+	for kind := range config.SupportQueries {
+		supportKinds = append(supportKinds, kind)
+	}
+	sort.Strings(supportKinds)
+	for _, kind := range supportKinds {
+		item := config.SupportQueries[kind]
+		parts = append(parts, fmt.Sprintf("support:%s:%s:%s:%v", kind, item.VariableKey, item.Query, item.Labels))
+	}
+	for _, item := range config.TopConfigs {
+		parts = append(parts, fmt.Sprintf("top:%s:%s:%s:%d:%t:%t", item.Key, item.ResponseKey, item.SortBy, item.Limit, item.PositiveOnly, item.Enabled))
 	}
 	return monitoringRangeQueryHash(strings.Join(parts, "|"))
 }
@@ -2008,6 +2128,34 @@ func topPositiveJobs(items []JobMonitoringItem, sortBy string, limit int) []JobM
 		}
 	}
 	return topJobs(filtered, sortBy, limit)
+}
+
+func applyJobTopConfigs(response *JobMonitoringResponse, items []JobMonitoringItem, configs []JobMonitoringTopConfig) {
+	for _, config := range configs {
+		if !config.Enabled {
+			continue
+		}
+		limit := config.Limit
+		if limit <= 0 {
+			limit = 5
+		}
+		var top []JobMonitoringItem
+		if config.PositiveOnly {
+			top = topPositiveJobs(items, config.SortBy, limit)
+		} else {
+			top = topJobs(items, config.SortBy, limit)
+		}
+		switch config.ResponseKey {
+		case "top_cpu":
+			response.TopCPU = top
+		case "top_memory":
+			response.TopMemory = top
+		case "top_io":
+			response.TopIO = top
+		case "top_gpu":
+			response.TopGPU = top
+		}
+	}
 }
 
 func jobSortValue(item JobMonitoringItem, sortBy string) float64 {

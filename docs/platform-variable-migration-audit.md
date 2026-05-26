@@ -130,6 +130,8 @@
 - 后台采样任务会先写入原始变量样本，再采样 transform 变量，避免转换变量读不到本轮输入样本。
 - 作业监控聚合规则优先读取 `job_aggregation` 平台变量，接口不再内置旧聚合规则兜底。
 - 作业派生字段优先读取平台变量配置，`job.cpu_usage_percent` 已迁为 `expression: cpu / allocated_cpu * 100`，健康状态和健康说明在该表达式之后执行。
+- 作业监控 GPU UUID 到序号、GPU 利用率的辅助查询已迁为 `job_support_query` 平台变量。
+- 作业监控 TOP CPU/内存/IO/GPU 列表已迁为 `job_top` 平台变量，可配置响应位置、排序字段、数量和是否过滤 0 值。
 
 仍需继续收口：
 

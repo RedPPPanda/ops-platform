@@ -356,6 +356,8 @@ func normalizePlatformVariableConfigs() error {
 func builtinPlatformVariableConfigPatches() []platformVariableConfigPatch {
 	patches := append(jobPlatformVariablePatches(), nodePlatformVariablePatches()...)
 	patches = append(patches, jobAggregationRuleVariablePatches()...)
+	patches = append(patches, jobSupportQueryVariablePatches()...)
+	patches = append(patches, jobTopVariablePatches()...)
 	patches = append(patches, nodeExtPlatformVariablePatches()...)
 	patches = append(patches, monitoringBlockVariablePatches()...)
 	return patches
@@ -608,6 +610,106 @@ func jobAggregationRuleVariablePatches() []platformVariableConfigPatch {
 				"kind":            rule.kind,
 				"preview_field":   jobMonitoringPreviewFieldForKind(rule.kind),
 				"actions":         rule.actions,
+			},
+		})
+	}
+	return patches
+}
+
+func jobSupportQueryVariablePatches() []platformVariableConfigPatch {
+	items := []struct {
+		key         string
+		name        string
+		kind        string
+		query       string
+		order       int
+		labels      models.JSONB
+		description string
+	}{
+		{
+			key:   "job.support.gpu_device_info",
+			name:  "GPU 设备信息辅助查询",
+			kind:  "gpu_device_info",
+			query: `max by (instance,uuid,index) (node_ext_gpu_info{$unified_node_selector})`,
+			order: 330,
+			labels: models.JSONB{
+				"uuid":  "uuid",
+				"index": "index",
+			},
+			description: "作业监控用于把 GPU UUID 映射为 GPU 序号。",
+		},
+		{
+			key:   "job.support.gpu_device_utilization",
+			name:  "GPU 设备利用率辅助查询",
+			kind:  "gpu_device_utilization",
+			query: `max by (instance,uuid) (node_ext_gpu_utilization_ratio{$unified_node_selector} * 100)`,
+			order: 331,
+			labels: models.JSONB{
+				"uuid": "uuid",
+			},
+			description: "作业监控用于根据 GPU UUID 补充作业 GPU 利用率。",
+		},
+	}
+	patches := make([]platformVariableConfigPatch, 0, len(items))
+	for _, item := range items {
+		patches = append(patches, platformVariableConfigPatch{
+			Key:              item.key,
+			Name:             item.name,
+			SourceType:       "job_monitoring",
+			ValueType:        "query",
+			ScopeType:        "job",
+			Priority:         item.order,
+			Description:      item.description,
+			RefreshSeconds:   60,
+			RetentionSeconds: 7 * 24 * 3600,
+			Config: models.JSONB{
+				"display_section": "job_support_query",
+				"display_order":   item.order,
+				"display_enabled": true,
+				"kind":            item.kind,
+				"query":           item.query,
+				"labels":          item.labels,
+			},
+		})
+	}
+	return patches
+}
+
+func jobTopVariablePatches() []platformVariableConfigPatch {
+	items := []struct {
+		key          string
+		name         string
+		responseKey  string
+		sortBy       string
+		positiveOnly bool
+		order        int
+		description  string
+	}{
+		{"job.top.cpu", "CPU TOP", "top_cpu", "cpu", false, 340, "作业监控 CPU 消耗 TOP 列表配置。"},
+		{"job.top.memory", "内存 TOP", "top_memory", "memory", false, 341, "作业监控内存消耗 TOP 列表配置。"},
+		{"job.top.io", "IO TOP", "top_io", "io", false, 342, "作业监控 IO 消耗 TOP 列表配置。"},
+		{"job.top.gpu", "GPU TOP", "top_gpu", "gpu_memory", true, 343, "作业监控 GPU 显存消耗 TOP 列表配置。"},
+	}
+	patches := make([]platformVariableConfigPatch, 0, len(items))
+	for _, item := range items {
+		patches = append(patches, platformVariableConfigPatch{
+			Key:              item.key,
+			Name:             item.name,
+			SourceType:       "job_monitoring",
+			ValueType:        "table",
+			ScopeType:        "job",
+			Priority:         item.order,
+			Description:      item.description,
+			RefreshSeconds:   60,
+			RetentionSeconds: 7 * 24 * 3600,
+			Config: models.JSONB{
+				"display_section": "job_top",
+				"display_order":   item.order,
+				"display_enabled": true,
+				"response_key":    item.responseKey,
+				"sort_by":         item.sortBy,
+				"limit":           5,
+				"positive_only":   item.positiveOnly,
 			},
 		})
 	}

@@ -60,6 +60,25 @@ export interface JobMonitoringDerivedRule {
   skip?: boolean
 }
 
+export interface JobMonitoringSupportQuery {
+  kind: string
+  variable_key?: string
+  title?: string
+  query: string
+  labels?: Record<string, string>
+  enabled: boolean
+}
+
+export interface JobMonitoringTopConfig {
+  key: string
+  title?: string
+  response_key: string
+  sort_by: string
+  limit: number
+  positive_only: boolean
+  enabled: boolean
+}
+
 export interface JobMonitoringConfig {
   idle_cpu_usage_percent: number
   overloaded_cpu_usage_percent: number
@@ -67,6 +86,9 @@ export interface JobMonitoringConfig {
   columns: JobMonitoringColumn[]
   queries: JobMonitoringQuery[]
   derived_fields: JobMonitoringDerivedField[]
+  aggregation_rules?: unknown[]
+  support_queries?: JobMonitoringSupportQuery[]
+  top_configs?: JobMonitoringTopConfig[]
 }
 
 export interface JobMonitoringItem {
