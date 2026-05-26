@@ -22,6 +22,7 @@
                       <el-table-column prop="title" label="名称" width="140" sortable />
                       <el-table-column prop="type" label="类型" width="90" sortable />
                       <el-table-column prop="unit" label="单位" width="90" sortable />
+                      <el-table-column prop="variable_key" label="平台变量" width="210" sortable />
                       <el-table-column prop="ttl_seconds" label="缓存(秒)" width="100" sortable />
                       <el-table-column prop="query" label="PromQL" min-width="420" show-overflow-tooltip />
                     </el-table>
@@ -90,6 +91,13 @@
             <el-table :data="columnEditor" size="small" border>
               <el-table-column label="Key" width="170">
                 <template #default="{ row }"><el-input v-model="row.key" /></template>
+              </el-table-column>
+              <el-table-column label="平台变量" width="260">
+                <template #default="{ row }">
+                  <el-select v-model="row.variable_key" filterable clearable class="full-width" @change="applyNodeVariable(row)">
+                    <el-option v-for="item in nodeVariableOptions" :key="item.key" :label="`${item.name}（${item.key}）`" :value="item.key" />
+                  </el-select>
+                </template>
               </el-table-column>
               <el-table-column label="名称" width="140">
                 <template #default="{ row }"><el-input v-model="row.title" /></template>
@@ -183,6 +191,7 @@ import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Plus, Refresh } from '@element-plus/icons-vue'
 import { getClusters, getNodes, type ClusterItem, type NodeItem } from '../api/assets'
+import { getPlatformVariables, type PlatformVariableItem } from '../api/platformVariables'
 import {
   createMetricTemplate,
   createMetricTemplateBinding,
@@ -205,6 +214,7 @@ interface NodeHealthColumn {
   unit: string
   query: string
   ttl_seconds: number
+  variable_key?: string
 }
 
 const loading = ref(false)
@@ -215,6 +225,7 @@ const templates = ref<MetricTemplateItem[]>([])
 const bindings = ref<MetricTemplateBindingItem[]>([])
 const clusters = ref<ClusterItem[]>([])
 const nodes = ref<NodeItem[]>([])
+const nodeVariableOptions = ref<PlatformVariableItem[]>([])
 const nodesLoading = ref(false)
 const templateDialogVisible = ref(false)
 const bindingDialogVisible = ref(false)
@@ -245,16 +256,18 @@ const bindingForm = reactive<MetricTemplateBindingPayload>({
 async function loadData() {
   loading.value = true
   try {
-    const [templateRes, bindingRes, clusterRes, nodeRes] = await Promise.all([
+    const [templateRes, bindingRes, clusterRes, nodeRes, variableRes] = await Promise.all([
       getMetricTemplates({ page: 1, page_size: 100, keyword: keyword.value, type: 'node_health_table' }),
       getMetricTemplateBindings({ page: 1, page_size: 100, type: 'node_health_table' }),
       getClusters({ page: 1, page_size: 100 }),
       getNodes({ page: 1, page_size: 100, sort_by: 'hostname', sort_order: 'asc' }),
+      getPlatformVariables({ page: 1, page_size: 500, source_type: 'node_health', enabled: true }),
     ])
     templates.value = templateRes.items
     bindings.value = bindingRes.items
     clusters.value = clusterRes.items
     nodes.value = nodeRes.items
+    nodeVariableOptions.value = variableRes.items.sort((left, right) => variableDisplayOrder(left) - variableDisplayOrder(right))
   } catch {
     ElMessage.error('加载节点健康配置失败')
   } finally {
@@ -297,8 +310,9 @@ async function saveTemplate() {
       unit: item.unit.trim(),
       query: item.query.trim(),
       ttl_seconds: Number(item.ttl_seconds || 0),
+      variable_key: item.variable_key?.trim() || '',
     }))
-    .filter((item) => item.key && item.query)
+    .filter((item) => item.key && (item.query || item.variable_key))
   if (!templateForm.name.trim()) {
     ElMessage.warning('请填写配置名称')
     return
@@ -438,11 +452,12 @@ function normalizeColumn(raw: unknown): NodeHealthColumn {
     unit: String(item.unit || ''),
     query: String(item.query || ''),
     ttl_seconds: Number(item.ttl_seconds || 0),
+    variable_key: String(item.variable_key || ''),
   }
 }
 
 function addColumn() {
-  columnEditor.value.push({ key: '', title: '', type: 'stat', unit: '', query: '', ttl_seconds: 0 })
+  columnEditor.value.push({ key: '', title: '', type: 'stat', unit: '', query: '', ttl_seconds: 0, variable_key: '' })
 }
 
 function removeColumn(index: number) {
@@ -467,25 +482,33 @@ function bindingTargetSortMethod(left: MetricTemplateBindingItem, right: MetricT
 }
 
 function defaultColumns(): NodeHealthColumn[] {
-  return [
-    { key: 'node_up', title: '在线', type: 'status', unit: '', ttl_seconds: 0, query: 'up{cluster="$cluster"}' },
-    { key: 'cpu_usage', title: 'CPU', type: 'stat', unit: '%', ttl_seconds: 0, query: '(1 - avg by (instance) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100' },
-    { key: 'memory_usage', title: '内存', type: 'stat', unit: '%', ttl_seconds: 0, query: '(1 - node_memory_MemAvailable_bytes{cluster="$cluster"} / node_memory_MemTotal_bytes{cluster="$cluster"}) * 100' },
-    { key: 'load1', title: 'Load1', type: 'stat', unit: '', ttl_seconds: 0, query: 'ce_node_load1{cluster="$cluster"} or node_load1{cluster="$cluster"}' },
-    { key: 'network_rx', title: '入站带宽', type: 'stat', unit: 'B/s', ttl_seconds: 0, query: 'sum by (instance) (rate(node_network_receive_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))' },
-    { key: 'network_tx', title: '出站带宽', type: 'stat', unit: 'B/s', ttl_seconds: 0, query: 'sum by (instance) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))' },
-    { key: 'gpu_utilization', title: 'GPU', type: 'stat', unit: '%', ttl_seconds: 0, query: 'avg by (instance) (nvidia_smi_utilization_gpu_ratio{cluster="$cluster"} * 100)' },
-    { key: 'gpu_temperature', title: 'GPU 温度', type: 'stat', unit: 'C', ttl_seconds: 0, query: 'avg by (instance) (nvidia_smi_temperature_gpu{cluster="$cluster"})' },
-    { key: 'ipmi_inlet_temperature', title: '进风温度', type: 'stat', unit: 'C', ttl_seconds: 1800, query: 'avg by (node, instance) (ipmi_inlet_temp_celsius{cluster="$cluster"}) or avg by (node, instance) (ipmi_temperature_celsius{cluster="$cluster",sensor=~".*Inlet Temp"})' },
-    { key: 'ipmi_outlet_temperature', title: '出风温度', type: 'stat', unit: 'C', ttl_seconds: 1800, query: 'avg by (node, instance) (ipmi_outlet_temp_celsius{cluster="$cluster"}) or avg by (node, instance) (ipmi_temperature_celsius{cluster="$cluster",sensor=~".*Outlet.*Temp"})' },
-    { key: 'ipmi_cpu_temperature', title: 'CPU 温度', type: 'stat', unit: 'C', ttl_seconds: 1800, query: 'avg by (node, instance) (ipmi_temperature_celsius{cluster="$cluster",sensor=~"CPU.*(DTS|MEM Temp|VRD Temp|VDDQ Temp|Core Rem)"})' },
-    { key: 'ipmi_gpu_temperature', title: 'GPU IPMI 温度', type: 'stat', unit: 'C', ttl_seconds: 1800, query: 'avg by (node, instance) (ipmi_gpu_temp_celsius{cluster="$cluster"}) or avg by (node, instance) (ipmi_temperature_celsius{cluster="$cluster",sensor=~"GPU.*Temp"})' },
-    { key: 'ipmi_power', title: '整机功耗', type: 'stat', unit: 'W', ttl_seconds: 1800, query: 'avg by (node, instance) (ipmi_power_watts{cluster="$cluster",sensor="Power"}) or avg by (node, instance) (ipmi_total_power_watts{cluster="$cluster"})' },
-    { key: 'psu1_power', title: 'PSU1 功耗', type: 'stat', unit: 'W', ttl_seconds: 1800, query: 'avg by (node, instance) (ipmi_power_watts{cluster="$cluster",sensor="Power1"})' },
-    { key: 'psu2_power', title: 'PSU2 功耗', type: 'stat', unit: 'W', ttl_seconds: 1800, query: 'avg by (node, instance) (ipmi_power_watts{cluster="$cluster",sensor="Power2"})' },
-    { key: 'local_disk_read_iops', title: '本地盘读 IOPS', type: 'stat', unit: 'IOPS', ttl_seconds: 0, query: 'sum by (instance) (rate(node_disk_reads_completed_total{cluster="$cluster",device!~"loop.*|dm-.*|ram.*"}[5m]))' },
-    { key: 'local_disk_write_iops', title: '本地盘写 IOPS', type: 'stat', unit: 'IOPS', ttl_seconds: 0, query: 'sum by (instance) (rate(node_disk_writes_completed_total{cluster="$cluster",device!~"loop.*|dm-.*|ram.*"}[5m]))' },
-  ]
+  return nodeVariableOptions.value
+    .filter((item) => item.config?.display_section === 'node_health' && item.config?.display_enabled !== false)
+    .sort((left, right) => variableDisplayOrder(left) - variableDisplayOrder(right))
+    .map(variableToNodeColumn)
+}
+
+function applyNodeVariable(row: NodeHealthColumn) {
+  const variable = nodeVariableOptions.value.find((item) => item.key === row.variable_key)
+  if (!variable) return
+  Object.assign(row, variableToNodeColumn(variable))
+}
+
+function variableToNodeColumn(variable: PlatformVariableItem): NodeHealthColumn {
+  return {
+    key: String(variable.config?.field || variable.key),
+    title: variable.name,
+    type: String(variable.config?.column_type || (variable.value_type === 'enum' ? 'status' : 'stat')),
+    unit: variable.unit || '',
+    query: String(variable.config?.query || ''),
+    ttl_seconds: Number(variable.config?.ttl_seconds || 0),
+    variable_key: variable.key,
+  }
+}
+
+function variableDisplayOrder(variable: PlatformVariableItem) {
+  const order = Number(variable.config?.display_order)
+  return Number.isFinite(order) ? order : variable.priority || 1000
 }
 
 onMounted(loadData)

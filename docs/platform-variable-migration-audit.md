@@ -106,15 +106,17 @@
 - `frontend/src/views/JobMonitoringTemplates.vue`
 - `frontend/src/views/Jobs.vue`
 
-仍存在：
+已迁移：
 
-- 默认 columns
-- 默认 query kind 列表
-- 默认 tooltip 变量
-- 默认 derived_fields
-- 前端字段标题和格式化兜底
+- 作业监控展示字段默认来源改为 `source_type=job_monitoring` 且 `config.display_section=job_table` 的平台变量。
+- 作业监控字段名称、展示顺序、tooltip 模板、tooltip 变量、formatter 等元数据由平台变量配置提供。
+- 作业健康和健康说明的默认派生规则迁入平台变量配置，后端默认派生字段优先读取平台变量。
+- 作业监控配置页不再暴露“查询配置/派生字段”作为用户主入口，避免用户误以为字段由作业配置生产。
 
-下一步应改为：后端提供作业监控字段元数据，前端读取元数据展示，避免前后端各维护一份默认字段。
+仍需继续收口：
+
+- 作业监控底层查询处理器仍在后端 source adapter 中维护。下一步应把这部分定义移动到平台变量 source adapter 元数据，或形成独立的采集适配器配置，避免 `job_monitoring.go` 内继续持有大段默认 PromQL。
+- 作业监控页面本身仍有少量字段格式化兜底，后续应统一复用平台变量 formatter。
 
 ### 节点健康前端默认列
 
@@ -122,12 +124,15 @@
 
 - `frontend/src/views/NodeHealthTemplates.vue`
 
-仍存在：
+已迁移：
 
-- 旧 exporter 默认列
-- 旧 IPMI/NVIDIA query
+- 节点健康配置页默认列来源改为 `source_type=node_health` 且 `config.display_section=node_health` 的平台变量。
+- 节点健康列可以直接选择平台变量，保存 `variable_key`。
+- 后端节点健康表格列支持通过 `variable_key` 解析平台变量，并由变量带出 key、名称、单位、PromQL、类型和缓存时间。
 
-下一步应改为：节点健康配置页的“默认列”来自平台变量目录或后端元数据，不在前端硬编码。
+仍需继续收口：
+
+- 旧配置中已经保存的纯 PromQL 列仍可读取。后续可以增加一次性迁移，把已有节点健康模板列补上对应 `variable_key`，再移除纯 PromQL 列编辑入口。
 
 ### 监控模板默认 blocks
 
@@ -167,8 +172,8 @@
 
 ## 后续迁移顺序
 
-1. 将作业监控页面的默认字段、派生字段、tooltip 模板改为读取平台变量或后端元数据。
-2. 将节点健康配置页的默认列改为读取平台变量或后端元数据。
-3. 梳理监控模板 blocks 与平台变量的引用关系，减少同一指标在模板和变量中重复定义。
+1. 把已有节点健康模板中的纯 PromQL 列自动匹配并补齐 `variable_key`。
+2. 将监控模板 blocks 改造为优先引用平台变量，减少同一指标在模板和变量中重复定义。
+3. 将作业监控底层查询处理器从页面配置彻底迁出，沉淀为平台变量 source adapter 元数据。
 4. 扩展变量告警的 `group_by` 和多条件组合能力。
-5. 最后清理后端作业监控默认 query/derived_fields 的重复定义，只保留必要兜底。
+5. 清理后端作业监控默认 query 的重复定义，只保留必要 source adapter 兜底。

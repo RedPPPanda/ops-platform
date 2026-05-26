@@ -198,12 +198,13 @@ type ClusterMetricAlert struct {
 }
 
 type metricPanelConfig struct {
-	Key        string
-	Title      string
-	Type       string
-	Unit       string
-	Query      string
-	TTLSeconds int
+	Key         string
+	Title       string
+	Type        string
+	Unit        string
+	Query       string
+	TTLSeconds  int
+	VariableKey string
 }
 
 type monitoringRuleConfig struct {
@@ -1349,6 +1350,7 @@ func metricPanelsFrom(config models.JSONB, key string) []metricPanelConfig {
 		if !ok {
 			continue
 		}
+		panelMap = resolveMetricPanelVariable(panelMap)
 		query, _ := panelMap["query"].(string)
 		if strings.TrimSpace(query) == "" {
 			continue
@@ -1364,16 +1366,55 @@ func metricPanelsFrom(config models.JSONB, key string) []metricPanelConfig {
 		panelType, _ := panelMap["type"].(string)
 		unit, _ := panelMap["unit"].(string)
 		panels = append(panels, metricPanelConfig{
-			Key:        strings.TrimSpace(key),
-			Title:      strings.TrimSpace(title),
-			Type:       normalizeMetricPanelType(panelType, key, title, query, unit),
-			Unit:       strings.TrimSpace(unit),
-			Query:      strings.TrimSpace(query),
-			TTLSeconds: configInt(models.JSONB(panelMap), "ttl_seconds", 0),
+			Key:         strings.TrimSpace(key),
+			Title:       strings.TrimSpace(title),
+			Type:        normalizeMetricPanelType(panelType, key, title, query, unit),
+			Unit:        strings.TrimSpace(unit),
+			Query:       strings.TrimSpace(query),
+			TTLSeconds:  configInt(models.JSONB(panelMap), "ttl_seconds", 0),
+			VariableKey: strings.TrimSpace(fmt.Sprint(panelMap["variable_key"])),
 		})
 	}
 
 	return panels
+}
+
+func resolveMetricPanelVariable(panelMap map[string]any) map[string]any {
+	rawVariableKey, exists := panelMap["variable_key"]
+	if !exists || rawVariableKey == nil {
+		return panelMap
+	}
+	variableKey := strings.TrimSpace(fmt.Sprint(rawVariableKey))
+	if variableKey == "" {
+		return panelMap
+	}
+	var variable models.PlatformVariable
+	if err := database.DB.Where("key = ?", variableKey).First(&variable).Error; err != nil {
+		return panelMap
+	}
+	next := map[string]any{}
+	for key, value := range panelMap {
+		next[key] = value
+	}
+	if strings.TrimSpace(fmt.Sprint(next["key"])) == "" {
+		next["key"] = configString(variable.Config, "field", variable.Key)
+	}
+	if strings.TrimSpace(fmt.Sprint(next["title"])) == "" {
+		next["title"] = variable.Name
+	}
+	if strings.TrimSpace(fmt.Sprint(next["unit"])) == "" {
+		next["unit"] = variable.Unit
+	}
+	if strings.TrimSpace(fmt.Sprint(next["query"])) == "" {
+		next["query"] = configString(variable.Config, "query", "")
+	}
+	if strings.TrimSpace(fmt.Sprint(next["type"])) == "" {
+		next["type"] = configString(variable.Config, "column_type", "")
+	}
+	if _, ok := next["ttl_seconds"]; !ok {
+		next["ttl_seconds"] = configInt(variable.Config, "ttl_seconds", 0)
+	}
+	return next
 }
 
 func metricPanelsFromBlocks(config models.JSONB) []metricPanelConfig {

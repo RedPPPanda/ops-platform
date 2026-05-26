@@ -26,9 +26,6 @@
                 <el-input-number v-model="config.overloaded_cpu_usage_percent" :min="100" :max="1000" :step="10" controls-position="right" @change="syncVisualToJSON" />
                 <span class="unit-text">% CPU 申请量</span>
               </el-form-item>
-              <el-form-item label="内存未限制">
-                <el-switch v-model="config.show_unbounded_memory" active-text="显示" inactive-text="隐藏" @change="syncVisualToJSON" />
-              </el-form-item>
             </div>
 
             <div class="template-help">
@@ -96,7 +93,7 @@
                   </el-table>
                 </div>
               </el-tab-pane>
-              <el-tab-pane label="派生字段" name="derived">
+              <el-tab-pane v-if="false" label="派生字段" name="derived">
                 <div class="section-header">
                   <span>规则生成字段</span>
                   <div class="section-actions">
@@ -137,7 +134,7 @@
                   </el-table>
                 </div>
               </el-tab-pane>
-              <el-tab-pane label="查询配置" name="queries">
+              <el-tab-pane v-if="false" label="查询配置" name="queries">
                 <div class="section-header">
                   <span>PromQL 查询</span>
                   <div class="section-actions">
@@ -188,6 +185,7 @@ import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { getMetricTemplates, updateMetricTemplate, type MetricTemplateItem } from '../api/metricTemplates'
+import { getPlatformVariables, type PlatformVariableItem } from '../api/platformVariables'
 
 interface JobColumnConfig {
   key: string
@@ -245,62 +243,7 @@ const loading = ref(false)
 const saving = ref(false)
 const templates = ref<MetricTemplateItem[]>([])
 const selectedTemplateID = ref<number>()
-const knownColumnOptions = [
-  'job_id',
-  'user',
-  'job_name',
-  'state',
-  'health',
-  'nodes',
-  'programs',
-  'partition',
-  'roles',
-  'submit_time',
-  'start_time',
-  'elapsed_seconds',
-  'queue_seconds',
-  'time_limit_seconds',
-  'time_left_seconds',
-  'cpu',
-  'allocated_cpu',
-  'cpu_usage_percent',
-  'memory',
-  'read_bps',
-  'write_bps',
-  'processes',
-  'allocated_gpu',
-  'gpu_usage_percent',
-  'gpu_memory',
-  'gpu_processes',
-  'gpu_identity',
-  'observed_at',
-].map((key) => ({ key, title: defaultColumnTitle(key) }))
-const knownQueryKinds = [
-  ['cluster_info', 'Slurm 作业信息'],
-  ['cluster_state', 'Slurm 作业状态'],
-  ['allocated_cpu', '申请 CPU'],
-  ['allocated_memory', '申请内存'],
-  ['allocated_gpu', '申请 GPU'],
-  ['submit_time', '提交时间'],
-  ['start_time', '开始时间'],
-  ['elapsed_seconds', '运行时长'],
-  ['queue_seconds', '排队时长'],
-  ['time_limit_seconds', '时间限制'],
-  ['time_left_seconds', '剩余时间'],
-  ['cpu', '实际 CPU 使用核数'],
-  ['memory_rss', 'RSS 内存'],
-  ['memory_cgroup', 'Cgroup 当前内存'],
-  ['read', '读取速率'],
-  ['write', '写入速率'],
-  ['processes', '进程数'],
-  ['gpu_memory', 'GPU 显存'],
-  ['gpu_processes', 'GPU 进程'],
-  ['gpu_process_memory', 'GPU 进程显存兜底'],
-  ['gpu_info', 'GPU 分配信息'],
-  ['program_info', '程序信息'],
-  ['hpc_info', 'HPC 标签信息兼容'],
-  ['slurm_info', '旧 Slurm 程序信息兼容'],
-].map(([kind, title]) => ({ kind, title }))
+const platformVariables = ref<PlatformVariableItem[]>([])
 const formatterOptions = [
   { key: 'bytes', title: '字节自适应单位' },
   { key: 'cores', title: 'CPU 核数' },
@@ -318,11 +261,28 @@ const activeConfigTab = ref<'columns' | 'derived' | 'queries'>('columns')
 const configTabScrollTop = ref(0)
 
 const currentTemplate = computed(() => templates.value.find((item) => item.id === selectedTemplateID.value))
+const knownColumnOptions = computed(() =>
+  platformVariables.value
+    .filter((item) => item.config?.display_section === 'job_table')
+    .sort((left, right) => variableDisplayOrder(left) - variableDisplayOrder(right))
+    .map((item) => ({ key: String(item.config?.field || item.key), title: item.name, variable: item })),
+)
+const knownQueryKinds = computed<Array<{ kind: string; title: string }>>(() => [])
+
+function variableDisplayOrder(variable: PlatformVariableItem) {
+  const order = Number(variable.config?.display_order)
+  return Number.isFinite(order) ? order : variable.priority || 1000
+}
 
 async function loadData() {
   loading.value = true
   try {
-    const response = await getMetricTemplates({ page: 1, page_size: 100, type: 'job_panel' })
+    const [templateRes, variableRes] = await Promise.all([
+      getMetricTemplates({ page: 1, page_size: 100, type: 'job_panel' }),
+      getPlatformVariables({ page: 1, page_size: 500, source_type: 'job_monitoring', enabled: true }),
+    ])
+    const response = templateRes
+    platformVariables.value = variableRes.items
     templates.value = response.items
     if (!selectedTemplateID.value || !templates.value.some((item) => item.id === selectedTemplateID.value)) {
       selectedTemplateID.value = templates.value[0]?.id
@@ -404,21 +364,6 @@ function serializedConfig() {
       tooltip_template: item.tooltip_template || '',
       tooltip_variables: parseTooltipVariablesText(item.tooltip_variables_text, item.tooltip_variables),
     })),
-    queries: config.queries.map((item) => ({
-      kind: item.kind,
-      title: item.title,
-      query: item.query,
-      enabled: item.enabled,
-      description: item.description || '',
-    })),
-    derived_fields: config.derived_fields.map((item) => ({
-      key: item.key,
-      title: item.title || '',
-      type: item.type || 'template',
-      template: item.template || '',
-      default_value: item.default_value || '',
-      rules: parseDerivedRulesText(item.rules_text, item.rules),
-    })),
   }
 }
 
@@ -430,8 +375,8 @@ function normalizeConfig(raw: unknown): JobConfig {
     overloaded_cpu_usage_percent: normalizedNumber(source.overloaded_cpu_usage_percent, defaults.overloaded_cpu_usage_percent),
     show_unbounded_memory: typeof source.show_unbounded_memory === 'boolean' ? source.show_unbounded_memory : defaults.show_unbounded_memory,
     columns: normalizeColumns(Array.isArray(source.columns) ? source.columns : defaultColumns()),
-    queries: normalizeQueries(Array.isArray(source.queries) ? source.queries : defaultQueries()),
-    derived_fields: normalizeDerivedFields(Array.isArray(source.derived_fields) ? source.derived_fields : defaultDerivedFields()),
+    queries: [],
+    derived_fields: [],
   }
 }
 
@@ -466,18 +411,20 @@ function defaultConfig(): JobConfig {
     overloaded_cpu_usage_percent: 120,
     show_unbounded_memory: false,
     columns: defaultColumns(),
-    queries: defaultQueries(),
-    derived_fields: defaultDerivedFields(),
+    queries: [],
+    derived_fields: [],
   }
 }
 
 function defaultColumns(): JobColumnConfig[] {
-  return knownColumnOptions.map((item) => {
-    const tooltipVariables = defaultColumnTooltipVariables(item.key)
+  return knownColumnOptions.value.map((item) => {
+    const variable = item.variable
+    const tooltipVariables = tooltipVariablesFromVariable(variable) || defaultColumnTooltipVariables(item.key)
     return {
-      ...item,
+      key: item.key,
+      title: item.title,
       enabled: true,
-      tooltip_template: defaultColumnTooltip(item.key),
+      tooltip_template: String(variable.config?.tooltip_template || defaultColumnTooltip(item.key)),
       tooltip_variables: tooltipVariables,
       tooltip_variables_text: JSON.stringify(tooltipVariables, null, 2),
     }
@@ -500,14 +447,15 @@ function restoreDefaultColumns() {
 }
 
 function handleColumnKeyChange(row: JobColumnConfig) {
+  const variable = knownColumnOptions.value.find((item) => item.key === row.key)?.variable
   if (!row.title || row.title === '自定义字段') {
-    row.title = defaultColumnTitle(row.key)
+    row.title = variable?.name || defaultColumnTitle(row.key)
   }
   if (!row.tooltip_template) {
-    row.tooltip_template = defaultColumnTooltip(row.key)
+    row.tooltip_template = String(variable?.config?.tooltip_template || defaultColumnTooltip(row.key))
   }
   if (!row.tooltip_variables_text || row.tooltip_variables_text === '[]') {
-    const tooltipVariables = defaultColumnTooltipVariables(row.key)
+    const tooltipVariables = (variable && tooltipVariablesFromVariable(variable)) || defaultColumnTooltipVariables(row.key)
     row.tooltip_variables = tooltipVariables
     row.tooltip_variables_text = JSON.stringify(tooltipVariables, null, 2)
   }
@@ -533,25 +481,6 @@ function restoreConfigScroll() {
       window.scrollTo({ top, left: window.scrollX, behavior: 'auto' })
     })
   })
-}
-
-function normalizeQueries(rawQueries: unknown[]) {
-  const queries: JobQueryConfig[] = []
-  for (const raw of rawQueries) {
-    if (!raw || typeof raw !== 'object') continue
-    const item = raw as Record<string, unknown>
-    const kind = String(item.kind || '')
-    const query = String(item.query || '')
-    if (!kind || !query) continue
-    queries.push({
-      kind,
-      title: String(item.title || defaultQueryTitle(kind)),
-      query,
-      enabled: item.enabled !== false,
-      description: String(item.description || ''),
-    })
-  }
-  return queries.length ? queries : defaultQueries()
 }
 
 function defaultQueries(): JobQueryConfig[] {
@@ -693,16 +622,6 @@ function restoreDefaultDerivedFields() {
   syncVisualToJSON()
 }
 
-function parseDerivedRulesText(text: string, fallback: DerivedRuleConfig[]) {
-  try {
-    const parsed = JSON.parse(text || '[]')
-    if (!Array.isArray(parsed)) return fallback
-    return normalizeDerivedRules(parsed)
-  } catch {
-    return fallback
-  }
-}
-
 function handleQueryKindChange(row: JobQueryConfig) {
   if (!row.title || row.title === '自定义查询') {
     row.title = defaultQueryTitle(row.kind)
@@ -711,10 +630,12 @@ function handleQueryKindChange(row: JobQueryConfig) {
 }
 
 function defaultQueryTitle(kind: string) {
-  return knownQueryKinds.find((item) => item.kind === kind)?.title || kind
+  return knownQueryKinds.value.find((item) => item.kind === kind)?.title || kind
 }
 
 function defaultColumnTitle(key: string) {
+  const variable = knownColumnOptions.value.find((item) => item.key === key)?.variable
+  if (variable) return variable.name
   const titles: Record<string, string> = {
     job_id: 'Job ID',
     user: '用户',
@@ -746,6 +667,13 @@ function defaultColumnTitle(key: string) {
     observed_at: '观测时间',
   }
   return titles[key] || key
+}
+
+function tooltipVariablesFromVariable(variable: PlatformVariableItem): TooltipVariableConfig[] | undefined {
+  const raw = variable.config?.tooltip_variables
+  if (!Array.isArray(raw)) return undefined
+  const items = normalizeTooltipVariables(raw)
+  return items.length ? items : undefined
 }
 
 function defaultColumnTooltip(key: string) {

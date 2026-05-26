@@ -627,6 +627,9 @@ func parseJobMonitoringQueries(raw any) []JobMonitoringQuery {
 
 func parseJobMonitoringDerivedFields(raw any) []JobMonitoringDerivedField {
 	defaults := defaultJobMonitoringDerivedFields()
+	if len(defaults) > 0 {
+		return defaults
+	}
 	items, ok := raw.([]any)
 	if !ok || len(items) == 0 {
 		return defaults
@@ -680,6 +683,46 @@ func parseJobMonitoringDerivedRules(raw any) []JobMonitoringDerivedRule {
 
 func parseJobMonitoringColumns(raw any) []JobMonitoringColumn {
 	defaults := defaultJobMonitoringColumns()
+	if len(defaults) > 0 {
+		items, ok := raw.([]any)
+		if !ok || len(items) == 0 {
+			return defaults
+		}
+		byKey := map[string]JobMonitoringColumn{}
+		for _, item := range defaults {
+			byKey[item.Key] = item
+		}
+		columns := make([]JobMonitoringColumn, 0, len(items))
+		for _, rawItem := range items {
+			item, ok := rawItem.(map[string]any)
+			if !ok {
+				continue
+			}
+			key := configText(item, "key")
+			if key == "" {
+				continue
+			}
+			column, ok := byKey[key]
+			if !ok {
+				continue
+			}
+			if title := configText(item, "title"); title != "" {
+				column.Title = title
+			}
+			column.Enabled = configBool(item, "enabled", true)
+			if tooltip := configText(item, "tooltip_template"); tooltip != "" {
+				column.TooltipTemplate = tooltip
+			}
+			if variables := parseJobMonitoringTooltipVariables(item["tooltip_variables"], key); len(variables) > 0 {
+				column.TooltipVariables = variables
+			}
+			columns = append(columns, column)
+		}
+		if len(columns) > 0 {
+			return columns
+		}
+		return defaults
+	}
 	items, ok := raw.([]any)
 	if !ok || len(items) == 0 {
 		return defaults
@@ -713,6 +756,28 @@ func parseJobMonitoringColumns(raw any) []JobMonitoringColumn {
 }
 
 func defaultJobMonitoringColumns() []JobMonitoringColumn {
+	var variables []models.PlatformVariable
+	if err := database.DB.Where("enabled = ? AND source_type = ? AND config->>'display_section' = ?", true, "job_monitoring", "job_table").
+		Order("(config->>'display_order')::int ASC, priority ASC, id ASC").
+		Find(&variables).Error; err == nil && len(variables) > 0 {
+		columns := make([]JobMonitoringColumn, 0, len(variables))
+		for _, variable := range variables {
+			field := configString(variable.Config, "field", "")
+			if field == "" {
+				continue
+			}
+			columns = append(columns, JobMonitoringColumn{
+				Key:              field,
+				Title:            defaultString(variable.Name, field),
+				Enabled:          configBool(variable.Config, "display_enabled", true),
+				TooltipTemplate:  configString(variable.Config, "tooltip_template", ""),
+				TooltipVariables: jobTooltipVariablesFromConfig(variable.Config["tooltip_variables"]),
+			})
+		}
+		if len(columns) > 0 {
+			return columns
+		}
+	}
 	keys := []string{
 		"job_id", "user", "job_name", "state", "health", "nodes", "programs", "partition", "roles",
 		"submit_time", "start_time", "elapsed_seconds", "queue_seconds", "time_left_seconds",
@@ -730,6 +795,33 @@ func defaultJobMonitoringColumns() []JobMonitoringColumn {
 		})
 	}
 	return columns
+}
+
+func jobTooltipVariablesFromConfig(raw any) []JobMonitoringTooltipVariable {
+	items, ok := raw.([]any)
+	if !ok || len(items) == 0 {
+		return nil
+	}
+	variables := make([]JobMonitoringTooltipVariable, 0, len(items))
+	for _, rawItem := range items {
+		item, ok := rawItem.(map[string]any)
+		if !ok {
+			continue
+		}
+		name := configText(item, "name")
+		source := configText(item, "source")
+		if name == "" || source == "" {
+			continue
+		}
+		variables = append(variables, JobMonitoringTooltipVariable{
+			Name:   name,
+			Title:  configText(item, "title"),
+			Source: source,
+			Format: configText(item, "format"),
+			Join:   defaultString(configText(item, "join"), ", "),
+		})
+	}
+	return variables
 }
 
 func parseJobMonitoringTooltipVariables(raw any, columnKey string) []JobMonitoringTooltipVariable {
@@ -832,6 +924,29 @@ func defaultJobMonitoringTooltipVariables(key string) []JobMonitoringTooltipVari
 }
 
 func defaultJobMonitoringDerivedFields() []JobMonitoringDerivedField {
+	var variables []models.PlatformVariable
+	if err := database.DB.Where("enabled = ? AND source_type = ? AND config->>'derived_field' = ?", true, "job_monitoring", "true").
+		Order("priority ASC, id ASC").
+		Find(&variables).Error; err == nil && len(variables) > 0 {
+		fields := make([]JobMonitoringDerivedField, 0, len(variables))
+		for _, variable := range variables {
+			field := configString(variable.Config, "field", "")
+			if field == "" {
+				continue
+			}
+			fields = append(fields, JobMonitoringDerivedField{
+				Key:          field,
+				Title:        variable.Name,
+				Type:         defaultString(configString(variable.Config, "derived_type", ""), "template"),
+				Template:     configString(variable.Config, "template", ""),
+				DefaultValue: configString(variable.Config, "default_value", ""),
+				Rules:        parseJobMonitoringDerivedRules(variable.Config["rules"]),
+			})
+		}
+		if len(fields) > 0 {
+			return fields
+		}
+	}
 	return []JobMonitoringDerivedField{
 		{
 			Key:          "health",
