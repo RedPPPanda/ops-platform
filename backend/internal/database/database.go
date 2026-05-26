@@ -55,15 +55,15 @@ func InitPostgres(cfg *config.Config) error {
 		return err
 	}
 
-	if err := normalizeMetricTemplateConfigs(); err != nil {
-		return err
-	}
-
 	if err := seedDefaultPlatformVariables(); err != nil {
 		return err
 	}
 
 	if err := normalizePlatformVariableConfigs(); err != nil {
+		return err
+	}
+
+	if err := normalizeMetricTemplateConfigs(); err != nil {
 		return err
 	}
 
@@ -291,11 +291,11 @@ func normalizePlatformVariableConfigs() error {
 			continue
 		}
 		var variable models.PlatformVariable
-		err := DB.Where("key = ?", patch.Key).First(&variable).Error
-		if err != nil {
-			if err != gorm.ErrRecordNotFound {
-				return err
-			}
+		result := DB.Where("key = ?", patch.Key).Find(&variable)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
 			variable = models.PlatformVariable{
 				Key:              patch.Key,
 				Name:             patch.Name,
@@ -337,7 +337,9 @@ func normalizePlatformVariableConfigs() error {
 }
 
 func builtinPlatformVariableConfigPatches() []platformVariableConfigPatch {
-	return append(jobPlatformVariablePatches(), nodePlatformVariablePatches()...)
+	patches := append(jobPlatformVariablePatches(), nodePlatformVariablePatches()...)
+	patches = append(patches, monitoringBlockVariablePatches()...)
+	return patches
 }
 
 func jobPlatformVariablePatches() []platformVariableConfigPatch {
@@ -530,6 +532,73 @@ func nodePlatformVariablePatches() []platformVariableConfigPatch {
 	return patches
 }
 
+func monitoringBlockVariablePatches() []platformVariableConfigPatch {
+	items := []struct {
+		key       string
+		blockKey  string
+		name      string
+		unit      string
+		query     string
+		nodeQuery string
+		order     int
+	}{
+		{"cluster.cpu_usage_percent", "cpu_usage", "集群平均 CPU 使用率", "%", `avg by (site) (node_ext_node_cpu_usage_ratio{site="$cluster"} * 100)`, `avg (node_ext_node_cpu_usage_ratio{site="$cluster",instance=~"$hostname:.*"} * 100)`, 400},
+		{"cluster.memory_usage_percent", "memory_usage", "集群平均内存使用率", "%", `avg by (site) (node_ext_node_memory_usage_ratio{site="$cluster"} * 100)`, `avg (node_ext_node_memory_usage_ratio{site="$cluster",instance=~"$hostname:.*"} * 100)`, 401},
+		{"cluster.load1", "load1", "集群平均 Load1", "", `avg by (site) (node_ext_node_load1{site="$cluster"})`, `node_ext_node_load1{site="$cluster",instance=~"$hostname:.*"}`, 402},
+		{"cluster.network_receive_bps", "network_rx", "集群总接收带宽", "B/s", `sum by (site) (node_ext_node_network_receive_bytes_per_second{site="$cluster",device!~"lo|docker.*|veth.*|br.*"})`, `sum (node_ext_node_network_receive_bytes_per_second{site="$cluster",instance=~"$hostname:.*",device!~"lo|docker.*|veth.*|br.*"})`, 403},
+		{"cluster.network_transmit_bps", "network_tx", "集群总发送带宽", "B/s", `sum by (site) (node_ext_node_network_transmit_bytes_per_second{site="$cluster",device!~"lo|docker.*|veth.*|br.*"})`, `sum (node_ext_node_network_transmit_bytes_per_second{site="$cluster",instance=~"$hostname:.*",device!~"lo|docker.*|veth.*|br.*"})`, 404},
+		{"cluster.io_wait_percent", "io_wait", "集群平均 IO Wait", "%", `avg by (site) (node_ext_node_cpu_iowait_ratio{site="$cluster"} * 100)`, `avg (node_ext_node_cpu_iowait_ratio{site="$cluster",instance=~"$hostname:.*"} * 100)`, 405},
+		{"gpu.cluster.usage_percent", "gpu_utilization", "集群 GPU 利用率", "%", `avg by (site) (node_ext_gpu_utilization_ratio{site="$cluster"} * 100)`, `avg (node_ext_gpu_utilization_ratio{site="$cluster",instance=~"$hostname:.*"} * 100)`, 406},
+		{"gpu.cluster.memory_usage_percent", "gpu_memory_usage", "显存使用率", "%", `(sum by (site) (node_ext_gpu_memory_used_bytes{site="$cluster"}) / sum by (site) (node_ext_gpu_memory_total_bytes{site="$cluster"})) * 100`, `(sum (node_ext_gpu_memory_used_bytes{site="$cluster",instance=~"$hostname:.*"}) / sum (node_ext_gpu_memory_total_bytes{site="$cluster",instance=~"$hostname:.*"})) * 100`, 407},
+		{"gpu.cluster.temperature_celsius", "gpu_temperature", "GPU 平均温度", "C", `avg by (site) (node_ext_gpu_temperature_celsius{site="$cluster"})`, `avg (node_ext_gpu_temperature_celsius{site="$cluster",instance=~"$hostname:.*"})`, 408},
+		{"gpu.cluster.power_watts", "gpu_power", "GPU 平均功率", "W", `avg by (site) (node_ext_gpu_power_watts{site="$cluster"})`, `avg (node_ext_gpu_power_watts{site="$cluster",instance=~"$hostname:.*"})`, 409},
+		{"gpu.cluster.memory_clock_mhz", "gpu_memory_clock", "GPU 显存频率", "MHz", `avg by (site) (node_ext_gpu_clock_memory_mhz{site="$cluster"})`, `avg (node_ext_gpu_clock_memory_mhz{site="$cluster",instance=~"$hostname:.*"})`, 410},
+		{"gpu.cluster.process_memory_bytes", "gpu_process_memory", "GPU 进程显存", "B", `sum by (site) (node_ext_gpu_process_memory_used_bytes{site="$cluster"})`, `sum (node_ext_gpu_process_memory_used_bytes{site="$cluster",instance=~"$hostname:.*"})`, 411},
+		{"hardware.fan_speed_rpm", "fan_speed", "风扇转速", "RPM", `avg by (site) (node_ext_ipmi_fan_speed_rpm{site="$cluster"})`, `avg (node_ext_ipmi_fan_speed_rpm{site="$cluster",instance=~"$hostname:.*"})`, 412},
+		{"hardware.node_power_watts", "node_power", "平均整机功耗", "W", `avg by (site) (node_ext_ipmi_power_watts{site="$cluster",name=~".*Total.*Power.*|.*total.*power.*|Sys_Total_Power|Total_Power"})`, `avg (node_ext_ipmi_power_watts{site="$cluster",instance=~"$hostname:.*",name=~".*Total.*Power.*|.*total.*power.*|Sys_Total_Power|Total_Power"})`, 413},
+		{"hardware.inlet_temperature_celsius", "inlet_temperature", "进风温度", "C", `avg by (site) (node_ext_ipmi_temperature_celsius{site="$cluster",name=~".*Inlet.*Temp.*|.*inlet.*temp.*|Inlet_Temp"})`, `avg (node_ext_ipmi_temperature_celsius{site="$cluster",instance=~"$hostname:.*",name=~".*Inlet.*Temp.*|.*inlet.*temp.*|Inlet_Temp"})`, 414},
+		{"hardware.outlet_temperature_celsius", "outlet_temperature", "出风温度", "C", `avg by (site) (node_ext_ipmi_temperature_celsius{site="$cluster",name=~".*Outlet.*Temp.*|.*outlet.*temp.*|Outlet_Temp"})`, `avg (node_ext_ipmi_temperature_celsius{site="$cluster",instance=~"$hostname:.*",name=~".*Outlet.*Temp.*|.*outlet.*temp.*|Outlet_Temp"})`, 415},
+		{"hardware.cpu_temperature_celsius", "cpu_temperature", "CPU 温度", "C", `avg by (site) (node_ext_ipmi_temperature_celsius{site="$cluster",name=~"CPU.*Temp.*|.*CPU.*Temp.*|CPU.*DTS"})`, `avg (node_ext_ipmi_temperature_celsius{site="$cluster",instance=~"$hostname:.*",name=~"CPU.*Temp.*|.*CPU.*Temp.*|CPU.*DTS"})`, 416},
+		{"hardware.psu_temperature_celsius", "psu_temperature", "PSU 温度", "C", `avg by (site) (node_ext_ipmi_temperature_celsius{site="$cluster",name=~".*PSU.*Temp.*"})`, `avg (node_ext_ipmi_temperature_celsius{site="$cluster",instance=~"$hostname:.*",name=~".*PSU.*Temp.*"})`, 417},
+		{"gpfs.cluster.read_bps", "gpfs_read_bps", "GPFS 集群读取", "B/s", `sum by (site) (cluster_ext_gpfs_api_cluster_read_bps{site="$cluster"})`, `sum (cluster_ext_gpfs_api_node_read_bps{site="$cluster",node="$hostname"})`, 430},
+		{"gpfs.cluster.write_bps", "gpfs_write_bps", "GPFS 集群写入", "B/s", `sum by (site) (cluster_ext_gpfs_api_cluster_write_bps{site="$cluster"})`, `sum (cluster_ext_gpfs_api_node_write_bps{site="$cluster",node="$hostname"})`, 431},
+		{"gpfs.cluster.overall_bps", "gpfs_overall_bps", "GPFS 总吞吐", "B/s", `sum by (site) (cluster_ext_gpfs_api_cluster_overall_bps{site="$cluster"})`, `sum (cluster_ext_gpfs_api_node_overall_bps{site="$cluster",node="$hostname"})`, 432},
+		{"gpfs.cluster.read_iops", "gpfs_read_iops", "GPFS 读 IOPS", "IOPS", `sum by (site) (cluster_ext_gpfs_api_cluster_read_iops{site="$cluster"})`, `sum (cluster_ext_gpfs_api_node_read_iops{site="$cluster",node="$hostname"})`, 433},
+		{"gpfs.cluster.write_iops", "gpfs_write_iops", "GPFS 写 IOPS", "IOPS", `sum by (site) (cluster_ext_gpfs_api_cluster_write_iops{site="$cluster"})`, `sum (cluster_ext_gpfs_api_node_write_iops{site="$cluster",node="$hostname"})`, 434},
+		{"gpfs.cluster.overall_iops", "gpfs_overall_iops", "GPFS 总 IOPS", "IOPS", `sum by (site) (cluster_ext_gpfs_api_cluster_overall_iops{site="$cluster"})`, `sum (cluster_ext_gpfs_api_node_overall_iops{site="$cluster",node="$hostname"})`, 435},
+		{"gpfs.storage_pool.data_usage_percent", "gpfs_pool_data_usage", "Storage Pool 数据使用率", "%", `(sum by (site) (cluster_ext_gpfs_api_storage_pool_data_used_bytes{site="$cluster"}) / sum by (site) (cluster_ext_gpfs_api_storage_pool_data_total_bytes{site="$cluster"})) * 100`, ``, 436},
+		{"gpfs.storage_pool.metadata_usage_percent", "gpfs_pool_metadata_usage", "Storage Pool 元数据使用率", "%", `(sum by (site) (cluster_ext_gpfs_api_storage_pool_metadata_used_bytes{site="$cluster"}) / sum by (site) (cluster_ext_gpfs_api_storage_pool_metadata_total_bytes{site="$cluster"})) * 100`, ``, 437},
+		{"gpfs.storage_pool.data_free_bytes", "gpfs_pool_data_free", "Storage Pool 数据可用", "B", `sum by (site) (cluster_ext_gpfs_api_storage_pool_data_free_bytes{site="$cluster"})`, ``, 438},
+		{"gpfs.storage_pool.metadata_free_bytes", "gpfs_pool_metadata_free", "Storage Pool 元数据可用", "B", `sum by (site) (cluster_ext_gpfs_api_storage_pool_metadata_free_bytes{site="$cluster"})`, ``, 439},
+		{"gpfs.pdisk.read_bps", "gpfs_pdisk_read", "GPFS 物理盘读取", "B/s", `sum by (site) (rate(cluster_ext_gpfs_api_pdisk_read_bytes_total{site="$cluster"}[5m]))`, ``, 440},
+		{"gpfs.pdisk.write_bps", "gpfs_pdisk_write", "GPFS 物理盘写入", "B/s", `sum by (site) (rate(cluster_ext_gpfs_api_pdisk_written_bytes_total{site="$cluster"}[5m]))`, ``, 441},
+	}
+	patches := make([]platformVariableConfigPatch, 0, len(items))
+	for _, item := range items {
+		patches = append(patches, platformVariableConfigPatch{
+			Key:              item.key,
+			Name:             item.name,
+			SourceType:       "promql",
+			ValueType:        "number",
+			ScopeType:        "cluster",
+			Unit:             item.unit,
+			Priority:         item.order,
+			RefreshSeconds:   60,
+			RetentionSeconds: 7 * 24 * 3600,
+			Config: models.JSONB{
+				"query":           item.query,
+				"node_query":      item.nodeQuery,
+				"block_key":       item.blockKey,
+				"display_section": "monitoring_block",
+				"display_type":    "line_chart",
+				"display_order":   item.order,
+			},
+			Description: item.name + "监控变量。",
+		})
+	}
+	return patches
+}
+
 func mergeMissingJSONB(current models.JSONB, patch models.JSONB) models.JSONB {
 	next := ensureModelJSONB(current)
 	for key, value := range patch {
@@ -560,8 +629,12 @@ func normalizeMetricTemplateConfigs() error {
 	if err := DB.Where("type IN ?", []string{"cluster_panel", "gpu_panel", "hardware_panel", "storage_panel", "job_panel", "user_panel", "custom", "node_panel"}).Find(&templates).Error; err != nil {
 		return err
 	}
+	variableIndex, err := metricTemplateVariableIndex()
+	if err != nil {
+		return err
+	}
 	for _, template := range templates {
-		next, changed := metricTemplateConfigPreferBlocks(template.Config)
+		next, changed := metricTemplateConfigPreferBlocks(template.Config, variableIndex)
 		if !changed {
 			continue
 		}
@@ -572,10 +645,39 @@ func normalizeMetricTemplateConfigs() error {
 	return nil
 }
 
-func metricTemplateConfigPreferBlocks(config models.JSONB) (models.JSONB, bool) {
-	if !hasList(config, "panels") && !hasList(config, "trends") {
-		return config, false
+type metricTemplateVariableLookup struct {
+	byBlockKey map[string]models.PlatformVariable
+	byQuery    map[string]models.PlatformVariable
+}
+
+func metricTemplateVariableIndex() (metricTemplateVariableLookup, error) {
+	index := metricTemplateVariableLookup{
+		byBlockKey: map[string]models.PlatformVariable{},
+		byQuery:    map[string]models.PlatformVariable{},
 	}
+	var variables []models.PlatformVariable
+	if err := DB.Where("enabled = ? AND source_type = ?", true, "promql").Find(&variables).Error; err != nil {
+		return index, err
+	}
+	for _, variable := range variables {
+		config := ensureModelJSONB(variable.Config)
+		for _, key := range []string{
+			stringValue(config["block_key"]),
+			stringValue(config["field"]),
+		} {
+			if key != "" {
+				index.byBlockKey[key] = variable
+			}
+		}
+		if query := normalizePromQLForMatch(stringValue(config["query"])); query != "" {
+			index.byQuery[query] = variable
+		}
+	}
+	return index, nil
+}
+
+func metricTemplateConfigPreferBlocks(config models.JSONB, variableIndex metricTemplateVariableLookup) (models.JSONB, bool) {
+	changed := false
 	next := models.JSONB{}
 	for key, value := range config {
 		next[key] = value
@@ -597,7 +699,9 @@ func metricTemplateConfigPreferBlocks(config models.JSONB) (models.JSONB, bool) 
 				continue
 			}
 			seen[key] = struct{}{}
-			blocks = append(blocks, metricPanelBlock(panel, key, query))
+			block, blockChanged := metricBlockPreferVariable(metricPanelBlock(panel, key, query), variableIndex)
+			changed = changed || blockChanged
+			blocks = append(blocks, block)
 		}
 	}
 	for index, value := range jsonList(config, "blocks") {
@@ -621,12 +725,23 @@ func metricTemplateConfigPreferBlocks(config models.JSONB) (models.JSONB, bool) 
 		if strings.TrimSpace(stringValue(nextBlock["display_type"])) == "" {
 			nextBlock["display_type"] = defaultBlockDisplayType(nextBlock)
 		}
-		blocks = append(blocks, nextBlock)
+		migratedBlock, blockChanged := metricBlockPreferVariable(nextBlock, variableIndex)
+		changed = changed || blockChanged
+		blocks = append(blocks, migratedBlock)
+	}
+	if len(blocks) == 0 && !hasList(config, "panels") && !hasList(config, "trends") {
+		return config, false
 	}
 	next["blocks"] = blocks
-	delete(next, "panels")
-	delete(next, "trends")
-	return next, true
+	if hasList(config, "panels") {
+		delete(next, "panels")
+		changed = true
+	}
+	if hasList(config, "trends") {
+		delete(next, "trends")
+		changed = true
+	}
+	return next, changed
 }
 
 func metricPanelBlock(panel map[string]any, key string, query string) models.JSONB {
@@ -650,6 +765,48 @@ func metricPanelBlock(panel map[string]any, key string, query string) models.JSO
 		block["ttl_seconds"] = ttl
 	}
 	return block
+}
+
+func metricBlockPreferVariable(block models.JSONB, variableIndex metricTemplateVariableLookup) (models.JSONB, bool) {
+	if strings.TrimSpace(stringValue(block["variable_key"])) != "" {
+		return metricBlockRemoveVariableOwnedFields(block)
+	}
+	variable, ok := variableIndex.byBlockKey[strings.TrimSpace(stringValue(block["key"]))]
+	if !ok {
+		variable, ok = variableIndex.byQuery[normalizePromQLForMatch(stringValue(block["query"]))]
+	}
+	if !ok {
+		return block, false
+	}
+	next := models.JSONB{}
+	for key, value := range block {
+		next[key] = value
+	}
+	next["variable_key"] = variable.Key
+	delete(next, "query")
+	delete(next, "node_query")
+	delete(next, "title")
+	delete(next, "unit")
+	return next, true
+}
+
+func metricBlockRemoveVariableOwnedFields(block models.JSONB) (models.JSONB, bool) {
+	next := models.JSONB{}
+	for key, value := range block {
+		next[key] = value
+	}
+	changed := false
+	for _, key := range []string{"query", "node_query", "title", "unit"} {
+		if _, ok := next[key]; ok {
+			delete(next, key)
+			changed = true
+		}
+	}
+	return next, changed
+}
+
+func normalizePromQLForMatch(query string) string {
+	return strings.Join(strings.Fields(strings.TrimSpace(query)), " ")
 }
 
 func defaultBlockDisplayType(block map[string]any) string {

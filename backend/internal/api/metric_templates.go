@@ -1328,6 +1328,7 @@ func monitoringConfigPreferBlocks(config models.JSONB) models.JSONB {
 	for key, value := range config {
 		next[key] = value
 	}
+	variableIndex := monitoringBlockVariableLookup()
 
 	blocks := []any{}
 	seen := map[string]struct{}{}
@@ -1356,6 +1357,7 @@ func monitoringConfigPreferBlocks(config models.JSONB) models.JSONB {
 				if _, ok := block["display_type"]; !ok {
 					block["display_type"] = monitoringTemplateBlockDisplayType(block)
 				}
+				block = monitoringBlockPreferPlatformVariable(block, variableIndex)
 				blocks = append(blocks, block)
 			}
 		}
@@ -1365,6 +1367,73 @@ func monitoringConfigPreferBlocks(config models.JSONB) models.JSONB {
 	delete(next, "panels")
 	delete(next, "trends")
 	return next
+}
+
+type monitoringBlockVariableIndex struct {
+	byBlockKey map[string]models.PlatformVariable
+	byQuery    map[string]models.PlatformVariable
+}
+
+func monitoringBlockVariableLookup() monitoringBlockVariableIndex {
+	index := monitoringBlockVariableIndex{
+		byBlockKey: map[string]models.PlatformVariable{},
+		byQuery:    map[string]models.PlatformVariable{},
+	}
+	var variables []models.PlatformVariable
+	if err := database.DB.Where("enabled = ? AND source_type = ?", true, "promql").Find(&variables).Error; err != nil {
+		return index
+	}
+	for _, variable := range variables {
+		if blockKey := configString(variable.Config, "block_key", ""); blockKey != "" {
+			index.byBlockKey[blockKey] = variable
+		}
+		if field := configString(variable.Config, "field", ""); field != "" {
+			index.byBlockKey[field] = variable
+		}
+		if query := normalizePromQLForLookup(configString(variable.Config, "query", "")); query != "" {
+			index.byQuery[query] = variable
+		}
+	}
+	return index
+}
+
+func monitoringBlockPreferPlatformVariable(block MonitoringTemplateBlock, index monitoringBlockVariableIndex) MonitoringTemplateBlock {
+	if strings.TrimSpace(blockString(block, "variable_key")) != "" {
+		return monitoringBlockRemoveVariableOwnedFields(block)
+	}
+	variable, ok := index.byBlockKey[blockString(block, "key")]
+	if !ok {
+		variable, ok = index.byQuery[normalizePromQLForLookup(blockString(block, "query"))]
+	}
+	if !ok {
+		return block
+	}
+	next := MonitoringTemplateBlock{}
+	for key, value := range block {
+		next[key] = value
+	}
+	next["variable_key"] = variable.Key
+	delete(next, "query")
+	delete(next, "node_query")
+	delete(next, "title")
+	delete(next, "unit")
+	return next
+}
+
+func monitoringBlockRemoveVariableOwnedFields(block MonitoringTemplateBlock) MonitoringTemplateBlock {
+	next := MonitoringTemplateBlock{}
+	for key, value := range block {
+		next[key] = value
+	}
+	delete(next, "query")
+	delete(next, "node_query")
+	delete(next, "title")
+	delete(next, "unit")
+	return next
+}
+
+func normalizePromQLForLookup(query string) string {
+	return strings.Join(strings.Fields(strings.TrimSpace(query)), " ")
 }
 
 func blockString(block MonitoringTemplateBlock, key string) string {
@@ -1406,6 +1475,7 @@ func metricTemplatePanelByKey(config models.JSONB, key string) (MonitoringTempla
 			if !ok {
 				continue
 			}
+			panelMap = resolveMetricPanelVariable(panelMap)
 			panelKey, _ := panelMap["key"].(string)
 			if strings.TrimSpace(panelKey) == "" {
 				panelKey = "panel_" + strconv.Itoa(index+1)

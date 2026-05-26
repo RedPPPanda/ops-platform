@@ -1396,22 +1396,29 @@ func resolveMetricPanelVariable(panelMap map[string]any) map[string]any {
 	for key, value := range panelMap {
 		next[key] = value
 	}
-	if strings.TrimSpace(fmt.Sprint(next["key"])) == "" {
-		next["key"] = configString(variable.Config, "field", variable.Key)
+	if blockKey := configString(variable.Config, "block_key", ""); blockKey != "" {
+		next["key"] = blockKey
+	} else if field := configString(variable.Config, "field", ""); field != "" {
+		next["key"] = field
+	} else if strings.TrimSpace(fmt.Sprint(next["key"])) == "" {
+		next["key"] = variable.Key
 	}
-	if strings.TrimSpace(fmt.Sprint(next["title"])) == "" {
+	if variable.Name != "" {
 		next["title"] = variable.Name
 	}
-	if strings.TrimSpace(fmt.Sprint(next["unit"])) == "" {
+	if variable.Unit != "" {
 		next["unit"] = variable.Unit
 	}
-	if strings.TrimSpace(fmt.Sprint(next["query"])) == "" {
+	if query := configString(variable.Config, "query", ""); query != "" {
 		next["query"] = configString(variable.Config, "query", "")
 	}
-	if strings.TrimSpace(fmt.Sprint(next["type"])) == "" {
+	if nodeQuery := configString(variable.Config, "node_query", ""); nodeQuery != "" {
+		next["node_query"] = configString(variable.Config, "node_query", "")
+	}
+	if columnType := configString(variable.Config, "column_type", ""); columnType != "" {
 		next["type"] = configString(variable.Config, "column_type", "")
 	}
-	if _, ok := next["ttl_seconds"]; !ok {
+	if ttl := configInt(variable.Config, "ttl_seconds", 0); ttl > 0 {
 		next["ttl_seconds"] = configInt(variable.Config, "ttl_seconds", 0)
 	}
 	return next
@@ -1432,6 +1439,7 @@ func metricPanelsFromBlocks(config models.JSONB) []metricPanelConfig {
 		if !ok {
 			continue
 		}
+		blockMap = resolveMetricPanelVariable(blockMap)
 		query, _ := blockMap["query"].(string)
 		if strings.TrimSpace(query) == "" {
 			continue

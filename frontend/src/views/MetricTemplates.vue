@@ -137,6 +137,13 @@
                 <el-table-column prop="key" label="Key" width="150">
                   <template #default="{ row }"><el-input v-model="row.key" size="small" @input="syncVisualConfigToText" /></template>
                 </el-table-column>
+                <el-table-column label="平台变量" width="260">
+                  <template #default="{ row }">
+                    <el-select v-model="row.variable_key" size="small" filterable clearable class="full-width" @change="applyBlockVariable(row)">
+                      <el-option v-for="item in blockVariableOptions" :key="item.key" :label="`${item.name}（${item.key}）`" :value="item.key" />
+                    </el-select>
+                  </template>
+                </el-table-column>
                 <el-table-column prop="title" label="名称" width="160">
                   <template #default="{ row }"><el-input v-model="row.title" size="small" @input="syncVisualConfigToText" /></template>
                 </el-table-column>
@@ -174,6 +181,7 @@
                       size="small"
                       type="textarea"
                       :rows="2"
+                      :disabled="Boolean(row.variable_key)"
                       @input="syncVisualConfigToText"
                     />
                     <el-input
@@ -195,6 +203,7 @@
                       size="small"
                       type="textarea"
                       :rows="2"
+                      :disabled="Boolean(row.variable_key)"
                       @input="syncVisualConfigToText"
                     />
                     <el-input
@@ -339,6 +348,7 @@ import { getClusters, getNodes, type ClusterItem, type NodeItem } from '../api/a
 import NodeHealthTemplates from './NodeHealthTemplates.vue'
 import JobMonitoringTemplates from './JobMonitoringTemplates.vue'
 import { formatNumber } from '../utils/format'
+import { getPlatformVariables, type PlatformVariableItem } from '../api/platformVariables'
 import {
   createMetricTemplate,
   createMetricTemplateBinding,
@@ -368,6 +378,7 @@ const templates = ref<MetricTemplateItem[]>([])
 const bindings = ref<MetricTemplateBindingItem[]>([])
 const clusters = ref<ClusterItem[]>([])
 const nodes = ref<NodeItem[]>([])
+const platformVariables = ref<PlatformVariableItem[]>([])
 const nodesLoading = ref(false)
 const templateDialogVisible = ref(false)
 const bindingDialogVisible = ref(false)
@@ -386,6 +397,7 @@ const selectorText = ref('{}')
 
 interface TemplateConfigItem {
   key: string
+  variable_key?: string
   title: string
   type: string
   unit: string
@@ -397,6 +409,7 @@ interface TemplateConfigItem {
 
 interface TemplateBlockDraft {
   key: string
+  variable_key: string
   title: string
   type: string
   display_type: string
@@ -465,20 +478,27 @@ const templatePlaceholder = computed(() => {
 })
 
 const usesBlockEditor = computed(() => templateForm.type !== 'node_health_table')
+const blockVariableOptions = computed(() =>
+  platformVariables.value
+    .filter((item) => typeof item.config?.query === 'string' && item.config.query.trim())
+    .sort((left, right) => variableDisplayOrder(left) - variableDisplayOrder(right)),
+)
 
 async function loadData() {
   loading.value = true
   try {
-    const [templateRes, bindingRes, clusterRes, nodeRes] = await Promise.all([
+    const [templateRes, bindingRes, clusterRes, nodeRes, variableRes] = await Promise.all([
       getMetricTemplates({ page: 1, page_size: 100, keyword: keyword.value, type: templateType.value }),
       getMetricTemplateBindings({ page: 1, page_size: 100, type: templateType.value }),
       getClusters({ page: 1, page_size: 100 }),
       getNodes({ page: 1, page_size: 100, sort_by: 'hostname', sort_order: 'asc' }),
+      getPlatformVariables({ page: 1, page_size: 1000, enabled: true }),
     ])
     templates.value = templateRes.items.filter((item) => item.type !== 'node_health_table')
     bindings.value = bindingRes.items.filter((item) => item.template?.type !== 'node_health_table')
     clusters.value = clusterRes.items
     nodes.value = nodeRes.items
+    platformVariables.value = variableRes.items
     if (!importClusterID.value && clusters.value.length > 0) {
       importClusterID.value = clusters.value[0].id
     }
@@ -559,15 +579,18 @@ function hydrateTemplateEditor(config: Record<string, unknown>) {
 
 function blockDraftFromConfig(raw: unknown): TemplateBlockDraft {
   const block = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+  const variableKey = String(block.variable_key || '')
+  const variable = platformVariables.value.find((item) => item.key === variableKey)
   const displayType = String(block.display_type || block.type || 'line_chart')
   return {
-    key: String(block.key || ''),
-    title: String(block.title || ''),
+    key: String(block.key || variable?.config?.block_key || variable?.config?.field || variable?.key || ''),
+    variable_key: variableKey,
+    title: String(block.title || variable?.name || ''),
     type: displayType,
     display_type: displayType,
-    unit: String(block.unit || ''),
-    query: String(block.query || ''),
-    node_query: String(block.node_query || ''),
+    unit: String(block.unit || variable?.unit || ''),
+    query: String(block.query || variable?.config?.query || ''),
+    node_query: String(block.node_query || variable?.config?.node_query || ''),
     ttl_seconds: typeof block.ttl_seconds === 'number' ? block.ttl_seconds : undefined,
     cache_enabled: typeof block.cache_enabled === 'boolean' ? block.cache_enabled : undefined,
     cache_mode: block.cache_mode === 'prefer_cache' || block.cache_mode === 'cache_first' ? block.cache_mode : undefined,
@@ -602,14 +625,19 @@ function syncTextToVisualConfig() {
 
 function blockConfigFromDraft(draft: TemplateBlockDraft) {
   const displayType = draft.display_type || draft.type || 'line_chart'
+  const hasVariable = Boolean(draft.variable_key.trim())
   const block: Record<string, unknown> = {
     key: draft.key.trim(),
-    title: draft.title.trim() || draft.key.trim(),
     type: displayType,
     display_type: displayType,
   }
+  if (hasVariable) {
+    block.variable_key = draft.variable_key.trim()
+  } else {
+    block.title = draft.title.trim() || draft.key.trim()
+    if (draft.unit.trim()) block.unit = draft.unit.trim()
+  }
   if (draft.description.trim()) block.description = draft.description.trim()
-  if (draft.unit.trim()) block.unit = draft.unit.trim()
   if (draft.ttl_seconds) block.ttl_seconds = draft.ttl_seconds
   if (typeof draft.cache_enabled === 'boolean') block.cache_enabled = draft.cache_enabled
   if (draft.cache_mode) block.cache_mode = draft.cache_mode
@@ -621,8 +649,10 @@ function blockConfigFromDraft(draft: TemplateBlockDraft) {
     block.queries = parseJSONField(draft.queries_text, {})
     block.columns = parseJSONField(draft.columns_text, [])
   } else {
-    block.query = draft.query.trim()
-    if (draft.node_query.trim()) block.node_query = draft.node_query.trim()
+    if (!hasVariable) {
+      block.query = draft.query.trim()
+      if (draft.node_query.trim()) block.node_query = draft.node_query.trim()
+    }
   }
   return block
 }
@@ -639,6 +669,7 @@ function addTemplateBlock(type: 'line_chart' | 'table') {
   if (type === 'table') {
     templateBlocks.value.push({
       key: `table_${templateBlocks.value.length + 1}`,
+      variable_key: '',
       title: '新表格',
       type: 'table',
       display_type: 'table',
@@ -657,6 +688,7 @@ function addTemplateBlock(type: 'line_chart' | 'table') {
   } else {
     templateBlocks.value.push({
       key: `metric_${templateBlocks.value.length + 1}`,
+      variable_key: '',
       title: '新折线图',
       type: 'line_chart',
       display_type: 'line_chart',
@@ -674,6 +706,36 @@ function addTemplateBlock(type: 'line_chart' | 'table') {
     })
   }
   syncVisualConfigToText()
+}
+
+function applyBlockVariable(row: TemplateBlockDraft) {
+  const variable = platformVariables.value.find((item) => item.key === row.variable_key)
+  if (!variable) {
+    syncVisualConfigToText()
+    return
+  }
+  row.key = String(variable.config?.block_key || variable.config?.field || variable.key)
+  row.title = variable.name
+  row.unit = variable.unit || ''
+  row.query = String(variable.config?.query || '')
+  row.node_query = String(variable.config?.node_query || '')
+  const displayType = String(variable.config?.display_type || variable.config?.block_display_type || row.display_type || 'line_chart')
+  row.display_type = displayType
+  row.type = displayType
+  row.ttl_seconds = numberOrUndefined(variable.config?.ttl_seconds)
+  row.cache_ttl_seconds = numberOrUndefined(variable.config?.cache_ttl_seconds)
+  row.stale_ttl_seconds = numberOrUndefined(variable.config?.stale_ttl_seconds)
+  syncVisualConfigToText()
+}
+
+function numberOrUndefined(value: unknown) {
+  const number = Number(value)
+  return Number.isFinite(number) && number > 0 ? number : undefined
+}
+
+function variableDisplayOrder(variable: PlatformVariableItem) {
+  const order = Number(variable.config?.display_order)
+  return Number.isFinite(order) ? order : variable.priority || 1000
 }
 
 function removeTemplateBlock(index: number) {
@@ -931,6 +993,7 @@ function normalizeConfigItem(raw: unknown): TemplateConfigItem {
   const queryCount = item.queries && typeof item.queries === 'object' && !Array.isArray(item.queries) ? Object.keys(item.queries).length : 0
   return {
     key: String(item.key || ''),
+    variable_key: String(item.variable_key || ''),
     title: String(item.title || ''),
     type: String(item.type || 'stat'),
     unit: String(item.unit || ''),
@@ -1059,11 +1122,11 @@ function defaultTemplateConfig(type: string) {
     return {
       title: '性能监控',
       blocks: [
-        lineChartBlock('cpu_usage', '集群平均 CPU 使用率', '%', '(1 - avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100'),
-        lineChartBlock('memory_usage', '集群整体内存使用率', '%', '(1 - sum by (cluster) (node_memory_MemAvailable_bytes{cluster="$cluster"}) / sum by (cluster) (node_memory_MemTotal_bytes{cluster="$cluster"})) * 100'),
-        lineChartBlock('load1', '集群平均 Load1', '', 'avg by (cluster) (ce_node_load1{cluster="$cluster"})'),
-        lineChartBlock('network_rx', '集群总接收带宽', 'B/s', 'sum by (cluster) (rate(node_network_receive_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))'),
-        lineChartBlock('network_tx', '集群总发送带宽', 'B/s', 'sum by (cluster) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))'),
+        variableLineBlock('cluster.cpu_usage_percent'),
+        variableLineBlock('cluster.memory_usage_percent'),
+        variableLineBlock('cluster.load1'),
+        variableLineBlock('cluster.network_receive_bps'),
+        variableLineBlock('cluster.network_transmit_bps'),
       ],
     }
   }
@@ -1071,9 +1134,9 @@ function defaultTemplateConfig(type: string) {
     return {
       title: '加速卡监控',
       blocks: [
-        lineChartBlock('gpu_utilization', 'GPU 利用率', '%', 'avg by (cluster) (DCGM_FI_DEV_GPU_UTIL{cluster="$cluster"})'),
-        lineChartBlock('gpu_temperature', 'GPU 温度', 'C', 'avg by (cluster) (DCGM_FI_DEV_GPU_TEMP{cluster="$cluster"})'),
-        lineChartBlock('gpu_power', 'GPU 功率', 'W', 'avg by (cluster) (DCGM_FI_DEV_POWER_USAGE{cluster="$cluster"})'),
+        variableLineBlock('gpu.cluster.usage_percent'),
+        variableLineBlock('gpu.cluster.temperature_celsius'),
+        variableLineBlock('gpu.cluster.power_watts'),
       ],
     }
   }
@@ -1081,10 +1144,10 @@ function defaultTemplateConfig(type: string) {
     return {
       title: '硬件监控',
       blocks: [
-        lineChartBlock('fan_speed', '风扇转速', 'RPM', 'avg by (cluster) (ipmi_fan_speed_rpm{cluster="$cluster"})'),
-        lineChartBlock('node_power', '平均整机功耗', 'W', 'avg by (cluster) (ipmi_power_watts{cluster="$cluster",sensor="Power"})'),
-        lineChartBlock('psu1_power', '平均 PSU1 功耗', 'W', 'avg by (cluster) (ipmi_power_watts{cluster="$cluster",sensor="Power1"})'),
-        lineChartBlock('psu2_power', '平均 PSU2 功耗', 'W', 'avg by (cluster) (ipmi_power_watts{cluster="$cluster",sensor="Power2"})'),
+        variableLineBlock('hardware.fan_speed_rpm'),
+        variableLineBlock('hardware.node_power_watts'),
+        variableLineBlock('hardware.cpu_temperature_celsius'),
+        variableLineBlock('hardware.outlet_temperature_celsius'),
       ],
     }
   }
@@ -1092,9 +1155,10 @@ function defaultTemplateConfig(type: string) {
     return {
       title: '存储和文件系统监控',
       blocks: [
-        lineChartBlock('filesystem_usage', '文件系统使用率', '%', '(1 - sum by (cluster) (node_filesystem_avail_bytes{cluster="$cluster",fstype!~"tmpfs|overlay"}) / sum by (cluster) (node_filesystem_size_bytes{cluster="$cluster",fstype!~"tmpfs|overlay"})) * 100'),
-        lineChartBlock('inode_usage', 'Inode 使用率', '%', '(1 - sum by (cluster) (node_filesystem_files_free{cluster="$cluster",fstype!~"tmpfs|overlay"}) / sum by (cluster) (node_filesystem_files{cluster="$cluster",fstype!~"tmpfs|overlay"})) * 100'),
-        lineChartBlock('io_wait', 'IO Wait', '%', 'avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="iowait"}[5m])) * 100'),
+        variableLineBlock('gpfs.cluster.read_bps'),
+        variableLineBlock('gpfs.cluster.write_bps'),
+        variableLineBlock('gpfs.storage_pool.data_usage_percent'),
+        variableLineBlock('gpfs.storage_pool.metadata_usage_percent'),
       ],
     }
   }
@@ -1125,6 +1189,16 @@ function defaultTemplateConfig(type: string) {
 
 function lineChartBlock(key: string, title: string, unit: string, query: string) {
   return { key, title, type: 'line_chart', display_type: 'line_chart', unit, query }
+}
+
+function variableLineBlock(variableKey: string) {
+  const variable = platformVariables.value.find((item) => item.key === variableKey)
+  return {
+    key: String(variable?.config?.block_key || variable?.config?.field || variableKey),
+    variable_key: variableKey,
+    type: 'line_chart',
+    display_type: String(variable?.config?.display_type || 'line_chart'),
+  }
 }
 
 onMounted(loadData)

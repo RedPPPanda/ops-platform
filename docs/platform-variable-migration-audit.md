@@ -140,12 +140,26 @@
 
 - `backend/internal/api/metric_templates.go`
 - `configs/monitoring-templates/unified_exporter.json`
+- `frontend/src/views/MetricTemplates.vue`
 
-处理原则：
+已迁移：
 
-- 页面展示 blocks 继续放监控模板。
-- 具有复用价值的指标同步维护为平台变量。
-- GPFS/GPU/IPMI/节点状态等变量优先在 `defaults.json` 中维护。
+- 监控模板 blocks 支持保存 `variable_key`。
+- 后端监控面板运行态和诊断态会优先通过 `variable_key` 解析平台变量，带出 key、名称、单位、PromQL、节点级 PromQL、缓存 TTL 和展示元数据。
+- 前端监控模板编辑页支持为 block 选择平台变量；选择变量后查询语句由变量接管，避免同一指标在模板里重复维护 PromQL。
+- 集群监控、加速卡监控、硬件监控、存储和文件系统监控的默认模板优先引用平台变量。
+- 已补齐集群 CPU、内存、负载、网络、GPU、IPMI/硬件等监控 block 所需的内置平台变量。
+
+保留在监控模板中的内容：
+
+- 页面分组和 block 排列。
+- 图表、表格、分页、排序等展示结构。
+- 表格列结构和展示模式配置。
+
+仍需继续收口：
+
+- 已存在数据库里的旧监控模板如果保存的是纯 PromQL block，仍可读取。后续可以做一次迁移，把能匹配到平台变量的旧 block 补齐 `variable_key`。
+- 表格式 block 仍可能保留 columns 和少量展示字段配置，这部分属于“页面如何展示”，不是“指标语义字段”。
 
 ### 告警规则
 
@@ -173,7 +187,7 @@
 ## 后续迁移顺序
 
 1. 把已有节点健康模板中的纯 PromQL 列自动匹配并补齐 `variable_key`。
-2. 将监控模板 blocks 改造为优先引用平台变量，减少同一指标在模板和变量中重复定义。
+2. 把已有监控模板中的纯 PromQL block 自动匹配并补齐 `variable_key`。
 3. 将作业监控底层查询处理器从页面配置彻底迁出，沉淀为平台变量 source adapter 元数据。
 4. 扩展变量告警的 `group_by` 和多条件组合能力。
 5. 清理后端作业监控默认 query 的重复定义，只保留必要 source adapter 兜底。
