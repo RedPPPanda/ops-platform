@@ -65,7 +65,7 @@
                   </div>
                 </div>
                 <div class="table-scroll">
-                  <el-table :data="config.columns" border size="small" class="config-table column-table" :fit="false">
+                  <el-table ref="columnTableRef" :data="config.columns" border size="small" class="config-table column-table">
                   <el-table-column prop="enabled" label="显示" width="82" fixed="left">
                     <template #default="{ row }"><el-switch v-model="row.enabled" @change="syncVisualToJSON" /></template>
                   </el-table-column>
@@ -82,7 +82,7 @@
                   <el-table-column prop="tooltip_template" label="悬浮提示模板" width="280">
                     <template #default="{ row }"><el-input v-model="row.tooltip_template" placeholder="例如 {{items}}" @input="syncVisualToJSON" /></template>
                   </el-table-column>
-                  <el-table-column prop="tooltip_variables_text" label="悬浮变量配置" width="520">
+                  <el-table-column prop="tooltip_variables_text" label="悬浮变量配置" min-width="520">
                     <template #default="{ row }">
                       <el-input v-model="row.tooltip_variables_text" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" @input="syncVisualToJSON" />
                     </template>
@@ -143,7 +143,7 @@
                   </div>
                 </div>
                 <div class="table-scroll">
-                  <el-table :data="config.queries" border size="small" row-key="kind" class="config-table query-table" :fit="false">
+                  <el-table ref="queryTableRef" :data="config.queries" border size="small" row-key="kind" class="config-table query-table" :fit="false">
                   <el-table-column prop="enabled" label="启用" width="78" fixed="left">
                     <template #default="{ row }"><el-switch v-model="row.enabled" @change="syncVisualToJSON" /></template>
                   </el-table-column>
@@ -185,7 +185,7 @@
                   </div>
                 </div>
                 <div class="table-scroll">
-                  <el-table :data="config.aggregation_rules" border size="small" row-key="kind" class="config-table aggregation-table" :fit="false">
+                  <el-table ref="aggregationTableRef" :data="config.aggregation_rules" border size="small" row-key="kind" class="config-table aggregation-table" :fit="false">
                   <el-table-column prop="variable_key" label="规则变量" width="300" fixed="left">
                     <template #default="{ row }">
                       <el-select v-model="row.variable_key" filterable clearable class="full-width" @change="applyAggregationVariable(row)">
@@ -230,7 +230,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, type TableInstance } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { getMetricTemplates, updateMetricTemplate, type MetricTemplateItem } from '../api/metricTemplates'
 import { getPlatformVariables, type PlatformVariableItem } from '../api/platformVariables'
@@ -326,6 +326,9 @@ const configText = ref('')
 const editorMode = ref<'visual' | 'json'>('visual')
 const activeConfigTab = ref<'columns' | 'derived' | 'queries' | 'aggregation'>('columns')
 const configTabScrollTop = ref(0)
+const columnTableRef = ref<TableInstance>()
+const queryTableRef = ref<TableInstance>()
+const aggregationTableRef = ref<TableInstance>()
 
 const currentTemplate = computed(() => templates.value.find((item) => item.id === selectedTemplateID.value))
 const knownColumnOptions = computed(() =>
@@ -390,6 +393,7 @@ function loadTemplateConfig() {
   const template = currentTemplate.value
   Object.assign(config, normalizeConfig(template?.config?.job_monitoring))
   syncVisualToJSON()
+  relayoutConfigTables()
 }
 
 async function saveConfig() {
@@ -652,16 +656,19 @@ function defaultAggregationRules(): AggregationRuleConfig[] {
 function addColumn() {
   config.columns.push({ key: 'custom_field', title: '自定义字段', enabled: true, tooltip_template: '', tooltip_variables: [], tooltip_variables_text: '[]' })
   syncVisualToJSON()
+  relayoutConfigTables()
 }
 
 function removeColumn(index: number) {
   config.columns.splice(index, 1)
   syncVisualToJSON()
+  relayoutConfigTables()
 }
 
 function restoreDefaultColumns() {
   config.columns = defaultColumns()
   syncVisualToJSON()
+  relayoutConfigTables()
 }
 
 function handleColumnKeyChange(row: JobColumnConfig) {
@@ -697,6 +704,17 @@ function restoreConfigScroll() {
   nextTick(() => {
     window.requestAnimationFrame(() => {
       window.scrollTo({ top, left: window.scrollX, behavior: 'auto' })
+      relayoutConfigTables()
+    })
+  })
+}
+
+function relayoutConfigTables() {
+  nextTick(() => {
+    window.requestAnimationFrame(() => {
+      columnTableRef.value?.doLayout()
+      queryTableRef.value?.doLayout()
+      aggregationTableRef.value?.doLayout()
     })
   })
 }
@@ -704,31 +722,37 @@ function restoreConfigScroll() {
 function addQuery() {
   config.queries.push({ kind: 'custom', variable_key: '', title: '自定义查询', enabled: true, query: '', description: '' })
   syncVisualToJSON()
+  relayoutConfigTables()
 }
 
 function removeQuery(index: number) {
   config.queries.splice(index, 1)
   syncVisualToJSON()
+  relayoutConfigTables()
 }
 
 function restoreDefaultQueries() {
   config.queries = defaultQueries()
   syncVisualToJSON()
+  relayoutConfigTables()
 }
 
 function addAggregationRule() {
   config.aggregation_rules.push({ kind: 'custom', variable_key: '', title: '自定义聚合规则', description: '', actions: [], actions_text: '[]' })
   syncVisualToJSON()
+  relayoutConfigTables()
 }
 
 function removeAggregationRule(index: number) {
   config.aggregation_rules.splice(index, 1)
   syncVisualToJSON()
+  relayoutConfigTables()
 }
 
 function restoreDefaultAggregationRules() {
   config.aggregation_rules = defaultAggregationRules()
   syncVisualToJSON()
+  relayoutConfigTables()
 }
 
 function handleAggregationKindChange(row: AggregationRuleConfig) {
@@ -1132,28 +1156,12 @@ onMounted(loadData)
 .table-scroll {
   width: 100%;
   max-width: 100%;
-  overflow-x: auto;
-  overflow-y: hidden;
+  overflow: hidden;
 }
 
 .config-table {
-  width: max-content;
-}
-
-.column-table {
-  min-width: 1378px;
-}
-
-.derived-table {
-  min-width: 1758px;
-}
-
-.query-table {
-  min-width: 1396px;
-}
-
-.aggregation-table {
-  min-width: 1716px;
+  width: 100%;
+  max-width: 100%;
 }
 
 .table-scroll :deep(.el-textarea__inner) {
