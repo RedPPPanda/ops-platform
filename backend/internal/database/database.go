@@ -79,6 +79,9 @@ func autoMigrate() error {
 		&models.MetricTemplate{},
 		&models.MetricTemplateBinding{},
 		&models.AlertRule{},
+		&models.PlatformVariable{},
+		&models.PlatformVariableSample{},
+		&models.AlertRuleState{},
 		&models.AlertEvent{},
 	)
 }
