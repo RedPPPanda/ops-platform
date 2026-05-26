@@ -355,6 +355,7 @@ func normalizePlatformVariableConfigs() error {
 
 func builtinPlatformVariableConfigPatches() []platformVariableConfigPatch {
 	patches := append(jobPlatformVariablePatches(), nodePlatformVariablePatches()...)
+	patches = append(patches, nodeExtPlatformVariablePatches()...)
 	patches = append(patches, monitoringBlockVariablePatches()...)
 	return patches
 }
@@ -608,6 +609,68 @@ func nodePlatformVariablePatches() []platformVariableConfigPatch {
 				"column_type":     item.colType,
 				"ttl_seconds":     item.ttl,
 			},
+		})
+	}
+	return patches
+}
+
+func nodeExtPlatformVariablePatches() []platformVariableConfigPatch {
+	items := []struct {
+		key       string
+		name      string
+		field     string
+		query     string
+		valueType string
+		unit      string
+		ttl       int
+		colType   string
+		order     int
+	}{
+		{"node_ext.health.status", "在线", "node_up", `node_ext_exporter_collector_up{site="$cluster",collector="system"}`, "enum", "", 60, "status", 200},
+		{"node_ext.cpu_usage_percent", "CPU", "cpu_usage", `node_ext_node_cpu_usage_ratio{site="$cluster"} * 100`, "number", "%", 60, "stat", 201},
+		{"node_ext.memory_usage_percent", "内存", "memory_usage", `node_ext_node_memory_usage_ratio{site="$cluster"} * 100`, "number", "%", 60, "stat", 202},
+		{"node_ext.load1", "Load1", "load1", `node_ext_node_load1{site="$cluster"}`, "number", "", 60, "stat", 203},
+		{"node_ext.network_receive_bps", "接收带宽", "network_rx", `sum by (instance) (node_ext_node_network_receive_bytes_per_second{site="$cluster",device!~"lo|docker.*|veth.*|br.*"})`, "number", "B/s", 60, "stat", 204},
+		{"node_ext.network_transmit_bps", "发送带宽", "network_tx", `sum by (instance) (node_ext_node_network_transmit_bytes_per_second{site="$cluster",device!~"lo|docker.*|veth.*|br.*"})`, "number", "B/s", 60, "stat", 205},
+		{"node_ext.gpu_usage_percent", "GPU", "gpu_utilization", `avg by (instance) (node_ext_gpu_utilization_ratio{site="$cluster"} * 100)`, "number", "%", 60, "stat", 210},
+		{"node_ext.gpu_temperature_celsius", "GPU 温度", "gpu_temperature", `avg by (instance) (node_ext_gpu_temperature_celsius{site="$cluster"})`, "number", "C", 60, "stat", 211},
+		{"node_ext.ipmi_inlet_temperature_celsius", "进风温度", "ipmi_inlet_temperature", `avg by (instance) (node_ext_ipmi_temperature_celsius{site="$cluster",name=~".*Inlet.*Temp.*|.*inlet.*temp.*"})`, "number", "C", 1800, "stat", 220},
+		{"node_ext.ipmi_outlet_temperature_celsius", "出风温度", "ipmi_outlet_temperature", `avg by (instance) (node_ext_ipmi_temperature_celsius{site="$cluster",name=~".*Outlet.*Temp.*|.*outlet.*temp.*"})`, "number", "C", 1800, "stat", 221},
+		{"node_ext.ipmi_cpu_temperature_celsius", "CPU 温度", "ipmi_cpu_temperature", `avg by (instance) (node_ext_ipmi_temperature_celsius{site="$cluster",name=~"CPU.*Temp.*|.*CPU.*Temp.*"})`, "number", "C", 1800, "stat", 222},
+		{"node_ext.ipmi_power_watts", "整机功耗", "ipmi_power", `avg by (instance) (node_ext_ipmi_power_watts{site="$cluster",name=~".*Total.*Power.*|.*total.*power.*|Sys_Total_Power"})`, "number", "W", 1800, "stat", 223},
+		{"node_ext.psu_power_watts", "PSU 功耗", "psu_power", `avg by (instance) (node_ext_ipmi_power_watts{site="$cluster",name=~".*PSU.*Power.*|.*PwrSupply.*|Power[0-9]+"})`, "number", "W", 1800, "stat", 224},
+		{"node_ext.local_disk_read_iops", "本地盘读 IOPS", "local_disk_read_iops", `sum by (instance) (rate(node_ext_node_disk_reads_completed_total{site="$cluster",device!~"loop.*|dm-.*|ram.*"}[5m]))`, "number", "IOPS", 60, "stat", 230},
+		{"node_ext.local_disk_write_iops", "本地盘写 IOPS", "local_disk_write_iops", `sum by (instance) (rate(node_ext_node_disk_writes_completed_total{site="$cluster",device!~"loop.*|dm-.*|ram.*"}[5m]))`, "number", "IOPS", 60, "stat", 231},
+		{"node_ext.local_disk_read_bps", "本地盘读取", "local_disk_read_bps", `sum by (instance) (rate(node_ext_node_disk_read_bytes_total{site="$cluster",device!~"loop.*|dm-.*|ram.*"}[5m]))`, "number", "B/s", 60, "stat", 232},
+		{"node_ext.local_disk_write_bps", "本地盘写入", "local_disk_write_bps", `sum by (instance) (rate(node_ext_node_disk_written_bytes_total{site="$cluster",device!~"loop.*|dm-.*|ram.*"}[5m]))`, "number", "B/s", 60, "stat", 233},
+		{"node_ext.filesystem_usage_percent", "本地文件系统", "filesystem_usage", `max by (instance) (node_ext_node_filesystem_usage_ratio{site="$cluster",mountpoint!~"/run.*|/sys.*|/var/lib/docker.*"} * 100)`, "number", "%", 60, "stat", 234},
+		{"node_ext.ib.status", "IB", "ib_up", `min by (instance) (node_ext_ib_port_up{site="$cluster"})`, "enum", "", 60, "status", 240},
+		{"node_ext.service.status", "服务", "service_up", `min by (instance) (node_ext_service_up{site="$cluster"})`, "enum", "", 60, "status", 241},
+		{"node_ext.edac_errors", "内存纠错", "edac_errors", `sum by (instance) (node_ext_edac_memory_ce_count_total{site="$cluster"} + node_ext_edac_memory_ue_count_total{site="$cluster"})`, "number", "count", 60, "stat", 250},
+		{"node_ext.pcie_errors", "PCIe AER", "pcie_errors", `sum by (instance) (node_ext_pcie_aer_correctable_total{site="$cluster"})`, "number", "count", 60, "stat", 251},
+	}
+	patches := make([]platformVariableConfigPatch, 0, len(items))
+	for _, item := range items {
+		patches = append(patches, platformVariableConfigPatch{
+			Key:              item.key,
+			Name:             item.name,
+			SourceType:       "node_health",
+			ValueType:        item.valueType,
+			ScopeType:        "node",
+			Unit:             item.unit,
+			Priority:         item.order,
+			RefreshSeconds:   item.ttl,
+			RetentionSeconds: 7 * 24 * 3600,
+			Config: models.JSONB{
+				"field":           item.field,
+				"query":           item.query,
+				"display_section": "node_health",
+				"display_order":   item.order,
+				"display_enabled": true,
+				"column_type":     item.colType,
+				"ttl_seconds":     item.ttl,
+			},
+			Description: item.name + "节点健康变量，适配 node_ext exporter。",
 		})
 	}
 	return patches

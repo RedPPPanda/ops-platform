@@ -338,7 +338,7 @@ func previewPlatformVariable(ctx context.Context, variable models.PlatformVariab
 	if err != nil {
 		return PlatformVariablePreviewResponse{}, err
 	}
-	return PlatformVariablePreviewResponse{Variable: variable, Samples: samples, Columns: columns}, nil
+	return PlatformVariablePreviewResponse{Variable: variable, Samples: samples, Columns: columns, Message: platformVariablePreviewMessage(variable, samples)}, nil
 }
 
 func CollectPlatformVariableSamples(ctx context.Context, variable models.PlatformVariable, clusterID *uint, nodeID *uint, limit int) ([]models.PlatformVariableSample, error) {
@@ -705,7 +705,7 @@ func (nodeHealthVariableSource) Preview(ctx context.Context, variable models.Pla
 
 func variableClusterMonitoringContext(clusterID *uint) (models.Cluster, models.DataSource, models.JSONB, error) {
 	if clusterID == nil || *clusterID == 0 {
-		return models.Cluster{}, models.DataSource{}, nil, fmt.Errorf("cluster_id is required")
+		return models.Cluster{}, models.DataSource{}, nil, fmt.Errorf("cluster_id is required: 作业监控、节点健康和监控表格变量需要先选择集群，平台才能知道使用哪一个 Prometheus 数据源和模板绑定")
 	}
 	var cluster models.Cluster
 	if err := database.DB.Where("id = ?", *clusterID).First(&cluster).Error; err != nil {
@@ -719,6 +719,26 @@ func variableClusterMonitoringContext(clusterID *uint) (models.Cluster, models.D
 		return models.Cluster{}, models.DataSource{}, nil, fmt.Errorf("cluster monitoring data source not found")
 	}
 	return cluster, dataSource, config, nil
+}
+
+func platformVariablePreviewMessage(variable models.PlatformVariable, samples []PlatformVariablePreviewSample) string {
+	if len(samples) == 0 {
+		return "预览成功，但当前条件没有返回样本。请检查集群、节点筛选、变量字段或 PromQL 是否有数据。"
+	}
+	switch variable.SourceType {
+	case "job_monitoring":
+		if configString(variable.Config, "display_section", "") == "job_table" {
+			return "该变量从作业监控聚合后的 Job 明细字段读取，不直接执行单独的 PromQL。"
+		}
+		if configString(variable.Config, "display_section", "") == "job_query" {
+			return "该变量作为作业监控查询源参与 Job 聚合，预览展示聚合后的字段样本。"
+		}
+	case "node_health":
+		return "该变量从节点健康表格列读取，查询逻辑由节点健康模板列和平台变量共同决定。"
+	case "promql":
+		return "该变量直接执行 config.query 中的 PromQL。"
+	}
+	return ""
 }
 
 func variableDataSourceAndCluster(variable models.PlatformVariable, clusterID *uint) (models.DataSource, *models.Cluster, error) {

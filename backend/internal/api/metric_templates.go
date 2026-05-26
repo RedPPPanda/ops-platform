@@ -978,28 +978,28 @@ func unifiedExporterMonitoringTemplateImportItems(cluster models.Cluster) []moni
 			Config: models.JSONB{
 				"title": "节点监控列表",
 				"columns": []any{
-					monitoringImportPanel("node_up", "在线", "status", "", `node_ext_exporter_collector_up{site="$cluster",collector="system"}`, ``),
-					monitoringImportPanel("cpu_usage", "CPU", "stat", "%", `node_ext_node_cpu_usage_ratio{site="$cluster"} * 100`, ``),
-					monitoringImportPanel("memory_usage", "内存", "stat", "%", `node_ext_node_memory_usage_ratio{site="$cluster"} * 100`, ``),
-					monitoringImportPanel("load1", "Load1", "stat", "", `node_ext_node_load1{site="$cluster"}`, ``),
-					monitoringImportPanel("network_rx", "接收带宽", "stat", "B/s", `sum by (instance) (node_ext_node_network_receive_bytes_per_second{site="$cluster",device!~"lo|docker.*|veth.*|br.*"})`, ``),
-					monitoringImportPanel("network_tx", "发送带宽", "stat", "B/s", `sum by (instance) (node_ext_node_network_transmit_bytes_per_second{site="$cluster",device!~"lo|docker.*|veth.*|br.*"})`, ``),
-					monitoringImportPanel("gpu_utilization", "GPU", "stat", "%", `avg by (instance) (node_ext_gpu_utilization_ratio{site="$cluster"} * 100)`, ``),
-					monitoringImportPanel("gpu_temperature", "GPU 温度", "stat", "C", `avg by (instance) (node_ext_gpu_temperature_celsius{site="$cluster"})`, ``),
-					monitoringImportPanelWithTTL("ipmi_inlet_temperature", "进风温度", "stat", "C", `avg by (instance) (node_ext_ipmi_temperature_celsius{site="$cluster",name=~".*Inlet.*Temp.*|.*inlet.*temp.*"})`, ``, 1800),
-					monitoringImportPanelWithTTL("ipmi_outlet_temperature", "出风温度", "stat", "C", `avg by (instance) (node_ext_ipmi_temperature_celsius{site="$cluster",name=~".*Outlet.*Temp.*|.*outlet.*temp.*"})`, ``, 1800),
-					monitoringImportPanelWithTTL("ipmi_cpu_temperature", "CPU 温度", "stat", "C", `avg by (instance) (node_ext_ipmi_temperature_celsius{site="$cluster",name=~"CPU.*Temp.*|.*CPU.*Temp.*"})`, ``, 1800),
-					monitoringImportPanelWithTTL("ipmi_power", "整机功耗", "stat", "W", `avg by (instance) (node_ext_ipmi_power_watts{site="$cluster",name=~".*Total.*Power.*|.*total.*power.*|Sys_Total_Power"})`, ``, 1800),
-					monitoringImportPanelWithTTL("psu_power", "PSU 功耗", "stat", "W", `avg by (instance) (node_ext_ipmi_power_watts{site="$cluster",name=~".*PSU.*Power.*|.*PwrSupply.*|Power[0-9]+"})`, ``, 1800),
-					monitoringImportPanel("local_disk_read_iops", "本地盘读 IOPS", "stat", "IOPS", `sum by (instance) (rate(node_ext_node_disk_reads_completed_total{site="$cluster",device!~"loop.*|dm-.*|ram.*"}[5m]))`, ``),
-					monitoringImportPanel("local_disk_write_iops", "本地盘写 IOPS", "stat", "IOPS", `sum by (instance) (rate(node_ext_node_disk_writes_completed_total{site="$cluster",device!~"loop.*|dm-.*|ram.*"}[5m]))`, ``),
-					monitoringImportPanel("local_disk_read_bps", "本地盘读取", "stat", "B/s", `sum by (instance) (rate(node_ext_node_disk_read_bytes_total{site="$cluster",device!~"loop.*|dm-.*|ram.*"}[5m]))`, ``),
-					monitoringImportPanel("local_disk_write_bps", "本地盘写入", "stat", "B/s", `sum by (instance) (rate(node_ext_node_disk_written_bytes_total{site="$cluster",device!~"loop.*|dm-.*|ram.*"}[5m]))`, ``),
-					monitoringImportPanel("filesystem_usage", "本地文件系统", "stat", "%", `max by (instance) (node_ext_node_filesystem_usage_ratio{site="$cluster",mountpoint!~"/run.*|/sys.*|/var/lib/docker.*"} * 100)`, ``),
-					monitoringImportPanel("ib_up", "IB", "status", "", `min by (instance) (node_ext_ib_port_up{site="$cluster"})`, ``),
-					monitoringImportPanel("service_up", "服务", "status", "", `min by (instance) (node_ext_service_up{site="$cluster"})`, ``),
-					monitoringImportPanel("edac_errors", "内存纠错", "stat", "", `sum by (instance) (node_ext_edac_memory_ce_count_total{site="$cluster"} + node_ext_edac_memory_ue_count_total{site="$cluster"})`, ``),
-					monitoringImportPanel("pcie_errors", "PCIe AER", "stat", "", `sum by (instance) (node_ext_pcie_aer_correctable_total{site="$cluster"})`, ``),
+					monitoringImportVariableDisplay("node_up", "node_ext.health.status", "status"),
+					monitoringImportVariableDisplay("cpu_usage", "node_ext.cpu_usage_percent", "stat"),
+					monitoringImportVariableDisplay("memory_usage", "node_ext.memory_usage_percent", "stat"),
+					monitoringImportVariableDisplay("load1", "node_ext.load1", "stat"),
+					monitoringImportVariableDisplay("network_rx", "node_ext.network_receive_bps", "stat"),
+					monitoringImportVariableDisplay("network_tx", "node_ext.network_transmit_bps", "stat"),
+					monitoringImportVariableDisplay("gpu_utilization", "node_ext.gpu_usage_percent", "stat"),
+					monitoringImportVariableDisplay("gpu_temperature", "node_ext.gpu_temperature_celsius", "stat"),
+					monitoringImportVariableDisplay("ipmi_inlet_temperature", "node_ext.ipmi_inlet_temperature_celsius", "stat"),
+					monitoringImportVariableDisplay("ipmi_outlet_temperature", "node_ext.ipmi_outlet_temperature_celsius", "stat"),
+					monitoringImportVariableDisplay("ipmi_cpu_temperature", "node_ext.ipmi_cpu_temperature_celsius", "stat"),
+					monitoringImportVariableDisplay("ipmi_power", "node_ext.ipmi_power_watts", "stat"),
+					monitoringImportVariableDisplay("psu_power", "node_ext.psu_power_watts", "stat"),
+					monitoringImportVariableDisplay("local_disk_read_iops", "node_ext.local_disk_read_iops", "stat"),
+					monitoringImportVariableDisplay("local_disk_write_iops", "node_ext.local_disk_write_iops", "stat"),
+					monitoringImportVariableDisplay("local_disk_read_bps", "node_ext.local_disk_read_bps", "stat"),
+					monitoringImportVariableDisplay("local_disk_write_bps", "node_ext.local_disk_write_bps", "stat"),
+					monitoringImportVariableDisplay("filesystem_usage", "node_ext.filesystem_usage_percent", "stat"),
+					monitoringImportVariableDisplay("ib_up", "node_ext.ib.status", "status"),
+					monitoringImportVariableDisplay("service_up", "node_ext.service.status", "status"),
+					monitoringImportVariableDisplay("edac_errors", "node_ext.edac_errors", "stat"),
+					monitoringImportVariableDisplay("pcie_errors", "node_ext.pcie_errors", "stat"),
 				},
 			},
 		},
@@ -1073,11 +1073,19 @@ func monitoringImportPanel(key string, title string, panelType string, unit stri
 }
 
 func monitoringImportVariablePanel(key string, variableKey string) models.JSONB {
+	return monitoringImportVariableDisplay(key, variableKey, "line_chart")
+}
+
+func monitoringImportVariableDisplay(key string, variableKey string, displayType string) models.JSONB {
+	displayType = strings.TrimSpace(displayType)
+	if displayType == "" {
+		displayType = "line_chart"
+	}
 	return models.JSONB{
 		"key":          key,
 		"variable_key": variableKey,
-		"type":         "line_chart",
-		"display_type": "line_chart",
+		"type":         displayType,
+		"display_type": displayType,
 	}
 }
 

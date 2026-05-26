@@ -132,6 +132,25 @@
     </el-dialog>
 
     <el-dialog v-model="previewVisible" title="变量预览" width="min(980px, 96vw)">
+      <div v-if="previewTarget" class="variable-explain">
+        <div class="explain-title">{{ previewTarget.key }} 获取逻辑</div>
+        <div class="explain-text">{{ variableSourceDescription(previewTarget) }}</div>
+        <div class="config-list">
+          <div v-for="item in configExplainItems(previewTarget)" :key="item.key" class="config-item">
+            <span class="config-key">{{ item.key }}</span>
+            <span class="config-value">{{ item.value }}</span>
+            <span class="config-help">{{ item.help }}</span>
+          </div>
+        </div>
+      </div>
+      <el-alert
+        v-if="previewMessage"
+        class="preview-message"
+        :title="previewMessage"
+        :type="previewError ? 'warning' : 'info'"
+        show-icon
+        :closable="false"
+      />
       <div class="preview-toolbar">
         <el-select v-model="previewClusterID" placeholder="选择集群" clearable filterable>
           <el-option v-for="item in clusters" :key="item.id" :label="item.name" :value="item.id" />
@@ -191,6 +210,8 @@ const previewTarget = ref<PlatformVariableItem | null>(null)
 const previewClusterID = ref<number>()
 const previewLimit = ref(20)
 const previewSamples = ref<PlatformVariablePreviewSample[]>([])
+const previewMessage = ref('')
+const previewError = ref(false)
 const configText = ref('{}')
 const dimensionsText = ref('{}')
 
@@ -228,6 +249,9 @@ async function loadOptions() {
     getMetricTemplates({ page: 1, page_size: 500 }),
   ])
   clusters.value = clusterRes.items
+  if (!previewClusterID.value && clusters.value.length > 0) {
+    previewClusterID.value = clusters.value[0].id
+  }
   dataSources.value = sourceRes.items
   templates.value = templateRes.items
 }
@@ -337,6 +361,11 @@ function openPreview(item: PlatformVariableItem) {
   previewTarget.value = item
   previewVisible.value = true
   previewSamples.value = []
+  previewMessage.value = ''
+  previewError.value = false
+  if (!previewClusterID.value && clusters.value.length > 0) {
+    previewClusterID.value = clusters.value[0].id
+  }
   runPreview()
 }
 
@@ -351,9 +380,14 @@ async function previewDraft() {
     })
     previewTarget.value = response.variable
     previewSamples.value = response.samples
+    previewMessage.value = response.message || emptyPreviewMessage(response.samples.length)
+    previewError.value = false
     previewVisible.value = true
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '预览变量失败')
+    previewMessage.value = apiErrorMessage(error, '预览变量失败')
+    previewError.value = true
+    previewVisible.value = true
+    ElMessage.error(previewMessage.value)
   } finally {
     previewing.value = false
   }
@@ -368,11 +402,72 @@ async function runPreview() {
       limit: previewLimit.value,
     })
     previewSamples.value = response.samples
-  } catch {
-    ElMessage.error('预览变量失败')
+    previewMessage.value = response.message || emptyPreviewMessage(response.samples.length)
+    previewError.value = false
+  } catch (error) {
+    previewSamples.value = []
+    previewMessage.value = apiErrorMessage(error, '预览变量失败')
+    previewError.value = true
+    ElMessage.error(previewMessage.value)
   } finally {
     previewing.value = false
   }
+}
+
+function emptyPreviewMessage(count: number) {
+  return count === 0 ? '预览成功，但当前筛选条件下没有返回样本。可以换集群、放大限制数量，或检查变量的数据来源。' : ''
+}
+
+function apiErrorMessage(error: unknown, fallback: string) {
+  const value = error as { response?: { data?: { error?: string } }; message?: string }
+  return value?.response?.data?.error || value?.message || fallback
+}
+
+function variableSourceDescription(item: PlatformVariableItem) {
+  const section = String(item.config?.display_section || '')
+  if (item.source_type === 'job_monitoring' && section === 'job_table') {
+    return '先按作业监控配置执行 job.query.* 查询，聚合出作业明细列表，再从每个 Job 对象读取 config.field 指定的字段。'
+  }
+  if (item.source_type === 'job_monitoring' && section === 'job_query') {
+    return '这是作业监控的数据源查询变量，PromQL 查询结果会按 config.kind 合并到作业明细中。'
+  }
+  if (item.source_type === 'node_health') {
+    return '按节点健康模板的列配置查询节点级指标，再从每个节点行读取 config.field 指定的列值。'
+  }
+  if (item.source_type === 'promql') {
+    return '直接执行 config.query 中的 PromQL，按标签生成变量样本；监控模板引用该变量时会复用这里的名称、单位、查询和缓存配置。'
+  }
+  return '按变量来源类型解析 config，并生成可缓存、可告警、可复用的样本。'
+}
+
+function configExplainItems(item: PlatformVariableItem) {
+  const config = item.config || {}
+  const labels: Record<string, string> = {
+    display_section: '这个变量在平台里的使用区域，例如 job_table 表示作业明细字段，job_query 表示作业查询源，monitoring_block 表示监控图表块。',
+    display_order: '默认展示排序，数字越小越靠前。',
+    display_enabled: '是否默认在对应页面展示；关闭后变量仍可存在，但默认配置不会显示。',
+    field: '从聚合后的对象里读取哪个字段，例如 job_id 表示读取作业明细的 job_id 字段。',
+    formatter: '前端显示格式，例如 bytes、percent、duration、time、integer、list。',
+    query: 'PromQL 查询语句，适用于 PromQL 变量或作业查询变量。',
+    node_query: '节点详情场景使用的 PromQL 查询语句。',
+    kind: '作业监控查询归并类型，后端用它决定查询结果如何合并到 Job 对象。',
+    block_key: '监控模板 block 的稳定 key，用于把旧模板或展示块匹配到该变量。',
+    column_type: '节点健康列或监控块的展示类型，例如 stat、status、line_chart。',
+    ttl_seconds: '该字段单独的缓存保鲜时间，适合 IPMI 这类低频采集指标。',
+  }
+  return Object.keys(config)
+    .sort()
+    .map((key) => ({
+      key,
+      value: stringifyConfigValue(config[key]),
+      help: labels[key] || '自定义配置项，具体含义由变量来源类型和调用页面决定。',
+    }))
+}
+
+function stringifyConfigValue(value: unknown) {
+  if (typeof value === 'string') return value || '""'
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  return JSON.stringify(value)
 }
 
 function previewValue(row: PlatformVariablePreviewSample) {
@@ -427,8 +522,64 @@ function formatTime(value?: string) {
   margin-bottom: 12px;
 }
 
+.variable-explain {
+  border: 1px solid #e4e7ed;
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 12px;
+  background: #fafafa;
+}
+
+.explain-title {
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.explain-text {
+  color: #606266;
+  line-height: 1.6;
+  margin-bottom: 10px;
+}
+
+.config-list {
+  display: grid;
+  gap: 6px;
+}
+
+.config-item {
+  display: grid;
+  grid-template-columns: 150px minmax(160px, 1fr) minmax(220px, 1.6fr);
+  gap: 10px;
+  align-items: start;
+  font-size: 13px;
+}
+
+.config-key {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: #303133;
+}
+
+.config-value {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: #409eff;
+  overflow-wrap: anywhere;
+}
+
+.config-help {
+  color: #606266;
+  line-height: 1.5;
+}
+
+.preview-message {
+  margin-bottom: 12px;
+}
+
 @media (max-width: 760px) {
   .form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .config-item {
     grid-template-columns: 1fr;
   }
 }

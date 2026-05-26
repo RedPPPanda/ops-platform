@@ -151,6 +151,8 @@
 - 前端监控模板编辑页支持为 block 选择平台变量；选择变量后查询语句由变量接管，避免同一指标在模板里重复维护 PromQL。
 - 集群监控、加速卡监控、硬件监控、存储和文件系统监控、作业调度监控、用户监控的默认模板优先引用平台变量。
 - 已补齐集群 CPU、内存、负载、网络、GPU、IPMI/硬件、GPFS、Slurm 申请量、Job 资源消耗、用户监控等 block 所需的内置平台变量。
+- 新 exporter 的节点健康列表默认列已迁到 `node_ext.*` 平台变量，模板列只保留 `variable_key`、key 和展示类型。
+- 平台变量预览页会展示变量获取逻辑和常用 config 字段说明，避免 `field`、`display_section`、`formatter` 这类字段含义不清。
 
 保留在监控模板中的内容：
 
@@ -161,7 +163,7 @@
 仍需继续收口：
 
 - 后端启动归一化会把已存在数据库里的纯 PromQL block 按 `block_key` 或 PromQL 匹配并补齐 `variable_key`，匹配成功后清理模板内重复维护的 query、node_query、title、unit。
-- 节点健康列表和节点详情仍有一批节点级 instant/stat 查询需要继续补成平台变量，尤其是新 exporter 的 `node_ext_*`、`node_ext_ipmi_*`、IB、服务、EDAC、PCIe 相关字段。
+- 节点详情仍有一批节点级 instant/stat 查询需要继续补成平台变量，尤其是单节点详情里的 pressure、网络错误、TCP 重传、磁盘繁忙、采集器失败数等字段。
 - 表格式 block 仍保留 `queries` 和 columns 的字段映射。下一步应把表格数据源也变量化，模板只保留行键、列顺序、分页和格式。
 
 ### 告警规则
