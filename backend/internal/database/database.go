@@ -410,6 +410,15 @@ func jobPlatformVariablePatches() []platformVariableConfigPatch {
 			"display_enabled": item.enabled,
 			"formatter":       item.formatter,
 		}
+		if item.field == "cpu_usage_percent" {
+			config["derived_field"] = true
+			config["derived_type"] = "expression"
+			config["expression"] = "cpu / allocated_cpu * 100"
+			config["rules"] = []any{
+				map[string]any{"field": "allocated_cpu", "operator": "missing", "skip": true},
+				map[string]any{"field": "allocated_cpu", "operator": "lte", "value": "0", "skip": true},
+			}
+		}
 		addJobTooltipConfig(config, item.field)
 		patches = append(patches, platformVariableConfigPatch{
 			Key:              item.key,
@@ -561,7 +570,7 @@ func jobAggregationRuleVariablePatches() []platformVariableConfigPatch {
 		{"job.aggregation.read", "聚合读取速率", "read", 303, "把读取速率写入作业读取字段。", []any{models.JSONB{"op": "set_number", "target": "read_bps"}, models.JSONB{"op": "touch"}}},
 		{"job.aggregation.write", "聚合写入速率", "write", 304, "把写入速率写入作业写入字段。", []any{models.JSONB{"op": "set_number", "target": "write_bps"}, models.JSONB{"op": "touch"}}},
 		{"job.aggregation.processes", "聚合进程数", "processes", 305, "把进程数写入作业进程字段。", []any{models.JSONB{"op": "set_number", "target": "processes"}, models.JSONB{"op": "touch"}}},
-		{"job.aggregation.allocated_cpu", "聚合申请 CPU", "allocated_cpu", 306, "把 Slurm Job 级申请 CPU 写入申请核数，并据此计算 CPU 利用率。", []any{models.JSONB{"op": "set_allocated_cpu", "source": "cluster_ext_slurm_job_cpus_requested", "accuracy": "job"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.allocated_cpu", "聚合申请 CPU", "allocated_cpu", 306, "把 Slurm Job 级申请 CPU 写入申请核数；CPU 利用率由 job.cpu_usage_percent 派生变量计算。", []any{models.JSONB{"op": "set_allocated_cpu", "source": "cluster_ext_slurm_job_cpus_requested", "accuracy": "job"}, models.JSONB{"op": "touch"}}},
 		{"job.aggregation.allocated_memory", "聚合申请内存", "allocated_memory", 307, "把 Slurm Job 级申请内存写入申请内存。", []any{models.JSONB{"op": "set_allocated_memory"}, models.JSONB{"op": "touch"}}},
 		{"job.aggregation.allocated_gpu", "聚合申请 GPU", "allocated_gpu", 308, "把 Slurm Job 级申请 GPU 写入申请 GPU 数。", []any{models.JSONB{"op": "set_pointer", "target": "allocated_gpu"}, models.JSONB{"op": "touch"}}},
 		{"job.aggregation.gpu_memory", "聚合 GPU 显存", "gpu_memory", 309, "把 Job GPU 显存写入作业 GPU 显存字段。", []any{models.JSONB{"op": "set_number", "target": "gpu_memory"}, models.JSONB{"op": "touch"}}},

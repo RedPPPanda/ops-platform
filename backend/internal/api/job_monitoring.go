@@ -65,6 +65,7 @@ type JobMonitoringDerivedField struct {
 	Key          string                     `json:"key"`
 	Title        string                     `json:"title,omitempty"`
 	Type         string                     `json:"type"`
+	Expression   string                     `json:"expression,omitempty"`
 	Template     string                     `json:"template,omitempty"`
 	DefaultValue string                     `json:"default_value,omitempty"`
 	Rules        []JobMonitoringDerivedRule `json:"rules,omitempty"`
@@ -76,6 +77,7 @@ type JobMonitoringDerivedRule struct {
 	Value    string `json:"value,omitempty"`
 	Result   string `json:"result,omitempty"`
 	Template string `json:"template,omitempty"`
+	Skip     bool   `json:"skip,omitempty"`
 }
 
 type JobMonitoringAggregationRule struct {
@@ -419,7 +421,7 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 	}
 
 	if len(rule.Actions) == 0 {
-		rule = fallbackJobAggregationRule(kind)
+		return
 	}
 	for _, action := range rule.Actions {
 		applyJobAggregationAction(group, config, kind, sample, prometheusSampleValue(sample), gpuDevices, action)
@@ -439,10 +441,6 @@ func applyJobAggregationAction(group *jobAggregation, config jobMetricConfig, ki
 		group.item.AllocatedCPU = &allocatedCPU
 		group.item.AllocationSource = defaultString(action.Source, "cluster_ext_slurm_job_cpus_requested")
 		group.item.AllocationAccuracy = defaultString(action.Accuracy, "job")
-		if allocatedCPU > 0 && group.item.CPU > 0 {
-			usage := group.item.CPU / allocatedCPU * 100
-			group.item.CPUUsagePercent = &usage
-		}
 	case "set_allocated_memory":
 		allocatedMemory := value
 		group.item.AllocatedMemory = &allocatedMemory
@@ -839,7 +837,7 @@ func parseJobMonitoringDerivedFields(raw any) []JobMonitoringDerivedField {
 	}
 	items, ok := raw.([]any)
 	if !ok || len(items) == 0 {
-		return defaults
+		return nil
 	}
 	fields := make([]JobMonitoringDerivedField, 0, len(items))
 	for _, rawItem := range items {
@@ -855,13 +853,14 @@ func parseJobMonitoringDerivedFields(raw any) []JobMonitoringDerivedField {
 			Key:          key,
 			Title:        configText(item, "title"),
 			Type:         defaultString(configText(item, "type"), "template"),
+			Expression:   configText(item, "expression"),
 			Template:     configText(item, "template"),
 			DefaultValue: configText(item, "default_value"),
 			Rules:        parseJobMonitoringDerivedRules(item["rules"]),
 		})
 	}
 	if len(fields) == 0 {
-		return defaults
+		return nil
 	}
 	return fields
 }
@@ -883,6 +882,7 @@ func parseJobMonitoringDerivedRules(raw any) []JobMonitoringDerivedRule {
 			Value:    configText(item, "value"),
 			Result:   configText(item, "result"),
 			Template: configText(item, "template"),
+			Skip:     configBool(item, "skip", false),
 		})
 	}
 	return rules
@@ -890,9 +890,12 @@ func parseJobMonitoringDerivedRules(raw any) []JobMonitoringDerivedRule {
 
 func parseJobMonitoringAggregationRules(raw any) []JobMonitoringAggregationRule {
 	defaults := defaultJobMonitoringAggregationRules()
+	if len(defaults) > 0 {
+		return defaults
+	}
 	items, ok := raw.([]any)
 	if !ok || len(items) == 0 {
-		return defaults
+		return nil
 	}
 	rules := make([]JobMonitoringAggregationRule, 0, len(items))
 	for _, rawItem := range items {
@@ -917,7 +920,7 @@ func parseJobMonitoringAggregationRules(raw any) []JobMonitoringAggregationRule 
 		})
 	}
 	if len(rules) == 0 {
-		return defaults
+		return nil
 	}
 	return rules
 }
@@ -971,7 +974,7 @@ func defaultJobMonitoringAggregationRules() []JobMonitoringAggregationRule {
 			return rules
 		}
 	}
-	return fallbackJobAggregationRules()
+	return nil
 }
 
 func jobMonitoringAggregationRuleMap(rules []JobMonitoringAggregationRule) map[string]JobMonitoringAggregationRule {
@@ -983,68 +986,6 @@ func jobMonitoringAggregationRuleMap(rules []JobMonitoringAggregationRule) map[s
 		result[rule.Kind] = rule
 	}
 	return result
-}
-
-func fallbackJobAggregationRule(kind string) JobMonitoringAggregationRule {
-	for _, rule := range fallbackJobAggregationRules() {
-		if rule.Kind == kind {
-			return rule
-		}
-	}
-	return JobMonitoringAggregationRule{}
-}
-
-func fallbackJobAggregationRules() []JobMonitoringAggregationRule {
-	return []JobMonitoringAggregationRule{
-		{Kind: "cpu", Actions: []JobMonitoringAggregationAction{{Op: "set_number", Target: "cpu"}, {Op: "touch"}}},
-		{Kind: "memory_cgroup", Actions: []JobMonitoringAggregationAction{{Op: "set_number", Target: "memory"}, {Op: "touch"}}},
-		{Kind: "memory_rss", Actions: []JobMonitoringAggregationAction{{Op: "set_number_if_zero", Target: "memory"}, {Op: "touch"}}},
-		{Kind: "read", Actions: []JobMonitoringAggregationAction{{Op: "set_number", Target: "read_bps"}, {Op: "touch"}}},
-		{Kind: "write", Actions: []JobMonitoringAggregationAction{{Op: "set_number", Target: "write_bps"}, {Op: "touch"}}},
-		{Kind: "processes", Actions: []JobMonitoringAggregationAction{{Op: "set_number", Target: "processes"}, {Op: "touch"}}},
-		{Kind: "allocated_cpu", Actions: []JobMonitoringAggregationAction{{Op: "set_allocated_cpu", Source: "cluster_ext_slurm_job_cpus_requested", Accuracy: "job"}, {Op: "touch"}}},
-		{Kind: "allocated_memory", Actions: []JobMonitoringAggregationAction{{Op: "set_allocated_memory"}, {Op: "touch"}}},
-		{Kind: "allocated_gpu", Actions: []JobMonitoringAggregationAction{{Op: "set_pointer", Target: "allocated_gpu"}, {Op: "touch"}}},
-		{Kind: "gpu_memory", Actions: []JobMonitoringAggregationAction{{Op: "set_number", Target: "gpu_memory"}, {Op: "touch"}}},
-		{Kind: "gpu_process_memory", Actions: []JobMonitoringAggregationAction{{Op: "set_number_if_zero", Target: "gpu_memory"}, {Op: "touch"}}},
-		{Kind: "gpu_processes", Actions: []JobMonitoringAggregationAction{{Op: "set_number", Target: "gpu_processes"}, {Op: "touch"}}},
-		{Kind: "submit_time", Actions: []JobMonitoringAggregationAction{{Op: "set_time", Target: "submit_time"}, {Op: "touch"}}},
-		{Kind: "start_time", Actions: []JobMonitoringAggregationAction{{Op: "set_time", Target: "start_time"}, {Op: "touch"}}},
-		{Kind: "elapsed_seconds", Actions: []JobMonitoringAggregationAction{{Op: "set_float_pointer", Target: "elapsed_seconds"}, {Op: "touch"}}},
-		{Kind: "queue_seconds", Actions: []JobMonitoringAggregationAction{{Op: "set_float_pointer", Target: "queue_seconds"}, {Op: "touch"}}},
-		{Kind: "time_limit_seconds", Actions: []JobMonitoringAggregationAction{{Op: "set_float_pointer", Target: "time_limit_seconds"}, {Op: "touch"}}},
-		{Kind: "time_left_seconds", Actions: []JobMonitoringAggregationAction{{Op: "set_float_pointer", Target: "time_left_seconds"}, {Op: "touch"}}},
-		{Kind: "cluster_info", Actions: fallbackInfoAggregationActions(false, "cluster_ext_slurm")},
-		{Kind: "cluster_state", Actions: fallbackInfoAggregationActions(false, "cluster_ext_slurm")},
-		{Kind: "hpc_info", Actions: fallbackInfoAggregationActions(true, "")},
-		{Kind: "slurm_info", Actions: fallbackInfoAggregationActions(true, "")},
-		{Kind: "program_info", Actions: fallbackInfoAggregationActions(true, "node_ext_slurm_program")},
-		{Kind: "gpu_info", Actions: fallbackInfoAggregationActions(true, "node_ext_gpu")},
-	}
-}
-
-func fallbackInfoAggregationActions(includeInstanceNode bool, source string) []JobMonitoringAggregationAction {
-	actions := []JobMonitoringAggregationAction{
-		{Op: "collect_label", Target: "nodes", Label: "$node_label"},
-		{Op: "collect_label", Target: "roles", Label: "$role_label"},
-		{Op: "set_string_if_empty", Target: "partition", Label: "partition"},
-		{Op: "set_job_name_if_empty"},
-		{Op: "set_string", Target: "state", Label: "state"},
-		{Op: "collect_label", Target: "programs", Label: "program"},
-		{Op: "collect_gpu_device"},
-		{Op: "collect_gpu_indexes"},
-		{Op: "collect_label", Target: "gpu_process_names", Label: "process"},
-		{Op: "collect_label", Target: "sources", Label: "source"},
-		{Op: "touch"},
-		{Op: "update_observed_at"},
-	}
-	if includeInstanceNode {
-		actions = append(actions, JobMonitoringAggregationAction{Op: "collect_instance_hostname", Target: "nodes"})
-	}
-	if source != "" {
-		actions = append(actions, JobMonitoringAggregationAction{Op: "add_source", Value: source})
-	}
-	return actions
 }
 
 func parseJobMonitoringColumns(raw any) []JobMonitoringColumn {
@@ -1304,6 +1245,7 @@ func defaultJobMonitoringDerivedFields() []JobMonitoringDerivedField {
 				Key:          field,
 				Title:        variable.Name,
 				Type:         defaultString(configString(variable.Config, "derived_type", ""), "template"),
+				Expression:   configString(variable.Config, "expression", ""),
 				Template:     configString(variable.Config, "template", ""),
 				DefaultValue: configString(variable.Config, "default_value", ""),
 				Rules:        parseJobMonitoringDerivedRules(variable.Config["rules"]),
@@ -1313,41 +1255,7 @@ func defaultJobMonitoringDerivedFields() []JobMonitoringDerivedField {
 			return fields
 		}
 	}
-	return []JobMonitoringDerivedField{
-		{
-			Key:          "health",
-			Title:        "作业健康状态",
-			Type:         "condition",
-			DefaultValue: "normal",
-			Rules: []JobMonitoringDerivedRule{
-				{Field: "allocated_cpu", Operator: "missing", Result: "unknown"},
-				{Field: "allocated_cpu", Operator: "lte", Value: "0", Result: "unknown"},
-				{Field: "cpu_usage_percent", Operator: "lt", Value: "$idle_cpu_usage_percent", Result: "idle"},
-				{Field: "cpu_usage_percent", Operator: "gt", Value: "$overloaded_cpu_usage_percent", Result: "overloaded"},
-			},
-		},
-		{
-			Key:          "health_message",
-			Title:        "作业健康说明",
-			Type:         "condition",
-			DefaultValue: "实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}",
-			Rules: []JobMonitoringDerivedRule{
-				{Field: "allocated_cpu", Operator: "missing", Template: "缺少 Job 级申请 CPU，无法判断闲置或超额运行"},
-				{Field: "allocated_cpu", Operator: "lte", Value: "0", Template: "缺少 Job 级申请 CPU，无法判断闲置或超额运行"},
-				{Field: "cpu_usage_percent", Operator: "lt", Value: "$idle_cpu_usage_percent", Template: "CPU 使用低于申请量的 {{idle_cpu_usage_percent|percent}}；实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}"},
-				{Field: "cpu_usage_percent", Operator: "gt", Value: "$overloaded_cpu_usage_percent", Template: "CPU 使用高于申请量的 {{overloaded_cpu_usage_percent|percent}}，疑似超额运行或节点负载过高；实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}"},
-			},
-		},
-		{
-			Key:      "allocation_help",
-			Title:    "申请量来源说明",
-			Type:     "template",
-			Template: "来自 Job 级 Slurm 申请 CPU 指标。",
-			Rules: []JobMonitoringDerivedRule{
-				{Field: "allocation_accuracy", Operator: "eq", Value: "none", Template: "缺少 Slurm 申请量指标。"},
-			},
-		},
-	}
+	return nil
 }
 
 func defaultJobMonitoringQueries() []JobMonitoringQuery {
@@ -1365,37 +1273,7 @@ func defaultJobMonitoringQueries() []JobMonitoringQuery {
 		}
 		return queries
 	}
-	return []JobMonitoringQuery{
-		{Kind: "cluster_info", Title: "Slurm 作业信息", Enabled: true, Description: "补充 Job 名称、用户、状态、分区", Query: `max by (job_id,job_name,user,state,partition,reason) (cluster_ext_slurm_job_info{$unified_selector})`},
-		{Kind: "cluster_state", Title: "Slurm 作业状态", Enabled: true, Description: "补充调度状态", Query: `max by (job_id,user,state,partition) (cluster_ext_slurm_job_state{$unified_selector})`},
-		{Kind: "allocated_cpu", Title: "申请 CPU", Enabled: true, Description: "Job 级申请核数", Query: `max by (job_id) (cluster_ext_slurm_job_cpus_requested{$unified_selector})`},
-		{Kind: "allocated_memory", Title: "申请内存", Enabled: true, Description: "Job 级申请内存，单位转换为 bytes", Query: `max by (job_id) (cluster_ext_slurm_job_memory_requested_megabytes{$unified_selector}) * 1024 * 1024`},
-		{Kind: "allocated_gpu", Title: "申请 GPU", Enabled: true, Description: "Job 级申请 GPU 数", Query: `max by (job_id) (cluster_ext_slurm_job_gpus_requested{$unified_selector})`},
-		{Kind: "submit_time", Title: "提交时间", Enabled: true, Description: "Job 提交时间戳，Unix 秒", Query: `max by (job_id) (cluster_ext_slurm_job_submit_timestamp_seconds{$unified_selector})`},
-		{Kind: "start_time", Title: "开始时间", Enabled: true, Description: "Job 开始时间戳，Unix 秒", Query: `max by (job_id) (cluster_ext_slurm_job_start_timestamp_seconds{$unified_selector})`},
-		{Kind: "elapsed_seconds", Title: "运行时长", Enabled: true, Description: "Job 已运行秒数", Query: `max by (job_id) (cluster_ext_slurm_job_elapsed_seconds{$unified_selector})`},
-		{Kind: "queue_seconds", Title: "排队时长", Enabled: true, Description: "Job 排队秒数", Query: `max by (job_id) (cluster_ext_slurm_job_queue_duration_seconds{$unified_selector})`},
-		{Kind: "time_limit_seconds", Title: "时间限制", Enabled: true, Description: "Job 时间限制秒数", Query: `max by (job_id) (cluster_ext_slurm_job_time_limit_seconds{$unified_selector})`},
-		{Kind: "time_left_seconds", Title: "剩余时间", Enabled: true, Description: "Job 剩余运行秒数", Query: `max by (job_id) (cluster_ext_slurm_job_time_left_seconds{$unified_selector})`},
-		{Kind: "cpu", Title: "实际 CPU 使用核数", Enabled: true, Description: "节点 exporter 采集的 Job CPU seconds rate", Query: `sum by (job_id) (rate(node_ext_slurm_job_cpu_seconds_total{$unified_node_selector}[$rate_window]))`},
-		{Kind: "memory_rss", Title: "RSS 内存", Enabled: true, Description: "进程 RSS 内存兜底值", Query: `sum by (job_id) (node_ext_slurm_job_memory_rss_bytes{$unified_node_selector})`},
-		{Kind: "memory_cgroup", Title: "Cgroup 当前内存", Enabled: true, Description: "优先作为作业内存使用量", Query: `sum by (job_id) (node_ext_slurm_job_cgroup_memory_current_bytes{$unified_node_selector})`},
-		{Kind: "read", Title: "读取速率", Enabled: true, Query: `sum by (job_id) (rate(node_ext_slurm_job_read_bytes_total{$unified_node_selector}[$rate_window]))`},
-		{Kind: "write", Title: "写入速率", Enabled: true, Query: `sum by (job_id) (rate(node_ext_slurm_job_write_bytes_total{$unified_node_selector}[$rate_window]))`},
-		{Kind: "processes", Title: "进程数", Enabled: true, Query: `sum by (job_id) (node_ext_slurm_job_processes{$unified_node_selector})`},
-		{Kind: "gpu_memory", Title: "GPU 显存", Enabled: true, Query: `sum by (job_id) (node_ext_slurm_job_gpu_memory_used_bytes{$unified_node_selector})`},
-		{Kind: "gpu_processes", Title: "GPU 进程", Enabled: true, Query: `sum by (job_id) (node_ext_slurm_job_gpu_processes{$unified_node_selector})`},
-		{Kind: "gpu_process_memory", Title: "GPU 进程显存兜底", Enabled: true, Query: `sum by (job_id) (node_ext_gpu_process_memory_used_bytes{$unified_node_selector})`},
-		{Kind: "gpu_info", Title: "GPU 分配信息", Enabled: true, Description: "补充 GPU UUID、序号和进程名", Query: `max by (job_id,user,uuid,process,instance,cuda_visible_devices,slurm_step_gpus,slurm_job_gpus) (node_ext_slurm_job_gpu_allocation_info{$unified_node_selector})`},
-		{Kind: "program_info", Title: "程序信息", Enabled: true, Query: `max by (job_id,user,state,program) (node_ext_slurm_program_job_info{$unified_node_selector})`},
-		{Kind: "cpu", Title: "HPC CPU 兼容", Enabled: true, Query: `sum by ($job_id_label) (rate(hpc_job_cpu_seconds_total{$hpc_selector}[$rate_window]))`},
-		{Kind: "memory_rss", Title: "HPC RSS 内存兼容", Enabled: true, Query: `sum by ($job_id_label) (hpc_job_memory_rss_bytes{$hpc_selector})`},
-		{Kind: "read", Title: "HPC 读取兼容", Enabled: true, Query: `sum by ($job_id_label) (rate(hpc_job_io_read_bytes_total{$hpc_selector}[$rate_window]))`},
-		{Kind: "write", Title: "HPC 写入兼容", Enabled: true, Query: `sum by ($job_id_label) (rate(hpc_job_io_write_bytes_total{$hpc_selector}[$rate_window]))`},
-		{Kind: "processes", Title: "HPC 进程数兼容", Enabled: true, Query: `sum by ($job_id_label) (hpc_job_processes{$hpc_selector})`},
-		{Kind: "hpc_info", Title: "HPC 标签信息兼容", Enabled: true, Query: `max by ($job_id_label,$user_label,$node_label,$role_label) (hpc_job_processes{$hpc_selector})`},
-		{Kind: "slurm_info", Title: "旧 Slurm 程序信息兼容", Enabled: true, Query: `max by ($job_id_label,$user_label,$node_label,$role_label,jobname,state,program,source) (slurm_real_program_local_job_info{$hpc_selector})`},
-	}
+	return nil
 }
 
 func normalizePromQLForJobQuery(query string) string {
@@ -1435,10 +1313,6 @@ func applyJobAllocation(item *JobMonitoringItem) {
 	if item.AllocatedCPU != nil {
 		item.AllocationSource = defaultString(item.AllocationSource, "cluster_ext_slurm_job_cpus_requested")
 		item.AllocationAccuracy = defaultString(item.AllocationAccuracy, "job")
-		if *item.AllocatedCPU > 0 {
-			usage := item.CPU / *item.AllocatedCPU * 100
-			item.CPUUsagePercent = &usage
-		}
 		return
 	}
 	item.AllocationSource = "none"
@@ -1452,6 +1326,17 @@ func applyJobDerivedFields(item *JobMonitoringItem, view JobMonitoringViewConfig
 		fields = defaultJobMonitoringDerivedFields()
 	}
 	for _, field := range fields {
+		if !strings.EqualFold(field.Type, "expression") {
+			continue
+		}
+		if value, ok := evaluateJobDerivedExpression(item, view, field); ok {
+			setJobDerivedNumericField(item, field.Key, value)
+		}
+	}
+	for _, field := range fields {
+		if strings.EqualFold(field.Type, "expression") {
+			continue
+		}
 		value := evaluateJobDerivedField(item, view, field)
 		if value == "" {
 			continue
@@ -1469,9 +1354,29 @@ func applyJobDerivedFields(item *JobMonitoringItem, view JobMonitoringViewConfig
 	}
 }
 
+func evaluateJobDerivedExpression(item *JobMonitoringItem, view JobMonitoringViewConfig, field JobMonitoringDerivedField) (float64, bool) {
+	for _, rule := range field.Rules {
+		if jobDerivedRuleMatches(item, view, rule) && rule.Skip {
+			return 0, false
+		}
+	}
+	expression := strings.TrimSpace(field.Expression)
+	if expression == "" {
+		expression = strings.TrimSpace(field.DefaultValue)
+	}
+	if expression == "" {
+		return 0, false
+	}
+	value, err := evalNumericExpression(expression, jobDerivedNumericValues(item, view))
+	return value, err == nil && isFiniteFloat(value)
+}
+
 func evaluateJobDerivedField(item *JobMonitoringItem, view JobMonitoringViewConfig, field JobMonitoringDerivedField) string {
 	for _, rule := range field.Rules {
 		if jobDerivedRuleMatches(item, view, rule) {
+			if rule.Skip {
+				return ""
+			}
 			if rule.Template != "" {
 				return renderJobDerivedTemplate(rule.Template, item, view)
 			}
@@ -1543,6 +1448,51 @@ func setJobDerivedField(item *JobMonitoringItem, key string, value string) {
 	case "allocation_help":
 		item.AllocationHelp = value
 	}
+}
+
+func setJobDerivedNumericField(item *JobMonitoringItem, key string, value float64) {
+	switch key {
+	case "cpu_usage_percent":
+		item.CPUUsagePercent = finitePointer(value)
+	case "allocated_cpu":
+		item.AllocatedCPU = finitePointer(value)
+	case "allocated_memory":
+		item.AllocatedMemory = finitePointer(value)
+	case "allocated_gpu":
+		item.AllocatedGPU = finitePointer(value)
+	case "memory":
+		item.Memory = value
+	case "gpu_usage_percent":
+		item.GPUUsagePercent = finitePointer(value)
+	case "gpu_memory":
+		item.GPUMemory = value
+	case "gpu_processes":
+		item.GPUProcesses = value
+	case "processes":
+		item.Processes = value
+	case "read_bps":
+		item.ReadBPS = value
+	case "write_bps":
+		item.WriteBPS = value
+	case "cpu":
+		item.CPU = value
+	}
+}
+
+func jobDerivedNumericValues(item *JobMonitoringItem, view JobMonitoringViewConfig) map[string]float64 {
+	keys := []string{
+		"cpu", "allocated_cpu", "cpu_usage_percent", "memory", "read_bps", "write_bps", "processes",
+		"allocated_gpu", "gpu_memory", "gpu_processes", "gpu_usage_percent",
+		"submit_time", "start_time", "elapsed_seconds", "queue_seconds", "time_limit_seconds", "time_left_seconds",
+		"idle_cpu_usage_percent", "overloaded_cpu_usage_percent",
+	}
+	values := map[string]float64{}
+	for _, key := range keys {
+		if value, ok := jobDerivedFieldNumber(item, view, key); ok {
+			values[key] = value
+		}
+	}
+	return values
 }
 
 func renderJobDerivedTemplate(template string, item *JobMonitoringItem, view JobMonitoringViewConfig) string {
@@ -1854,36 +1804,6 @@ func isLikelyNodeRole(value string) bool {
 	default:
 		return false
 	}
-}
-
-func classifyJobHealth(item *JobMonitoringItem, view JobMonitoringViewConfig) {
-	idleThreshold := view.IdleCPUUsagePercent
-	if idleThreshold <= 0 {
-		idleThreshold = 10
-	}
-	overloadedThreshold := view.OverloadedCPUUsagePercent
-	if overloadedThreshold <= 0 {
-		overloadedThreshold = 120
-	}
-	item.Health = "normal"
-	item.HealthMessage = "资源使用正常"
-	if item.AllocatedCPU == nil || *item.AllocatedCPU <= 0 || item.CPUUsagePercent == nil {
-		item.Health = "unknown"
-		item.HealthMessage = "缺少 Job 级申请 CPU，无法判断闲置或超额运行"
-		return
-	}
-	usageMessage := fmt.Sprintf("实际 %.1f cores / 申请 %.1f cores，约 %.1f%%", item.CPU, *item.AllocatedCPU, *item.CPUUsagePercent)
-	if *item.CPUUsagePercent < idleThreshold {
-		item.Health = "idle"
-		item.HealthMessage = fmt.Sprintf("CPU 使用低于申请量的 %.1f%%；%s", idleThreshold, usageMessage)
-		return
-	}
-	if *item.CPUUsagePercent > overloadedThreshold {
-		item.Health = "overloaded"
-		item.HealthMessage = fmt.Sprintf("CPU 使用高于申请量的 %.1f%%，疑似超额运行或节点负载过高；%s", overloadedThreshold, usageMessage)
-		return
-	}
-	item.HealthMessage = usageMessage
 }
 
 func jobMetricSelector(clusterCode string, config jobMetricConfig, user string, node string) string {

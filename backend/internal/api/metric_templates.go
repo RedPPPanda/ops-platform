@@ -1208,12 +1208,14 @@ func defaultJobMonitoringTemplateDerivedFields() []any {
 				"value":    rule.Value,
 				"result":   rule.Result,
 				"template": rule.Template,
+				"skip":     rule.Skip,
 			})
 		}
 		items = append(items, models.JSONB{
 			"key":           field.Key,
 			"title":         field.Title,
 			"type":          field.Type,
+			"expression":    field.Expression,
 			"template":      field.Template,
 			"default_value": field.DefaultValue,
 			"rules":         rules,

@@ -45,6 +45,7 @@ export interface JobMonitoringDerivedField {
   key: string
   title?: string
   type: string
+  expression?: string
   template?: string
   default_value?: string
   rules?: JobMonitoringDerivedRule[]
@@ -56,6 +57,7 @@ export interface JobMonitoringDerivedRule {
   value?: string
   result?: string
   template?: string
+  skip?: boolean
 }
 
 export interface JobMonitoringConfig {

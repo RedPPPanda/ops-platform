@@ -128,11 +128,13 @@
 - `config.transform_rule.status_rules` 支持按条件设置样本状态。
 - `config.transform_rule.labels` 支持为输出样本补充标准化标签。
 - 后台采样任务会先写入原始变量样本，再采样 transform 变量，避免转换变量读不到本轮输入样本。
+- 作业监控聚合规则优先读取 `job_aggregation` 平台变量，接口不再内置旧聚合规则兜底。
+- 作业派生字段优先读取平台变量配置，`job.cpu_usage_percent` 已迁为 `expression: cpu / allocated_cpu * 100`，健康状态和健康说明在该表达式之后执行。
 
 仍需继续收口：
 
 - 作业监控页面仍在实时组装 Job 对象，后续应改为优先读取平台变量样本。
-- 现有 `job_monitoring` 内部派生字段需要逐步迁到 `source_type=transform`。
+- 作业监控页面仍保留 Job 对象组装器；下一步应继续把 Job 字段落样、缓存和告警读取统一到平台变量样本。
 
 ## 保留在监控模板中的内容
 

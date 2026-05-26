@@ -285,12 +285,14 @@ interface DerivedRuleConfig {
   value?: string
   result?: string
   template?: string
+  skip?: boolean
 }
 
 interface DerivedFieldConfig {
   key: string
   title?: string
   type: string
+  expression?: string
   template?: string
   default_value?: string
   rules: DerivedRuleConfig[]
@@ -486,6 +488,15 @@ function serializedConfig() {
       }
       return rule
     }),
+    derived_fields: config.derived_fields.map((item) => ({
+      key: item.key,
+      title: item.title || '',
+      type: item.type || 'template',
+      expression: item.expression || '',
+      template: item.template || '',
+      default_value: item.default_value || '',
+      rules: parseDerivedRulesText(item.rules_text, item.rules),
+    })),
   }
 }
 
@@ -499,7 +510,7 @@ function normalizeConfig(raw: unknown): JobConfig {
     columns: normalizeColumns(Array.isArray(source.columns) ? source.columns : defaultColumns()),
     queries: normalizeQueries(Array.isArray(source.queries) ? source.queries : defaultQueries()),
     aggregation_rules: normalizeAggregationRules(Array.isArray(source.aggregation_rules) ? source.aggregation_rules : defaultAggregationRules()),
-    derived_fields: [],
+    derived_fields: normalizeDerivedFields(Array.isArray(source.derived_fields) ? source.derived_fields : defaultDerivedFields()),
   }
 }
 
@@ -795,6 +806,7 @@ function normalizeDerivedFields(rawFields: unknown[]) {
       key,
       title: String(item.title || ''),
       type: String(item.type || 'template'),
+      expression: String(item.expression || ''),
       template: String(item.template || ''),
       default_value: String(item.default_value || ''),
       rules,
@@ -815,13 +827,33 @@ function normalizeDerivedRules(rawRules: unknown[]) {
       value: String(item.value || ''),
       result: String(item.result || ''),
       template: String(item.template || ''),
+      skip: item.skip === true,
     })
   }
   return rules
 }
 
+function parseDerivedRulesText(text: string, fallback: DerivedRuleConfig[]) {
+  try {
+    const parsed = JSON.parse(text || '[]')
+    return normalizeDerivedRules(Array.isArray(parsed) ? parsed : [])
+  } catch {
+    return fallback
+  }
+}
+
 function defaultDerivedFields(): DerivedFieldConfig[] {
   return normalizeDerivedFields([
+    {
+      key: 'cpu_usage_percent',
+      title: 'CPU 利用率',
+      type: 'expression',
+      expression: 'cpu / allocated_cpu * 100',
+      rules: [
+        { field: 'allocated_cpu', operator: 'missing', skip: true },
+        { field: 'allocated_cpu', operator: 'lte', value: '0', skip: true },
+      ],
+    },
     {
       key: 'health',
       title: '作业健康状态',
@@ -859,7 +891,7 @@ function defaultDerivedFields(): DerivedFieldConfig[] {
 }
 
 function addDerivedField() {
-  config.derived_fields.push({ key: 'custom_field', title: '自定义派生字段', type: 'template', template: '', default_value: '', rules: [], rules_text: '[]' })
+  config.derived_fields.push({ key: 'custom_field', title: '自定义派生字段', type: 'template', expression: '', template: '', default_value: '', rules: [], rules_text: '[]' })
   syncVisualToJSON()
 }
 
