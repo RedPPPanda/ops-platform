@@ -653,6 +653,23 @@ func monitoringBlockVariablePatches() []platformVariableConfigPatch {
 		{"gpfs.storage_pool.metadata_free_bytes", "gpfs_pool_metadata_free", "Storage Pool 元数据可用", "B", `sum by (site) (cluster_ext_gpfs_api_storage_pool_metadata_free_bytes{site="$cluster"})`, ``, 439},
 		{"gpfs.pdisk.read_bps", "gpfs_pdisk_read", "GPFS 物理盘读取", "B/s", `sum by (site) (rate(cluster_ext_gpfs_api_pdisk_read_bytes_total{site="$cluster"}[5m]))`, ``, 440},
 		{"gpfs.pdisk.write_bps", "gpfs_pdisk_write", "GPFS 物理盘写入", "B/s", `sum by (site) (rate(cluster_ext_gpfs_api_pdisk_written_bytes_total{site="$cluster"}[5m]))`, ``, 441},
+		{"scheduler.running_jobs", "running_jobs", "运行作业数", "count", `sum by (site) (cluster_ext_slurm_jobs{site="$cluster",state="running"})`, ``, 500},
+		{"scheduler.pending_jobs", "pending_jobs", "排队作业数", "count", `sum by (site) (cluster_ext_slurm_jobs{site="$cluster",state="pending"})`, ``, 501},
+		{"scheduler.allocated_cpu_cores", "allocated_cpus", "申请 CPU 核数", "cores", `sum by (site) (cluster_ext_slurm_job_cpus_requested{site="$cluster",state="running"})`, ``, 502},
+		{"scheduler.allocated_memory_bytes", "allocated_memory", "申请内存", "B", `sum by (site) (cluster_ext_slurm_job_memory_requested_megabytes{site="$cluster",state="running"}) * 1024 * 1024`, ``, 503},
+		{"scheduler.allocated_nodes", "allocated_nodes", "申请节点数", "count", `sum by (site) (cluster_ext_slurm_job_nodes_requested{site="$cluster",state="running"})`, ``, 504},
+		{"scheduler.allocated_gpu_count", "allocated_gpus", "申请 GPU 数", "GPUs", `sum by (site) (cluster_ext_slurm_job_gpus_requested{site="$cluster",state="running"})`, ``, 505},
+		{"scheduler.node_allocated_cpu_cores", "slurm_allocated_cpus", "节点已分配 CPU", "cores", `sum by (site) (cluster_ext_slurm_node_cpus_allocated{site="$cluster"})`, ``, 506},
+		{"scheduler.node_allocated_memory_bytes", "slurm_allocated_memory", "节点已分配内存", "B", `sum by (site) (cluster_ext_slurm_node_memory_allocated_megabytes{site="$cluster"}) * 1024 * 1024`, ``, 507},
+		{"job.cluster.cpu_usage_cores", "job_cpu_rate", "Job 实际 CPU", "cores", `sum by (site) (rate(node_ext_slurm_job_cpu_seconds_total{site="$cluster"}[5m]))`, `sum (rate(node_ext_slurm_job_cpu_seconds_total{site="$cluster",instance=~"$hostname:.*"}[5m]))`, 520},
+		{"job.cluster.memory_rss_bytes", "job_memory_rss", "Job RSS 内存", "B", `sum by (site) (node_ext_slurm_job_memory_rss_bytes{site="$cluster"})`, `sum (node_ext_slurm_job_memory_rss_bytes{site="$cluster",instance=~"$hostname:.*"})`, 521},
+		{"job.cluster.read_bps", "job_io_read", "Job 读取", "B/s", `sum by (site) (rate(node_ext_slurm_job_read_bytes_total{site="$cluster"}[5m]))`, `sum (rate(node_ext_slurm_job_read_bytes_total{site="$cluster",instance=~"$hostname:.*"}[5m]))`, 522},
+		{"job.cluster.write_bps", "job_io_write", "Job 写入", "B/s", `sum by (site) (rate(node_ext_slurm_job_write_bytes_total{site="$cluster"}[5m]))`, `sum (rate(node_ext_slurm_job_write_bytes_total{site="$cluster",instance=~"$hostname:.*"}[5m]))`, 523},
+		{"job.cluster.gpu_usage_percent", "job_gpu_usage", "Job GPU 利用率", "%", `avg by (site) (node_ext_gpu_utilization_ratio{site="$cluster"} * 100)`, `avg (node_ext_gpu_utilization_ratio{site="$cluster",instance=~"$hostname:.*"} * 100)`, 524},
+		{"job.cluster.gpu_memory_bytes", "job_gpu_memory", "Job GPU 显存", "B", `sum by (site) (node_ext_slurm_job_gpu_memory_used_bytes{site="$cluster"})`, `sum (node_ext_slurm_job_gpu_memory_used_bytes{site="$cluster",instance=~"$hostname:.*"})`, 525},
+		{"job.cluster.gpu_processes", "job_gpu_processes", "Job GPU 进程", "count", `sum by (site) (node_ext_slurm_job_gpu_processes{site="$cluster"})`, `sum (node_ext_slurm_job_gpu_processes{site="$cluster",instance=~"$hostname:.*"})`, 526},
+		{"user.active_users", "active_users", "活跃用户数", "count", `count by (site) (cluster_ext_user_login_session_active{site="$cluster"} > 0)`, ``, 600},
+		{"user.zombie_process_users", "zombie_process_users", "僵尸进程用户数", "count", `count by (site) (cluster_ext_user_zombie_processes{site="$cluster"} > 0)`, ``, 601},
 	}
 	patches := make([]platformVariableConfigPatch, 0, len(items))
 	for _, item := range items {

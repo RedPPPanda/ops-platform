@@ -1166,12 +1166,21 @@ function defaultTemplateConfig(type: string) {
     return {
       title: '作业调度监控',
       blocks: [
-        lineChartBlock('running_jobs', '运行作业数', '', 'count by (cluster) (sum by (cluster,jobid,user) (hpc_job_processes{cluster="$cluster"}))'),
-        lineChartBlock('job_cpu_rate', 'Job CPU 速率', 'cores', 'sum by (cluster) (rate(hpc_job_cpu_seconds_total{cluster="$cluster"}[5m]))'),
-        lineChartBlock('job_memory_rss', 'Job RSS 内存', 'B', 'sum by (cluster) (hpc_job_memory_rss_bytes{cluster="$cluster"})'),
-        lineChartBlock('job_io_read', 'Job 读取', 'B/s', 'sum by (cluster) (rate(hpc_job_io_read_bytes_total{cluster="$cluster"}[5m]))'),
-        lineChartBlock('job_io_write', 'Job 写入', 'B/s', 'sum by (cluster) (rate(hpc_job_io_write_bytes_total{cluster="$cluster"}[5m]))'),
-        lineChartBlock('job_processes', 'Job 进程数', '', 'sum by (cluster) (hpc_job_processes{cluster="$cluster"})'),
+        variableLineBlock('scheduler.running_jobs'),
+        variableLineBlock('scheduler.pending_jobs'),
+        variableLineBlock('scheduler.allocated_cpu_cores'),
+        variableLineBlock('scheduler.allocated_memory_bytes'),
+        variableLineBlock('scheduler.allocated_nodes'),
+        variableLineBlock('scheduler.allocated_gpu_count'),
+        variableLineBlock('scheduler.node_allocated_cpu_cores'),
+        variableLineBlock('scheduler.node_allocated_memory_bytes'),
+        variableLineBlock('job.cluster.cpu_usage_cores'),
+        variableLineBlock('job.cluster.memory_rss_bytes'),
+        variableLineBlock('job.cluster.read_bps'),
+        variableLineBlock('job.cluster.write_bps'),
+        variableLineBlock('job.cluster.gpu_usage_percent'),
+        variableLineBlock('job.cluster.gpu_memory_bytes'),
+        variableLineBlock('job.cluster.gpu_processes'),
       ],
     }
   }
@@ -1179,16 +1188,12 @@ function defaultTemplateConfig(type: string) {
     return {
       title: '用户监控',
       blocks: [
-        lineChartBlock('active_users', '活跃用户数', '', 'count by (cluster) (hpc_user_login_session_active{cluster="$cluster"} > 0)'),
-        lineChartBlock('zombie_process_users', '僵尸进程用户数', '', 'count by (cluster) (hpc_user_zombie_processes{cluster="$cluster"} > 0)'),
+        variableLineBlock('user.active_users'),
+        variableLineBlock('user.zombie_process_users'),
       ],
     }
   }
   return { blocks: [] }
-}
-
-function lineChartBlock(key: string, title: string, unit: string, query: string) {
-  return { key, title, type: 'line_chart', display_type: 'line_chart', unit, query }
 }
 
 function variableLineBlock(variableKey: string) {
