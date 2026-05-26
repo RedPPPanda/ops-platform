@@ -398,6 +398,47 @@ func SetupRouter() *gin.Engine {
 			)
 		}
 
+		platformVariableRoutes := apiV1.Group("/platform-variables")
+		platformVariableRoutes.Use(middleware.AuthRequired())
+		{
+			platformVariableRoutes.GET(
+				"",
+				middleware.RequirePermission("metric_profile_read_list"),
+				middleware.Audit("platform_variable.read", "platform_variable"),
+				api.ListPlatformVariables,
+			)
+			platformVariableRoutes.POST(
+				"/preview",
+				middleware.RequirePermission("metric_profile_read_list"),
+				middleware.Audit("platform_variable.preview", "platform_variable"),
+				api.PreviewPlatformVariable,
+			)
+			platformVariableRoutes.POST(
+				"",
+				middleware.RequirePermission("metric_profile_write_create"),
+				middleware.Audit("platform_variable.create", "platform_variable"),
+				api.CreatePlatformVariable,
+			)
+			platformVariableRoutes.PUT(
+				"/:id",
+				middleware.RequirePermission("metric_profile_write_update"),
+				middleware.Audit("platform_variable.update", "platform_variable"),
+				api.UpdatePlatformVariable,
+			)
+			platformVariableRoutes.DELETE(
+				"/:id",
+				middleware.RequirePermission("metric_profile_write_delete"),
+				middleware.Audit("platform_variable.delete", "platform_variable"),
+				api.DeletePlatformVariable,
+			)
+			platformVariableRoutes.POST(
+				"/:id/preview",
+				middleware.RequirePermission("metric_profile_read_list"),
+				middleware.Audit("platform_variable.preview", "platform_variable"),
+				api.PreviewPlatformVariable,
+			)
+		}
+
 		assetRoutes := apiV1.Group("/assets")
 		assetRoutes.Use(middleware.AuthRequired())
 		{

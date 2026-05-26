@@ -1,0 +1,435 @@
+<template>
+  <section class="page">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">平台变量</h1>
+        <p class="page-subtitle">把作业、节点、PromQL 和监控模板结果注册为可复用变量</p>
+      </div>
+      <el-button type="primary" @click="openCreate">新增变量</el-button>
+    </div>
+
+    <el-card shadow="never">
+      <div class="table-toolbar variable-toolbar">
+        <el-input v-model="keyword" placeholder="搜索变量" clearable class="keyword-input" @keyup.enter="loadItems" />
+        <el-select v-model="sourceType" placeholder="来源" clearable class="filter-select">
+          <el-option label="PromQL" value="promql" />
+          <el-option label="作业监控" value="job_monitoring" />
+          <el-option label="节点健康" value="node_health" />
+          <el-option label="监控表格" value="monitoring_table" />
+        </el-select>
+        <el-select v-model="valueType" placeholder="值类型" clearable class="filter-select">
+          <el-option label="数值" value="number" />
+          <el-option label="文本" value="string" />
+          <el-option label="布尔" value="bool" />
+          <el-option label="枚举" value="enum" />
+          <el-option label="表格" value="table" />
+        </el-select>
+        <el-button @click="loadItems">刷新</el-button>
+      </div>
+
+      <el-table :data="items" v-loading="loading" border>
+        <el-table-column prop="key" label="Key" min-width="190" sortable />
+        <el-table-column prop="name" label="名称" min-width="150" sortable />
+        <el-table-column prop="source_type" label="来源" width="130" sortable>
+          <template #default="{ row }">{{ sourceTypeText(row.source_type) }}</template>
+        </el-table-column>
+        <el-table-column prop="value_type" label="类型" width="100" sortable>
+          <template #default="{ row }">{{ valueTypeText(row.value_type) }}</template>
+        </el-table-column>
+        <el-table-column prop="scope_type" label="范围" width="100" sortable />
+        <el-table-column prop="refresh_seconds" label="刷新" width="100" sortable>
+          <template #default="{ row }">{{ row.refresh_seconds }}s</template>
+        </el-table-column>
+        <el-table-column prop="retention_seconds" label="保留" width="110" sortable>
+          <template #default="{ row }">{{ formatRetention(row.retention_seconds) }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="90">
+          <template #default="{ row }">
+            <el-tag :type="row.enabled ? 'success' : 'info'" size="small">{{ row.enabled ? '启用' : '停用' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="description" label="说明" min-width="220" show-overflow-tooltip />
+        <el-table-column label="操作" width="220" fixed="right">
+          <template #default="{ row }">
+            <el-button size="small" @click="openPreview(row)">预览</el-button>
+            <el-button size="small" @click="openEdit(row)">编辑</el-button>
+            <el-button size="small" type="danger" @click="remove(row)">删除</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
+
+    <el-dialog v-model="dialogVisible" :title="editing ? '编辑变量' : '新增变量'" width="min(980px, 96vw)">
+      <el-form label-width="112px">
+        <div class="form-grid">
+          <el-form-item label="Key">
+            <el-input v-model="form.key" placeholder="job.health" />
+          </el-form-item>
+          <el-form-item label="名称">
+            <el-input v-model="form.name" />
+          </el-form-item>
+          <el-form-item label="来源">
+            <el-select v-model="form.source_type" @change="applySourceDefaults">
+              <el-option label="PromQL" value="promql" />
+              <el-option label="作业监控" value="job_monitoring" />
+              <el-option label="节点健康" value="node_health" />
+              <el-option label="监控表格" value="monitoring_table" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="值类型">
+            <el-select v-model="form.value_type">
+              <el-option label="数值" value="number" />
+              <el-option label="文本" value="string" />
+              <el-option label="布尔" value="bool" />
+              <el-option label="枚举" value="enum" />
+              <el-option label="表格" value="table" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="范围">
+            <el-input v-model="form.scope_type" placeholder="job/node/cluster/global" />
+          </el-form-item>
+          <el-form-item label="单位">
+            <el-input v-model="form.unit" />
+          </el-form-item>
+          <el-form-item label="数据源">
+            <el-select v-model="form.data_source_id" clearable filterable>
+              <el-option v-for="item in dataSources" :key="item.id" :label="item.name" :value="item.id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="模板">
+            <el-select v-model="form.metric_template_id" clearable filterable>
+              <el-option v-for="item in templates" :key="item.id" :label="item.name" :value="item.id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="刷新秒数">
+            <el-input-number v-model="form.refresh_seconds" :min="10" :max="86400" controls-position="right" />
+          </el-form-item>
+          <el-form-item label="保留秒数">
+            <el-input-number v-model="form.retention_seconds" :min="60" :max="2592000" controls-position="right" />
+          </el-form-item>
+          <el-form-item label="优先级">
+            <el-input-number v-model="form.priority" :min="1" controls-position="right" />
+          </el-form-item>
+          <el-form-item label="启用">
+            <el-switch v-model="form.enabled" />
+          </el-form-item>
+        </div>
+        <el-form-item label="配置 JSON">
+          <el-input v-model="configText" type="textarea" :rows="8" spellcheck="false" />
+        </el-form-item>
+        <el-form-item label="维度 JSON">
+          <el-input v-model="dimensionsText" type="textarea" :rows="4" spellcheck="false" />
+        </el-form-item>
+        <el-form-item label="说明">
+          <el-input v-model="form.description" type="textarea" :rows="2" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="dialogVisible = false">取消</el-button>
+        <el-button :loading="previewing" @click="previewDraft">预览</el-button>
+        <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="previewVisible" title="变量预览" width="min(980px, 96vw)">
+      <div class="preview-toolbar">
+        <el-select v-model="previewClusterID" placeholder="选择集群" clearable filterable>
+          <el-option v-for="item in clusters" :key="item.id" :label="item.name" :value="item.id" />
+        </el-select>
+        <el-input-number v-model="previewLimit" :min="1" :max="200" controls-position="right" />
+        <el-button :loading="previewing" @click="runPreview">刷新预览</el-button>
+      </div>
+      <el-table :data="previewSamples" v-loading="previewing" border>
+        <el-table-column prop="subject_type" label="对象类型" width="110" />
+        <el-table-column prop="subject_key" label="对象" min-width="180" show-overflow-tooltip />
+        <el-table-column label="值" min-width="140">
+          <template #default="{ row }">{{ previewValue(row) }}</template>
+        </el-table-column>
+        <el-table-column label="标签" min-width="260" show-overflow-tooltip>
+          <template #default="{ row }">{{ JSON.stringify(row.labels || {}) }}</template>
+        </el-table-column>
+        <el-table-column label="观测时间" min-width="170">
+          <template #default="{ row }">{{ formatTime(row.observed_at) }}</template>
+        </el-table-column>
+      </el-table>
+    </el-dialog>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { getClusters, type ClusterItem } from '../api/assets'
+import { getDataSources, type DataSourceItem } from '../api/datasources'
+import { getMetricTemplates, type MetricTemplateItem } from '../api/metricTemplates'
+import {
+  createPlatformVariable,
+  deletePlatformVariable,
+  getPlatformVariables,
+  previewPlatformVariable,
+  previewPlatformVariableDraft,
+  updatePlatformVariable,
+  type PlatformVariableItem,
+  type PlatformVariablePayload,
+  type PlatformVariablePreviewSample,
+} from '../api/platformVariables'
+
+const loading = ref(false)
+const saving = ref(false)
+const previewing = ref(false)
+const dialogVisible = ref(false)
+const previewVisible = ref(false)
+const keyword = ref('')
+const sourceType = ref('')
+const valueType = ref('')
+const items = ref<PlatformVariableItem[]>([])
+const dataSources = ref<DataSourceItem[]>([])
+const templates = ref<MetricTemplateItem[]>([])
+const clusters = ref<ClusterItem[]>([])
+const editing = ref<PlatformVariableItem | null>(null)
+const previewTarget = ref<PlatformVariableItem | null>(null)
+const previewClusterID = ref<number>()
+const previewLimit = ref(20)
+const previewSamples = ref<PlatformVariablePreviewSample[]>([])
+const configText = ref('{}')
+const dimensionsText = ref('{}')
+
+const form = reactive<PlatformVariablePayload>(defaultForm())
+
+onMounted(() => {
+  loadOptions()
+  loadItems()
+})
+
+function defaultForm(): PlatformVariablePayload {
+  return {
+    key: '',
+    name: '',
+    source_type: 'job_monitoring',
+    value_type: 'enum',
+    scope_type: 'job',
+    data_source_id: undefined,
+    metric_template_id: undefined,
+    unit: '',
+    dimensions: {},
+    config: { field: 'health' },
+    refresh_seconds: 60,
+    retention_seconds: 604800,
+    priority: 100,
+    enabled: true,
+    description: '',
+  }
+}
+
+async function loadOptions() {
+  const [clusterRes, sourceRes, templateRes] = await Promise.all([
+    getClusters({ page: 1, page_size: 200 }),
+    getDataSources({ page: 1, page_size: 200 }),
+    getMetricTemplates({ page: 1, page_size: 500 }),
+  ])
+  clusters.value = clusterRes.items
+  dataSources.value = sourceRes.items
+  templates.value = templateRes.items
+}
+
+async function loadItems() {
+  loading.value = true
+  try {
+    const result = await getPlatformVariables({
+      page: 1,
+      page_size: 200,
+      keyword: keyword.value,
+      source_type: sourceType.value,
+      value_type: valueType.value,
+    })
+    items.value = result.items
+  } catch {
+    ElMessage.error('加载平台变量失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+function openCreate() {
+  editing.value = null
+  Object.assign(form, defaultForm())
+  syncTextFromForm()
+  dialogVisible.value = true
+}
+
+function openEdit(item: PlatformVariableItem) {
+  editing.value = item
+  Object.assign(form, {
+    ...item,
+    data_source_id: item.data_source_id || undefined,
+    metric_template_id: item.metric_template_id || undefined,
+  })
+  syncTextFromForm()
+  dialogVisible.value = true
+}
+
+function applySourceDefaults() {
+  if (form.source_type === 'promql') {
+    form.value_type = 'number'
+    form.scope_type = 'cluster'
+    form.config = { query: '', subject_type: 'cluster' }
+  } else if (form.source_type === 'job_monitoring') {
+    form.value_type = 'enum'
+    form.scope_type = 'job'
+    form.config = { field: 'health', sort: 'cpu', sort_order: 'desc' }
+  } else {
+    form.value_type = 'number'
+    form.scope_type = 'node'
+    form.config = { field: 'cpu_usage' }
+  }
+  syncTextFromForm()
+}
+
+function syncTextFromForm() {
+  configText.value = JSON.stringify(form.config || {}, null, 2)
+  dimensionsText.value = JSON.stringify(form.dimensions || {}, null, 2)
+}
+
+function syncFormFromText() {
+  form.config = parseJSON(configText.value, '配置 JSON')
+  form.dimensions = parseJSON(dimensionsText.value, '维度 JSON')
+}
+
+function parseJSON(text: string, label: string) {
+  try {
+    return JSON.parse(text || '{}')
+  } catch {
+    throw new Error(`${label} 格式错误`)
+  }
+}
+
+async function save() {
+  saving.value = true
+  try {
+    syncFormFromText()
+    if (editing.value) {
+      await updatePlatformVariable(editing.value.id, form)
+    } else {
+      await createPlatformVariable(form)
+    }
+    ElMessage.success('平台变量已保存')
+    dialogVisible.value = false
+    loadItems()
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '保存平台变量失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function remove(item: PlatformVariableItem) {
+  try {
+    await ElMessageBox.confirm(`确认删除变量 ${item.name}？`, '删除平台变量', { type: 'warning' })
+    await deletePlatformVariable(item.id)
+    ElMessage.success('平台变量已删除')
+    loadItems()
+  } catch (error) {
+    if (error !== 'cancel') ElMessage.error('删除平台变量失败')
+  }
+}
+
+function openPreview(item: PlatformVariableItem) {
+  previewTarget.value = item
+  previewVisible.value = true
+  previewSamples.value = []
+  runPreview()
+}
+
+async function previewDraft() {
+  previewing.value = true
+  try {
+    syncFormFromText()
+    const response = await previewPlatformVariableDraft({
+      variable: form,
+      cluster_id: previewClusterID.value,
+      limit: previewLimit.value,
+    })
+    previewTarget.value = response.variable
+    previewSamples.value = response.samples
+    previewVisible.value = true
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '预览变量失败')
+  } finally {
+    previewing.value = false
+  }
+}
+
+async function runPreview() {
+  if (!previewTarget.value) return
+  previewing.value = true
+  try {
+    const response = await previewPlatformVariable(previewTarget.value.id, {
+      cluster_id: previewClusterID.value,
+      limit: previewLimit.value,
+    })
+    previewSamples.value = response.samples
+  } catch {
+    ElMessage.error('预览变量失败')
+  } finally {
+    previewing.value = false
+  }
+}
+
+function previewValue(row: PlatformVariablePreviewSample) {
+  if (typeof row.value_number === 'number') return row.value_number
+  if (typeof row.value_bool === 'boolean') return row.value_bool ? 'true' : 'false'
+  return row.value_string || '-'
+}
+
+function sourceTypeText(value: string) {
+  return ({ promql: 'PromQL', job_monitoring: '作业监控', node_health: '节点健康', monitoring_table: '监控表格' } as Record<string, string>)[value] || value
+}
+
+function valueTypeText(value: string) {
+  return ({ number: '数值', string: '文本', bool: '布尔', enum: '枚举', table: '表格' } as Record<string, string>)[value] || value
+}
+
+function formatRetention(seconds: number) {
+  if (seconds >= 86400) return `${Math.round(seconds / 86400)}d`
+  if (seconds >= 3600) return `${Math.round(seconds / 3600)}h`
+  return `${seconds}s`
+}
+
+function formatTime(value?: string) {
+  return value ? new Date(value).toLocaleString() : '-'
+}
+</script>
+
+<style scoped>
+.variable-toolbar,
+.preview-toolbar {
+  gap: 10px;
+}
+
+.keyword-input {
+  width: 240px;
+}
+
+.filter-select,
+.preview-toolbar .el-select {
+  width: 160px;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+}
+
+.preview-toolbar {
+  display: flex;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+@media (max-width: 760px) {
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

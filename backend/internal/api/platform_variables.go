@@ -1,0 +1,573 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/models"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
+type PlatformVariableRequest struct {
+	Key              string       `json:"key" binding:"required"`
+	Name             string       `json:"name" binding:"required"`
+	SourceType       string       `json:"source_type" binding:"required"`
+	ValueType        string       `json:"value_type" binding:"required"`
+	ScopeType        string       `json:"scope_type"`
+	DataSourceID     *uint        `json:"data_source_id"`
+	MetricTemplateID *uint        `json:"metric_template_id"`
+	Unit             string       `json:"unit"`
+	Dimensions       models.JSONB `json:"dimensions"`
+	Config           models.JSONB `json:"config"`
+	RefreshSeconds   int          `json:"refresh_seconds"`
+	RetentionSeconds int          `json:"retention_seconds"`
+	Priority         int          `json:"priority"`
+	Enabled          bool         `json:"enabled"`
+	Description      string       `json:"description"`
+}
+
+type PlatformVariablePreviewRequest struct {
+	Variable  *PlatformVariableRequest `json:"variable"`
+	ClusterID *uint                    `json:"cluster_id"`
+	NodeID    *uint                    `json:"node_id"`
+	Limit     int                      `json:"limit"`
+}
+
+type PlatformVariablePreviewSample struct {
+	ClusterID   *uint        `json:"cluster_id,omitempty"`
+	NodeID      *uint        `json:"node_id,omitempty"`
+	SubjectType string       `json:"subject_type"`
+	SubjectKey  string       `json:"subject_key"`
+	Labels      models.JSONB `json:"labels"`
+	ValueNumber *float64     `json:"value_number,omitempty"`
+	ValueString string       `json:"value_string,omitempty"`
+	ValueBool   *bool        `json:"value_bool,omitempty"`
+	Status      string       `json:"status"`
+	ObservedAt  time.Time    `json:"observed_at"`
+}
+
+type PlatformVariablePreviewResponse struct {
+	Variable models.PlatformVariable         `json:"variable"`
+	Samples  []PlatformVariablePreviewSample `json:"samples"`
+	Columns  []PlatformVariablePreviewColumn `json:"columns"`
+	Message  string                          `json:"message"`
+}
+
+type PlatformVariablePreviewColumn struct {
+	Key   string `json:"key"`
+	Title string `json:"title"`
+	Type  string `json:"type"`
+}
+
+type platformVariablePreviewOptions struct {
+	ClusterID *uint
+	NodeID    *uint
+	Limit     int
+}
+
+type platformVariableSource interface {
+	Preview(context.Context, models.PlatformVariable, platformVariablePreviewOptions) ([]PlatformVariablePreviewSample, []PlatformVariablePreviewColumn, error)
+}
+
+var platformVariableSources = map[string]platformVariableSource{
+	"promql":           promQLVariableSource{},
+	"job_monitoring":   jobMonitoringVariableSource{},
+	"node_health":      nodeHealthVariableSource{},
+	"monitoring_table": nodeHealthVariableSource{},
+}
+
+func ListPlatformVariables(c *gin.Context) {
+	page, pageSize := pagination(c)
+	query := database.DB.Model(&models.PlatformVariable{}).Preload("DataSource").Preload("MetricTemplate")
+	if sourceType := strings.TrimSpace(c.Query("source_type")); sourceType != "" {
+		query = query.Where("source_type = ?", sourceType)
+	}
+	if valueType := strings.TrimSpace(c.Query("value_type")); valueType != "" {
+		query = query.Where("value_type = ?", valueType)
+	}
+	if enabled := strings.TrimSpace(c.Query("enabled")); enabled != "" {
+		query = query.Where("enabled = ?", enabled == "true" || enabled == "1")
+	}
+	if keyword := strings.TrimSpace(c.Query("keyword")); keyword != "" {
+		like := "%" + keyword + "%"
+		query = query.Where("name ILIKE ? OR key ILIKE ? OR description ILIKE ?", like, like, like)
+	}
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "count platform variables failed"})
+		return
+	}
+	var items []models.PlatformVariable
+	if err := query.Order("priority ASC, id ASC").Limit(pageSize).Offset((page - 1) * pageSize).Find(&items).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "list platform variables failed"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": total, "page": page, "page_size": pageSize})
+}
+
+func CreatePlatformVariable(c *gin.Context) {
+	var req PlatformVariableRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		return
+	}
+	item, err := platformVariableFromRequest(req, nil)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if err := database.DB.Create(&item).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "create platform variable failed"})
+		return
+	}
+	c.JSON(http.StatusCreated, item)
+}
+
+func UpdatePlatformVariable(c *gin.Context) {
+	var existing models.PlatformVariable
+	if err := database.DB.Where("id = ?", c.Param("id")).First(&existing).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "platform variable not found"})
+		return
+	}
+	var req PlatformVariableRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		return
+	}
+	item, err := platformVariableFromRequest(req, &existing)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	item.ID = existing.ID
+	item.CreatedAt = existing.CreatedAt
+	if err := database.DB.Session(&gorm.Session{FullSaveAssociations: false}).Save(&item).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "update platform variable failed"})
+		return
+	}
+	c.JSON(http.StatusOK, item)
+}
+
+func DeletePlatformVariable(c *gin.Context) {
+	var item models.PlatformVariable
+	if err := database.DB.Where("id = ?", c.Param("id")).First(&item).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "platform variable not found"})
+		return
+	}
+	if err := database.DB.Delete(&item).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "delete platform variable failed"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"deleted": true})
+}
+
+func PreviewPlatformVariable(c *gin.Context) {
+	var req PlatformVariablePreviewRequest
+	_ = c.ShouldBindJSON(&req)
+
+	variable, err := previewVariableFromRequest(c, req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	response, err := previewPlatformVariable(c.Request.Context(), variable, req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, response)
+}
+
+func platformVariableFromRequest(req PlatformVariableRequest, existing *models.PlatformVariable) (models.PlatformVariable, error) {
+	key := strings.TrimSpace(req.Key)
+	if key == "" {
+		return models.PlatformVariable{}, fmt.Errorf("key is required")
+	}
+	sourceType := strings.TrimSpace(req.SourceType)
+	if _, ok := platformVariableSources[sourceType]; !ok {
+		return models.PlatformVariable{}, fmt.Errorf("unsupported source_type")
+	}
+	valueType := strings.TrimSpace(req.ValueType)
+	if !validPlatformVariableValueType(valueType) {
+		return models.PlatformVariable{}, fmt.Errorf("unsupported value_type")
+	}
+	if req.DataSourceID != nil && !dataSourceExists(*req.DataSourceID) {
+		return models.PlatformVariable{}, fmt.Errorf("data source not found")
+	}
+	if req.MetricTemplateID != nil && !metricTemplateExists(*req.MetricTemplateID) {
+		return models.PlatformVariable{}, fmt.Errorf("metric template not found")
+	}
+
+	item := models.PlatformVariable{}
+	if existing != nil {
+		item = *existing
+	}
+	item.Key = key
+	item.Name = strings.TrimSpace(req.Name)
+	item.SourceType = sourceType
+	item.ValueType = valueType
+	item.ScopeType = defaultString(strings.TrimSpace(req.ScopeType), "global")
+	item.DataSourceID = req.DataSourceID
+	item.MetricTemplateID = req.MetricTemplateID
+	item.Unit = strings.TrimSpace(req.Unit)
+	item.Dimensions = ensureJSONB(req.Dimensions)
+	item.Config = ensureJSONB(req.Config)
+	item.RefreshSeconds = req.RefreshSeconds
+	if item.RefreshSeconds <= 0 {
+		item.RefreshSeconds = 60
+	}
+	item.RetentionSeconds = req.RetentionSeconds
+	if item.RetentionSeconds <= 0 {
+		item.RetentionSeconds = 7 * 24 * 3600
+	}
+	item.Priority = req.Priority
+	if item.Priority <= 0 {
+		item.Priority = 100
+	}
+	item.Enabled = req.Enabled
+	item.Description = strings.TrimSpace(req.Description)
+	return item, nil
+}
+
+func previewVariableFromRequest(c *gin.Context, req PlatformVariablePreviewRequest) (models.PlatformVariable, error) {
+	if req.Variable != nil {
+		return platformVariableFromRequest(*req.Variable, nil)
+	}
+	id := strings.TrimSpace(c.Param("id"))
+	if id == "" {
+		return models.PlatformVariable{}, fmt.Errorf("variable is required")
+	}
+	var variable models.PlatformVariable
+	if err := database.DB.Where("id = ?", id).First(&variable).Error; err != nil {
+		return models.PlatformVariable{}, fmt.Errorf("platform variable not found")
+	}
+	return variable, nil
+}
+
+func previewPlatformVariable(ctx context.Context, variable models.PlatformVariable, req PlatformVariablePreviewRequest) (PlatformVariablePreviewResponse, error) {
+	source, ok := platformVariableSources[variable.SourceType]
+	if !ok {
+		return PlatformVariablePreviewResponse{}, fmt.Errorf("unsupported source_type")
+	}
+	limit := req.Limit
+	if limit <= 0 {
+		limit = configInt(variable.Config, "limit", 20)
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	samples, columns, err := source.Preview(ctx, variable, platformVariablePreviewOptions{ClusterID: req.ClusterID, NodeID: req.NodeID, Limit: limit})
+	if err != nil {
+		return PlatformVariablePreviewResponse{}, err
+	}
+	if len(samples) > limit {
+		samples = samples[:limit]
+	}
+	return PlatformVariablePreviewResponse{Variable: variable, Samples: samples, Columns: columns}, nil
+}
+
+func validPlatformVariableValueType(value string) bool {
+	switch value {
+	case "number", "string", "bool", "enum", "table":
+		return true
+	default:
+		return false
+	}
+}
+
+func metricTemplateExists(id uint) bool {
+	var count int64
+	if err := database.DB.Model(&models.MetricTemplate{}).Where("id = ?", id).Count(&count).Error; err != nil {
+		return false
+	}
+	return count > 0
+}
+
+type promQLVariableSource struct{}
+
+func (promQLVariableSource) Preview(ctx context.Context, variable models.PlatformVariable, opts platformVariablePreviewOptions) ([]PlatformVariablePreviewSample, []PlatformVariablePreviewColumn, error) {
+	query := configString(variable.Config, "query", "")
+	if query == "" {
+		return nil, nil, fmt.Errorf("config.query is required")
+	}
+	dataSource, cluster, err := variableDataSourceAndCluster(variable, opts.ClusterID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if dataSource.Type != "prometheus" {
+		return nil, nil, fmt.Errorf("unsupported data source type")
+	}
+	if cluster != nil {
+		query = renderMetricQuery(query, cluster.Code, "", "")
+	}
+	result, err := queryPrometheus(ctx, dataSource, query)
+	if err != nil {
+		return nil, nil, err
+	}
+	subjectType := configString(variable.Config, "subject_type", variable.ScopeType)
+	subjectLabel := configString(variable.Config, "subject_label", "")
+	nodeLabel := configString(variable.Config, "node_label", "instance")
+	samples := make([]PlatformVariablePreviewSample, 0, len(result.Data.Result))
+	for _, item := range result.Data.Result {
+		value := normalizeMetricValue(variable.Unit, prometheusSampleValue(item))
+		labels := models.JSONB{}
+		for key, labelValue := range item.Metric {
+			labels[key] = labelValue
+		}
+		subjectKey := ""
+		if subjectLabel != "" {
+			subjectKey = item.Metric[subjectLabel]
+		}
+		if subjectKey == "" && subjectType == "node" {
+			subjectKey = hostnameFromInstance(item.Metric[nodeLabel])
+		}
+		if subjectKey == "" {
+			subjectKey = strings.Join(sortedMetricLabels(item.Metric), ",")
+		}
+		var clusterID *uint
+		if cluster != nil {
+			id := cluster.ID
+			clusterID = &id
+		}
+		samples = append(samples, platformVariableSample(variable, clusterID, nil, subjectType, subjectKey, labels, &value, "", nil, prometheusSampleTimestampOrNow(item)))
+	}
+	return samples, defaultPlatformVariablePreviewColumns(), nil
+}
+
+type jobMonitoringVariableSource struct{}
+
+func (jobMonitoringVariableSource) Preview(ctx context.Context, variable models.PlatformVariable, opts platformVariablePreviewOptions) ([]PlatformVariablePreviewSample, []PlatformVariablePreviewColumn, error) {
+	cluster, dataSource, config, err := variableClusterMonitoringContext(opts.ClusterID)
+	if err != nil {
+		return nil, nil, err
+	}
+	templateConfig := jobMonitoringTemplateConfig(cluster)
+	jobConfig := parseJobMetricConfig(config, templateConfig)
+	sortBy := configString(variable.Config, "sort", "cpu")
+	sortOrder := configString(variable.Config, "sort_order", "desc")
+	response := JobMonitoringResponse{Items: []JobMonitoringItem{}}
+	ginCtx := &gin.Context{Request: &http.Request{}}
+	if err := fillJobMonitoringResponse(ginCtx, dataSource, cluster, jobConfig, configString(variable.Config, "user", ""), configString(variable.Config, "node", ""), sortBy, sortOrder, 1, opts.Limit, &response); err != nil {
+		return nil, nil, err
+	}
+	field := configString(variable.Config, "field", "")
+	if field == "" {
+		return nil, nil, fmt.Errorf("config.field is required")
+	}
+	samples := make([]PlatformVariablePreviewSample, 0, len(response.Items))
+	clusterID := cluster.ID
+	for _, item := range response.Items {
+		number, text, boolValue, ok := jobVariableValue(item, field)
+		if !ok {
+			continue
+		}
+		labels := models.JSONB{
+			"job_id":    item.JobID,
+			"user":      item.User,
+			"state":     item.State,
+			"partition": item.Partition,
+			"nodes":     item.Nodes,
+			"roles":     item.Roles,
+		}
+		observedAt := time.Now()
+		if item.ObservedAt != nil {
+			observedAt = *item.ObservedAt
+		}
+		samples = append(samples, platformVariableSample(variable, &clusterID, nil, "job", item.JobID, labels, number, text, boolValue, observedAt))
+	}
+	return samples, defaultPlatformVariablePreviewColumns(), nil
+}
+
+type nodeHealthVariableSource struct{}
+
+func (nodeHealthVariableSource) Preview(ctx context.Context, variable models.PlatformVariable, opts platformVariablePreviewOptions) ([]PlatformVariablePreviewSample, []PlatformVariablePreviewColumn, error) {
+	cluster, dataSource, config, err := variableClusterMonitoringContext(opts.ClusterID)
+	if err != nil {
+		return nil, nil, err
+	}
+	var nodes []models.Node
+	query := database.DB.Where("cluster_id = ?", cluster.ID).Order("hostname ASC")
+	if opts.NodeID != nil {
+		query = query.Where("id = ?", *opts.NodeID)
+	}
+	if err := query.Limit(opts.Limit).Find(&nodes).Error; err != nil {
+		return nil, nil, err
+	}
+	columns, templateSource := nodeHealthTableColumns(cluster, nodes, config)
+	response, _ := buildNodeTableMetricsResponse(ctx, cluster, nodes, dataSource, config, columns, templateSource, "")
+	field := configString(variable.Config, "field", "")
+	if field == "" {
+		return nil, nil, fmt.Errorf("config.field is required")
+	}
+	clusterID := cluster.ID
+	samples := make([]PlatformVariablePreviewSample, 0, len(response.Rows))
+	for _, row := range response.Rows {
+		value, ok := row.Values[field]
+		if !ok {
+			continue
+		}
+		labels := models.JSONB{"hostname": row.Hostname}
+		observedAt := time.Now()
+		if value.ObservedAt != nil {
+			observedAt = *value.ObservedAt
+		}
+		text := value.Status
+		if value.Message != "" {
+			labels["message"] = value.Message
+		}
+		samples = append(samples, platformVariableSample(variable, &clusterID, &row.NodeID, "node", row.Hostname, labels, value.Value, text, nil, observedAt))
+	}
+	return samples, defaultPlatformVariablePreviewColumns(), nil
+}
+
+func variableClusterMonitoringContext(clusterID *uint) (models.Cluster, models.DataSource, models.JSONB, error) {
+	if clusterID == nil || *clusterID == 0 {
+		return models.Cluster{}, models.DataSource{}, nil, fmt.Errorf("cluster_id is required")
+	}
+	var cluster models.Cluster
+	if err := database.DB.Where("id = ?", *clusterID).First(&cluster).Error; err != nil {
+		return models.Cluster{}, models.DataSource{}, nil, fmt.Errorf("cluster not found")
+	}
+	dataSource, config, ok, err := clusterMonitoringDataSource(cluster)
+	if err != nil {
+		return models.Cluster{}, models.DataSource{}, nil, err
+	}
+	if !ok {
+		return models.Cluster{}, models.DataSource{}, nil, fmt.Errorf("cluster monitoring data source not found")
+	}
+	return cluster, dataSource, config, nil
+}
+
+func variableDataSourceAndCluster(variable models.PlatformVariable, clusterID *uint) (models.DataSource, *models.Cluster, error) {
+	var cluster *models.Cluster
+	if clusterID != nil && *clusterID > 0 {
+		var item models.Cluster
+		if err := database.DB.Where("id = ?", *clusterID).First(&item).Error; err != nil {
+			return models.DataSource{}, nil, fmt.Errorf("cluster not found")
+		}
+		cluster = &item
+	}
+	if variable.DataSourceID != nil {
+		var dataSource models.DataSource
+		if err := database.DB.Where("id = ?", *variable.DataSourceID).First(&dataSource).Error; err != nil {
+			return models.DataSource{}, nil, fmt.Errorf("data source not found")
+		}
+		return dataSource, cluster, nil
+	}
+	if cluster != nil {
+		dataSource, _, ok, err := clusterMonitoringDataSource(*cluster)
+		if err != nil {
+			return models.DataSource{}, nil, err
+		}
+		if ok {
+			return dataSource, cluster, nil
+		}
+	}
+	return models.DataSource{}, nil, fmt.Errorf("data_source_id or cluster_id is required")
+}
+
+func platformVariableSample(variable models.PlatformVariable, clusterID *uint, nodeID *uint, subjectType string, subjectKey string, labels models.JSONB, number *float64, text string, boolValue *bool, observedAt time.Time) PlatformVariablePreviewSample {
+	sample := PlatformVariablePreviewSample{
+		ClusterID:   clusterID,
+		NodeID:      nodeID,
+		SubjectType: defaultString(subjectType, variable.ScopeType),
+		SubjectKey:  subjectKey,
+		Labels:      labels,
+		Status:      "normal",
+		ObservedAt:  observedAt,
+	}
+	switch variable.ValueType {
+	case "number":
+		sample.ValueNumber = number
+	case "bool":
+		sample.ValueBool = boolValue
+		if sample.ValueBool == nil && text != "" {
+			value := text == "true" || text == "1" || strings.EqualFold(text, "yes")
+			sample.ValueBool = &value
+		}
+	default:
+		if text == "" && number != nil {
+			text = strconv.FormatFloat(*number, 'f', -1, 64)
+		}
+		sample.ValueString = text
+	}
+	return sample
+}
+
+func jobVariableValue(item JobMonitoringItem, field string) (*float64, string, *bool, bool) {
+	bytes, _ := json.Marshal(item)
+	values := map[string]any{}
+	_ = json.Unmarshal(bytes, &values)
+	value, ok := values[field]
+	if !ok {
+		return nil, "", nil, false
+	}
+	return variableScalarValue(value)
+}
+
+func variableScalarValue(value any) (*float64, string, *bool, bool) {
+	switch typed := value.(type) {
+	case float64:
+		return &typed, "", nil, true
+	case int:
+		number := float64(typed)
+		return &number, "", nil, true
+	case string:
+		return nil, typed, nil, true
+	case bool:
+		return nil, "", &typed, true
+	case []any:
+		parts := make([]string, 0, len(typed))
+		for _, item := range typed {
+			parts = append(parts, fmt.Sprint(item))
+		}
+		return nil, strings.Join(parts, ", "), nil, true
+	case nil:
+		return nil, "", nil, false
+	default:
+		return nil, fmt.Sprint(typed), nil, true
+	}
+}
+
+func prometheusSampleTimestampOrNow(item PrometheusQueryResult) time.Time {
+	if observedAt := prometheusSampleTimestamp(item); observedAt != nil {
+		return *observedAt
+	}
+	return time.Now()
+}
+
+func sortedMetricLabels(labels map[string]string) []string {
+	keys := make([]string, 0, len(labels))
+	for key := range labels {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	values := make([]string, 0, len(keys))
+	for _, key := range keys {
+		values = append(values, key+"="+labels[key])
+	}
+	return values
+}
+
+func defaultPlatformVariablePreviewColumns() []PlatformVariablePreviewColumn {
+	return []PlatformVariablePreviewColumn{
+		{Key: "subject_type", Title: "对象类型", Type: "string"},
+		{Key: "subject_key", Title: "对象", Type: "string"},
+		{Key: "value", Title: "值", Type: "mixed"},
+		{Key: "labels", Title: "标签", Type: "json"},
+		{Key: "observed_at", Title: "观测时间", Type: "time"},
+	}
+}

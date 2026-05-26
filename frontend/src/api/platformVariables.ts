@@ -1,0 +1,93 @@
+import request from './request'
+import type { ClusterItem, NodeItem, PageResponse } from './assets'
+import type { DataSourceItem } from './datasources'
+import type { MetricTemplateItem } from './metricTemplates'
+
+export interface PlatformVariableItem {
+  id: number
+  key: string
+  name: string
+  source_type: string
+  value_type: string
+  scope_type: string
+  data_source_id?: number
+  data_source?: DataSourceItem
+  metric_template_id?: number
+  metric_template?: MetricTemplateItem
+  unit: string
+  dimensions: Record<string, unknown>
+  config: Record<string, unknown>
+  refresh_seconds: number
+  retention_seconds: number
+  priority: number
+  enabled: boolean
+  description: string
+  created_at: string
+  updated_at: string
+}
+
+export type PlatformVariablePayload = Omit<
+  PlatformVariableItem,
+  'id' | 'data_source' | 'metric_template' | 'created_at' | 'updated_at'
+>
+
+export interface PlatformVariablePreviewSample {
+  cluster_id?: number
+  cluster?: ClusterItem
+  node_id?: number
+  node?: NodeItem
+  subject_type: string
+  subject_key: string
+  labels: Record<string, unknown>
+  value_number?: number
+  value_string?: string
+  value_bool?: boolean
+  status: string
+  observed_at: string
+}
+
+export interface PlatformVariablePreviewResponse {
+  variable: PlatformVariableItem
+  samples: PlatformVariablePreviewSample[]
+  columns: Array<{ key: string; title: string; type: string }>
+  message: string
+}
+
+export async function getPlatformVariables(params: {
+  page: number
+  page_size: number
+  source_type?: string
+  value_type?: string
+  enabled?: boolean
+  keyword?: string
+}): Promise<PageResponse<PlatformVariableItem>> {
+  return request.get('/api/v1/platform-variables', { params })
+}
+
+export async function createPlatformVariable(data: PlatformVariablePayload): Promise<PlatformVariableItem> {
+  return request.post('/api/v1/platform-variables', data)
+}
+
+export async function updatePlatformVariable(id: number, data: PlatformVariablePayload): Promise<PlatformVariableItem> {
+  return request.put(`/api/v1/platform-variables/${id}`, data)
+}
+
+export async function deletePlatformVariable(id: number): Promise<{ deleted: boolean }> {
+  return request.delete(`/api/v1/platform-variables/${id}`)
+}
+
+export async function previewPlatformVariable(
+  id: number,
+  data: { cluster_id?: number; node_id?: number; limit?: number },
+): Promise<PlatformVariablePreviewResponse> {
+  return request.post(`/api/v1/platform-variables/${id}/preview`, data)
+}
+
+export async function previewPlatformVariableDraft(data: {
+  variable: PlatformVariablePayload
+  cluster_id?: number
+  node_id?: number
+  limit?: number
+}): Promise<PlatformVariablePreviewResponse> {
+  return request.post('/api/v1/platform-variables/preview', data)
+}

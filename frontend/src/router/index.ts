@@ -55,6 +55,10 @@ const routes = [
         component: () => import('../views/MetricTemplates.vue'),
       },
       {
+        path: '/platform-variables',
+        component: () => import('../views/PlatformVariables.vue'),
+      },
+      {
         path: '/alert-rules',
         component: () => import('../views/AlertRules.vue'),
       },
@@ -91,7 +95,7 @@ const router = createRouter({
   routes,
 })
 
-const adminPathPrefixes = ['/admin', '/dashboard', '/assets', '/monitoring', '/jobs', '/datasources', '/metric-templates', '/alert-rules', '/alert-events', '/security', '/users', '/audit', '/cache', '/scheduled-tasks']
+const adminPathPrefixes = ['/admin', '/dashboard', '/assets', '/monitoring', '/jobs', '/datasources', '/metric-templates', '/platform-variables', '/alert-rules', '/alert-events', '/security', '/users', '/audit', '/cache', '/scheduled-tasks']
 
 router.beforeEach((to) => {
   const token = localStorage.getItem('token')
