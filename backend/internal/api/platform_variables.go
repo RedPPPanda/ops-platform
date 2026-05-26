@@ -59,6 +59,7 @@ type PlatformVariablePreviewResponse struct {
 	Variable models.PlatformVariable         `json:"variable"`
 	Samples  []PlatformVariablePreviewSample `json:"samples"`
 	Columns  []PlatformVariablePreviewColumn `json:"columns"`
+	Lineage  []PlatformVariableLineageItem   `json:"lineage"`
 	Message  string                          `json:"message"`
 }
 
@@ -66,6 +67,16 @@ type PlatformVariablePreviewColumn struct {
 	Key   string `json:"key"`
 	Title string `json:"title"`
 	Type  string `json:"type"`
+}
+
+type PlatformVariableLineageItem struct {
+	Stage       string `json:"stage"`
+	Title       string `json:"title"`
+	VariableKey string `json:"variable_key,omitempty"`
+	Kind        string `json:"kind,omitempty"`
+	Field       string `json:"field,omitempty"`
+	Query       string `json:"query,omitempty"`
+	Description string `json:"description,omitempty"`
 }
 
 type platformVariablePreviewOptions struct {
@@ -338,7 +349,7 @@ func previewPlatformVariable(ctx context.Context, variable models.PlatformVariab
 	if err != nil {
 		return PlatformVariablePreviewResponse{}, err
 	}
-	return PlatformVariablePreviewResponse{Variable: variable, Samples: samples, Columns: columns, Message: platformVariablePreviewMessage(variable, samples)}, nil
+	return PlatformVariablePreviewResponse{Variable: variable, Samples: samples, Columns: columns, Lineage: platformVariableLineage(variable), Message: platformVariablePreviewMessage(variable, samples)}, nil
 }
 
 func CollectPlatformVariableSamples(ctx context.Context, variable models.PlatformVariable, clusterID *uint, nodeID *uint, limit int) ([]models.PlatformVariableSample, error) {
@@ -719,6 +730,115 @@ func variableClusterMonitoringContext(clusterID *uint) (models.Cluster, models.D
 		return models.Cluster{}, models.DataSource{}, nil, fmt.Errorf("cluster monitoring data source not found")
 	}
 	return cluster, dataSource, config, nil
+}
+
+func platformVariableLineage(variable models.PlatformVariable) []PlatformVariableLineageItem {
+	switch variable.SourceType {
+	case "job_monitoring":
+		return jobMonitoringVariableLineage(variable)
+	case "node_health":
+		return []PlatformVariableLineageItem{
+			{
+				Stage:       "node_table_query",
+				Title:       "节点健康列查询",
+				Field:       configString(variable.Config, "field", ""),
+				Query:       configString(variable.Config, "query", ""),
+				Description: "节点健康页按模板列查询 Prometheus，按 instance 合并到节点行后，再从 field 指定的列读取变量值。",
+			},
+		}
+	case "promql":
+		return []PlatformVariableLineageItem{
+			{
+				Stage:       "promql_query",
+				Title:       "直接 PromQL 查询",
+				Query:       configString(variable.Config, "query", ""),
+				Description: "平台直接执行该 PromQL，并按返回标签生成样本对象。",
+			},
+		}
+	default:
+		return nil
+	}
+}
+
+func jobMonitoringVariableLineage(variable models.PlatformVariable) []PlatformVariableLineageItem {
+	section := configString(variable.Config, "display_section", "")
+	field := configString(variable.Config, "field", "")
+	lineage := []PlatformVariableLineageItem{}
+	if section == "job_query" {
+		lineage = append(lineage, PlatformVariableLineageItem{
+			Stage:       "job_query",
+			Title:       defaultString(variable.Name, variable.Key),
+			VariableKey: variable.Key,
+			Kind:        configString(variable.Config, "kind", ""),
+			Query:       configString(variable.Config, "query", ""),
+			Description: "这是作业聚合的输入查询。kind 决定查询结果如何合并到 Job 对象。",
+		})
+		return lineage
+	}
+	if section == "job_table" || field != "" {
+		lineage = append(lineage, PlatformVariableLineageItem{
+			Stage:       "job_table_field",
+			Title:       "读取作业明细字段",
+			Field:       field,
+			Description: "该变量不单独查询 Prometheus，而是从作业监控已经聚合好的 Job 对象读取 field 字段。",
+		})
+		for _, item := range jobMonitoringQueryVariables() {
+			lineage = append(lineage, PlatformVariableLineageItem{
+				Stage:       "job_query",
+				Title:       item.Title,
+				VariableKey: item.VariableKey,
+				Kind:        item.Kind,
+				Query:       item.Query,
+				Description: item.Description,
+			})
+		}
+		if derived := jobDerivedFieldLineage(field); derived != nil {
+			lineage = append(lineage, *derived)
+		}
+		lineage = append(lineage, PlatformVariableLineageItem{
+			Stage:       "backend_aggregation",
+			Title:       "后端聚合处理",
+			Description: "后端按 job_id 分组，按 query kind 合并 CPU、内存、IO、GPU、Slurm 申请量、节点和程序标签，然后计算派生字段。当前合并规则在 job_monitoring.go 的 applyJobMetricSample、applyJobAllocation、applyJobDerivedFields 中实现。",
+		})
+		return lineage
+	}
+	return lineage
+}
+
+func jobDerivedFieldLineage(field string) *PlatformVariableLineageItem {
+	if field == "" {
+		return nil
+	}
+	var variable models.PlatformVariable
+	if err := database.DB.
+		Where("enabled = ? AND source_type = ? AND config->>'derived_field' = ? AND config->>'field' = ?", true, "job_monitoring", "true", field).
+		First(&variable).Error; err != nil {
+		return nil
+	}
+	return &PlatformVariableLineageItem{
+		Stage:       "derived_field",
+		Title:       defaultString(variable.Name, variable.Key),
+		VariableKey: variable.Key,
+		Field:       field,
+		Query:       jobDerivedFieldRuleSummary(variable.Config),
+		Description: "该字段由平台变量中的派生规则生成，规则保存在变量 config.rules / config.template 中。",
+	}
+}
+
+func jobDerivedFieldRuleSummary(config models.JSONB) string {
+	parts := []string{}
+	if template := configString(config, "template", ""); template != "" {
+		parts = append(parts, "template="+template)
+	}
+	if defaultValue := configString(config, "default_value", ""); defaultValue != "" {
+		parts = append(parts, "default="+defaultValue)
+	}
+	if rules, ok := config["rules"]; ok && rules != nil {
+		if bytes, err := json.Marshal(rules); err == nil {
+			parts = append(parts, "rules="+string(bytes))
+		}
+	}
+	return strings.Join(parts, "; ")
 }
 
 func platformVariablePreviewMessage(variable models.PlatformVariable, samples []PlatformVariablePreviewSample) string {

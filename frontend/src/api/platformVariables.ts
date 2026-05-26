@@ -50,7 +50,18 @@ export interface PlatformVariablePreviewResponse {
   variable: PlatformVariableItem
   samples: PlatformVariablePreviewSample[]
   columns: Array<{ key: string; title: string; type: string }>
+  lineage: PlatformVariableLineageItem[]
   message: string
+}
+
+export interface PlatformVariableLineageItem {
+  stage: string
+  title: string
+  variable_key?: string
+  kind?: string
+  field?: string
+  query?: string
+  description?: string
 }
 
 export async function getPlatformVariables(params: {

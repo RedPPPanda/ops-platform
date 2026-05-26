@@ -151,6 +151,18 @@
         show-icon
         :closable="false"
       />
+      <div v-if="previewLineage.length" class="lineage-panel">
+        <div class="explain-title">数据来源链路</div>
+        <el-table :data="previewLineage" border size="small" max-height="260">
+          <el-table-column prop="stage" label="阶段" width="130" />
+          <el-table-column prop="title" label="名称" min-width="150" show-overflow-tooltip />
+          <el-table-column prop="variable_key" label="变量" min-width="190" show-overflow-tooltip />
+          <el-table-column prop="kind" label="Kind" width="130" show-overflow-tooltip />
+          <el-table-column prop="field" label="字段" width="130" show-overflow-tooltip />
+          <el-table-column prop="query" label="查询/规则" min-width="320" show-overflow-tooltip />
+          <el-table-column prop="description" label="说明" min-width="260" show-overflow-tooltip />
+        </el-table>
+      </div>
       <div class="preview-toolbar">
         <el-select v-model="previewClusterID" placeholder="选择集群" clearable filterable>
           <el-option v-for="item in clusters" :key="item.id" :label="item.name" :value="item.id" />
@@ -189,6 +201,7 @@ import {
   previewPlatformVariableDraft,
   updatePlatformVariable,
   type PlatformVariableItem,
+  type PlatformVariableLineageItem,
   type PlatformVariablePayload,
   type PlatformVariablePreviewSample,
 } from '../api/platformVariables'
@@ -210,6 +223,7 @@ const previewTarget = ref<PlatformVariableItem | null>(null)
 const previewClusterID = ref<number>()
 const previewLimit = ref(20)
 const previewSamples = ref<PlatformVariablePreviewSample[]>([])
+const previewLineage = ref<PlatformVariableLineageItem[]>([])
 const previewMessage = ref('')
 const previewError = ref(false)
 const configText = ref('{}')
@@ -361,6 +375,7 @@ function openPreview(item: PlatformVariableItem) {
   previewTarget.value = item
   previewVisible.value = true
   previewSamples.value = []
+  previewLineage.value = []
   previewMessage.value = ''
   previewError.value = false
   if (!previewClusterID.value && clusters.value.length > 0) {
@@ -380,6 +395,7 @@ async function previewDraft() {
     })
     previewTarget.value = response.variable
     previewSamples.value = response.samples
+    previewLineage.value = response.lineage || []
     previewMessage.value = response.message || emptyPreviewMessage(response.samples.length)
     previewError.value = false
     previewVisible.value = true
@@ -402,10 +418,12 @@ async function runPreview() {
       limit: previewLimit.value,
     })
     previewSamples.value = response.samples
+    previewLineage.value = response.lineage || []
     previewMessage.value = response.message || emptyPreviewMessage(response.samples.length)
     previewError.value = false
   } catch (error) {
     previewSamples.value = []
+    previewLineage.value = []
     previewMessage.value = apiErrorMessage(error, '预览变量失败')
     previewError.value = true
     ElMessage.error(previewMessage.value)
@@ -571,6 +589,10 @@ function formatTime(value?: string) {
 }
 
 .preview-message {
+  margin-bottom: 12px;
+}
+
+.lineage-panel {
   margin-bottom: 12px;
 }
 
