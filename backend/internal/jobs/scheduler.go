@@ -2,7 +2,6 @@ package jobs
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -522,9 +521,13 @@ func samplePlatformVariables(ctx context.Context, config models.JSONB) (taskRunR
 	var skippedVariables int
 	var errorsCount int
 
+	latestObservedAt, err := latestPlatformVariableObservedAt(mapPlatformVariableIDs(variables))
+	if err != nil {
+		return taskRunResult{}, err
+	}
 	dueVariables := make([]models.PlatformVariable, 0, len(variables))
 	for _, variable := range variables {
-		if respectRefresh && !platformVariableDue(variable, now) {
+		if respectRefresh && !platformVariableDue(variable, now, latestObservedAt) {
 			skippedVariables++
 			continue
 		}
@@ -579,19 +582,51 @@ func samplePlatformVariables(ctx context.Context, config models.JSONB) (taskRunR
 	return taskRunResult{Message: message}, nil
 }
 
-func platformVariableDue(variable models.PlatformVariable, now time.Time) bool {
+func mapPlatformVariableIDs(variables []models.PlatformVariable) []uint {
+	ids := make([]uint, 0, len(variables))
+	for _, variable := range variables {
+		if variable.ID > 0 {
+			ids = append(ids, variable.ID)
+		}
+	}
+	return ids
+}
+
+func latestPlatformVariableObservedAt(variableIDs []uint) (map[uint]time.Time, error) {
+	latest := map[uint]time.Time{}
+	if len(variableIDs) == 0 {
+		return latest, nil
+	}
+	type latestRow struct {
+		VariableID uint
+		ObservedAt time.Time
+	}
+	var rows []latestRow
+	if err := database.DB.Model(&models.PlatformVariableSample{}).
+		Select("variable_id, max(observed_at) AS observed_at").
+		Where("variable_id IN ?", variableIDs).
+		Group("variable_id").
+		Scan(&rows).Error; err != nil {
+		return latest, err
+	}
+	for _, row := range rows {
+		if row.VariableID > 0 && !row.ObservedAt.IsZero() {
+			latest[row.VariableID] = row.ObservedAt
+		}
+	}
+	return latest, nil
+}
+
+func platformVariableDue(variable models.PlatformVariable, now time.Time, latestObservedAt map[uint]time.Time) bool {
 	refreshSeconds := variable.RefreshSeconds
 	if refreshSeconds <= 0 {
 		refreshSeconds = 60
 	}
-	var latest sql.NullTime
-	if err := database.DB.Model(&models.PlatformVariableSample{}).Select("max(observed_at)").Where("variable_id = ?", variable.ID).Scan(&latest).Error; err != nil {
+	latest, ok := latestObservedAt[variable.ID]
+	if !ok || latest.IsZero() {
 		return true
 	}
-	if !latest.Valid {
-		return true
-	}
-	return now.Sub(latest.Time) >= time.Duration(refreshSeconds)*time.Second
+	return now.Sub(latest) >= time.Duration(refreshSeconds)*time.Second
 }
 
 func platformVariablesForCluster(variables []models.PlatformVariable, clusterID *uint) []models.PlatformVariable {

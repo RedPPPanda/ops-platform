@@ -43,6 +43,10 @@ func InitPostgres(cfg *config.Config) error {
 		return err
 	}
 
+	if err := ensurePlatformVariableSampleIndexes(); err != nil {
+		return err
+	}
+
 	if err := normalizeAlertRuleSchema(); err != nil {
 		return err
 	}
@@ -99,6 +103,19 @@ func autoMigrate() error {
 		&models.AlertRuleState{},
 		&models.AlertEvent{},
 	)
+}
+
+func ensurePlatformVariableSampleIndexes() error {
+	statements := []string{
+		`CREATE INDEX IF NOT EXISTS idx_platform_variable_samples_variable_observed_at ON platform_variable_samples (variable_id, observed_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_platform_variable_samples_expires_at ON platform_variable_samples (expires_at) WHERE expires_at IS NOT NULL`,
+	}
+	for _, statement := range statements {
+		if err := DB.Exec(statement).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func normalizeAlertRuleSchema() error {
