@@ -119,6 +119,17 @@ type JobMonitoringSummaryConfig struct {
 	Enabled     bool   `json:"enabled"`
 }
 
+type JobMonitoringSortOption struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
+}
+
+type JobMonitoringValueLabel struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+	Type  string `json:"type,omitempty"`
+}
+
 type JobMonitoringFieldDefinition struct {
 	Key              string                         `json:"key"`
 	VariableKey      string                         `json:"variable_key,omitempty"`
@@ -155,6 +166,9 @@ type JobMonitoringViewConfig struct {
 	SupportQueries            []JobMonitoringSupportQuery    `json:"support_queries"`
 	TopConfigs                []JobMonitoringTopConfig       `json:"top_configs"`
 	SummaryConfigs            []JobMonitoringSummaryConfig   `json:"summary_configs"`
+	SortOptions               []JobMonitoringSortOption      `json:"sort_options"`
+	HealthLabels              []JobMonitoringValueLabel      `json:"health_labels"`
+	AllocationAccuracyLabels  []JobMonitoringValueLabel      `json:"allocation_accuracy_labels"`
 }
 
 type JobMonitoringItem struct {
@@ -736,6 +750,9 @@ func parseJobMetricConfig(config models.JSONB, templateConfig models.JSONB) jobM
 	view.SupportQueries = supportQueries
 	view.TopConfigs = topConfigs
 	view.SummaryConfigs = summaryConfigs
+	view.SortOptions = defaultJobMonitoringSortOptions(view.Columns)
+	view.HealthLabels = defaultJobMonitoringHealthLabels()
+	view.AllocationAccuracyLabels = defaultJobMonitoringAllocationAccuracyLabels()
 	return jobMetricConfig{
 		JobIDLabel:       configString(jobConfig, "job_id_label", "jobid"),
 		UserLabel:        configString(jobConfig, "user_label", "user"),
@@ -1541,6 +1558,55 @@ func defaultJobMonitoringQueries() []JobMonitoringQuery {
 		return queries
 	}
 	return nil
+}
+
+func defaultJobMonitoringSortOptions(columns []JobMonitoringColumn) []JobMonitoringSortOption {
+	sortByField := map[string]string{
+		"cpu":               "cpu",
+		"cpu_usage_percent": "cpu_usage",
+		"memory":            "memory",
+		"read_bps":          "read",
+		"write_bps":         "write",
+		"allocated_gpu":     "allocated_gpu",
+		"gpu_usage_percent": "gpu_usage",
+		"gpu_memory":        "gpu_memory",
+		"gpu_processes":     "gpu_processes",
+		"processes":         "processes",
+		"submit_time":       "submit_time",
+		"start_time":        "start_time",
+		"elapsed_seconds":   "elapsed_seconds",
+		"queue_seconds":     "queue_seconds",
+		"time_left_seconds": "time_left_seconds",
+	}
+	options := make([]JobMonitoringSortOption, 0, len(sortByField)+1)
+	for _, column := range columns {
+		if !column.Enabled {
+			continue
+		}
+		value, ok := sortByField[column.Key]
+		if !ok {
+			continue
+		}
+		options = append(options, JobMonitoringSortOption{Label: column.Title, Value: value})
+	}
+	options = append(options, JobMonitoringSortOption{Label: "IO 总量", Value: "io"})
+	return options
+}
+
+func defaultJobMonitoringHealthLabels() []JobMonitoringValueLabel {
+	return []JobMonitoringValueLabel{
+		{Value: "idle", Label: "疑似闲置", Type: "warning"},
+		{Value: "overloaded", Label: "疑似超额", Type: "danger"},
+		{Value: "normal", Label: "正常", Type: "success"},
+		{Value: "unknown", Label: "未知", Type: "info"},
+	}
+}
+
+func defaultJobMonitoringAllocationAccuracyLabels() []JobMonitoringValueLabel {
+	return []JobMonitoringValueLabel{
+		{Value: "job", Label: "来自 Job 级 Slurm 申请 CPU 指标。"},
+		{Value: "none", Label: "缺少 Slurm 申请量指标。"},
+	}
 }
 
 func normalizeQueryForJobMonitoring(query string) string {

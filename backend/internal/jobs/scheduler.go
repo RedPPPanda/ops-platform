@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,8 @@ const (
 )
 
 var runningTasks sync.Map
+
+var metricVariablePattern = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)`)
 
 type TaskUpdateRequest struct {
 	Key             string       `json:"key"`
@@ -418,6 +421,9 @@ func syncPrometheusStatus(ctx context.Context, config models.JSONB) (taskRunResu
 				}
 			}
 			query := prometheusClusterQuery(dataSource.Config, cluster.Code)
+			if strings.TrimSpace(query) == "" {
+				return taskRunResult{}, fmt.Errorf("%s: datasource discovery query is not configured", cluster.Code)
+			}
 			result, err := queryPrometheus(ctx, dataSource, query)
 			if err != nil {
 				return taskRunResult{}, fmt.Errorf("%s: %w", cluster.Code, err)
@@ -719,7 +725,54 @@ func prometheusClusterQuery(config models.JSONB, clusterCode string) string {
 			return strings.ReplaceAll(strings.TrimSpace(value), "$cluster", clusterCode)
 		}
 	}
-	return fmt.Sprintf(`up{cluster="%s"} or up{site="%s"}`, clusterCode, clusterCode)
+	clusterLabel := configString(config, "cluster_label", "cluster")
+	return prometheusDiscoveryQueryFromVariables(clusterCode, clusterLabel)
+}
+
+func prometheusDiscoveryQueryFromVariables(clusterCode string, clusterLabel string) string {
+	var variables []models.PlatformVariable
+	err := database.DB.
+		Where("enabled = ? AND source_type = ? AND config->>'display_section' = ?", true, "datasource", "datasource_discovery").
+		Order("(config->>'display_order')::int ASC, priority ASC, id ASC").
+		Find(&variables).Error
+	if err != nil || len(variables) == 0 {
+		return ""
+	}
+	selector := fmt.Sprintf(`%s="%s"`, clusterLabel, escapePrometheusLabelValue(clusterCode))
+	parts := make([]string, 0, len(variables))
+	for _, variable := range variables {
+		query := configString(variable.Config, "query", "")
+		if query == "" || !configBool(variable.Config, "display_enabled", true) {
+			continue
+		}
+		rendered := renderMetricQueryWithVariables(query, map[string]string{
+			"cluster":       clusterCode,
+			"cluster_label": clusterLabel,
+			"selector":      selector,
+		})
+		if strings.TrimSpace(rendered) != "" {
+			parts = append(parts, "("+rendered+")")
+		}
+	}
+	return strings.Join(parts, " or ")
+}
+
+func renderMetricQueryWithVariables(query string, variables map[string]string) string {
+	return metricVariablePattern.ReplaceAllStringFunc(query, func(match string) string {
+		name := strings.TrimPrefix(match, "$")
+		name = strings.TrimPrefix(strings.TrimSuffix(name, "}"), "{")
+		if value, ok := variables[name]; ok {
+			return value
+		}
+		return match
+	})
+}
+
+func escapePrometheusLabelValue(value string) string {
+	value = strings.ReplaceAll(value, `\`, `\\`)
+	value = strings.ReplaceAll(value, `"`, `\"`)
+	value = strings.ReplaceAll(value, "\n", `\n`)
+	return value
 }
 
 func configMap(config models.JSONB, key string) (models.JSONB, bool) {
@@ -756,6 +809,21 @@ func configBool(config models.JSONB, key string, fallback bool) bool {
 	default:
 		return fallback
 	}
+}
+
+func configString(config models.JSONB, key string, fallback string) string {
+	if config == nil {
+		return fallback
+	}
+	value, ok := config[key]
+	if !ok {
+		return fallback
+	}
+	typed, ok := value.(string)
+	if !ok || strings.TrimSpace(typed) == "" {
+		return fallback
+	}
+	return strings.TrimSpace(typed)
 }
 
 func configInt(config models.JSONB, key string, fallback int) int {

@@ -422,6 +422,7 @@ func builtinPlatformVariableConfigPatches() []platformVariableConfigPatch {
 	patches = append(patches, dataSourceDiscoveryVariablePatches()...)
 	patches = append(patches, nodeExtPlatformVariablePatches()...)
 	patches = append(patches, monitoringBlockVariablePatches()...)
+	patches = append(patches, monitoringTableQueryVariablePatches()...)
 	return patches
 }
 
@@ -1155,6 +1156,67 @@ func monitoringBlockVariablePatches() []platformVariableConfigPatch {
 				},
 			},
 			Description: item.name + "监控变量。",
+		})
+	}
+	return patches
+}
+
+func monitoringTableQueryVariablePatches() []platformVariableConfigPatch {
+	items := []struct {
+		key      string
+		name     string
+		unit     string
+		query    string
+		rowKeys  []any
+		order    int
+		valueTyp string
+	}{
+		{"gpfs.table.storage_pool.info", "GPFS Storage Pool 信息", "", `cluster_ext_gpfs_api_storage_pool_info{site="$cluster"}`, []any{"filesystem", "pool"}, 700, "number"},
+		{"gpfs.table.storage_pool.data_total_bytes", "Storage Pool Data 总量", "B", `cluster_ext_gpfs_api_storage_pool_data_total_bytes{site="$cluster"}`, []any{"filesystem", "pool"}, 701, "number"},
+		{"gpfs.table.storage_pool.data_used_bytes", "Storage Pool Data 已用", "B", `cluster_ext_gpfs_api_storage_pool_data_used_bytes{site="$cluster"}`, []any{"filesystem", "pool"}, 702, "number"},
+		{"gpfs.table.storage_pool.data_free_bytes", "Storage Pool Data 可用", "B", `cluster_ext_gpfs_api_storage_pool_data_free_bytes{site="$cluster"}`, []any{"filesystem", "pool"}, 703, "number"},
+		{"gpfs.table.storage_pool.data_usage_ratio", "Storage Pool Data 使用率", "ratio", `cluster_ext_gpfs_api_storage_pool_data_usage_ratio{site="$cluster"}`, []any{"filesystem", "pool"}, 704, "number"},
+		{"gpfs.table.storage_pool.metadata_total_bytes", "Storage Pool Meta 总量", "B", `cluster_ext_gpfs_api_storage_pool_metadata_total_bytes{site="$cluster"}`, []any{"filesystem", "pool"}, 705, "number"},
+		{"gpfs.table.storage_pool.metadata_used_bytes", "Storage Pool Meta 已用", "B", `cluster_ext_gpfs_api_storage_pool_metadata_used_bytes{site="$cluster"}`, []any{"filesystem", "pool"}, 706, "number"},
+		{"gpfs.table.storage_pool.metadata_free_bytes", "Storage Pool Meta 可用", "B", `cluster_ext_gpfs_api_storage_pool_metadata_free_bytes{site="$cluster"}`, []any{"filesystem", "pool"}, 707, "number"},
+		{"gpfs.table.storage_pool.metadata_usage_ratio", "Storage Pool Meta 使用率", "ratio", `cluster_ext_gpfs_api_storage_pool_metadata_usage_ratio{site="$cluster"}`, []any{"filesystem", "pool"}, 708, "number"},
+		{"gpfs.table.pdisk.state", "GPFS 物理盘状态", "", `cluster_ext_gpfs_api_pdisk_state{site="$cluster"}`, []any{"recovery_group", "pdisk"}, 720, "number"},
+		{"gpfs.table.pdisk.info", "GPFS 物理盘信息", "", `cluster_ext_gpfs_api_pdisk_info{site="$cluster"}`, []any{"recovery_group", "pdisk"}, 721, "number"},
+		{"gpfs.table.pdisk.ok", "GPFS 物理盘是否正常", "", `cluster_ext_gpfs_api_pdisk_ok{site="$cluster"}`, []any{"recovery_group", "pdisk"}, 722, "number"},
+		{"gpfs.table.pdisk.capacity_bytes", "GPFS 物理盘容量", "B", `cluster_ext_gpfs_api_pdisk_capacity_bytes{site="$cluster"}`, []any{"recovery_group", "pdisk"}, 723, "number"},
+		{"gpfs.table.pdisk.free_bytes", "GPFS 物理盘可用", "B", `cluster_ext_gpfs_api_pdisk_free_bytes{site="$cluster"}`, []any{"recovery_group", "pdisk"}, 724, "number"},
+		{"gpfs.table.pdisk.io_errors", "GPFS 物理盘 IO 错误", "count", `cluster_ext_gpfs_api_pdisk_io_errors_total{site="$cluster"}`, []any{"recovery_group", "pdisk"}, 725, "number"},
+		{"gpfs.table.pdisk.media_errors", "GPFS 物理盘介质错误", "count", `cluster_ext_gpfs_api_pdisk_media_errors_total{site="$cluster"}`, []any{"recovery_group", "pdisk"}, 726, "number"},
+		{"gpfs.table.pdisk.checksum_errors", "GPFS 物理盘校验错误", "count", `cluster_ext_gpfs_api_pdisk_checksum_errors_total{site="$cluster"}`, []any{"recovery_group", "pdisk"}, 727, "number"},
+		{"gpfs.table.pdisk.path_errors", "GPFS 物理盘路径错误", "count", `cluster_ext_gpfs_api_pdisk_path_errors_total{site="$cluster"}`, []any{"recovery_group", "pdisk"}, 728, "number"},
+		{"gpfs.table.pdisk.timeout_errors", "GPFS 物理盘 IO 超时", "count", `cluster_ext_gpfs_api_pdisk_io_timeouts_total{site="$cluster"}`, []any{"recovery_group", "pdisk"}, 729, "number"},
+	}
+	patches := make([]platformVariableConfigPatch, 0, len(items))
+	for _, item := range items {
+		patches = append(patches, platformVariableConfigPatch{
+			Key:              item.key,
+			Name:             item.name,
+			SourceType:       "promql",
+			ValueType:        item.valueTyp,
+			ScopeType:        "cluster",
+			Unit:             item.unit,
+			Priority:         item.order,
+			RefreshSeconds:   60,
+			RetentionSeconds: 7 * 24 * 3600,
+			Config: models.JSONB{
+				"query":           item.query,
+				"display_section": "monitoring_table_query",
+				"display_type":    "table_metric",
+				"display_order":   item.order,
+				"row_key":         item.rowKeys,
+				"extract_rule": models.JSONB{
+					"subject_type":       "cluster",
+					"subject_key":        "{{labels.site}}",
+					"value":              "{{value}}",
+					"include_raw_labels": true,
+				},
+			},
+			Description: item.name + "表格查询变量。",
 		})
 	}
 	return patches

@@ -21,22 +21,7 @@
         <el-input v-model="user" placeholder="用户" clearable class="filter-input" />
         <el-input v-model="node" placeholder="节点" clearable class="filter-input" />
         <el-select v-model="sortBy" placeholder="排序" class="filter-select" @change="handleSortByChange">
-          <el-option label="CPU 使用核数" value="cpu" />
-          <el-option label="CPU 使用率" value="cpu_usage" />
-          <el-option label="内存" value="memory" />
-          <el-option label="IO 总量" value="io" />
-          <el-option label="读取" value="read" />
-          <el-option label="写入" value="write" />
-          <el-option label="申请 GPU" value="allocated_gpu" />
-          <el-option label="GPU 利用率" value="gpu_usage" />
-          <el-option label="GPU 显存" value="gpu_memory" />
-          <el-option label="GPU 进程" value="gpu_processes" />
-          <el-option label="进程数" value="processes" />
-          <el-option label="提交时间" value="submit_time" />
-          <el-option label="开始时间" value="start_time" />
-          <el-option label="运行时长" value="elapsed_seconds" />
-          <el-option label="排队时长" value="queue_seconds" />
-          <el-option label="剩余时间" value="time_left_seconds" />
+          <el-option v-for="item in sortOptions" :key="item.value" :label="item.label" :value="item.value" />
         </el-select>
       </div>
     </section>
@@ -382,7 +367,16 @@ const jobConfig = computed(() => response.value?.config || {
   columns: defaultJobColumns,
   queries: [],
   derived_fields: [],
+  sort_options: [],
+  health_labels: [],
+  allocation_accuracy_labels: [],
 })
+const sortOptions = computed(() => jobConfig.value.sort_options?.length ? jobConfig.value.sort_options : [
+  { label: columnTitle('cpu'), value: 'cpu' },
+  { label: columnTitle('cpu_usage_percent'), value: 'cpu_usage' },
+  { label: columnTitle('memory'), value: 'memory' },
+  { label: 'IO 总量', value: 'io' },
+])
 const jobColumnMap = computed(() => {
   const entries = (jobConfig.value.columns?.length ? jobConfig.value.columns : defaultJobColumns).map((item) => [item.key, item])
   return Object.fromEntries(entries)
@@ -628,22 +622,21 @@ function gpuIdentityValues(row: JobMonitoringItem) {
 }
 
 function healthTagType(value?: string) {
-  if (value === 'idle') return 'warning'
-  if (value === 'overloaded') return 'danger'
-  if (value === 'normal') return 'success'
-  return 'info'
+  return healthLabel(value).type || 'info'
 }
 
 function healthText(value?: string) {
-  if (value === 'idle') return '疑似闲置'
-  if (value === 'overloaded') return '疑似超额'
-  if (value === 'normal') return '正常'
-  return '未知'
+  return healthLabel(value).label
+}
+
+function healthLabel(value?: string) {
+  const matched = jobConfig.value.health_labels?.find((item) => item.value === value)
+  return matched || { value: value || 'unknown', label: value || '未知', type: 'info' }
 }
 
 function allocationHelp(value?: string) {
-  if (value === 'job') return '来自 Job 级 Slurm 申请 CPU 指标。'
-  return '缺少 Slurm 申请量指标。'
+  const matched = jobConfig.value.allocation_accuracy_labels?.find((item) => item.value === value)
+  return matched?.label || value || '缺少 Slurm 申请量指标。'
 }
 
 watch([clusterID, user, node, sortBy, sortOrder], () => {

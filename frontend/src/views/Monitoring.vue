@@ -581,7 +581,9 @@ async function loadTableBlock(block: MonitoringTemplateBlock, options: { silent?
     const entries = await runWithConcurrency(
       Object.entries(queries),
       4,
-      async ([key, query]) => {
+      async ([key, queryConfig]) => {
+        const query = typeof queryConfig === 'string' ? queryConfig : String(queryConfig?.query || '')
+        if (!query) return [key, []] as const
         const response = await queryMonitoringInstant({
           cluster_id: clusterID,
           query,

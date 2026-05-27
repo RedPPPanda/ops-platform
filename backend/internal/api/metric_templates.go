@@ -886,15 +886,15 @@ func unifiedExporterMonitoringTemplateImportItems(cluster models.Cluster) []moni
 						"来自 cluster_ext_gpfs_api_storage_pool_*，按文件系统和 Pool 展示 Data/Meta 容量",
 						[]string{"filesystem", "pool"},
 						models.JSONB{
-							"info":                 `cluster_ext_gpfs_api_storage_pool_info{site="$cluster"}`,
-							"data_total_bytes":     `cluster_ext_gpfs_api_storage_pool_data_total_bytes{site="$cluster"}`,
-							"data_used_bytes":      `cluster_ext_gpfs_api_storage_pool_data_used_bytes{site="$cluster"}`,
-							"data_free_bytes":      `cluster_ext_gpfs_api_storage_pool_data_free_bytes{site="$cluster"}`,
-							"data_usage_ratio":     `cluster_ext_gpfs_api_storage_pool_data_usage_ratio{site="$cluster"}`,
-							"metadata_total_bytes": `cluster_ext_gpfs_api_storage_pool_metadata_total_bytes{site="$cluster"}`,
-							"metadata_used_bytes":  `cluster_ext_gpfs_api_storage_pool_metadata_used_bytes{site="$cluster"}`,
-							"metadata_free_bytes":  `cluster_ext_gpfs_api_storage_pool_metadata_free_bytes{site="$cluster"}`,
-							"metadata_usage_ratio": `cluster_ext_gpfs_api_storage_pool_metadata_usage_ratio{site="$cluster"}`,
+							"info":                 monitoringImportVariableTableQuery("gpfs.table.storage_pool.info"),
+							"data_total_bytes":     monitoringImportVariableTableQuery("gpfs.table.storage_pool.data_total_bytes"),
+							"data_used_bytes":      monitoringImportVariableTableQuery("gpfs.table.storage_pool.data_used_bytes"),
+							"data_free_bytes":      monitoringImportVariableTableQuery("gpfs.table.storage_pool.data_free_bytes"),
+							"data_usage_ratio":     monitoringImportVariableTableQuery("gpfs.table.storage_pool.data_usage_ratio"),
+							"metadata_total_bytes": monitoringImportVariableTableQuery("gpfs.table.storage_pool.metadata_total_bytes"),
+							"metadata_used_bytes":  monitoringImportVariableTableQuery("gpfs.table.storage_pool.metadata_used_bytes"),
+							"metadata_free_bytes":  monitoringImportVariableTableQuery("gpfs.table.storage_pool.metadata_free_bytes"),
+							"metadata_usage_ratio": monitoringImportVariableTableQuery("gpfs.table.storage_pool.metadata_usage_ratio"),
 						},
 						[]any{
 							monitoringImportTableColumn("filesystem", "文件系统", "label", "filesystem", "", "text"),
@@ -915,16 +915,16 @@ func unifiedExporterMonitoringTemplateImportItems(cluster models.Cluster) []moni
 						"来自 cluster_ext_gpfs_api_pdisk_*，按 Recovery Group 和 Pdisk 展示磁盘状态",
 						[]string{"recovery_group", "pdisk"},
 						models.JSONB{
-							"state":           `cluster_ext_gpfs_api_pdisk_state{site="$cluster"}`,
-							"info":            `cluster_ext_gpfs_api_pdisk_info{site="$cluster"}`,
-							"ok":              `cluster_ext_gpfs_api_pdisk_ok{site="$cluster"}`,
-							"capacity_bytes":  `cluster_ext_gpfs_api_pdisk_capacity_bytes{site="$cluster"}`,
-							"free_bytes":      `cluster_ext_gpfs_api_pdisk_free_bytes{site="$cluster"}`,
-							"io_errors":       `cluster_ext_gpfs_api_pdisk_io_errors_total{site="$cluster"}`,
-							"media_errors":    `cluster_ext_gpfs_api_pdisk_media_errors_total{site="$cluster"}`,
-							"checksum_errors": `cluster_ext_gpfs_api_pdisk_checksum_errors_total{site="$cluster"}`,
-							"path_errors":     `cluster_ext_gpfs_api_pdisk_path_errors_total{site="$cluster"}`,
-							"timeout_errors":  `cluster_ext_gpfs_api_pdisk_io_timeouts_total{site="$cluster"}`,
+							"state":           monitoringImportVariableTableQuery("gpfs.table.pdisk.state"),
+							"info":            monitoringImportVariableTableQuery("gpfs.table.pdisk.info"),
+							"ok":              monitoringImportVariableTableQuery("gpfs.table.pdisk.ok"),
+							"capacity_bytes":  monitoringImportVariableTableQuery("gpfs.table.pdisk.capacity_bytes"),
+							"free_bytes":      monitoringImportVariableTableQuery("gpfs.table.pdisk.free_bytes"),
+							"io_errors":       monitoringImportVariableTableQuery("gpfs.table.pdisk.io_errors"),
+							"media_errors":    monitoringImportVariableTableQuery("gpfs.table.pdisk.media_errors"),
+							"checksum_errors": monitoringImportVariableTableQuery("gpfs.table.pdisk.checksum_errors"),
+							"path_errors":     monitoringImportVariableTableQuery("gpfs.table.pdisk.path_errors"),
+							"timeout_errors":  monitoringImportVariableTableQuery("gpfs.table.pdisk.timeout_errors"),
 						},
 						[]any{
 							monitoringImportTableColumn("recovery_group", "Recovery Group", "label", "recovery_group", "", "text"),
@@ -1072,6 +1072,10 @@ func monitoringImportPanel(key string, title string, panelType string, unit stri
 
 func monitoringImportVariablePanel(key string, variableKey string) models.JSONB {
 	return monitoringImportVariableDisplay(key, variableKey, "line_chart")
+}
+
+func monitoringImportVariableTableQuery(variableKey string) models.JSONB {
+	return models.JSONB{"variable_key": variableKey}
 }
 
 func monitoringImportVariableDisplay(key string, variableKey string, displayType string) models.JSONB {
@@ -1340,6 +1344,7 @@ func monitoringTemplateBlocks(config models.JSONB) []MonitoringTemplateBlock {
 					block["display_type"] = monitoringTemplateBlockDisplayType(block)
 				}
 				block = resolveMonitoringTemplateBlockVariable(block)
+				block = resolveMonitoringTemplateBlockQueries(block)
 				result = append(result, block)
 			}
 		}
@@ -1357,6 +1362,41 @@ func resolveMonitoringTemplateBlockVariable(block MonitoringTemplateBlock) Monit
 	for key, value := range resolved {
 		next[key] = value
 	}
+	return next
+}
+
+func resolveMonitoringTemplateBlockQueries(block MonitoringTemplateBlock) MonitoringTemplateBlock {
+	rawQueries, ok := block["queries"]
+	if !ok || rawQueries == nil {
+		return block
+	}
+	queryMap, ok := jsonMap(rawQueries)
+	if !ok || len(queryMap) == 0 {
+		return block
+	}
+	nextQueries := models.JSONB{}
+	for key, rawQuery := range queryMap {
+		if query, ok := rawQuery.(string); ok {
+			nextQueries[key] = query
+			continue
+		}
+		queryConfig, ok := jsonMap(rawQuery)
+		if !ok {
+			continue
+		}
+		resolved := resolveMetricPanelVariable(queryConfig)
+		if query := strings.TrimSpace(stringFromMap(resolved, "query")); query != "" {
+			nextQueries[key] = query
+		}
+	}
+	if len(nextQueries) == 0 {
+		return block
+	}
+	next := MonitoringTemplateBlock{}
+	for key, value := range block {
+		next[key] = value
+	}
+	next["queries"] = nextQueries
 	return next
 }
 

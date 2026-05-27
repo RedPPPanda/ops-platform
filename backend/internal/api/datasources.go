@@ -282,6 +282,10 @@ func SyncDataSourceStatus(c *gin.Context) {
 	for _, cluster := range dataSource.Clusters {
 		config := ensureJSONB(dataSource.Config)
 		query := prometheusClusterQuery(config, cluster.Code)
+		if strings.TrimSpace(query) == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "datasource discovery query is not configured", "cluster": cluster.Code})
+			return
+		}
 		queryResult, err := queryPrometheus(c.Request.Context(), dataSource, query)
 		if err != nil {
 			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "cluster": cluster.Code})
@@ -358,6 +362,10 @@ func DiscoverDataSourceNodes(c *gin.Context) {
 	for _, cluster := range dataSource.Clusters {
 		config := ensureJSONB(dataSource.Config)
 		query := prometheusClusterQuery(config, cluster.Code)
+		if strings.TrimSpace(query) == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "datasource discovery query is not configured", "cluster": cluster.Code})
+			return
+		}
 		queryResult, err := queryPrometheus(c.Request.Context(), dataSource, query)
 		if err != nil {
 			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "cluster": cluster.Code})
@@ -642,7 +650,7 @@ func prometheusDiscoveryQueryFromVariables(config models.JSONB, clusterCode stri
 		Order("(config->>'display_order')::int ASC, priority ASC, id ASC").
 		Find(&variables).Error
 	if err != nil || len(variables) == 0 {
-		return defaultPrometheusDiscoveryQuery(clusterLabel, clusterCode)
+		return ""
 	}
 	parts := make([]string, 0, len(variables))
 	for _, variable := range variables {
@@ -659,18 +667,7 @@ func prometheusDiscoveryQueryFromVariables(config models.JSONB, clusterCode stri
 			parts = append(parts, "("+rendered+")")
 		}
 	}
-	if len(parts) == 0 {
-		return defaultPrometheusDiscoveryQuery(clusterLabel, clusterCode)
-	}
 	return strings.Join(parts, " or ")
-}
-
-func defaultPrometheusDiscoveryQuery(clusterLabel string, clusterCode string) string {
-	selector := fmt.Sprintf(`%s="%s"`, clusterLabel, clusterCode)
-	return fmt.Sprintf(
-		`up{%[1]s} or (nvidia_smi_utilization_gpu_ratio{%[1]s} * 0 + 1) or (ipmi_inlet_temp_celsius{%[1]s} * 0 + 1) or (ipmi_power_watts{%[1]s} * 0 + 1) or (ipmi_total_power_watts{%[1]s} * 0 + 1) or (gpfs_api_node_read_bps{%[1]s} * 0 + 1) or (gpfs_api_node_write_bps{%[1]s} * 0 + 1)`,
-		selector,
-	)
 }
 
 func prometheusSampleValue(item PrometheusQueryResult) float64 {

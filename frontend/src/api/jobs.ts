@@ -79,6 +79,17 @@ export interface JobMonitoringTopConfig {
   enabled: boolean
 }
 
+export interface JobMonitoringSortOption {
+  label: string
+  value: string
+}
+
+export interface JobMonitoringValueLabel {
+  value: string
+  label: string
+  type?: string
+}
+
 export interface JobMonitoringConfig {
   idle_cpu_usage_percent: number
   overloaded_cpu_usage_percent: number
@@ -89,6 +100,9 @@ export interface JobMonitoringConfig {
   aggregation_rules?: unknown[]
   support_queries?: JobMonitoringSupportQuery[]
   top_configs?: JobMonitoringTopConfig[]
+  sort_options?: JobMonitoringSortOption[]
+  health_labels?: JobMonitoringValueLabel[]
+  allocation_accuracy_labels?: JobMonitoringValueLabel[]
 }
 
 export interface JobMonitoringItem {
