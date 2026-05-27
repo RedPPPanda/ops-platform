@@ -472,6 +472,7 @@ func normalizeMetricTemplateConfigs() error {
 type metricTemplateVariableLookup struct {
 	byBlockKey           map[string]models.PlatformVariable
 	byQuery              map[string]models.PlatformVariable
+	byVariableKey        map[string]models.PlatformVariable
 	jobColumnByKey       map[string]models.PlatformVariable
 	jobColumnByTitle     map[string]models.PlatformVariable
 	jobAggregationByKind map[string]models.PlatformVariable
@@ -483,6 +484,7 @@ func metricTemplateVariableIndex() (metricTemplateVariableLookup, error) {
 	index := metricTemplateVariableLookup{
 		byBlockKey:           map[string]models.PlatformVariable{},
 		byQuery:              map[string]models.PlatformVariable{},
+		byVariableKey:        map[string]models.PlatformVariable{},
 		jobColumnByKey:       map[string]models.PlatformVariable{},
 		jobColumnByTitle:     map[string]models.PlatformVariable{},
 		jobAggregationByKind: map[string]models.PlatformVariable{},
@@ -494,6 +496,7 @@ func metricTemplateVariableIndex() (metricTemplateVariableLookup, error) {
 		return index, err
 	}
 	for _, variable := range variables {
+		index.byVariableKey[variable.Key] = variable
 		config := ensureModelJSONB(variable.Config)
 		if variable.SourceType == "job_monitoring" && variable.ScopeType == "job" {
 			if field := stringValue(config["field"]); field != "" && stringValue(config["query"]) == "" && !hasList(config, "actions") && stringValue(config["derived_field"]) != "true" && stringValue(config["target"]) == "" && stringValue(config["op"]) == "" {
@@ -689,6 +692,12 @@ func metricTemplateJobColumnsPreferVariables(raw any, variableIndex metricTempla
 				variableKey = variable.Key
 				nextColumn["variable_key"] = variable.Key
 				changed = true
+			} else if currentVariable, matched := variableIndex.byVariableKey[variableKey]; matched {
+				if variable, matched := variableIndex.jobColumnByKey[stringValue(ensureModelJSONB(currentVariable.Config)["field"])]; matched {
+					variableKey = variable.Key
+					nextColumn["variable_key"] = variable.Key
+					changed = true
+				}
 			} else if variable, matched := variableIndex.jobColumnByTitle[strings.TrimSpace(stringValue(nextColumn["title"]))]; matched {
 				variableKey = variable.Key
 				nextColumn["variable_key"] = variable.Key
