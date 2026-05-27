@@ -431,6 +431,12 @@ func SetupRouter() *gin.Engine {
 				middleware.Audit("platform_variable.delete", "platform_variable"),
 				api.DeletePlatformVariable,
 			)
+			platformVariableRoutes.GET(
+				"/:id/references",
+				middleware.RequirePermission("metric_profile_read_list"),
+				middleware.Audit("platform_variable.references", "platform_variable"),
+				api.ListPlatformVariableReferences,
+			)
 			platformVariableRoutes.POST(
 				"/:id/preview",
 				middleware.RequirePermission("metric_profile_read_list"),

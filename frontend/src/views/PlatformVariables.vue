@@ -410,6 +410,20 @@
           <el-table-column prop="description" label="说明" min-width="260" show-overflow-tooltip />
         </el-table>
       </div>
+      <div class="lineage-panel">
+        <div class="explain-title">引用与影响</div>
+        <el-table :data="previewReferences" v-loading="referencesLoading" border size="small" max-height="220">
+          <el-table-column prop="source_type" label="来源" width="125">
+            <template #default="{ row }">{{ referenceSourceText(row.source_type) }}</template>
+          </el-table-column>
+          <el-table-column prop="source_name" label="配置项" min-width="170" show-overflow-tooltip />
+          <el-table-column prop="usage_type" label="用途" width="135">
+            <template #default="{ row }">{{ referenceUsageText(row.usage_type) }}</template>
+          </el-table-column>
+          <el-table-column prop="path" label="配置路径" min-width="220" show-overflow-tooltip />
+          <el-table-column prop="description" label="说明" min-width="240" show-overflow-tooltip />
+        </el-table>
+      </div>
       <div class="preview-toolbar">
         <el-select v-model="previewClusterID" placeholder="选择集群" clearable filterable>
           <el-option v-for="item in clusters" :key="item.id" :label="item.name" :value="item.id" />
@@ -443,6 +457,7 @@ import { getMetricTemplates, type MetricTemplateItem } from '../api/metricTempla
 import {
   createPlatformVariable,
   deletePlatformVariable,
+  getPlatformVariableReferences,
   getPlatformVariables,
   previewPlatformVariable,
   previewPlatformVariableDraft,
@@ -451,6 +466,7 @@ import {
   type PlatformVariableLineageItem,
   type PlatformVariablePayload,
   type PlatformVariablePreviewSample,
+  type PlatformVariableReferenceItem,
 } from '../api/platformVariables'
 
 const loading = ref(false)
@@ -474,8 +490,10 @@ const previewClusterID = ref<number>()
 const previewLimit = ref(20)
 const previewSamples = ref<PlatformVariablePreviewSample[]>([])
 const previewLineage = ref<PlatformVariableLineageItem[]>([])
+const previewReferences = ref<PlatformVariableReferenceItem[]>([])
 const previewMessage = ref('')
 const previewError = ref(false)
+const referencesLoading = ref(false)
 const configText = ref('{}')
 const dimensionsText = ref('{}')
 const lockFieldsText = ref('{}')
@@ -1037,12 +1055,16 @@ async function save() {
 
 async function remove(item: PlatformVariableItem) {
   try {
-    await ElMessageBox.confirm(`确认删除变量 ${item.name}？`, '删除平台变量', { type: 'warning' })
+    const references = await loadVariableReferences(item)
+    const impactText = references.length
+      ? `当前变量被 ${references.length} 处配置引用，删除后这些配置需要重新选择变量。确认删除 ${item.name}？`
+      : `确认删除变量 ${item.name}？`
+    await ElMessageBox.confirm(impactText, '删除平台变量', { type: 'warning' })
     await deletePlatformVariable(item.id)
     ElMessage.success('平台变量已删除')
     loadItems()
   } catch (error) {
-    if (error !== 'cancel') ElMessage.error('删除平台变量失败')
+    if (error !== 'cancel') ElMessage.error(apiErrorMessage(error, '删除平台变量失败'))
   }
 }
 
@@ -1051,11 +1073,13 @@ function openPreview(item: PlatformVariableItem) {
   previewVisible.value = true
   previewSamples.value = []
   previewLineage.value = []
+  previewReferences.value = []
   previewMessage.value = ''
   previewError.value = false
   if (!previewClusterID.value && clusters.value.length > 0) {
     previewClusterID.value = clusters.value[0].id
   }
+  loadPreviewReferences(item)
   runPreview()
 }
 
@@ -1071,6 +1095,7 @@ async function previewDraft() {
     previewTarget.value = response.variable
     previewSamples.value = response.samples
     previewLineage.value = response.lineage || []
+    previewReferences.value = []
     previewMessage.value = response.message || emptyPreviewMessage(response.samples.length)
     previewError.value = false
     previewVisible.value = true
@@ -1165,6 +1190,23 @@ async function runPreview() {
   } finally {
     previewing.value = false
   }
+}
+
+async function loadPreviewReferences(item: PlatformVariableItem) {
+  referencesLoading.value = true
+  try {
+    previewReferences.value = await loadVariableReferences(item)
+  } catch (error) {
+    previewReferences.value = []
+    ElMessage.error(apiErrorMessage(error, '加载变量引用失败'))
+  } finally {
+    referencesLoading.value = false
+  }
+}
+
+async function loadVariableReferences(item: PlatformVariableItem) {
+  const response = await getPlatformVariableReferences(item.id)
+  return response.items || []
 }
 
 function emptyPreviewMessage(count: number) {
@@ -1308,6 +1350,38 @@ function categoryText(value: string) {
 
 function valueTypeText(value: string) {
   return ({ number: '数值', string: '文本', bool: '布尔', enum: '枚举', table: '表格', query: '查询' } as Record<string, string>)[value] || value
+}
+
+function referenceSourceText(value: string) {
+  return (
+    {
+      metric_template: '监控模板',
+      platform_variable: '平台变量',
+      alert_rule: '告警规则',
+      scheduled_task: '调度任务',
+      data_source: '数据源',
+    } as Record<string, string>
+  )[value] || value
+}
+
+function referenceUsageText(value: string) {
+  return (
+    {
+      template_config: '模板配置',
+      variable_dependency: '变量依赖',
+      variable_dimension: '变量维度',
+      variable_input: '变量输入',
+      variable_key: '变量引用',
+      display_block: '展示块',
+      tooltip_template: '悬浮提示',
+      rule_variable: '告警变量',
+      rule_selector: '告警选择器',
+      rule_group_by: '告警分组',
+      task_config: '任务配置',
+      data_source_config: '数据源配置',
+      template_reference: '模板引用',
+    } as Record<string, string>
+  )[value] || value
 }
 
 function formatRetention(seconds: number) {

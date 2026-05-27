@@ -85,6 +85,15 @@ type PlatformVariableLineageItem struct {
 	Description string `json:"description,omitempty"`
 }
 
+type PlatformVariableReference struct {
+	SourceType  string `json:"source_type"`
+	SourceID    uint   `json:"source_id"`
+	SourceName  string `json:"source_name"`
+	UsageType   string `json:"usage_type"`
+	Path        string `json:"path"`
+	Description string `json:"description"`
+}
+
 type platformVariablePreviewOptions struct {
 	ClusterID *uint
 	NodeID    *uint
@@ -211,6 +220,20 @@ func DeletePlatformVariable(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"deleted": true})
 }
 
+func ListPlatformVariableReferences(c *gin.Context) {
+	var variable models.PlatformVariable
+	if err := database.DB.Where("id = ?", c.Param("id")).First(&variable).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "platform variable not found"})
+		return
+	}
+	references, err := platformVariableReferences(variable)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "list platform variable references failed"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": references, "total": len(references)})
+}
+
 func PreviewPlatformVariable(c *gin.Context) {
 	var req PlatformVariablePreviewRequest
 	_ = c.ShouldBindJSON(&req)
@@ -305,6 +328,209 @@ func latestPlatformVariableSamples(items []models.PlatformVariableSample) []mode
 		result = append(result, item)
 	}
 	return result
+}
+
+func platformVariableReferences(variable models.PlatformVariable) ([]PlatformVariableReference, error) {
+	index := platformVariableReferenceIndex{seen: map[string]struct{}{}}
+
+	var templates []models.MetricTemplate
+	if err := database.DB.Find(&templates).Error; err != nil {
+		return nil, err
+	}
+	for _, item := range templates {
+		index.addJSON(item.Config, variable.Key, PlatformVariableReference{
+			SourceType:  "metric_template",
+			SourceID:    item.ID,
+			SourceName:  item.Name,
+			UsageType:   "template_config",
+			Description: "监控模板配置引用该变量。",
+		})
+	}
+
+	var variables []models.PlatformVariable
+	if err := database.DB.Where("id <> ?", variable.ID).Find(&variables).Error; err != nil {
+		return nil, err
+	}
+	for _, item := range variables {
+		index.addJSON(item.Config, variable.Key, PlatformVariableReference{
+			SourceType:  "platform_variable",
+			SourceID:    item.ID,
+			SourceName:  item.Name,
+			UsageType:   "variable_dependency",
+			Description: "其他平台变量的来源、转换或展示配置引用该变量。",
+		})
+		index.addJSON(item.Dimensions, variable.Key, PlatformVariableReference{
+			SourceType:  "platform_variable",
+			SourceID:    item.ID,
+			SourceName:  item.Name,
+			UsageType:   "variable_dimension",
+			Description: "其他平台变量的维度配置引用该变量。",
+		})
+	}
+
+	var alertRules []models.AlertRule
+	if err := database.DB.Find(&alertRules).Error; err != nil {
+		return nil, err
+	}
+	for _, item := range alertRules {
+		if item.VariableID != nil && *item.VariableID == variable.ID {
+			index.add(PlatformVariableReference{
+				SourceType:  "alert_rule",
+				SourceID:    item.ID,
+				SourceName:  item.Name,
+				UsageType:   "rule_variable",
+				Path:        "variable_id",
+				Description: "告警规则直接绑定该变量。",
+			})
+		}
+		index.addJSON(item.Selector, variable.Key, PlatformVariableReference{
+			SourceType:  "alert_rule",
+			SourceID:    item.ID,
+			SourceName:  item.Name,
+			UsageType:   "rule_selector",
+			Description: "告警规则选择器引用该变量。",
+		})
+		index.addJSON(item.GroupBy, variable.Key, PlatformVariableReference{
+			SourceType:  "alert_rule",
+			SourceID:    item.ID,
+			SourceName:  item.Name,
+			UsageType:   "rule_group_by",
+			Description: "告警规则分组配置引用该变量。",
+		})
+	}
+
+	var tasks []models.ScheduledTask
+	if err := database.DB.Find(&tasks).Error; err != nil {
+		return nil, err
+	}
+	for _, item := range tasks {
+		index.addJSON(item.Config, variable.Key, PlatformVariableReference{
+			SourceType:  "scheduled_task",
+			SourceID:    item.ID,
+			SourceName:  item.Name,
+			UsageType:   "task_config",
+			Description: "调度任务配置引用该变量。",
+		})
+	}
+
+	var dataSources []models.DataSource
+	if err := database.DB.Find(&dataSources).Error; err != nil {
+		return nil, err
+	}
+	for _, item := range dataSources {
+		index.addJSON(item.Config, variable.Key, PlatformVariableReference{
+			SourceType:  "data_source",
+			SourceID:    item.ID,
+			SourceName:  item.Name,
+			UsageType:   "data_source_config",
+			Description: "数据源配置引用该变量。",
+		})
+	}
+
+	sort.SliceStable(index.items, func(i, j int) bool {
+		if index.items[i].SourceType != index.items[j].SourceType {
+			return index.items[i].SourceType < index.items[j].SourceType
+		}
+		if index.items[i].SourceID != index.items[j].SourceID {
+			return index.items[i].SourceID < index.items[j].SourceID
+		}
+		return index.items[i].Path < index.items[j].Path
+	})
+	return index.items, nil
+}
+
+type platformVariableReferenceIndex struct {
+	items []PlatformVariableReference
+	seen  map[string]struct{}
+}
+
+func (index *platformVariableReferenceIndex) add(item PlatformVariableReference) {
+	key := fmt.Sprintf("%s:%d:%s:%s", item.SourceType, item.SourceID, item.UsageType, item.Path)
+	if _, exists := index.seen[key]; exists {
+		return
+	}
+	index.seen[key] = struct{}{}
+	index.items = append(index.items, item)
+}
+
+func (index *platformVariableReferenceIndex) addJSON(value any, variableKey string, base PlatformVariableReference) {
+	walkPlatformVariableReferences(value, variableKey, "", "", func(path string, usageType string) {
+		item := base
+		if usageType != "" {
+			item.UsageType = usageType
+		}
+		item.Path = path
+		index.add(item)
+	})
+}
+
+func walkPlatformVariableReferences(value any, variableKey string, path string, parentKey string, add func(path string, usageType string)) {
+	switch typed := value.(type) {
+	case models.JSONB:
+		walkPlatformVariableReferences(map[string]any(typed), variableKey, path, parentKey, add)
+	case map[string]any:
+		for key, child := range typed {
+			childPath := key
+			if path != "" {
+				childPath = path + "." + key
+			}
+			walkPlatformVariableReferences(child, variableKey, childPath, key, add)
+		}
+	case []any:
+		for i, child := range typed {
+			childPath := fmt.Sprintf("[%d]", i)
+			if path != "" {
+				childPath = fmt.Sprintf("%s[%d]", path, i)
+			}
+			walkPlatformVariableReferences(child, variableKey, childPath, parentKey, add)
+		}
+	case string:
+		if platformVariableStringReferences(typed, variableKey, path, parentKey) {
+			add(path, platformVariableReferenceUsage(parentKey, path))
+		}
+	}
+}
+
+func platformVariableStringReferences(value string, variableKey string, path string, parentKey string) bool {
+	text := strings.TrimSpace(value)
+	if text == "" || variableKey == "" {
+		return false
+	}
+	if text == variableKey && platformVariableReferenceField(parentKey, path) {
+		return true
+	}
+	if strings.Contains(text, "{{"+variableKey+"}}") || strings.Contains(text, "${"+variableKey+"}") {
+		return true
+	}
+	return false
+}
+
+func platformVariableReferenceField(parentKey string, path string) bool {
+	key := strings.ToLower(parentKey)
+	switch key {
+	case "variable_key", "variablekey", "variable", "source_variable_key", "sourcevariablekey", "input_variable_key", "inputvariablekey":
+		return true
+	case "key":
+		return strings.Contains(path, "inputs[") || strings.Contains(path, "dependencies[") || strings.Contains(path, "variables[")
+	default:
+		return strings.HasSuffix(key, "_variable_key") || strings.HasSuffix(key, "variablekey")
+	}
+}
+
+func platformVariableReferenceUsage(parentKey string, path string) string {
+	key := strings.ToLower(parentKey)
+	switch {
+	case strings.Contains(path, "inputs["):
+		return "variable_input"
+	case strings.Contains(path, "tooltip"):
+		return "tooltip_template"
+	case strings.Contains(path, "blocks[") || strings.Contains(path, "panels[") || strings.Contains(path, "tables["):
+		return "display_block"
+	case key == "variable_key" || strings.HasSuffix(key, "_variable_key") || strings.HasSuffix(key, "variablekey"):
+		return "variable_key"
+	default:
+		return "template_reference"
+	}
 }
 
 func platformVariableFromRequest(req PlatformVariableRequest, existing *models.PlatformVariable) (models.PlatformVariable, error) {

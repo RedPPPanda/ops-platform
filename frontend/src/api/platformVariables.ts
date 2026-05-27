@@ -69,6 +69,15 @@ export interface PlatformVariableLineageItem {
   description?: string
 }
 
+export interface PlatformVariableReferenceItem {
+  source_type: string
+  source_id: number
+  source_name: string
+  usage_type: string
+  path: string
+  description: string
+}
+
 export async function getPlatformVariables(params: {
   page: number
   page_size: number
@@ -94,6 +103,12 @@ export async function updatePlatformVariable(id: number, data: PlatformVariableP
 
 export async function deletePlatformVariable(id: number): Promise<{ deleted: boolean }> {
   return request.delete(`/api/v1/platform-variables/${id}`)
+}
+
+export async function getPlatformVariableReferences(
+  id: number,
+): Promise<{ items: PlatformVariableReferenceItem[]; total: number }> {
+  return request.get(`/api/v1/platform-variables/${id}/references`)
 }
 
 export async function previewPlatformVariable(
