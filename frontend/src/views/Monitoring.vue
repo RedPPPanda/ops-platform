@@ -979,6 +979,17 @@ function normalizeLineChartBlock(block: MonitoringTemplateBlock): MonitoringTemp
   }
 }
 
+function variableLineChartBlock(key: string, title: string, variableKey: string, unit = ''): MonitoringTemplateBlock {
+  return normalizeLineChartBlock({
+    key,
+    title,
+    variable_key: variableKey,
+    type: 'line_chart',
+    display_type: 'line_chart',
+    unit,
+  })
+}
+
 function defaultTrendGroups(): TrendGroup[] {
   return [
     {
@@ -986,47 +997,11 @@ function defaultTrendGroups(): TrendGroup[] {
       title: '集群资源监控',
       description: '集群整体平均资源使用率、平均负载和总网络传输趋势',
       blocks: [
-        normalizeLineChartBlock({
-          key: 'cpu_usage',
-          title: '集群平均 CPU 使用率',
-          type: 'line_chart',
-          unit: '%',
-          query: '(1 - avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100',
-          node_query: '(1 - avg (rate(node_cpu_seconds_total{cluster="$cluster",instance="$instance",mode="idle"}[5m]))) * 100',
-        }),
-        normalizeLineChartBlock({
-          key: 'memory_usage',
-          title: '集群整体内存使用率',
-          type: 'line_chart',
-          unit: '%',
-          query:
-            '(1 - sum by (cluster) (node_memory_MemAvailable_bytes{cluster="$cluster"}) / sum by (cluster) (node_memory_MemTotal_bytes{cluster="$cluster"})) * 100',
-          node_query: '(1 - node_memory_MemAvailable_bytes{cluster="$cluster",instance="$instance"} / node_memory_MemTotal_bytes{cluster="$cluster",instance="$instance"}) * 100',
-        }),
-        normalizeLineChartBlock({
-          key: 'load1',
-          title: '集群平均 Load1',
-          type: 'line_chart',
-          unit: '',
-          query: 'avg by (cluster) (ce_node_load1{cluster="$cluster"})',
-          node_query: 'ce_node_load1{cluster="$cluster",instance=~"$hostname:.*"} or node_load1{cluster="$cluster",instance="$instance"}',
-        }),
-        normalizeLineChartBlock({
-          key: 'network_rx',
-          title: '集群总接收带宽',
-          type: 'line_chart',
-          unit: 'B/s',
-          query: 'sum by (cluster) (rate(node_network_receive_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
-          node_query: 'sum (rate(node_network_receive_bytes_total{cluster="$cluster",instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
-        }),
-        normalizeLineChartBlock({
-          key: 'network_tx',
-          title: '集群总发送带宽',
-          type: 'line_chart',
-          unit: 'B/s',
-          query: 'sum by (cluster) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
-          node_query: 'sum (rate(node_network_transmit_bytes_total{cluster="$cluster",instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
-        }),
+        variableLineChartBlock('cpu_usage', '集群平均 CPU 使用率', 'cluster.cpu_usage_percent', '%'),
+        variableLineChartBlock('memory_usage', '集群平均内存使用率', 'cluster.memory_usage_percent', '%'),
+        variableLineChartBlock('load1', '集群平均 Load1', 'cluster.load1'),
+        variableLineChartBlock('network_rx', '集群总接收带宽', 'cluster.network_receive_bps', 'B/s'),
+        variableLineChartBlock('network_tx', '集群总发送带宽', 'cluster.network_transmit_bps', 'B/s'),
       ],
     },
   ]

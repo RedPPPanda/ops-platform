@@ -691,11 +691,11 @@ func monitoringTemplateImportItems(cluster models.Cluster) []monitoringTemplateI
 			Config: models.JSONB{
 				"title": "性能监控",
 				"blocks": []any{
-					monitoringImportPanel("cpu_usage", "集群平均 CPU 使用率", "line", "%", `(1 - avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100`, `(1 - avg (rate(node_cpu_seconds_total{cluster="$cluster",instance="$instance",mode="idle"}[5m]))) * 100`),
-					monitoringImportPanel("memory_usage", "集群整体内存使用率", "line", "%", `(1 - sum by (cluster) (node_memory_MemAvailable_bytes{cluster="$cluster"}) / sum by (cluster) (node_memory_MemTotal_bytes{cluster="$cluster"})) * 100`, `(1 - node_memory_MemAvailable_bytes{cluster="$cluster",instance="$instance"} / node_memory_MemTotal_bytes{cluster="$cluster",instance="$instance"}) * 100`),
-					monitoringImportPanel("load1", "集群平均 Load1", "line", "", `avg by (cluster) (ce_node_load1{cluster="$cluster"}) or avg by (cluster) (node_load1{cluster="$cluster"})`, `ce_node_load1{cluster="$cluster",instance=~"$hostname:.*"} or node_load1{cluster="$cluster",instance="$instance"}`),
-					monitoringImportPanel("network_rx", "集群总接收带宽", "line", "B/s", `sum by (cluster) (rate(node_network_receive_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))`, `sum (rate(node_network_receive_bytes_total{cluster="$cluster",instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))`),
-					monitoringImportPanel("network_tx", "集群总发送带宽", "line", "B/s", `sum by (cluster) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))`, `sum (rate(node_network_transmit_bytes_total{cluster="$cluster",instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))`),
+					monitoringImportVariablePanel("cpu_usage", "cluster.cpu_usage_percent"),
+					monitoringImportVariablePanel("memory_usage", "cluster.memory_usage_percent"),
+					monitoringImportVariablePanel("load1", "cluster.load1"),
+					monitoringImportVariablePanel("network_rx", "cluster.network_receive_bps"),
+					monitoringImportVariablePanel("network_tx", "cluster.network_transmit_bps"),
 				},
 			},
 		},
@@ -707,10 +707,10 @@ func monitoringTemplateImportItems(cluster models.Cluster) []monitoringTemplateI
 			Config: models.JSONB{
 				"title": "加速卡监控",
 				"blocks": []any{
-					monitoringImportPanel("gpu_utilization", "GPU 利用率", "line", "%", `avg by (cluster) (nvidia_smi_utilization_gpu_ratio{cluster="$cluster"} * 100)`, `avg (nvidia_smi_utilization_gpu_ratio{cluster="$cluster",instance=~"$hostname:.*"} * 100)`),
-					monitoringImportPanel("gpu_memory_usage", "显存使用率", "line", "%", `(sum by (cluster) (nvidia_smi_memory_used_bytes{cluster="$cluster"}) / sum by (cluster) (nvidia_smi_memory_total_bytes{cluster="$cluster"})) * 100`, `(sum (nvidia_smi_memory_used_bytes{cluster="$cluster",instance=~"$hostname:.*"}) / sum (nvidia_smi_memory_total_bytes{cluster="$cluster",instance=~"$hostname:.*"})) * 100`),
-					monitoringImportPanel("gpu_temperature", "GPU 温度", "line", "C", `avg by (cluster) (nvidia_smi_temperature_gpu{cluster="$cluster"})`, `avg (nvidia_smi_temperature_gpu{cluster="$cluster",instance=~"$hostname:.*"})`),
-					monitoringImportPanel("gpu_power", "GPU 功率", "line", "W", `avg by (cluster) (nvidia_smi_power_draw_watts{cluster="$cluster"}) or avg by (cluster) (nvidia_smi_power_draw_instant_watts{cluster="$cluster"})`, `avg (nvidia_smi_power_draw_watts{cluster="$cluster",instance=~"$hostname:.*"}) or avg (nvidia_smi_power_draw_instant_watts{cluster="$cluster",instance=~"$hostname:.*"})`),
+					monitoringImportVariablePanel("gpu_utilization", "gpu.cluster.usage_percent"),
+					monitoringImportVariablePanel("gpu_memory_usage", "gpu.cluster.memory_usage_percent"),
+					monitoringImportVariablePanel("gpu_temperature", "gpu.cluster.temperature_celsius"),
+					monitoringImportVariablePanel("gpu_power", "gpu.cluster.power_watts"),
 				},
 			},
 		},
@@ -722,10 +722,11 @@ func monitoringTemplateImportItems(cluster models.Cluster) []monitoringTemplateI
 			Config: models.JSONB{
 				"title": "硬件监控",
 				"blocks": []any{
-					monitoringImportPanel("fan_speed", "风扇转速", "line", "RPM", `avg by (cluster) (ipmi_fan_speed_rpm{cluster="$cluster"})`, `avg (ipmi_fan_speed_rpm{cluster="$cluster",node="$hostname"}) or avg (ipmi_fan_speed_rpm{cluster="$cluster",instance=~"$hostname:.*"})`),
-					monitoringImportPanel("node_power", "平均整机功耗", "line", "W", `avg by (cluster) (ipmi_power_watts{cluster="$cluster",sensor="Power"}) or avg by (cluster) (ipmi_total_power_watts{cluster="$cluster"})`, `avg (ipmi_power_watts{cluster="$cluster",node="$hostname",sensor="Power"}) or avg (ipmi_power_watts{cluster="$cluster",instance=~"$hostname:.*",sensor="Power"}) or avg (ipmi_total_power_watts{cluster="$cluster",node="$hostname"}) or avg (ipmi_total_power_watts{cluster="$cluster",instance=~"$hostname:.*"})`),
-					monitoringImportPanel("psu1_power", "平均 PSU1 功耗", "line", "W", `avg by (cluster) (ipmi_power_watts{cluster="$cluster",sensor="Power1"})`, `avg (ipmi_power_watts{cluster="$cluster",node="$hostname",sensor="Power1"}) or avg (ipmi_power_watts{cluster="$cluster",instance=~"$hostname:.*",sensor="Power1"})`),
-					monitoringImportPanel("psu2_power", "平均 PSU2 功耗", "line", "W", `avg by (cluster) (ipmi_power_watts{cluster="$cluster",sensor="Power2"})`, `avg (ipmi_power_watts{cluster="$cluster",node="$hostname",sensor="Power2"}) or avg (ipmi_power_watts{cluster="$cluster",instance=~"$hostname:.*",sensor="Power2"})`),
+					monitoringImportVariablePanel("fan_speed", "hardware.fan_speed_rpm"),
+					monitoringImportVariablePanel("node_power", "hardware.node_power_watts"),
+					monitoringImportVariablePanel("inlet_temperature", "hardware.inlet_temperature_celsius"),
+					monitoringImportVariablePanel("outlet_temperature", "hardware.outlet_temperature_celsius"),
+					monitoringImportVariablePanel("cpu_temperature", "hardware.cpu_temperature_celsius"),
 				},
 			},
 		},
@@ -737,12 +738,13 @@ func monitoringTemplateImportItems(cluster models.Cluster) []monitoringTemplateI
 			Config: models.JSONB{
 				"title": "存储和文件系统监控",
 				"blocks": []any{
-					monitoringImportPanel("gpfs_usage", "GPFS 容量使用率", "line", "%", `(1 - sum by (cluster) (gpfs_fs_free_bytes{cluster="$cluster",endpoint="textfile_mmdf"}) / sum by (cluster) (gpfs_fs_size_bytes{cluster="$cluster",endpoint="textfile_mmdf"})) * 100 or avg by (cluster) (gpfs_fs_used_inodes{cluster="$cluster",endpoint="textfile_mmdf"} / gpfs_fs_inodes{cluster="$cluster",endpoint="textfile_mmdf"} * 100)`, ``),
-					monitoringImportPanel("gpfs_read_bps", "GPFS 读取", "line", "B/s", `sum by (cluster) (gpfs_api_cluster_read_bps{cluster="$cluster",endpoint="textfile_mmdf"}) or sum by (cluster) (gpfs_api_cluster_read_bytes_per_second{cluster="$cluster",endpoint="textfile_mmdf"})`, `sum (gpfs_api_node_read_bps{cluster="$cluster",endpoint="textfile_mmdf",node="$hostname"}) or sum (gpfs_api_node_read_bps{cluster="$cluster",endpoint="textfile_mmdf",instance=~"$hostname:.*"}) or sum (gpfs_api_node_read_bytes_per_second{cluster="$cluster",endpoint="textfile_mmdf",node="$hostname"}) or sum (gpfs_api_node_read_bytes_per_second{cluster="$cluster",endpoint="textfile_mmdf",instance=~"$hostname:.*"})`),
-					monitoringImportPanel("gpfs_write_bps", "GPFS 写入", "line", "B/s", `sum by (cluster) (gpfs_api_cluster_write_bps{cluster="$cluster",endpoint="textfile_mmdf"}) or sum by (cluster) (gpfs_api_cluster_write_bytes_per_second{cluster="$cluster",endpoint="textfile_mmdf"})`, `sum (gpfs_api_node_write_bps{cluster="$cluster",endpoint="textfile_mmdf",node="$hostname"}) or sum (gpfs_api_node_write_bps{cluster="$cluster",endpoint="textfile_mmdf",instance=~"$hostname:.*"}) or sum (gpfs_api_node_write_bytes_per_second{cluster="$cluster",endpoint="textfile_mmdf",node="$hostname"}) or sum (gpfs_api_node_write_bytes_per_second{cluster="$cluster",endpoint="textfile_mmdf",instance=~"$hostname:.*"})`),
-					monitoringImportPanel("gpfs_read_iops", "GPFS 读 IOPS", "line", "", `sum by (cluster) (gpfs_api_cluster_read_iops{cluster="$cluster",endpoint="textfile_mmdf"})`, `sum (gpfs_api_node_read_iops{cluster="$cluster",endpoint="textfile_mmdf",node="$hostname"}) or sum (gpfs_api_node_read_iops{cluster="$cluster",endpoint="textfile_mmdf",instance=~"$hostname:.*"})`),
-					monitoringImportPanel("gpfs_write_iops", "GPFS 写 IOPS", "line", "", `sum by (cluster) (gpfs_api_cluster_write_iops{cluster="$cluster",endpoint="textfile_mmdf"})`, `sum (gpfs_api_node_write_iops{cluster="$cluster",endpoint="textfile_mmdf",node="$hostname"}) or sum (gpfs_api_node_write_iops{cluster="$cluster",endpoint="textfile_mmdf",instance=~"$hostname:.*"})`),
-					monitoringImportPanel("gpfs_waiters", "GPFS Waiters", "line", "", `sum by (cluster) (gpfs_waiter_info_count{cluster="$cluster"})`, `sum (gpfs_waiter_info_count{cluster="$cluster",node="$hostname"}) or sum (gpfs_waiter_info_count{cluster="$cluster",instance=~"$hostname:.*"})`),
+					monitoringImportVariablePanel("gpfs_read_bps", "gpfs.cluster.read_bps"),
+					monitoringImportVariablePanel("gpfs_write_bps", "gpfs.cluster.write_bps"),
+					monitoringImportVariablePanel("gpfs_overall_bps", "gpfs.cluster.overall_bps"),
+					monitoringImportVariablePanel("gpfs_read_iops", "gpfs.cluster.read_iops"),
+					monitoringImportVariablePanel("gpfs_write_iops", "gpfs.cluster.write_iops"),
+					monitoringImportVariablePanel("gpfs_pool_data_usage", "gpfs.storage_pool.data_usage_percent"),
+					monitoringImportVariablePanel("gpfs_pool_metadata_usage", "gpfs.storage_pool.metadata_usage_percent"),
 				},
 			},
 		},
@@ -780,23 +782,21 @@ func monitoringTemplateImportItems(cluster models.Cluster) []monitoringTemplateI
 			Config: models.JSONB{
 				"title": "节点监控列表",
 				"columns": []any{
-					monitoringImportPanel("node_up", "在线", "status", "", `up{cluster="$cluster"}`, ``),
-					monitoringImportPanel("cpu_usage", "CPU", "stat", "%", `(1 - avg by (instance) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100`, ``),
-					monitoringImportPanel("memory_usage", "内存", "stat", "%", `(1 - node_memory_MemAvailable_bytes{cluster="$cluster"} / node_memory_MemTotal_bytes{cluster="$cluster"}) * 100`, ``),
-					monitoringImportPanel("load1", "Load1", "stat", "", `ce_node_load1{cluster="$cluster"} or node_load1{cluster="$cluster"}`, ``),
-					monitoringImportPanel("network_rx", "入站带宽", "stat", "B/s", `sum by (instance) (rate(node_network_receive_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))`, ``),
-					monitoringImportPanel("network_tx", "出站带宽", "stat", "B/s", `sum by (instance) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))`, ``),
-					monitoringImportPanel("gpu_utilization", "GPU", "stat", "%", `avg by (instance) (nvidia_smi_utilization_gpu_ratio{cluster="$cluster"} * 100)`, ``),
-					monitoringImportPanel("gpu_temperature", "GPU 温度", "stat", "C", `avg by (instance) (nvidia_smi_temperature_gpu{cluster="$cluster"})`, ``),
-					monitoringImportPanelWithTTL("ipmi_inlet_temperature", "进风温度", "stat", "C", `avg by (node, instance) (ipmi_inlet_temp_celsius{cluster="$cluster"}) or avg by (node, instance) (ipmi_temperature_celsius{cluster="$cluster",sensor=~".*Inlet Temp"})`, ``, 1800),
-					monitoringImportPanelWithTTL("ipmi_outlet_temperature", "出风温度", "stat", "C", `avg by (node, instance) (ipmi_outlet_temp_celsius{cluster="$cluster"}) or avg by (node, instance) (ipmi_temperature_celsius{cluster="$cluster",sensor=~".*Outlet.*Temp"})`, ``, 1800),
-					monitoringImportPanelWithTTL("ipmi_cpu_temperature", "CPU 温度", "stat", "C", `avg by (node, instance) (ipmi_temperature_celsius{cluster="$cluster",sensor=~"CPU.*(DTS|MEM Temp|VRD Temp|VDDQ Temp|Core Rem)"})`, ``, 1800),
-					monitoringImportPanelWithTTL("ipmi_gpu_temperature", "GPU IPMI 温度", "stat", "C", `avg by (node, instance) (ipmi_gpu_temp_celsius{cluster="$cluster"}) or avg by (node, instance) (ipmi_temperature_celsius{cluster="$cluster",sensor=~"GPU.*Temp"})`, ``, 1800),
-					monitoringImportPanelWithTTL("ipmi_power", "整机功耗", "stat", "W", `avg by (node, instance) (ipmi_power_watts{cluster="$cluster",sensor="Power"}) or avg by (node, instance) (ipmi_total_power_watts{cluster="$cluster"})`, ``, 1800),
-					monitoringImportPanelWithTTL("psu1_power", "PSU1 功耗", "stat", "W", `avg by (node, instance) (ipmi_power_watts{cluster="$cluster",sensor="Power1"})`, ``, 1800),
-					monitoringImportPanelWithTTL("psu2_power", "PSU2 功耗", "stat", "W", `avg by (node, instance) (ipmi_power_watts{cluster="$cluster",sensor="Power2"})`, ``, 1800),
-					monitoringImportPanel("local_disk_read_iops", "本地盘读 IOPS", "stat", "IOPS", `sum by (instance) (rate(node_disk_reads_completed_total{cluster="$cluster",device!~"loop.*|dm-.*|ram.*"}[5m]))`, ``),
-					monitoringImportPanel("local_disk_write_iops", "本地盘写 IOPS", "stat", "IOPS", `sum by (instance) (rate(node_disk_writes_completed_total{cluster="$cluster",device!~"loop.*|dm-.*|ram.*"}[5m]))`, ``),
+					monitoringImportVariableDisplay("node_up", "node_ext.health.status", "status"),
+					monitoringImportVariableDisplay("cpu_usage", "node_ext.cpu_usage_percent", "stat"),
+					monitoringImportVariableDisplay("memory_usage", "node_ext.memory_usage_percent", "stat"),
+					monitoringImportVariableDisplay("load1", "node_ext.load1", "stat"),
+					monitoringImportVariableDisplay("network_rx", "node_ext.network_receive_bps", "stat"),
+					monitoringImportVariableDisplay("network_tx", "node_ext.network_transmit_bps", "stat"),
+					monitoringImportVariableDisplay("gpu_utilization", "node_ext.gpu_usage_percent", "stat"),
+					monitoringImportVariableDisplay("gpu_temperature", "node_ext.gpu_temperature_celsius", "stat"),
+					monitoringImportVariableDisplay("ipmi_inlet_temperature", "node_ext.ipmi_inlet_temperature_celsius", "stat"),
+					monitoringImportVariableDisplay("ipmi_outlet_temperature", "node_ext.ipmi_outlet_temperature_celsius", "stat"),
+					monitoringImportVariableDisplay("ipmi_cpu_temperature", "node_ext.ipmi_cpu_temperature_celsius", "stat"),
+					monitoringImportVariableDisplay("ipmi_power", "node_ext.ipmi_power_watts", "stat"),
+					monitoringImportVariableDisplay("psu_power", "node_ext.psu_power_watts", "stat"),
+					monitoringImportVariableDisplay("local_disk_read_iops", "node_ext.local_disk_read_iops", "stat"),
+					monitoringImportVariableDisplay("local_disk_write_iops", "node_ext.local_disk_write_iops", "stat"),
 				},
 			},
 		},
@@ -1011,36 +1011,34 @@ func unifiedExporterMonitoringTemplateImportItems(cluster models.Cluster) []moni
 			Config: models.JSONB{
 				"title": "节点详情监控",
 				"blocks": []any{
-					monitoringImportPanel("cpu_usage", "CPU 使用率", "stat", "%", `node_ext_node_cpu_usage_ratio{site="$cluster",instance=~"$hostname:.*"} * 100`, ``),
-					monitoringImportPanel("iowait", "IO Wait", "stat", "%", `node_ext_node_cpu_iowait_ratio{site="$cluster",instance=~"$hostname:.*"} * 100`, ``),
-					monitoringImportPanel("memory_usage", "内存使用率", "stat", "%", `node_ext_node_memory_usage_ratio{site="$cluster",instance=~"$hostname:.*"} * 100`, ``),
-					monitoringImportPanel("swap_used", "Swap 使用", "stat", "B", `node_ext_node_swap_used_bytes{site="$cluster",instance=~"$hostname:.*"}`, ``),
-					monitoringImportPanel("load1", "Load1", "stat", "", `node_ext_node_load1{site="$cluster",instance=~"$hostname:.*"}`, ``),
-					monitoringImportPanel("processes", "进程数", "stat", "", `node_ext_node_processes_total{site="$cluster",instance=~"$hostname:.*"}`, ``),
-					monitoringImportPanel("zombies", "僵尸进程", "stat", "", `node_ext_node_processes_zombie{site="$cluster",instance=~"$hostname:.*"}`, ``),
-					monitoringImportPanel("pressure_cpu", "CPU Pressure", "stat", "%", `node_ext_node_pressure_avg10{site="$cluster",instance=~"$hostname:.*",resource="cpu",type="some"}`, ``),
-					monitoringImportPanel("pressure_memory", "内存 Pressure", "stat", "%", `node_ext_node_pressure_avg10{site="$cluster",instance=~"$hostname:.*",resource="memory",type="some"}`, ``),
-					monitoringImportPanel("pressure_io", "IO Pressure", "stat", "%", `node_ext_node_pressure_avg10{site="$cluster",instance=~"$hostname:.*",resource="io",type="some"}`, ``),
-					monitoringImportPanel("network_rx", "接收带宽", "stat", "B/s", `sum (node_ext_node_network_receive_bytes_per_second{site="$cluster",instance=~"$hostname:.*",device!~"lo|docker.*|veth.*|br.*"})`, ``),
-					monitoringImportPanel("network_tx", "发送带宽", "stat", "B/s", `sum (node_ext_node_network_transmit_bytes_per_second{site="$cluster",instance=~"$hostname:.*",device!~"lo|docker.*|veth.*|br.*"})`, ``),
-					monitoringImportPanel("network_errors", "网络错误", "stat", "", `sum (rate(node_ext_node_network_receive_errors_total{site="$cluster",instance=~"$hostname:.*"}[5m]) + rate(node_ext_node_network_transmit_errors_total{site="$cluster",instance=~"$hostname:.*"}[5m]))`, ``),
-					monitoringImportPanel("tcp_retrans", "TCP 重传", "stat", "ops/s", `sum (rate(node_ext_node_netstat_tcp_retranssegs{site="$cluster",instance=~"$hostname:.*"}[5m]))`, ``),
-					monitoringImportPanel("disk_read", "本地盘读取", "stat", "B/s", `sum (rate(node_ext_node_disk_read_bytes_total{site="$cluster",instance=~"$hostname:.*",device!~"loop.*|dm-.*|ram.*"}[5m]))`, ``),
-					monitoringImportPanel("disk_write", "本地盘写入", "stat", "B/s", `sum (rate(node_ext_node_disk_written_bytes_total{site="$cluster",instance=~"$hostname:.*",device!~"loop.*|dm-.*|ram.*"}[5m]))`, ``),
-					monitoringImportPanel("disk_busy", "磁盘繁忙时间", "stat", "s/s", `sum (rate(node_ext_node_disk_io_time_seconds_total{site="$cluster",instance=~"$hostname:.*",device!~"loop.*|dm-.*|ram.*"}[5m]))`, ``),
-					monitoringImportPanel("filesystem_usage", "文件系统最高使用率", "stat", "%", `max (node_ext_node_filesystem_usage_ratio{site="$cluster",instance=~"$hostname:.*",mountpoint!~"/run.*|/sys.*|/var/lib/docker.*"} * 100)`, ``),
-					monitoringImportPanel("ib_up", "IB 端口在线", "status", "", `min (node_ext_ib_port_up{site="$cluster",instance=~"$hostname:.*"})`, ``),
-					monitoringImportPanel("service_up", "关键服务", "status", "", `min (node_ext_service_up{site="$cluster",instance=~"$hostname:.*"})`, ``),
-					monitoringImportPanel("gpu_utilization", "GPU 利用率", "stat", "%", `avg (node_ext_gpu_utilization_ratio{site="$cluster",instance=~"$hostname:.*"} * 100)`, ``),
-					monitoringImportPanel("gpu_memory_usage", "显存使用率", "stat", "%", `(sum (node_ext_gpu_memory_used_bytes{site="$cluster",instance=~"$hostname:.*"}) / sum (node_ext_gpu_memory_total_bytes{site="$cluster",instance=~"$hostname:.*"})) * 100`, ``),
-					monitoringImportPanel("gpu_temperature", "GPU 温度", "stat", "C", `avg (node_ext_gpu_temperature_celsius{site="$cluster",instance=~"$hostname:.*"})`, ``),
-					monitoringImportPanelWithTTL("node_power", "整机功耗", "stat", "W", `avg (node_ext_ipmi_power_watts{site="$cluster",instance=~"$hostname:.*",name=~".*Total.*Power.*|.*total.*power.*|Sys_Total_Power"})`, ``, 1800),
-					monitoringImportPanelWithTTL("psu_power", "PSU 功耗", "stat", "W", `avg (node_ext_ipmi_power_watts{site="$cluster",instance=~"$hostname:.*",name=~".*PSU.*Power.*|.*PwrSupply.*|Power[0-9]+"})`, ``, 1800),
-					monitoringImportPanelWithTTL("inlet_temperature", "进风温度", "stat", "C", `avg (node_ext_ipmi_temperature_celsius{site="$cluster",instance=~"$hostname:.*",name=~".*Inlet.*Temp.*|.*inlet.*temp.*"})`, ``, 1800),
-					monitoringImportPanelWithTTL("outlet_temperature", "出风温度", "stat", "C", `avg (node_ext_ipmi_temperature_celsius{site="$cluster",instance=~"$hostname:.*",name=~".*Outlet.*Temp.*|.*outlet.*temp.*"})`, ``, 1800),
-					monitoringImportPanel("edac_errors", "内存纠错错误", "stat", "", `sum (node_ext_edac_memory_ce_count_total{site="$cluster",instance=~"$hostname:.*"} + node_ext_edac_memory_ue_count_total{site="$cluster",instance=~"$hostname:.*"})`, ``),
-					monitoringImportPanel("pcie_errors", "PCIe AER 错误", "stat", "", `sum (node_ext_pcie_aer_correctable_total{site="$cluster",instance=~"$hostname:.*"})`, ``),
-					monitoringImportPanel("collector_failures", "采集器失败数", "stat", "", `count (node_ext_exporter_collector_up{site="$cluster",instance=~"$hostname:.*"} == 0) or vector(0)`, ``),
+					monitoringImportVariableDisplay("cpu_usage", "node_ext.cpu_usage_percent", "stat"),
+					monitoringImportVariableDisplay("iowait", "cluster.io_wait_percent", "stat"),
+					monitoringImportVariableDisplay("memory_usage", "node_ext.memory_usage_percent", "stat"),
+					monitoringImportVariableDisplay("swap_used", "node.detail.swap_used_bytes", "stat"),
+					monitoringImportVariableDisplay("load1", "node_ext.load1", "stat"),
+					monitoringImportVariableDisplay("processes", "node.detail.processes_total", "stat"),
+					monitoringImportVariableDisplay("zombies", "node.detail.zombie_processes", "stat"),
+					monitoringImportVariableDisplay("pressure_cpu", "node.detail.pressure_cpu_avg10_percent", "stat"),
+					monitoringImportVariableDisplay("pressure_memory", "node.detail.pressure_memory_avg10_percent", "stat"),
+					monitoringImportVariableDisplay("pressure_io", "node.detail.pressure_io_avg10_percent", "stat"),
+					monitoringImportVariableDisplay("network_rx", "node_ext.network_receive_bps", "stat"),
+					monitoringImportVariableDisplay("network_tx", "node_ext.network_transmit_bps", "stat"),
+					monitoringImportVariableDisplay("network_errors", "node.detail.network_errors_per_second", "stat"),
+					monitoringImportVariableDisplay("tcp_retrans", "node.detail.tcp_retrans_per_second", "stat"),
+					monitoringImportVariableDisplay("disk_read", "node_ext.local_disk_read_bps", "stat"),
+					monitoringImportVariableDisplay("disk_write", "node_ext.local_disk_write_bps", "stat"),
+					monitoringImportVariableDisplay("disk_busy", "node.detail.disk_busy_seconds_per_second", "stat"),
+					monitoringImportVariableDisplay("filesystem_usage", "node_ext.filesystem_usage_percent", "stat"),
+					monitoringImportVariableDisplay("ib_up", "node_ext.ib.status", "status"),
+					monitoringImportVariableDisplay("service_up", "node_ext.service.status", "status"),
+					monitoringImportVariableDisplay("gpu_utilization", "node_ext.gpu_usage_percent", "stat"),
+					monitoringImportVariableDisplay("gpu_temperature", "node_ext.gpu_temperature_celsius", "stat"),
+					monitoringImportVariableDisplay("node_power", "node_ext.ipmi_power_watts", "stat"),
+					monitoringImportVariableDisplay("psu_power", "node_ext.psu_power_watts", "stat"),
+					monitoringImportVariableDisplay("inlet_temperature", "node_ext.ipmi_inlet_temperature_celsius", "stat"),
+					monitoringImportVariableDisplay("outlet_temperature", "node_ext.ipmi_outlet_temperature_celsius", "stat"),
+					monitoringImportVariableDisplay("edac_errors", "node_ext.edac_errors", "stat"),
+					monitoringImportVariableDisplay("pcie_errors", "node_ext.pcie_errors", "stat"),
 				},
 			},
 		},
@@ -1231,11 +1229,11 @@ func defaultMonitoringPanelGroups() []MonitoringPanelGroup {
 			Title:       "集群资源监控",
 			Description: "集群整体平均资源使用率、平均负载和总网络传输趋势",
 			Blocks: []MonitoringTemplateBlock{
-				MonitoringTemplateBlock(monitoringImportPanel("cpu_usage", "集群平均 CPU 使用率", "line_chart", "%", `(1 - avg by (cluster) (rate(node_cpu_seconds_total{cluster="$cluster",mode="idle"}[5m]))) * 100`, `(1 - avg (rate(node_cpu_seconds_total{cluster="$cluster",instance="$instance",mode="idle"}[5m]))) * 100`)),
-				MonitoringTemplateBlock(monitoringImportPanel("memory_usage", "集群整体内存使用率", "line_chart", "%", `(1 - sum by (cluster) (node_memory_MemAvailable_bytes{cluster="$cluster"}) / sum by (cluster) (node_memory_MemTotal_bytes{cluster="$cluster"})) * 100`, `(1 - node_memory_MemAvailable_bytes{cluster="$cluster",instance="$instance"} / node_memory_MemTotal_bytes{cluster="$cluster",instance="$instance"}) * 100`)),
-				MonitoringTemplateBlock(monitoringImportPanel("load1", "集群平均 Load1", "line_chart", "", `avg by (cluster) (ce_node_load1{cluster="$cluster"})`, `ce_node_load1{cluster="$cluster",instance=~"$hostname:.*"} or node_load1{cluster="$cluster",instance="$instance"}`)),
-				MonitoringTemplateBlock(monitoringImportPanel("network_rx", "集群总接收带宽", "line_chart", "B/s", `sum by (cluster) (rate(node_network_receive_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))`, `sum (rate(node_network_receive_bytes_total{cluster="$cluster",instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))`)),
-				MonitoringTemplateBlock(monitoringImportPanel("network_tx", "集群总发送带宽", "line_chart", "B/s", `sum by (cluster) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))`, `sum (rate(node_network_transmit_bytes_total{cluster="$cluster",instance="$instance",device!~"lo|docker.*|veth.*|br.*"}[5m]))`)),
+				resolveMonitoringTemplateBlockVariable(MonitoringTemplateBlock(monitoringImportVariablePanel("cpu_usage", "cluster.cpu_usage_percent"))),
+				resolveMonitoringTemplateBlockVariable(MonitoringTemplateBlock(monitoringImportVariablePanel("memory_usage", "cluster.memory_usage_percent"))),
+				resolveMonitoringTemplateBlockVariable(MonitoringTemplateBlock(monitoringImportVariablePanel("load1", "cluster.load1"))),
+				resolveMonitoringTemplateBlockVariable(MonitoringTemplateBlock(monitoringImportVariablePanel("network_rx", "cluster.network_receive_bps"))),
+				resolveMonitoringTemplateBlockVariable(MonitoringTemplateBlock(monitoringImportVariablePanel("network_tx", "cluster.network_transmit_bps"))),
 			},
 		},
 	}
@@ -1341,11 +1339,25 @@ func monitoringTemplateBlocks(config models.JSONB) []MonitoringTemplateBlock {
 				if _, ok := block["display_type"]; !ok {
 					block["display_type"] = monitoringTemplateBlockDisplayType(block)
 				}
+				block = resolveMonitoringTemplateBlockVariable(block)
 				result = append(result, block)
 			}
 		}
 	}
 	return result
+}
+
+func resolveMonitoringTemplateBlockVariable(block MonitoringTemplateBlock) MonitoringTemplateBlock {
+	panelMap := map[string]any{}
+	for key, value := range block {
+		panelMap[key] = value
+	}
+	resolved := resolveMetricPanelVariable(panelMap)
+	next := MonitoringTemplateBlock{}
+	for key, value := range resolved {
+		next[key] = value
+	}
+	return next
 }
 
 func monitoringConfigPreferBlocks(config models.JSONB) models.JSONB {
@@ -1418,7 +1430,7 @@ func monitoringBlockVariableLookup() monitoringBlockVariableIndex {
 		if field := configString(variable.Config, "field", ""); field != "" {
 			index.byBlockKey[field] = variable
 		}
-		if query := normalizePromQLForLookup(configString(variable.Config, "query", "")); query != "" {
+		if query := normalizeQueryForLookup(configString(variable.Config, "query", "")); query != "" {
 			index.byQuery[query] = variable
 		}
 	}
@@ -1431,7 +1443,7 @@ func monitoringBlockPreferPlatformVariable(block MonitoringTemplateBlock, index 
 	}
 	variable, ok := index.byBlockKey[blockString(block, "key")]
 	if !ok {
-		variable, ok = index.byQuery[normalizePromQLForLookup(blockString(block, "query"))]
+		variable, ok = index.byQuery[normalizeQueryForLookup(blockString(block, "query"))]
 	}
 	if !ok {
 		return block
@@ -1469,7 +1481,7 @@ func monitoringJobConfigPreferPlatformVariables(raw any) (models.JSONB, bool) {
 	byQuery := map[string]jobMonitoringQueryVariable{}
 	for _, item := range jobMonitoringQueryVariables() {
 		byKind[item.Kind] = item
-		byQuery[normalizePromQLForLookup(item.Query)] = item
+		byQuery[normalizeQueryForLookup(item.Query)] = item
 	}
 	next := models.JSONB{}
 	for key, value := range jobConfig {
@@ -1493,7 +1505,7 @@ func monitoringJobConfigPreferPlatformVariables(raw any) (models.JSONB, bool) {
 		if strings.TrimSpace(stringFromMap(map[string]any(nextQuery), "variable_key")) == "" {
 			variable, matched := byKind[stringFromMap(map[string]any(nextQuery), "kind")]
 			if !matched {
-				variable, matched = byQuery[normalizePromQLForLookup(stringFromMap(map[string]any(nextQuery), "query"))]
+				variable, matched = byQuery[normalizeQueryForLookup(stringFromMap(map[string]any(nextQuery), "query"))]
 			}
 			if matched {
 				nextQuery["variable_key"] = variable.VariableKey
@@ -1516,7 +1528,7 @@ func monitoringJobConfigPreferPlatformVariables(raw any) (models.JSONB, bool) {
 	return next, changed
 }
 
-func normalizePromQLForLookup(query string) string {
+func normalizeQueryForLookup(query string) string {
 	return strings.Join(strings.Fields(strings.TrimSpace(query)), " ")
 }
 

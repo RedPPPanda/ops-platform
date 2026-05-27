@@ -62,6 +62,7 @@ export interface MonitoringTemplateBlock {
   description?: string
   type: string
   display_type?: string
+  variable_key?: string
   unit?: string
   query?: string
   node_query?: string

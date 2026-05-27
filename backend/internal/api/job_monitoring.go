@@ -852,12 +852,12 @@ func jobMonitoringQueryVariableByKind(kind string) (jobMonitoringQueryVariable, 
 }
 
 func jobMonitoringQueryVariableByQuery(query string) (jobMonitoringQueryVariable, bool) {
-	normalized := normalizePromQLForJobQuery(query)
+	normalized := normalizeQueryForJobMonitoring(query)
 	if normalized == "" {
 		return jobMonitoringQueryVariable{}, false
 	}
 	for _, item := range jobMonitoringQueryVariables() {
-		if normalizePromQLForJobQuery(item.Query) == normalized {
+		if normalizeQueryForJobMonitoring(item.Query) == normalized {
 			return item, true
 		}
 	}
@@ -1543,7 +1543,7 @@ func defaultJobMonitoringQueries() []JobMonitoringQuery {
 	return nil
 }
 
-func normalizePromQLForJobQuery(query string) string {
+func normalizeQueryForJobMonitoring(query string) string {
 	return strings.Join(strings.Fields(strings.TrimSpace(query)), " ")
 }
 

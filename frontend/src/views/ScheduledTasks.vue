@@ -366,7 +366,7 @@ function configHelpByType(type: string) {
       '执行逻辑：调度器读取启用的平台变量，按变量自身 refresh_seconds 判断是否需要采样，然后调用变量来源适配器写入 platform_variable_samples。',
       'cluster_ids: 空数组表示全部集群，填写 ID 数组表示仅采样指定集群。',
       'variable_ids: 空数组表示全部启用变量，填写 ID 数组表示仅采样指定变量。',
-      'source_types: 空数组表示全部来源，可填写 job_monitoring、node_health、promql 等来源类型。',
+      'source_types: 空数组表示全部来源，可填写 job_monitoring、node_health、transform、datasource、scheduler、promql 等来源类型；promql 表示原始 Prometheus 查询变量。',
       'max_samples_per_variable: 单个变量每个集群最多写入多少条样本，避免大表一次性写入过多。',
       'respect_variable_refresh: 是否遵守变量自身 refresh_seconds。',
       'cleanup_expired_samples: 是否清理超过变量 retention_seconds 的样本。',

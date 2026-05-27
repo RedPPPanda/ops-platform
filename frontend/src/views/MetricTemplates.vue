@@ -1029,92 +1029,21 @@ function defaultTemplateConfig(type: string) {
   if (type === 'node_health_table') {
     return {
       columns: [
-        { key: 'node_up', title: '在线', type: 'status', query: 'up{cluster="$cluster"}' },
-        { key: 'load1', title: 'Load1', type: 'stat', query: 'ce_node_load1{cluster="$cluster"}' },
-        {
-          key: 'network_rx',
-          title: '入站带宽',
-          type: 'stat',
-          unit: 'B/s',
-          query: 'sum by (instance) (rate(node_network_receive_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
-        },
-        {
-          key: 'network_tx',
-          title: '出站带宽',
-          type: 'stat',
-          unit: 'B/s',
-          query: 'sum by (instance) (rate(node_network_transmit_bytes_total{cluster="$cluster",device!~"lo|docker.*|veth.*|br.*"}[5m]))',
-        },
-        {
-          key: 'ipmi_inlet_temperature',
-          title: '进风温度',
-          type: 'stat',
-          unit: 'C',
-          ttl_seconds: 1800,
-          query: 'avg by (node, instance) (ipmi_inlet_temp_celsius{cluster="$cluster"}) or avg by (node, instance) (ipmi_temperature_celsius{cluster="$cluster",sensor=~".*Inlet Temp"})',
-        },
-        {
-          key: 'ipmi_outlet_temperature',
-          title: '出风温度',
-          type: 'stat',
-          unit: 'C',
-          ttl_seconds: 1800,
-          query: 'avg by (node, instance) (ipmi_outlet_temp_celsius{cluster="$cluster"}) or avg by (node, instance) (ipmi_temperature_celsius{cluster="$cluster",sensor=~".*Outlet.*Temp"})',
-        },
-        {
-          key: 'ipmi_cpu_temperature',
-          title: 'CPU 温度',
-          type: 'stat',
-          unit: 'C',
-          ttl_seconds: 1800,
-          query: 'avg by (node, instance) (ipmi_temperature_celsius{cluster="$cluster",sensor=~"CPU.*(DTS|MEM Temp|VRD Temp|VDDQ Temp|Core Rem)"})',
-        },
-        {
-          key: 'ipmi_gpu_temperature',
-          title: 'GPU IPMI 温度',
-          type: 'stat',
-          unit: 'C',
-          ttl_seconds: 1800,
-          query: 'avg by (node, instance) (ipmi_gpu_temp_celsius{cluster="$cluster"}) or avg by (node, instance) (ipmi_temperature_celsius{cluster="$cluster",sensor=~"GPU.*Temp"})',
-        },
-        {
-          key: 'ipmi_power',
-          title: '整机功耗',
-          type: 'stat',
-          unit: 'W',
-          ttl_seconds: 1800,
-          query: 'avg by (node, instance) (ipmi_power_watts{cluster="$cluster",sensor="Power"})',
-        },
-        {
-          key: 'psu1_power',
-          title: 'PSU1 功耗',
-          type: 'stat',
-          unit: 'W',
-          ttl_seconds: 1800,
-          query: 'avg by (node, instance) (ipmi_power_watts{cluster="$cluster",sensor="Power1"})',
-        },
-        {
-          key: 'psu2_power',
-          title: 'PSU2 功耗',
-          type: 'stat',
-          unit: 'W',
-          ttl_seconds: 1800,
-          query: 'avg by (node, instance) (ipmi_power_watts{cluster="$cluster",sensor="Power2"})',
-        },
-        {
-          key: 'local_disk_read_iops',
-          title: '本地盘读 IOPS',
-          type: 'stat',
-          unit: 'IOPS',
-          query: 'sum by (instance) (rate(node_disk_reads_completed_total{cluster="$cluster",device!~"loop.*|dm-.*|ram.*"}[5m]))',
-        },
-        {
-          key: 'local_disk_write_iops',
-          title: '本地盘写 IOPS',
-          type: 'stat',
-          unit: 'IOPS',
-          query: 'sum by (instance) (rate(node_disk_writes_completed_total{cluster="$cluster",device!~"loop.*|dm-.*|ram.*"}[5m]))',
-        },
+        variableDisplayBlock('node_ext.health.status', 'status'),
+        variableDisplayBlock('node_ext.cpu_usage_percent', 'stat'),
+        variableDisplayBlock('node_ext.memory_usage_percent', 'stat'),
+        variableDisplayBlock('node_ext.load1', 'stat'),
+        variableDisplayBlock('node_ext.network_receive_bps', 'stat'),
+        variableDisplayBlock('node_ext.network_transmit_bps', 'stat'),
+        variableDisplayBlock('node_ext.gpu_usage_percent', 'stat'),
+        variableDisplayBlock('node_ext.gpu_temperature_celsius', 'stat'),
+        variableDisplayBlock('node_ext.ipmi_inlet_temperature_celsius', 'stat'),
+        variableDisplayBlock('node_ext.ipmi_outlet_temperature_celsius', 'stat'),
+        variableDisplayBlock('node_ext.ipmi_cpu_temperature_celsius', 'stat'),
+        variableDisplayBlock('node_ext.ipmi_power_watts', 'stat'),
+        variableDisplayBlock('node_ext.psu_power_watts', 'stat'),
+        variableDisplayBlock('node_ext.local_disk_read_iops', 'stat'),
+        variableDisplayBlock('node_ext.local_disk_write_iops', 'stat'),
       ],
     }
   }
@@ -1197,12 +1126,16 @@ function defaultTemplateConfig(type: string) {
 }
 
 function variableLineBlock(variableKey: string) {
+  return variableDisplayBlock(variableKey, 'line_chart')
+}
+
+function variableDisplayBlock(variableKey: string, displayType: string) {
   const variable = platformVariables.value.find((item) => item.key === variableKey)
   return {
     key: String(variable?.config?.block_key || variable?.config?.field || variableKey),
     variable_key: variableKey,
-    type: 'line_chart',
-    display_type: String(variable?.config?.display_type || 'line_chart'),
+    type: displayType,
+    display_type: String(variable?.config?.display_type || displayType),
   }
 }
 

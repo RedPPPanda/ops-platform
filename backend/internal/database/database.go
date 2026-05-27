@@ -1074,6 +1074,15 @@ func monitoringBlockVariablePatches() []platformVariableConfigPatch {
 		{"cluster.network_receive_bps", "network_rx", "集群总接收带宽", "B/s", `sum by (site) (node_ext_node_network_receive_bytes_per_second{site="$cluster",device!~"lo|docker.*|veth.*|br.*"})`, `sum (node_ext_node_network_receive_bytes_per_second{site="$cluster",instance=~"$hostname:.*",device!~"lo|docker.*|veth.*|br.*"})`, 403},
 		{"cluster.network_transmit_bps", "network_tx", "集群总发送带宽", "B/s", `sum by (site) (node_ext_node_network_transmit_bytes_per_second{site="$cluster",device!~"lo|docker.*|veth.*|br.*"})`, `sum (node_ext_node_network_transmit_bytes_per_second{site="$cluster",instance=~"$hostname:.*",device!~"lo|docker.*|veth.*|br.*"})`, 404},
 		{"cluster.io_wait_percent", "io_wait", "集群平均 IO Wait", "%", `avg by (site) (node_ext_node_cpu_iowait_ratio{site="$cluster"} * 100)`, `avg (node_ext_node_cpu_iowait_ratio{site="$cluster",instance=~"$hostname:.*"} * 100)`, 405},
+		{"node.detail.swap_used_bytes", "swap_used", "Swap 使用", "B", `sum by (site) (node_ext_node_swap_used_bytes{site="$cluster"})`, `node_ext_node_swap_used_bytes{site="$cluster",instance=~"$hostname:.*"}`, 420},
+		{"node.detail.processes_total", "processes", "进程数", "count", `sum by (site) (node_ext_node_processes_total{site="$cluster"})`, `node_ext_node_processes_total{site="$cluster",instance=~"$hostname:.*"}`, 421},
+		{"node.detail.zombie_processes", "zombies", "僵尸进程", "count", `sum by (site) (node_ext_node_processes_zombie{site="$cluster"})`, `node_ext_node_processes_zombie{site="$cluster",instance=~"$hostname:.*"}`, 422},
+		{"node.detail.pressure_cpu_avg10_percent", "pressure_cpu", "CPU Pressure 10s", "%", `avg by (site) (node_ext_node_pressure_avg10{site="$cluster",resource="cpu",type="some"})`, `node_ext_node_pressure_avg10{site="$cluster",instance=~"$hostname:.*",resource="cpu",type="some"}`, 423},
+		{"node.detail.pressure_memory_avg10_percent", "pressure_memory", "内存 Pressure 10s", "%", `avg by (site) (node_ext_node_pressure_avg10{site="$cluster",resource="memory",type="some"})`, `node_ext_node_pressure_avg10{site="$cluster",instance=~"$hostname:.*",resource="memory",type="some"}`, 424},
+		{"node.detail.pressure_io_avg10_percent", "pressure_io", "IO Pressure 10s", "%", `avg by (site) (node_ext_node_pressure_avg10{site="$cluster",resource="io",type="some"})`, `node_ext_node_pressure_avg10{site="$cluster",instance=~"$hostname:.*",resource="io",type="some"}`, 425},
+		{"node.detail.network_errors_per_second", "network_errors", "网络错误", "ops/s", `sum by (site) (rate(node_ext_node_network_receive_errors_total{site="$cluster"}[5m]) + rate(node_ext_node_network_transmit_errors_total{site="$cluster"}[5m]))`, `sum (rate(node_ext_node_network_receive_errors_total{site="$cluster",instance=~"$hostname:.*"}[5m]) + rate(node_ext_node_network_transmit_errors_total{site="$cluster",instance=~"$hostname:.*"}[5m]))`, 426},
+		{"node.detail.tcp_retrans_per_second", "tcp_retrans", "TCP 重传", "ops/s", `sum by (site) (rate(node_ext_node_netstat_tcp_retranssegs{site="$cluster"}[5m]))`, `sum (rate(node_ext_node_netstat_tcp_retranssegs{site="$cluster",instance=~"$hostname:.*"}[5m]))`, 427},
+		{"node.detail.disk_busy_seconds_per_second", "disk_busy", "磁盘繁忙时间", "s/s", `sum by (site) (rate(node_ext_node_disk_io_time_seconds_total{site="$cluster",device!~"loop.*|dm-.*|ram.*"}[5m]))`, `sum (rate(node_ext_node_disk_io_time_seconds_total{site="$cluster",instance=~"$hostname:.*",device!~"loop.*|dm-.*|ram.*"}[5m]))`, 428},
 		{"gpu.cluster.usage_percent", "gpu_utilization", "集群 GPU 利用率", "%", `avg by (site) (node_ext_gpu_utilization_ratio{site="$cluster"} * 100)`, `avg (node_ext_gpu_utilization_ratio{site="$cluster",instance=~"$hostname:.*"} * 100)`, 406},
 		{"gpu.cluster.memory_usage_percent", "gpu_memory_usage", "显存使用率", "%", `(sum by (site) (node_ext_gpu_memory_used_bytes{site="$cluster"}) / sum by (site) (node_ext_gpu_memory_total_bytes{site="$cluster"})) * 100`, `(sum (node_ext_gpu_memory_used_bytes{site="$cluster",instance=~"$hostname:.*"}) / sum (node_ext_gpu_memory_total_bytes{site="$cluster",instance=~"$hostname:.*"})) * 100`, 407},
 		{"gpu.cluster.temperature_celsius", "gpu_temperature", "GPU 平均温度", "C", `avg by (site) (node_ext_gpu_temperature_celsius{site="$cluster"})`, `avg (node_ext_gpu_temperature_celsius{site="$cluster",instance=~"$hostname:.*"})`, 408},
@@ -1221,7 +1230,7 @@ func metricTemplateVariableIndex() (metricTemplateVariableLookup, error) {
 			if kind := stringValue(config["kind"]); kind != "" {
 				index.jobQueryByKind[kind] = variable
 			}
-			if query := normalizePromQLForMatch(stringValue(config["query"])); query != "" {
+			if query := normalizeQueryForMatch(stringValue(config["query"])); query != "" {
 				index.jobQueryByQuery[query] = variable
 			}
 			continue
@@ -1237,7 +1246,7 @@ func metricTemplateVariableIndex() (metricTemplateVariableLookup, error) {
 				index.byBlockKey[key] = variable
 			}
 		}
-		if query := normalizePromQLForMatch(stringValue(config["query"])); query != "" {
+		if query := normalizeQueryForMatch(stringValue(config["query"])); query != "" {
 			index.byQuery[query] = variable
 		}
 	}
@@ -1343,7 +1352,7 @@ func metricTemplateJobMonitoringPreferVariables(raw any, variableIndex metricTem
 		if strings.TrimSpace(stringValue(nextQuery["variable_key"])) == "" {
 			variable, matched := variableIndex.jobQueryByKind[strings.TrimSpace(stringValue(nextQuery["kind"]))]
 			if !matched {
-				variable, matched = variableIndex.jobQueryByQuery[normalizePromQLForMatch(stringValue(nextQuery["query"]))]
+				variable, matched = variableIndex.jobQueryByQuery[normalizeQueryForMatch(stringValue(nextQuery["query"]))]
 			}
 			if matched {
 				nextQuery["variable_key"] = variable.Key
@@ -1395,7 +1404,7 @@ func metricBlockPreferVariable(block models.JSONB, variableIndex metricTemplateV
 	}
 	variable, ok := variableIndex.byBlockKey[strings.TrimSpace(stringValue(block["key"]))]
 	if !ok {
-		variable, ok = variableIndex.byQuery[normalizePromQLForMatch(stringValue(block["query"]))]
+		variable, ok = variableIndex.byQuery[normalizeQueryForMatch(stringValue(block["query"]))]
 	}
 	if !ok {
 		return block, false
@@ -1427,7 +1436,7 @@ func metricBlockRemoveVariableOwnedFields(block models.JSONB) (models.JSONB, boo
 	return next, changed
 }
 
-func normalizePromQLForMatch(query string) string {
+func normalizeQueryForMatch(query string) string {
 	return strings.Join(strings.Fields(strings.TrimSpace(query)), " ")
 }
 

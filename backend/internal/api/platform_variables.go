@@ -1809,6 +1809,26 @@ func platformVariableLineage(variable models.PlatformVariable) []PlatformVariabl
 			})
 		}
 		return lineage
+	case "datasource":
+		return []PlatformVariableLineageItem{
+			{
+				Stage:       "datasource_rule",
+				Title:       defaultString(variable.Name, variable.Key),
+				VariableKey: variable.Key,
+				Query:       configString(variable.Config, "query", ""),
+				Description: "这是数据源发现或同步规则变量。数据源相关任务读取该变量配置生成实际查询，并把结果写入资产或缓存。",
+			},
+		}
+	case "scheduler":
+		return []PlatformVariableLineageItem{
+			{
+				Stage:       "scheduler_rule",
+				Title:       defaultString(variable.Name, variable.Key),
+				VariableKey: variable.Key,
+				Query:       platformVariableRuleSummary(variable.Config),
+				Description: "这是调度器规则变量。作业监控、告警和后台任务可引用该变量，统一使用平台维护的调度判断规则。",
+			},
+		}
 	default:
 		return nil
 	}
@@ -1958,7 +1978,7 @@ func jobDerivedFieldRuleSummary(config models.JSONB) string {
 
 func platformVariablePreviewMessage(variable models.PlatformVariable, samples []PlatformVariablePreviewSample) string {
 	if len(samples) == 0 {
-		return "预览成功，但当前条件没有返回样本。请检查集群、节点筛选、变量字段或 PromQL 是否有数据。"
+		return "预览成功，但当前条件没有返回样本。请检查集群、节点筛选、变量字段或底层查询是否有数据。"
 	}
 	switch variable.SourceType {
 	case "job_monitoring":
@@ -1980,6 +2000,10 @@ func platformVariablePreviewMessage(variable models.PlatformVariable, samples []
 		return "该变量直接执行 config.query 中的 PromQL；未配置 extract_rule 时会使用 subject_label 等旧字段生成样本。"
 	case "transform":
 		return "该变量读取 inputs 指定的平台变量样本，并按 transform_rule 生成新的平台变量样本。"
+	case "datasource":
+		return "该变量定义数据源发现或同步规则，不直接作为业务展示字段；预览展示规则配置和示例值。"
+	case "scheduler":
+		return "该变量定义调度器规则，不直接查询 Prometheus；预览展示规则配置和示例值。"
 	}
 	return ""
 }
