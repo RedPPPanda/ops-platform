@@ -191,12 +191,6 @@
               <el-option v-for="item in templates" :key="item.id" :label="item.name" :value="item.id" />
             </el-select>
           </el-form-item>
-          <el-form-item label="刷新秒数">
-            <el-input-number v-model="form.refresh_seconds" :min="10" :max="86400" controls-position="right" />
-          </el-form-item>
-          <el-form-item label="保留秒数">
-            <el-input-number v-model="form.retention_seconds" :min="60" :max="2592000" controls-position="right" />
-          </el-form-item>
           <el-form-item label="优先级">
             <el-input-number v-model="form.priority" :min="1" controls-position="right" />
           </el-form-item>
@@ -334,12 +328,56 @@
               <el-input v-model="lifecycle.tooltipTemplate" placeholder="{{value}}" @input="syncLifecycleToForm" />
             </el-form-item>
           </el-tab-pane>
+          <el-tab-pane label="策略" name="policy">
+            <div class="policy-panel">
+              <div class="policy-title">采样与缓存策略</div>
+              <div class="policy-text">
+                后台采样任务按刷新间隔生成变量样本，查询页面优先读取已缓存样本；缓存策略只描述变量数据如何保鲜和保留，不改变变量的业务语义。
+              </div>
+            </div>
+            <div class="form-grid">
+              <el-form-item label="后台采样">
+                <el-switch v-model="lifecycle.samplingEnabled" @change="syncLifecycleToForm" />
+              </el-form-item>
+              <el-form-item label="刷新间隔">
+                <el-input-number v-model="form.refresh_seconds" :min="10" :max="86400" controls-position="right" @change="syncLifecycleToForm" />
+              </el-form-item>
+              <el-form-item label="样本保留">
+                <el-input-number v-model="form.retention_seconds" :min="60" :max="2592000" controls-position="right" @change="syncLifecycleToForm" />
+              </el-form-item>
+              <el-form-item label="查询缓存">
+                <el-switch v-model="lifecycle.cacheEnabled" @change="syncLifecycleToForm" />
+              </el-form-item>
+              <el-form-item label="缓存 TTL">
+                <el-input-number v-model="lifecycle.cacheTTLSeconds" :min="0" :max="86400" controls-position="right" @change="syncLifecycleToForm" />
+              </el-form-item>
+              <el-form-item label="过期宽限">
+                <el-input-number v-model="lifecycle.staleSeconds" :min="0" :max="86400" controls-position="right" @change="syncLifecycleToForm" />
+              </el-form-item>
+              <el-form-item label="预览上限">
+                <el-input-number v-model="lifecycle.previewLimit" :min="1" :max="1000" controls-position="right" @change="syncLifecycleToForm" />
+              </el-form-item>
+              <el-form-item label="失败策略">
+                <el-select v-model="lifecycle.onError" @change="syncLifecycleToForm">
+                  <el-option label="保留旧值" value="keep_last" />
+                  <el-option label="标记异常" value="mark_error" />
+                  <el-option label="丢弃样本" value="drop_sample" />
+                </el-select>
+              </el-form-item>
+            </div>
+          </el-tab-pane>
           <el-tab-pane label="高级" name="advanced">
             <el-form-item label="高级配置">
               <div class="advanced-config-note">
                 JSON 是生命周期配置的高级落盘形式，用于导入、导出、调试和迁移；普通创建和修改流程应优先通过生命周期表单生成它。
               </div>
               <el-input v-model="configText" type="textarea" :rows="8" spellcheck="false" @blur="syncLifecycleFromAdvanced" />
+            </el-form-item>
+            <el-form-item label="维度 JSON">
+              <el-input v-model="dimensionsText" type="textarea" :rows="4" spellcheck="false" />
+            </el-form-item>
+            <el-form-item label="锁定字段">
+              <el-input v-model="lockFieldsText" type="textarea" :rows="3" spellcheck="false" />
             </el-form-item>
           </el-tab-pane>
         </el-tabs>
@@ -354,12 +392,6 @@
               <el-button size="small" @click="applyJobExtractRule">作业变量规则</el-button>
             </div>
           </div>
-        </el-form-item>
-        <el-form-item label="维度 JSON">
-          <el-input v-model="dimensionsText" type="textarea" :rows="4" spellcheck="false" />
-        </el-form-item>
-        <el-form-item label="锁定字段">
-          <el-input v-model="lockFieldsText" type="textarea" :rows="3" spellcheck="false" />
         </el-form-item>
         <el-form-item label="说明">
           <el-input v-model="form.description" type="textarea" :rows="2" />
@@ -497,7 +529,7 @@ const referencesLoading = ref(false)
 const configText = ref('{}')
 const dimensionsText = ref('{}')
 const lockFieldsText = ref('{}')
-const activeLifecycleTab = ref<'source' | 'extract' | 'usage' | 'advanced'>('source')
+const activeLifecycleTab = ref<'source' | 'extract' | 'usage' | 'policy' | 'advanced'>('source')
 const mappingPreviewing = ref(false)
 const mappingSamples = ref<PlatformVariablePreviewSample[]>([])
 const mappingMessage = ref('')
@@ -522,6 +554,12 @@ interface VariableLifecycleForm {
   displayOrder: number
   formatter: string
   tooltipTemplate: string
+  samplingEnabled: boolean
+  cacheEnabled: boolean
+  cacheTTLSeconds: number
+  staleSeconds: number
+  previewLimit: number
+  onError: string
 }
 
 const lifecycle = reactive<VariableLifecycleForm>(defaultLifecycle())
@@ -601,6 +639,12 @@ function defaultLifecycle(): VariableLifecycleForm {
     displayOrder: 100,
     formatter: '',
     tooltipTemplate: '',
+    samplingEnabled: true,
+    cacheEnabled: true,
+    cacheTTLSeconds: 60,
+    staleSeconds: 0,
+    previewLimit: 20,
+    onError: 'keep_last',
   }
 }
 
@@ -699,6 +743,12 @@ function lifecycleFromVariable(item: PlatformVariablePayload | PlatformVariableI
     displayOrder: numberValue(config.display_order, item.priority || 100),
     formatter: stringValue(config.formatter),
     tooltipTemplate: stringValue(config.tooltip_template),
+    samplingEnabled: config.sampling_enabled !== false,
+    cacheEnabled: config.cache_enabled !== false,
+    cacheTTLSeconds: numberValue(config.cache_ttl_seconds ?? config.ttl_seconds, item.refresh_seconds || 60),
+    staleSeconds: numberValue(config.stale_seconds, 0),
+    previewLimit: numberValue(config.limit, 20),
+    onError: stringValue(config.on_error) || 'keep_last',
   }
 }
 
@@ -763,6 +813,12 @@ function syncLifecycleToForm() {
   nextConfig.display_order = lifecycle.displayOrder
   if (lifecycle.formatter) nextConfig.formatter = lifecycle.formatter
   if (lifecycle.tooltipTemplate) nextConfig.tooltip_template = lifecycle.tooltipTemplate
+  nextConfig.sampling_enabled = lifecycle.samplingEnabled
+  nextConfig.cache_enabled = lifecycle.cacheEnabled
+  nextConfig.cache_ttl_seconds = lifecycle.cacheTTLSeconds
+  if (lifecycle.staleSeconds > 0) nextConfig.stale_seconds = lifecycle.staleSeconds
+  if (lifecycle.previewLimit > 0) nextConfig.limit = lifecycle.previewLimit
+  if (lifecycle.onError) nextConfig.on_error = lifecycle.onError
 
   form.config = cleanConfig({ ...stripLifecycleConfig(config), ...nextConfig })
   configText.value = JSON.stringify(form.config || {}, null, 2)
@@ -956,6 +1012,12 @@ function stripLifecycleConfig(config: Record<string, unknown>) {
     'field',
     'formatter',
     'tooltip_template',
+    'sampling_enabled',
+    'cache_enabled',
+    'cache_ttl_seconds',
+    'stale_seconds',
+    'limit',
+    'on_error',
     'kind',
     'actions',
     'filters',
@@ -1257,7 +1319,7 @@ function variableLifecycleItems(item: PlatformVariableItem) {
     { label: '主键', value: String(extractRule.subject_key || config.field || config.key || '-') },
     { label: '取值', value: String(extractRule.value || config.field || config.query || '-') },
     { label: '用途', value: variableUsageSummary(item) },
-    { label: '缓存', value: `${item.refresh_seconds || 0}s / ${formatRetention(item.retention_seconds || 0)}` },
+    { label: '策略', value: variablePolicySummary(item) },
   ]
 }
 
@@ -1287,6 +1349,13 @@ function variableUsageSummary(item: PlatformVariableItem) {
   return '按引用方配置使用'
 }
 
+function variablePolicySummary(item: PlatformVariableItem) {
+  const config = item.config || {}
+  const sampling = config.sampling_enabled === false ? '不采样' : `采样 ${item.refresh_seconds || 0}s`
+  const cache = config.cache_enabled === false ? '不缓存' : `缓存 ${Number(config.cache_ttl_seconds || config.ttl_seconds || item.refresh_seconds || 0)}s`
+  return `${sampling} / ${cache} / 保留 ${formatRetention(item.retention_seconds || 0)}`
+}
+
 function configExplainItems(item: PlatformVariableItem) {
   const config = item.config || {}
   const labels: Record<string, string> = {
@@ -1306,6 +1375,12 @@ function configExplainItems(item: PlatformVariableItem) {
     block_key: '监控模板 block 的稳定 key，用于把旧模板或展示块匹配到该变量。',
     column_type: '节点健康列或监控块的展示类型，例如 stat、status、line_chart。',
     ttl_seconds: '该字段单独的缓存保鲜时间，适合 IPMI 这类低频采集指标。',
+    sampling_enabled: '是否由后台采样任务定期生成变量样本。关闭后变量仍可被实时预览或被其他配置引用。',
+    cache_enabled: '页面和后台查询是否优先复用缓存样本，适合查询慢或采集低频的指标。',
+    cache_ttl_seconds: '变量样本作为缓存数据的保鲜时间；过期后后台采样会重新刷新。',
+    stale_seconds: '缓存过期后的宽限时间，允许页面短时间继续展示旧值，减少低频指标空窗。',
+    limit: '预览或采样时默认最多返回多少条样本。',
+    on_error: '采样失败时的处理策略，例如 keep_last 保留旧值，mark_error 标记异常，drop_sample 丢弃本次样本。',
   }
   return Object.keys(config)
     .sort()
@@ -1549,6 +1624,26 @@ function formatTime(value?: string) {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 8px;
+}
+
+.policy-panel {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid #e4e7ed;
+  border-radius: 6px;
+  background: #fafafa;
+}
+
+.policy-title {
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 4px;
+}
+
+.policy-text {
+  color: #606266;
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 .preview-toolbar {
