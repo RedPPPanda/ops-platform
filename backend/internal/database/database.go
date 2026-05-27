@@ -320,7 +320,7 @@ func normalizePlatformVariableConfigs() error {
 				ValueType:        patch.ValueType,
 				ScopeType:        patch.ScopeType,
 				Unit:             patch.Unit,
-				Config:           ensureModelJSONB(patch.Config),
+				Config:           normalizeJobAggregationActionOps(ensureModelJSONB(patch.Config)),
 				RefreshSeconds:   defaultInt(patch.RefreshSeconds, 60),
 				RetentionSeconds: defaultInt(patch.RetentionSeconds, 7*24*3600),
 				Priority:         defaultInt(patch.Priority, 100),
@@ -333,6 +333,7 @@ func normalizePlatformVariableConfigs() error {
 			continue
 		}
 		nextConfig := mergeMissingJSONB(variable.Config, patch.Config)
+		nextConfig = normalizeJobAggregationActionOps(nextConfig)
 		updates := map[string]any{"config": nextConfig}
 		if strings.TrimSpace(variable.Name) == "" && patch.Name != "" {
 			updates["name"] = patch.Name
@@ -353,12 +354,71 @@ func normalizePlatformVariableConfigs() error {
 	return nil
 }
 
+func normalizeJobAggregationActionOps(config models.JSONB) models.JSONB {
+	if config == nil || stringValue(config["display_section"]) != "job_aggregation" {
+		return config
+	}
+	rawActions, ok := config["actions"].([]any)
+	if !ok || len(rawActions) == 0 {
+		return config
+	}
+	changed := false
+	actions := make([]any, 0, len(rawActions))
+	for _, rawAction := range rawActions {
+		var action map[string]any
+		switch typed := rawAction.(type) {
+		case map[string]any:
+			action = typed
+		case models.JSONB:
+			action = map[string]any(typed)
+		default:
+			actions = append(actions, rawAction)
+			continue
+		}
+		next := models.JSONB{}
+		for key, value := range action {
+			next[key] = value
+		}
+		oldOp := stringValue(next["op"])
+		newOp := normalizedJobAggregationActionOp(oldOp)
+		if newOp != oldOp {
+			next["op"] = newOp
+			changed = true
+		}
+		actions = append(actions, next)
+	}
+	if changed {
+		config["actions"] = actions
+	}
+	return config
+}
+
+func normalizedJobAggregationActionOp(op string) string {
+	switch strings.TrimSpace(op) {
+	case "set_number", "set_pointer", "set_float_pointer":
+		return "set_field"
+	case "set_number_if_zero":
+		return "set_field_if_zero"
+	case "set_time":
+		return "set_time_field"
+	case "collect_label":
+		return "collect_from_label"
+	case "set_string":
+		return "set_from_label"
+	case "set_string_if_empty":
+		return "set_from_label_if_empty"
+	default:
+		return op
+	}
+}
+
 func builtinPlatformVariableConfigPatches() []platformVariableConfigPatch {
 	patches := append(jobPlatformVariablePatches(), nodePlatformVariablePatches()...)
 	patches = append(patches, jobAggregationRuleVariablePatches()...)
 	patches = append(patches, jobSupportQueryVariablePatches()...)
 	patches = append(patches, jobTopVariablePatches()...)
 	patches = append(patches, jobSummaryVariablePatches()...)
+	patches = append(patches, schedulerVariablePatches()...)
 	patches = append(patches, dataSourceDiscoveryVariablePatches()...)
 	patches = append(patches, nodeExtPlatformVariablePatches()...)
 	patches = append(patches, monitoringBlockVariablePatches()...)
@@ -501,38 +561,39 @@ func jobMonitoringQueryVariablePatches() []platformVariableConfigPatch {
 		kind        string
 		name        string
 		query       string
+		preview     string
 		order       int
 		description string
 	}{
-		{"job.query.cluster_info", "cluster_info", "Slurm 作业信息", `max by (job_id,job_name,user,state,partition,reason) (cluster_ext_slurm_job_info{$unified_selector})`, 100, "补充 Job 名称、用户、状态、分区。"},
-		{"job.query.cluster_state", "cluster_state", "Slurm 作业状态", `max by (job_id,user,state,partition) (cluster_ext_slurm_job_state{$unified_selector})`, 101, "补充调度状态。"},
-		{"job.query.allocated_cpu", "allocated_cpu", "申请 CPU", `max by (job_id) (cluster_ext_slurm_job_cpus_requested{$unified_selector})`, 102, "Job 级申请核数。"},
-		{"job.query.allocated_memory", "allocated_memory", "申请内存", `max by (job_id) (cluster_ext_slurm_job_memory_requested_megabytes{$unified_selector}) * 1024 * 1024`, 103, "Job 级申请内存，单位转换为 bytes。"},
-		{"job.query.allocated_gpu", "allocated_gpu", "申请 GPU", `max by (job_id) (cluster_ext_slurm_job_gpus_requested{$unified_selector})`, 104, "Job 级申请 GPU 数。"},
-		{"job.query.submit_time", "submit_time", "提交时间", `max by (job_id) (cluster_ext_slurm_job_submit_timestamp_seconds{$unified_selector})`, 105, "Job 提交时间戳，Unix 秒。"},
-		{"job.query.start_time", "start_time", "开始时间", `max by (job_id) (cluster_ext_slurm_job_start_timestamp_seconds{$unified_selector})`, 106, "Job 开始时间戳，Unix 秒。"},
-		{"job.query.elapsed_seconds", "elapsed_seconds", "运行时长", `max by (job_id) (cluster_ext_slurm_job_elapsed_seconds{$unified_selector})`, 107, "Job 已运行秒数。"},
-		{"job.query.queue_seconds", "queue_seconds", "排队时长", `max by (job_id) (cluster_ext_slurm_job_queue_duration_seconds{$unified_selector})`, 108, "Job 排队秒数。"},
-		{"job.query.time_limit_seconds", "time_limit_seconds", "时间限制", `max by (job_id) (cluster_ext_slurm_job_time_limit_seconds{$unified_selector})`, 109, "Job 时间限制秒数。"},
-		{"job.query.time_left_seconds", "time_left_seconds", "剩余时间", `max by (job_id) (cluster_ext_slurm_job_time_left_seconds{$unified_selector})`, 110, "Job 剩余运行秒数。"},
-		{"job.query.cpu", "cpu", "实际 CPU 使用核数", `sum by (job_id) (rate(node_ext_slurm_job_cpu_seconds_total{$unified_node_selector}[$rate_window]))`, 120, "节点 exporter 采集的 Job CPU seconds rate。"},
-		{"job.query.memory_rss", "memory_rss", "RSS 内存", `sum by (job_id) (node_ext_slurm_job_memory_rss_bytes{$unified_node_selector})`, 121, "进程 RSS 内存兜底值。"},
-		{"job.query.memory_cgroup", "memory_cgroup", "Cgroup 当前内存", `sum by (job_id) (node_ext_slurm_job_cgroup_memory_current_bytes{$unified_node_selector})`, 122, "优先作为作业内存使用量。"},
-		{"job.query.read", "read", "读取速率", `sum by (job_id) (rate(node_ext_slurm_job_read_bytes_total{$unified_node_selector}[$rate_window]))`, 123, "Job 读取速率。"},
-		{"job.query.write", "write", "写入速率", `sum by (job_id) (rate(node_ext_slurm_job_write_bytes_total{$unified_node_selector}[$rate_window]))`, 124, "Job 写入速率。"},
-		{"job.query.processes", "processes", "进程数", `sum by (job_id) (node_ext_slurm_job_processes{$unified_node_selector})`, 125, "Job 进程数。"},
-		{"job.query.gpu_memory", "gpu_memory", "GPU 显存", `sum by (job_id) (node_ext_slurm_job_gpu_memory_used_bytes{$unified_node_selector})`, 130, "Job GPU 显存。"},
-		{"job.query.gpu_processes", "gpu_processes", "GPU 进程", `sum by (job_id) (node_ext_slurm_job_gpu_processes{$unified_node_selector})`, 131, "Job GPU 进程数。"},
-		{"job.query.gpu_process_memory", "gpu_process_memory", "GPU 进程显存兜底", `sum by (job_id) (node_ext_gpu_process_memory_used_bytes{$unified_node_selector})`, 132, "GPU 进程显存兜底。"},
-		{"job.query.gpu_info", "gpu_info", "GPU 分配信息", `max by (job_id,user,uuid,process,instance,cuda_visible_devices,slurm_step_gpus,slurm_job_gpus) (node_ext_slurm_job_gpu_allocation_info{$unified_node_selector})`, 133, "补充 GPU UUID、序号和进程名。"},
-		{"job.query.program_info", "program_info", "程序信息", `max by (job_id,user,state,program) (node_ext_slurm_program_job_info{$unified_node_selector})`, 140, "节点侧程序信息。"},
-		{"job.query.hpc_cpu", "cpu", "HPC CPU 兼容", `sum by ($job_id_label) (rate(hpc_job_cpu_seconds_total{$hpc_selector}[$rate_window]))`, 200, "兼容 hpc_job_cpu_seconds_total。"},
-		{"job.query.hpc_memory_rss", "memory_rss", "HPC RSS 内存兼容", `sum by ($job_id_label) (hpc_job_memory_rss_bytes{$hpc_selector})`, 201, "兼容 hpc_job_memory_rss_bytes。"},
-		{"job.query.hpc_read", "read", "HPC 读取兼容", `sum by ($job_id_label) (rate(hpc_job_io_read_bytes_total{$hpc_selector}[$rate_window]))`, 202, "兼容 hpc_job_io_read_bytes_total。"},
-		{"job.query.hpc_write", "write", "HPC 写入兼容", `sum by ($job_id_label) (rate(hpc_job_io_write_bytes_total{$hpc_selector}[$rate_window]))`, 203, "兼容 hpc_job_io_write_bytes_total。"},
-		{"job.query.hpc_processes", "processes", "HPC 进程数兼容", `sum by ($job_id_label) (hpc_job_processes{$hpc_selector})`, 204, "兼容 hpc_job_processes。"},
-		{"job.query.hpc_info", "hpc_info", "HPC 标签信息兼容", `max by ($job_id_label,$user_label,$node_label,$role_label) (hpc_job_processes{$hpc_selector})`, 205, "兼容 HPC 标签信息。"},
-		{"job.query.legacy_slurm_info", "slurm_info", "旧 Slurm 程序信息兼容", `max by ($job_id_label,$user_label,$node_label,$role_label,jobname,state,program,source) (slurm_real_program_local_job_info{$hpc_selector})`, 206, "兼容旧 Slurm 程序信息。"},
+		{"job.query.cluster_info", "cluster_info", "Slurm 作业信息", `max by (job_id,job_name,user,state,partition,reason) (cluster_ext_slurm_job_info{$unified_selector})`, "job_name", 100, "补充 Job 名称、用户、状态、分区。"},
+		{"job.query.cluster_state", "cluster_state", "Slurm 作业状态", `max by (job_id,user,state,partition) (cluster_ext_slurm_job_state{$unified_selector})`, "state", 101, "补充调度状态。"},
+		{"job.query.allocated_cpu", "allocated_cpu", "申请 CPU", `max by (job_id) (cluster_ext_slurm_job_cpus_requested{$unified_selector})`, "allocated_cpu", 102, "Job 级申请核数。"},
+		{"job.query.allocated_memory", "allocated_memory", "申请内存", `max by (job_id) (cluster_ext_slurm_job_memory_requested_megabytes{$unified_selector}) * 1024 * 1024`, "allocated_memory", 103, "Job 级申请内存，单位转换为 bytes。"},
+		{"job.query.allocated_gpu", "allocated_gpu", "申请 GPU", `max by (job_id) (cluster_ext_slurm_job_gpus_requested{$unified_selector})`, "allocated_gpu", 104, "Job 级申请 GPU 数。"},
+		{"job.query.submit_time", "submit_time", "提交时间", `max by (job_id) (cluster_ext_slurm_job_submit_timestamp_seconds{$unified_selector})`, "submit_time", 105, "Job 提交时间戳，Unix 秒。"},
+		{"job.query.start_time", "start_time", "开始时间", `max by (job_id) (cluster_ext_slurm_job_start_timestamp_seconds{$unified_selector})`, "start_time", 106, "Job 开始时间戳，Unix 秒。"},
+		{"job.query.elapsed_seconds", "elapsed_seconds", "运行时长", `max by (job_id) (cluster_ext_slurm_job_elapsed_seconds{$unified_selector})`, "elapsed_seconds", 107, "Job 已运行秒数。"},
+		{"job.query.queue_seconds", "queue_seconds", "排队时长", `max by (job_id) (cluster_ext_slurm_job_queue_duration_seconds{$unified_selector})`, "queue_seconds", 108, "Job 排队秒数。"},
+		{"job.query.time_limit_seconds", "time_limit_seconds", "时间限制", `max by (job_id) (cluster_ext_slurm_job_time_limit_seconds{$unified_selector})`, "time_limit_seconds", 109, "Job 时间限制秒数。"},
+		{"job.query.time_left_seconds", "time_left_seconds", "剩余时间", `max by (job_id) (cluster_ext_slurm_job_time_left_seconds{$unified_selector})`, "time_left_seconds", 110, "Job 剩余运行秒数。"},
+		{"job.query.cpu", "cpu", "实际 CPU 使用核数", `sum by (job_id) (rate(node_ext_slurm_job_cpu_seconds_total{$unified_node_selector}[$rate_window]))`, "cpu", 120, "节点 exporter 采集的 Job CPU seconds rate。"},
+		{"job.query.memory_rss", "memory_rss", "RSS 内存", `sum by (job_id) (node_ext_slurm_job_memory_rss_bytes{$unified_node_selector})`, "memory", 121, "进程 RSS 内存兜底值。"},
+		{"job.query.memory_cgroup", "memory_cgroup", "Cgroup 当前内存", `sum by (job_id) (node_ext_slurm_job_cgroup_memory_current_bytes{$unified_node_selector})`, "memory", 122, "优先作为作业内存使用量。"},
+		{"job.query.read", "read", "读取速率", `sum by (job_id) (rate(node_ext_slurm_job_read_bytes_total{$unified_node_selector}[$rate_window]))`, "read_bps", 123, "Job 读取速率。"},
+		{"job.query.write", "write", "写入速率", `sum by (job_id) (rate(node_ext_slurm_job_write_bytes_total{$unified_node_selector}[$rate_window]))`, "write_bps", 124, "Job 写入速率。"},
+		{"job.query.processes", "processes", "进程数", `sum by (job_id) (node_ext_slurm_job_processes{$unified_node_selector})`, "processes", 125, "Job 进程数。"},
+		{"job.query.gpu_memory", "gpu_memory", "GPU 显存", `sum by (job_id) (node_ext_slurm_job_gpu_memory_used_bytes{$unified_node_selector})`, "gpu_memory", 130, "Job GPU 显存。"},
+		{"job.query.gpu_processes", "gpu_processes", "GPU 进程", `sum by (job_id) (node_ext_slurm_job_gpu_processes{$unified_node_selector})`, "gpu_processes", 131, "Job GPU 进程数。"},
+		{"job.query.gpu_process_memory", "gpu_process_memory", "GPU 进程显存兜底", `sum by (job_id) (node_ext_gpu_process_memory_used_bytes{$unified_node_selector})`, "gpu_memory", 132, "GPU 进程显存兜底。"},
+		{"job.query.gpu_info", "gpu_info", "GPU 分配信息", `max by (job_id,user,uuid,process,instance,cuda_visible_devices,slurm_step_gpus,slurm_job_gpus) (node_ext_slurm_job_gpu_allocation_info{$unified_node_selector})`, "gpu_indexes", 133, "补充 GPU UUID、序号和进程名。"},
+		{"job.query.program_info", "program_info", "程序信息", `max by (job_id,user,state,program) (node_ext_slurm_program_job_info{$unified_node_selector})`, "job_name", 140, "节点侧程序信息。"},
+		{"job.query.hpc_cpu", "cpu", "HPC CPU 兼容", `sum by ($job_id_label) (rate(hpc_job_cpu_seconds_total{$hpc_selector}[$rate_window]))`, "cpu", 200, "兼容 hpc_job_cpu_seconds_total。"},
+		{"job.query.hpc_memory_rss", "memory_rss", "HPC RSS 内存兼容", `sum by ($job_id_label) (hpc_job_memory_rss_bytes{$hpc_selector})`, "memory", 201, "兼容 hpc_job_memory_rss_bytes。"},
+		{"job.query.hpc_read", "read", "HPC 读取兼容", `sum by ($job_id_label) (rate(hpc_job_io_read_bytes_total{$hpc_selector}[$rate_window]))`, "read_bps", 202, "兼容 hpc_job_io_read_bytes_total。"},
+		{"job.query.hpc_write", "write", "HPC 写入兼容", `sum by ($job_id_label) (rate(hpc_job_io_write_bytes_total{$hpc_selector}[$rate_window]))`, "write_bps", 203, "兼容 hpc_job_io_write_bytes_total。"},
+		{"job.query.hpc_processes", "processes", "HPC 进程数兼容", `sum by ($job_id_label) (hpc_job_processes{$hpc_selector})`, "processes", 204, "兼容 hpc_job_processes。"},
+		{"job.query.hpc_info", "hpc_info", "HPC 标签信息兼容", `max by ($job_id_label,$user_label,$node_label,$role_label) (hpc_job_processes{$hpc_selector})`, "job_name", 205, "兼容 HPC 标签信息。"},
+		{"job.query.legacy_slurm_info", "slurm_info", "旧 Slurm 程序信息兼容", `max by ($job_id_label,$user_label,$node_label,$role_label,jobname,state,program,source) (slurm_real_program_local_job_info{$hpc_selector})`, "job_name", 206, "兼容旧 Slurm 程序信息。"},
 	}
 	patches := make([]platformVariableConfigPatch, 0, len(items))
 	for _, item := range items {
@@ -549,7 +610,7 @@ func jobMonitoringQueryVariablePatches() []platformVariableConfigPatch {
 			Config: models.JSONB{
 				"kind":            item.kind,
 				"query":           item.query,
-				"preview_field":   jobMonitoringPreviewFieldForKind(item.kind),
+				"preview_field":   item.preview,
 				"display_section": "job_query",
 				"display_order":   item.order,
 				"display_enabled": true,
@@ -568,24 +629,24 @@ func jobAggregationRuleVariablePatches() []platformVariableConfigPatch {
 		description string
 		actions     []any
 	}{
-		{"job.aggregation.cpu", "聚合 CPU 使用核数", "cpu", 300, "把 CPU seconds rate 查询结果写入作业 CPU 使用核数。", []any{models.JSONB{"op": "set_number", "target": "cpu"}, models.JSONB{"op": "touch"}}},
-		{"job.aggregation.memory_cgroup", "聚合 Cgroup 内存", "memory_cgroup", 301, "优先把 cgroup 当前内存写入作业内存。", []any{models.JSONB{"op": "set_number", "target": "memory"}, models.JSONB{"op": "touch"}}},
-		{"job.aggregation.memory_rss", "聚合 RSS 内存", "memory_rss", 302, "当 cgroup 内存不存在时使用 RSS 内存兜底。", []any{models.JSONB{"op": "set_number_if_zero", "target": "memory"}, models.JSONB{"op": "touch"}}},
-		{"job.aggregation.read", "聚合读取速率", "read", 303, "把读取速率写入作业读取字段。", []any{models.JSONB{"op": "set_number", "target": "read_bps"}, models.JSONB{"op": "touch"}}},
-		{"job.aggregation.write", "聚合写入速率", "write", 304, "把写入速率写入作业写入字段。", []any{models.JSONB{"op": "set_number", "target": "write_bps"}, models.JSONB{"op": "touch"}}},
-		{"job.aggregation.processes", "聚合进程数", "processes", 305, "把进程数写入作业进程字段。", []any{models.JSONB{"op": "set_number", "target": "processes"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.cpu", "聚合 CPU 使用核数", "cpu", 300, "把 CPU seconds rate 查询结果写入作业 CPU 使用核数。", []any{models.JSONB{"op": "set_field", "target": "cpu"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.memory_cgroup", "聚合 Cgroup 内存", "memory_cgroup", 301, "优先把 cgroup 当前内存写入作业内存。", []any{models.JSONB{"op": "set_field", "target": "memory"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.memory_rss", "聚合 RSS 内存", "memory_rss", 302, "当 cgroup 内存不存在时使用 RSS 内存兜底。", []any{models.JSONB{"op": "set_field_if_zero", "target": "memory"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.read", "聚合读取速率", "read", 303, "把读取速率写入作业读取字段。", []any{models.JSONB{"op": "set_field", "target": "read_bps"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.write", "聚合写入速率", "write", 304, "把写入速率写入作业写入字段。", []any{models.JSONB{"op": "set_field", "target": "write_bps"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.processes", "聚合进程数", "processes", 305, "把进程数写入作业进程字段。", []any{models.JSONB{"op": "set_field", "target": "processes"}, models.JSONB{"op": "touch"}}},
 		{"job.aggregation.allocated_cpu", "聚合申请 CPU", "allocated_cpu", 306, "把 Slurm Job 级申请 CPU 写入申请核数；CPU 利用率由 job.cpu_usage_percent 派生变量计算。", []any{models.JSONB{"op": "set_allocated_cpu", "source": "cluster_ext_slurm_job_cpus_requested", "accuracy": "job"}, models.JSONB{"op": "touch"}}},
 		{"job.aggregation.allocated_memory", "聚合申请内存", "allocated_memory", 307, "把 Slurm Job 级申请内存写入申请内存。", []any{models.JSONB{"op": "set_allocated_memory"}, models.JSONB{"op": "touch"}}},
-		{"job.aggregation.allocated_gpu", "聚合申请 GPU", "allocated_gpu", 308, "把 Slurm Job 级申请 GPU 写入申请 GPU 数。", []any{models.JSONB{"op": "set_pointer", "target": "allocated_gpu"}, models.JSONB{"op": "touch"}}},
-		{"job.aggregation.gpu_memory", "聚合 GPU 显存", "gpu_memory", 309, "把 Job GPU 显存写入作业 GPU 显存字段。", []any{models.JSONB{"op": "set_number", "target": "gpu_memory"}, models.JSONB{"op": "touch"}}},
-		{"job.aggregation.gpu_process_memory", "聚合 GPU 进程显存兜底", "gpu_process_memory", 310, "当 Job GPU 显存为空时使用 GPU 进程显存兜底。", []any{models.JSONB{"op": "set_number_if_zero", "target": "gpu_memory"}, models.JSONB{"op": "touch"}}},
-		{"job.aggregation.gpu_processes", "聚合 GPU 进程数", "gpu_processes", 311, "把 GPU 进程数写入作业 GPU 进程字段。", []any{models.JSONB{"op": "set_number", "target": "gpu_processes"}, models.JSONB{"op": "touch"}}},
-		{"job.aggregation.submit_time", "聚合提交时间", "submit_time", 312, "把 Unix 秒时间戳转换为作业提交时间。", []any{models.JSONB{"op": "set_time", "target": "submit_time"}, models.JSONB{"op": "touch"}}},
-		{"job.aggregation.start_time", "聚合开始时间", "start_time", 313, "把 Unix 秒时间戳转换为作业开始时间。", []any{models.JSONB{"op": "set_time", "target": "start_time"}, models.JSONB{"op": "touch"}}},
-		{"job.aggregation.elapsed_seconds", "聚合运行时长", "elapsed_seconds", 314, "把运行时长秒数写入作业运行时长字段。", []any{models.JSONB{"op": "set_float_pointer", "target": "elapsed_seconds"}, models.JSONB{"op": "touch"}}},
-		{"job.aggregation.queue_seconds", "聚合排队时长", "queue_seconds", 315, "把排队秒数写入作业排队时长字段。", []any{models.JSONB{"op": "set_float_pointer", "target": "queue_seconds"}, models.JSONB{"op": "touch"}}},
-		{"job.aggregation.time_limit_seconds", "聚合时间限制", "time_limit_seconds", 316, "把时间限制秒数写入作业时间限制字段。", []any{models.JSONB{"op": "set_float_pointer", "target": "time_limit_seconds"}, models.JSONB{"op": "touch"}}},
-		{"job.aggregation.time_left_seconds", "聚合剩余时间", "time_left_seconds", 317, "把剩余秒数写入作业剩余时间字段。", []any{models.JSONB{"op": "set_float_pointer", "target": "time_left_seconds"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.allocated_gpu", "聚合申请 GPU", "allocated_gpu", 308, "把 Slurm Job 级申请 GPU 写入申请 GPU 数。", []any{models.JSONB{"op": "set_field", "target": "allocated_gpu"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.gpu_memory", "聚合 GPU 显存", "gpu_memory", 309, "把 Job GPU 显存写入作业 GPU 显存字段。", []any{models.JSONB{"op": "set_field", "target": "gpu_memory"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.gpu_process_memory", "聚合 GPU 进程显存兜底", "gpu_process_memory", 310, "当 Job GPU 显存为空时使用 GPU 进程显存兜底。", []any{models.JSONB{"op": "set_field_if_zero", "target": "gpu_memory"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.gpu_processes", "聚合 GPU 进程数", "gpu_processes", 311, "把 GPU 进程数写入作业 GPU 进程字段。", []any{models.JSONB{"op": "set_field", "target": "gpu_processes"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.submit_time", "聚合提交时间", "submit_time", 312, "把 Unix 秒时间戳转换为作业提交时间。", []any{models.JSONB{"op": "set_time_field", "target": "submit_time"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.start_time", "聚合开始时间", "start_time", 313, "把 Unix 秒时间戳转换为作业开始时间。", []any{models.JSONB{"op": "set_time_field", "target": "start_time"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.elapsed_seconds", "聚合运行时长", "elapsed_seconds", 314, "把运行时长秒数写入作业运行时长字段。", []any{models.JSONB{"op": "set_field", "target": "elapsed_seconds"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.queue_seconds", "聚合排队时长", "queue_seconds", 315, "把排队秒数写入作业排队时长字段。", []any{models.JSONB{"op": "set_field", "target": "queue_seconds"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.time_limit_seconds", "聚合时间限制", "time_limit_seconds", 316, "把时间限制秒数写入作业时间限制字段。", []any{models.JSONB{"op": "set_field", "target": "time_limit_seconds"}, models.JSONB{"op": "touch"}}},
+		{"job.aggregation.time_left_seconds", "聚合剩余时间", "time_left_seconds", 317, "把剩余秒数写入作业剩余时间字段。", []any{models.JSONB{"op": "set_field", "target": "time_left_seconds"}, models.JSONB{"op": "touch"}}},
 		{"job.aggregation.cluster_info", "聚合 Slurm 作业信息", "cluster_info", 320, "从 Slurm 作业信息标签补充名称、用户、状态、分区等字段。", jobInfoAggregationActions(false, "cluster_ext_slurm")},
 		{"job.aggregation.cluster_state", "聚合 Slurm 作业状态", "cluster_state", 321, "从 Slurm 状态标签补充作业状态。", jobInfoAggregationActions(false, "cluster_ext_slurm")},
 		{"job.aggregation.hpc_info", "聚合 HPC 标签信息", "hpc_info", 322, "从 hpc_job 兼容标签补充节点、用户、角色等字段。", jobInfoAggregationActions(true, "")},
@@ -610,7 +671,7 @@ func jobAggregationRuleVariablePatches() []platformVariableConfigPatch {
 				"display_order":   rule.order,
 				"display_enabled": true,
 				"kind":            rule.kind,
-				"preview_field":   jobMonitoringPreviewFieldForKind(rule.kind),
+				"preview_field":   "job_id",
 				"actions":         rule.actions,
 			},
 		})
@@ -814,63 +875,45 @@ func dataSourceDiscoveryVariablePatches() []platformVariableConfigPatch {
 	return patches
 }
 
-func jobMonitoringPreviewFieldForKind(kind string) string {
-	switch kind {
-	case "cpu":
-		return "cpu"
-	case "memory_cgroup", "memory_rss":
-		return "memory"
-	case "read":
-		return "read_bps"
-	case "write":
-		return "write_bps"
-	case "processes":
-		return "processes"
-	case "allocated_cpu":
-		return "allocated_cpu"
-	case "allocated_memory":
-		return "allocated_memory"
-	case "allocated_gpu":
-		return "allocated_gpu"
-	case "gpu_memory", "gpu_process_memory":
-		return "gpu_memory"
-	case "gpu_processes":
-		return "gpu_processes"
-	case "submit_time":
-		return "submit_time"
-	case "start_time":
-		return "start_time"
-	case "elapsed_seconds":
-		return "elapsed_seconds"
-	case "queue_seconds":
-		return "queue_seconds"
-	case "time_limit_seconds":
-		return "time_limit_seconds"
-	case "time_left_seconds":
-		return "time_left_seconds"
-	case "cluster_info", "hpc_info", "slurm_info", "program_info":
-		return "job_name"
-	case "cluster_state":
-		return "state"
-	case "gpu_info":
-		return "gpu_indexes"
-	default:
-		return "job_id"
+func schedulerVariablePatches() []platformVariableConfigPatch {
+	return []platformVariableConfigPatch{
+		{
+			Key:              "scheduler.slurm.valid_job_states",
+			Name:             "Slurm 有效作业状态",
+			SourceType:       "scheduler",
+			ValueType:        "enum",
+			ScopeType:        "global",
+			Priority:         900,
+			Description:      "作业监控用于判断 Slurm 调度信息是否有效的状态集合。",
+			RefreshSeconds:   3600,
+			RetentionSeconds: 7 * 24 * 3600,
+			Config: models.JSONB{
+				"display_section": "scheduler_rules",
+				"display_order":   900,
+				"display_enabled": true,
+				"values": []any{
+					"BOOT_FAIL", "CANCELLED", "COMPLETED", "CONFIGURING", "COMPLETING", "DEADLINE",
+					"FAILED", "NODE_FAIL", "OUT_OF_MEMORY", "PENDING", "PREEMPTED", "REQUEUED",
+					"RESIZING", "REVOKED", "RUNNING", "SIGNALING", "SPECIAL_EXIT", "STAGE_OUT",
+					"STOPPED", "SUSPENDED", "TIMEOUT",
+				},
+			},
+		},
 	}
 }
 
 func jobInfoAggregationActions(includeInstanceNode bool, source string) []any {
 	actions := []any{
-		models.JSONB{"op": "collect_label", "target": "nodes", "label": "$node_label"},
-		models.JSONB{"op": "collect_label", "target": "roles", "label": "$role_label"},
-		models.JSONB{"op": "set_string_if_empty", "target": "partition", "label": "partition"},
+		models.JSONB{"op": "collect_from_label", "target": "nodes", "label": "$node_label"},
+		models.JSONB{"op": "collect_from_label", "target": "roles", "label": "$role_label"},
+		models.JSONB{"op": "set_from_label_if_empty", "target": "partition", "label": "partition"},
 		models.JSONB{"op": "set_job_name_if_empty"},
-		models.JSONB{"op": "set_string", "target": "state", "label": "state"},
-		models.JSONB{"op": "collect_label", "target": "programs", "label": "program"},
-		models.JSONB{"op": "collect_gpu_device"},
-		models.JSONB{"op": "collect_gpu_indexes"},
-		models.JSONB{"op": "collect_label", "target": "gpu_process_names", "label": "process"},
-		models.JSONB{"op": "collect_label", "target": "sources", "label": "source"},
+		models.JSONB{"op": "set_from_label", "target": "state", "label": "state"},
+		models.JSONB{"op": "collect_from_label", "target": "programs", "label": "program"},
+		models.JSONB{"op": "collect_gpu_device", "label": "uuid", "labels": []any{"cuda_visible_devices", "slurm_step_gpus", "slurm_job_gpus"}},
+		models.JSONB{"op": "collect_gpu_indexes", "labels": []any{"cuda_visible_devices", "slurm_step_gpus", "slurm_job_gpus"}},
+		models.JSONB{"op": "collect_from_label", "target": "gpu_process_names", "label": "process"},
+		models.JSONB{"op": "collect_from_label", "target": "sources", "label": "source"},
 		models.JSONB{"op": "touch"},
 		models.JSONB{"op": "update_observed_at"},
 	}

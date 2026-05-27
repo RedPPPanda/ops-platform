@@ -1665,48 +1665,7 @@ func jobPreviewFieldForVariable(variable models.PlatformVariable) string {
 	if field := configString(variable.Config, "preview_field", ""); field != "" {
 		return field
 	}
-	switch configString(variable.Config, "kind", "") {
-	case "cpu":
-		return "cpu"
-	case "memory_cgroup", "memory_rss":
-		return "memory"
-	case "read":
-		return "read_bps"
-	case "write":
-		return "write_bps"
-	case "processes":
-		return "processes"
-	case "allocated_cpu":
-		return "allocated_cpu"
-	case "allocated_memory":
-		return "allocated_memory"
-	case "allocated_gpu":
-		return "allocated_gpu"
-	case "gpu_memory", "gpu_process_memory":
-		return "gpu_memory"
-	case "gpu_processes":
-		return "gpu_processes"
-	case "submit_time":
-		return "submit_time"
-	case "start_time":
-		return "start_time"
-	case "elapsed_seconds":
-		return "elapsed_seconds"
-	case "queue_seconds":
-		return "queue_seconds"
-	case "time_limit_seconds":
-		return "time_limit_seconds"
-	case "time_left_seconds":
-		return "time_left_seconds"
-	case "cluster_info", "hpc_info", "slurm_info", "program_info":
-		return "job_name"
-	case "cluster_state":
-		return "state"
-	case "gpu_info":
-		return "gpu_indexes"
-	default:
-		return "job_id"
-	}
+	return "job_id"
 }
 
 type nodeHealthVariableSource struct{}

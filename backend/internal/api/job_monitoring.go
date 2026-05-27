@@ -135,12 +135,13 @@ type JobMonitoringFieldDefinition struct {
 }
 
 type JobMonitoringAggregationAction struct {
-	Op       string `json:"op"`
-	Target   string `json:"target,omitempty"`
-	Label    string `json:"label,omitempty"`
-	Value    string `json:"value,omitempty"`
-	Source   string `json:"source,omitempty"`
-	Accuracy string `json:"accuracy,omitempty"`
+	Op       string   `json:"op"`
+	Target   string   `json:"target,omitempty"`
+	Label    string   `json:"label,omitempty"`
+	Labels   []string `json:"labels,omitempty"`
+	Value    string   `json:"value,omitempty"`
+	Source   string   `json:"source,omitempty"`
+	Accuracy string   `json:"accuracy,omitempty"`
 }
 
 type JobMonitoringViewConfig struct {
@@ -232,6 +233,7 @@ type jobMetricConfig struct {
 	TopConfigs       []JobMonitoringTopConfig
 	SummaryConfigs   []JobMonitoringSummaryConfig
 	Fields           map[string]JobMonitoringFieldDefinition
+	ValidJobStates   map[string]struct{}
 }
 
 type jobAggregation struct {
@@ -436,7 +438,7 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 		}
 		groups[jobID] = group
 	}
-	if jobMetricUserUsable(kind, sample) && user != "" {
+	if jobMetricUserUsable(config, kind, sample) && user != "" {
 		group.users[user] = struct{}{}
 		if group.item.User == "" || group.item.User == "unknown" {
 			group.item.User = user
@@ -453,12 +455,10 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 
 func applyJobAggregationAction(group *jobAggregation, config jobMetricConfig, kind string, sample PrometheusQueryResult, value float64, gpuDevices map[string]gpuDeviceSnapshot, action JobMonitoringAggregationAction) {
 	switch strings.TrimSpace(action.Op) {
-	case "set_number":
+	case "set_field":
 		setJobNumericField(&group.item, config, action.Target, value, false)
-	case "set_number_if_zero":
+	case "set_field_if_zero":
 		setJobNumericField(&group.item, config, action.Target, value, true)
-	case "set_pointer":
-		setJobNumericField(&group.item, config, action.Target, value, false)
 	case "set_allocated_cpu":
 		allocatedCPU := value
 		setJobNumericField(&group.item, config, "allocated_cpu", allocatedCPU, false)
@@ -468,26 +468,24 @@ func applyJobAggregationAction(group *jobAggregation, config jobMetricConfig, ki
 		allocatedMemory := value
 		setJobNumericField(&group.item, config, "allocated_memory", allocatedMemory, false)
 		group.item.MemoryLimitSet = allocatedMemory > 0
-	case "set_time":
+	case "set_time_field":
 		setJobTimeField(&group.item, config, action.Target, value)
-	case "set_float_pointer":
-		setJobNumericField(&group.item, config, action.Target, value, false)
-	case "collect_label":
+	case "collect_from_label":
 		collectJobLabel(group, action.Target, resolveJobAggregationLabel(action.Label, config), sample)
 	case "collect_instance_hostname":
 		if node := hostnameFromInstance(sample.Metric["instance"]); node != "" {
 			collectJobSet(group, action.Target, node)
 		}
-	case "set_string":
-		if jobAggregationSchedulerLabelUsable(kind, action.Target, sample) {
+	case "set_from_label":
+		if jobAggregationSchedulerLabelUsable(config, kind, action.Target, sample) {
 			setJobStringField(&group.item, config, action.Target, strings.TrimSpace(sample.Metric[resolveJobAggregationLabel(action.Label, config)]), false)
 		}
-	case "set_string_if_empty":
-		if jobAggregationSchedulerLabelUsable(kind, action.Target, sample) {
+	case "set_from_label_if_empty":
+		if jobAggregationSchedulerLabelUsable(config, kind, action.Target, sample) {
 			setJobStringField(&group.item, config, action.Target, strings.TrimSpace(sample.Metric[resolveJobAggregationLabel(action.Label, config)]), true)
 		}
 	case "set_job_name_if_empty":
-		if !jobAggregationSchedulerLabelUsable(kind, "job_name", sample) {
+		if !jobAggregationSchedulerLabelUsable(config, kind, "job_name", sample) {
 			return
 		}
 		jobName := strings.TrimSpace(sample.Metric["job_name"])
@@ -499,7 +497,8 @@ func applyJobAggregationAction(group *jobAggregation, config jobMetricConfig, ki
 		}
 	case "collect_gpu_device":
 		hasDeviceIndex := false
-		if uuid := strings.TrimSpace(sample.Metric["uuid"]); uuid != "" {
+		uuidLabel := defaultString(resolveJobAggregationLabel(action.Label, config), "uuid")
+		if uuid := strings.TrimSpace(sample.Metric[uuidLabel]); uuid != "" {
 			group.gpus[uuid] = struct{}{}
 			if device := gpuDevices[uuid]; strings.TrimSpace(device.index) != "" {
 				index := strings.TrimSpace(device.index)
@@ -509,10 +508,10 @@ func applyJobAggregationAction(group *jobAggregation, config jobMetricConfig, ki
 			}
 		}
 		if !hasDeviceIndex {
-			collectGPUIndexes(group.gpuIdx, sample.Metric["cuda_visible_devices"], sample.Metric["slurm_step_gpus"], sample.Metric["slurm_job_gpus"])
+			collectGPUIndexesFromLabels(group.gpuIdx, sample, action.Labels)
 		}
 	case "collect_gpu_indexes":
-		collectGPUIndexes(group.gpuIdx, sample.Metric["cuda_visible_devices"], sample.Metric["slurm_step_gpus"], sample.Metric["slurm_job_gpus"])
+		collectGPUIndexesFromLabels(group.gpuIdx, sample, action.Labels)
 	case "add_source":
 		if value := strings.TrimSpace(action.Value); value != "" {
 			group.sources[value] = struct{}{}
@@ -528,13 +527,13 @@ func applyJobAggregationAction(group *jobAggregation, config jobMetricConfig, ki
 	}
 }
 
-func jobAggregationSchedulerLabelUsable(kind string, target string, sample PrometheusQueryResult) bool {
+func jobAggregationSchedulerLabelUsable(config jobMetricConfig, kind string, target string, sample PrometheusQueryResult) bool {
 	if kind != "cluster_info" && kind != "cluster_state" {
 		return true
 	}
 	switch target {
 	case "partition", "job_name", "state":
-		return jobSchedulerInfoUsable(kind, sample)
+		return jobSchedulerInfoUsable(config, kind, sample)
 	default:
 		return true
 	}
@@ -752,6 +751,7 @@ func parseJobMetricConfig(config models.JSONB, templateConfig models.JSONB) jobM
 		TopConfigs:       topConfigs,
 		SummaryConfigs:   summaryConfigs,
 		Fields:           jobMonitoringFieldDefinitionMap(fields),
+		ValidJobStates:   defaultJobMonitoringValidStates(),
 	}
 }
 
@@ -995,8 +995,13 @@ func parseJobMonitoringAggregationActions(raw any) []JobMonitoringAggregationAct
 	}
 	actions := make([]JobMonitoringAggregationAction, 0, len(items))
 	for _, rawItem := range items {
-		item, ok := rawItem.(map[string]any)
-		if !ok {
+		var item map[string]any
+		switch typed := rawItem.(type) {
+		case map[string]any:
+			item = typed
+		case models.JSONB:
+			item = map[string]any(typed)
+		default:
 			continue
 		}
 		op := configText(item, "op")
@@ -1007,6 +1012,7 @@ func parseJobMonitoringAggregationActions(raw any) []JobMonitoringAggregationAct
 			Op:       op,
 			Target:   configText(item, "target"),
 			Label:    configText(item, "label"),
+			Labels:   configTextList(item, "labels"),
 			Value:    configText(item, "value"),
 			Source:   configText(item, "source"),
 			Accuracy: configText(item, "accuracy"),
@@ -1899,27 +1905,60 @@ func averageGPUUtilization(values map[string]float64) *float64 {
 	return &average
 }
 
-func jobMetricUserUsable(kind string, sample PrometheusQueryResult) bool {
+func jobMetricUserUsable(config jobMetricConfig, kind string, sample PrometheusQueryResult) bool {
 	if kind != "cluster_info" && kind != "cluster_state" {
 		return true
 	}
-	return jobSchedulerInfoUsable(kind, sample)
+	return jobSchedulerInfoUsable(config, kind, sample)
 }
 
-func jobSchedulerInfoUsable(kind string, sample PrometheusQueryResult) bool {
+func jobSchedulerInfoUsable(config jobMetricConfig, kind string, sample PrometheusQueryResult) bool {
 	if kind != "cluster_info" && kind != "cluster_state" {
 		return true
 	}
-	return validSlurmJobState(sample.Metric["state"])
+	return validJobState(config, sample.Metric["state"])
 }
 
-func validSlurmJobState(value string) bool {
-	switch strings.ToUpper(strings.TrimSpace(value)) {
-	case "BOOT_FAIL", "CANCELLED", "COMPLETED", "CONFIGURING", "COMPLETING", "DEADLINE", "FAILED", "NODE_FAIL", "OUT_OF_MEMORY", "PENDING", "PREEMPTED", "REQUEUED", "RESIZING", "REVOKED", "RUNNING", "SIGNALING", "SPECIAL_EXIT", "STAGE_OUT", "STOPPED", "SUSPENDED", "TIMEOUT":
-		return true
-	default:
+func validJobState(config jobMetricConfig, value string) bool {
+	state := strings.ToUpper(strings.TrimSpace(value))
+	if state == "" {
 		return false
 	}
+	if len(config.ValidJobStates) == 0 {
+		return true
+	}
+	_, ok := config.ValidJobStates[state]
+	return ok
+}
+
+func defaultJobMonitoringValidStates() map[string]struct{} {
+	var variable models.PlatformVariable
+	if err := database.DB.Where("enabled = ? AND key = ?", true, "scheduler.slurm.valid_job_states").First(&variable).Error; err != nil {
+		return defaultSlurmJobStateSet()
+	}
+	states := configStringList(variable.Config, "values")
+	if len(states) == 0 {
+		return defaultSlurmJobStateSet()
+	}
+	result := map[string]struct{}{}
+	for _, state := range states {
+		if normalized := strings.ToUpper(strings.TrimSpace(state)); normalized != "" {
+			result[normalized] = struct{}{}
+		}
+	}
+	if len(result) == 0 {
+		return defaultSlurmJobStateSet()
+	}
+	return result
+}
+
+func defaultSlurmJobStateSet() map[string]struct{} {
+	states := []string{"BOOT_FAIL", "CANCELLED", "COMPLETED", "CONFIGURING", "COMPLETING", "DEADLINE", "FAILED", "NODE_FAIL", "OUT_OF_MEMORY", "PENDING", "PREEMPTED", "REQUEUED", "RESIZING", "REVOKED", "RUNNING", "SIGNALING", "SPECIAL_EXIT", "STAGE_OUT", "STOPPED", "SUSPENDED", "TIMEOUT"}
+	result := map[string]struct{}{}
+	for _, state := range states {
+		result[state] = struct{}{}
+	}
+	return result
 }
 
 func jobNodeRoles(clusterID uint) map[string]string {
@@ -2094,6 +2133,19 @@ func collectGPUIndexes(target map[string]struct{}, values ...string) {
 			}
 		}
 	}
+}
+
+func collectGPUIndexesFromLabels(target map[string]struct{}, sample PrometheusQueryResult, labels []string) {
+	if len(labels) == 0 {
+		labels = []string{"cuda_visible_devices", "slurm_step_gpus", "slurm_job_gpus"}
+	}
+	values := make([]string, 0, len(labels))
+	for _, label := range labels {
+		if value := strings.TrimSpace(sample.Metric[label]); value != "" {
+			values = append(values, value)
+		}
+	}
+	collectGPUIndexes(target, values...)
 }
 
 func escapePrometheusLabelValue(value string) string {
@@ -2504,6 +2556,84 @@ func configText(config map[string]any, key string) string {
 		return strings.TrimSpace(typed)
 	default:
 		return strings.TrimSpace(fmt.Sprint(typed))
+	}
+}
+
+func configTextList(config map[string]any, key string) []string {
+	if config == nil {
+		return nil
+	}
+	raw, ok := config[key]
+	if !ok || raw == nil {
+		return nil
+	}
+	switch typed := raw.(type) {
+	case []any:
+		values := make([]string, 0, len(typed))
+		for _, item := range typed {
+			if value := strings.TrimSpace(fmt.Sprint(item)); value != "" {
+				values = append(values, value)
+			}
+		}
+		return values
+	case []string:
+		values := make([]string, 0, len(typed))
+		for _, item := range typed {
+			if value := strings.TrimSpace(item); value != "" {
+				values = append(values, value)
+			}
+		}
+		return values
+	case string:
+		parts := strings.Split(typed, ",")
+		values := make([]string, 0, len(parts))
+		for _, item := range parts {
+			if value := strings.TrimSpace(item); value != "" {
+				values = append(values, value)
+			}
+		}
+		return values
+	default:
+		return nil
+	}
+}
+
+func configStringList(config models.JSONB, key string) []string {
+	if config == nil {
+		return nil
+	}
+	raw, ok := config[key]
+	if !ok || raw == nil {
+		return nil
+	}
+	switch typed := raw.(type) {
+	case []any:
+		values := make([]string, 0, len(typed))
+		for _, item := range typed {
+			if value := strings.TrimSpace(fmt.Sprint(item)); value != "" {
+				values = append(values, value)
+			}
+		}
+		return values
+	case []string:
+		values := make([]string, 0, len(typed))
+		for _, item := range typed {
+			if value := strings.TrimSpace(item); value != "" {
+				values = append(values, value)
+			}
+		}
+		return values
+	case string:
+		parts := strings.Split(typed, ",")
+		values := make([]string, 0, len(parts))
+		for _, item := range parts {
+			if value := strings.TrimSpace(item); value != "" {
+				values = append(values, value)
+			}
+		}
+		return values
+	default:
+		return nil
 	}
 }
 
