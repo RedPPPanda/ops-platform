@@ -527,7 +527,7 @@ func samplePlatformVariables(ctx context.Context, config models.JSONB) (taskRunR
 	var skippedVariables int
 	var errorsCount int
 
-	latestObservedAt, err := latestPlatformVariableObservedAt(mapPlatformVariableIDs(variables))
+	latestObservedAt, err := latestPlatformVariableObservedAt(variables, now)
 	if err != nil {
 		return taskRunResult{}, err
 	}
@@ -617,11 +617,23 @@ func mapPlatformVariableIDs(variables []models.PlatformVariable) []uint {
 	return ids
 }
 
-func latestPlatformVariableObservedAt(variableIDs []uint) (map[uint]time.Time, error) {
+func latestPlatformVariableObservedAt(variables []models.PlatformVariable, now time.Time) (map[uint]time.Time, error) {
 	latest := map[uint]time.Time{}
+	variableIDs := mapPlatformVariableIDs(variables)
 	if len(variableIDs) == 0 {
 		return latest, nil
 	}
+	maxRefreshSeconds := 60
+	for _, variable := range variables {
+		refreshSeconds := variable.RefreshSeconds
+		if refreshSeconds <= 0 {
+			refreshSeconds = 60
+		}
+		if refreshSeconds > maxRefreshSeconds {
+			maxRefreshSeconds = refreshSeconds
+		}
+	}
+	since := now.Add(-time.Duration(maxRefreshSeconds) * time.Second)
 	type latestRow struct {
 		VariableID uint
 		ObservedAt time.Time
@@ -632,8 +644,10 @@ func latestPlatformVariableObservedAt(variableIDs []uint) (map[uint]time.Time, e
 			`SELECT DISTINCT ON (variable_id) variable_id, observed_at
 			FROM platform_variable_samples
 			WHERE variable_id IN ?
+			  AND observed_at >= ?
 			ORDER BY variable_id, observed_at DESC`,
 			variableIDs,
+			since,
 		).
 		Scan(&rows).Error; err != nil {
 		return latest, err
