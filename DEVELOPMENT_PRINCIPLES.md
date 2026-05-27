@@ -14,6 +14,17 @@ Always prefer configuration-driven behavior over hardcoded business logic:
 - If a new feature needs business-specific data, first ask which configuration object should own it. Add a new configurable mechanism only when the existing ones cannot express the requirement.
 - When migrating old logic, do not keep parallel hardcoded fallback behavior once the config-driven path works.
 
+## Platform Variable Direction
+
+Platform variables must be managed as a full lifecycle, not as raw JSON snippets exposed to ordinary users.
+
+- A user creates a variable by defining what it means, where it comes from, how samples are extracted or transformed, how it is identified, and where it can be referenced.
+- PromQL, labels, extracted values, object identity, dimensions, transforms, display usage, cache policy, and alert usage are parts of the variable lifecycle.
+- JSON/YAML is only the serialized advanced form for import, export, review, migration, and debugging. It must not become the primary product interaction.
+- Avoid designing screens where users must understand internal fields like `display_section`, `field`, or `formatter` before they can safely create a variable.
+- Prefer guided flows based on sample data: run a query, show returned labels/value/timestamp, let the user map them into variable identity, dimensions, value, and usage.
+- Existing fields such as `source_type` and `config` are implementation storage details until the lifecycle model is fully normalized. New work should move toward lifecycle concepts: `identity`, `source`, `extract`, `transform`, `dimensions`, `relations`, `usage`, `display`, and `cache`.
+
 ## Current Ownership Split
 
 - `configs/platform-variables/variable-patches.json`: platform variable definitions and business semantics.

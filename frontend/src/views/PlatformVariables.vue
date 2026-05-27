@@ -92,6 +92,39 @@
 
     <el-dialog v-model="dialogVisible" :title="editing ? '编辑变量' : '新增变量'" width="min(980px, 96vw)">
       <el-form label-width="112px">
+        <div class="lifecycle-panel">
+          <div class="lifecycle-title">变量生命周期</div>
+          <div class="lifecycle-steps">
+            <div class="lifecycle-step">
+              <span class="step-index">1</span>
+              <div>
+                <strong>定义语义</strong>
+                <p>变量 key、名称、值类型和作用对象。</p>
+              </div>
+            </div>
+            <div class="lifecycle-step">
+              <span class="step-index">2</span>
+              <div>
+                <strong>声明来源</strong>
+                <p>PromQL、其他变量、作业聚合、节点健康或调度规则。</p>
+              </div>
+            </div>
+            <div class="lifecycle-step">
+              <span class="step-index">3</span>
+              <div>
+                <strong>提取与转换</strong>
+                <p>从示例样本映射对象主键、值、维度和转换规则。</p>
+              </div>
+            </div>
+            <div class="lifecycle-step">
+              <span class="step-index">4</span>
+              <div>
+                <strong>引用与缓存</strong>
+                <p>被监控模板、作业、节点、告警引用，并按策略采样缓存。</p>
+              </div>
+            </div>
+          </div>
+        </div>
         <div class="form-grid">
           <el-form-item label="Key">
             <el-input v-model="form.key" placeholder="job.health" />
@@ -171,7 +204,10 @@
             <el-switch v-model="form.enabled" />
           </el-form-item>
         </div>
-        <el-form-item label="配置 JSON">
+        <el-form-item label="高级配置">
+          <div class="advanced-config-note">
+            JSON 是生命周期配置的高级落盘形式，用于导入、导出、调试和迁移；普通创建流程应逐步通过来源预览、字段映射和引用配置生成它。
+          </div>
           <el-input v-model="configText" type="textarea" :rows="8" spellcheck="false" />
         </el-form-item>
         <el-form-item v-if="form.source_type === 'promql'" label="提取辅助">
@@ -205,8 +241,14 @@
 
     <el-dialog v-model="previewVisible" title="变量预览" width="min(980px, 96vw)">
       <div v-if="previewTarget" class="variable-explain">
-        <div class="explain-title">{{ previewTarget.key }} 获取逻辑</div>
+        <div class="explain-title">{{ previewTarget.key }} 生命周期</div>
         <div class="explain-text">{{ variableSourceDescription(previewTarget) }}</div>
+        <div class="lifecycle-summary">
+          <div v-for="item in variableLifecycleItems(previewTarget)" :key="item.label" class="lifecycle-summary-item">
+            <span>{{ item.label }}</span>
+            <strong>{{ item.value }}</strong>
+          </div>
+        </div>
         <div class="config-list">
           <div v-for="item in configExplainItems(previewTarget)" :key="item.key" class="config-item">
             <span class="config-key">{{ item.key }}</span>
@@ -648,7 +690,7 @@ function apiErrorMessage(error: unknown, fallback: string) {
 function variableSourceDescription(item: PlatformVariableItem) {
   const section = String(item.config?.display_section || '')
   if (item.source_type === 'job_monitoring' && section === 'job_table') {
-    return '先按作业监控配置执行 job.query.* 查询，聚合出作业明细列表，再从每个 Job 对象读取 config.field 指定的字段。'
+    return '这是作业对象字段变量。当前实现从作业聚合对象读取字段；后续应能追溯到产生该字段的查询变量和聚合规则。'
   }
   if (item.source_type === 'job_monitoring' && section === 'job_query') {
     return '这是作业监控的数据源查询变量，原始查询结果会按 config.kind 匹配聚合规则，再合并到作业明细中。'
@@ -672,6 +714,46 @@ function variableSourceDescription(item: PlatformVariableItem) {
     return '这是调度器规则变量，例如 Slurm 状态枚举、资源判断规则等，供作业监控和告警复用。'
   }
   return '按变量来源类型解析 config，并生成可缓存、可告警、可复用的样本。'
+}
+
+function variableLifecycleItems(item: PlatformVariableItem) {
+  const config = item.config || {}
+  const extractRule = config.extract_rule && typeof config.extract_rule === 'object' ? config.extract_rule as Record<string, unknown> : {}
+  return [
+    { label: '语义', value: `${item.name || item.key} / ${valueTypeText(item.value_type)} / ${item.scope_type || '-'}` },
+    { label: '来源', value: variableSourceSummary(item) },
+    { label: '对象', value: String(extractRule.subject_type || item.scope_type || '-') },
+    { label: '主键', value: String(extractRule.subject_key || config.field || config.key || '-') },
+    { label: '取值', value: String(extractRule.value || config.field || config.query || '-') },
+    { label: '用途', value: variableUsageSummary(item) },
+    { label: '缓存', value: `${item.refresh_seconds || 0}s / ${formatRetention(item.retention_seconds || 0)}` },
+  ]
+}
+
+function variableSourceSummary(item: PlatformVariableItem) {
+  const config = item.config || {}
+  if (item.source_type === 'promql') return config.query ? 'PromQL 查询' : 'PromQL 查询未配置'
+  if (item.source_type === 'transform') return '其他平台变量转换'
+  if (item.source_type === 'job_monitoring') {
+    const section = String(config.display_section || '')
+    if (section === 'job_table') return '作业聚合对象字段'
+    if (section === 'job_query') return '作业查询变量'
+    if (section === 'job_aggregation') return '作业聚合规则'
+    if (section === 'job_support_query') return '作业辅助查询'
+    if (section === 'job_top') return '作业 Top 配置'
+    if (section === 'job_summary') return '作业汇总配置'
+    return '作业监控变量'
+  }
+  return sourceTypeText(item.source_type)
+}
+
+function variableUsageSummary(item: PlatformVariableItem) {
+  const config = item.config || {}
+  const section = String(config.display_section || '')
+  if (section) return section
+  if (item.source_type === 'promql') return '可被监控模板、告警、后台采样引用'
+  if (item.source_type === 'transform') return '可被告警、报表、页面和其他变量引用'
+  return '按引用方配置使用'
 }
 
 function configExplainItems(item: PlatformVariableItem) {
@@ -771,6 +853,68 @@ function formatTime(value?: string) {
   gap: 0 16px;
 }
 
+.lifecycle-panel {
+  margin-bottom: 16px;
+  padding: 14px;
+  border: 1px solid #e4e7ed;
+  border-radius: 8px;
+  background: #fafafa;
+}
+
+.lifecycle-title {
+  margin-bottom: 10px;
+  font-weight: 600;
+  color: #303133;
+}
+
+.lifecycle-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.lifecycle-step {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lifecycle-step strong {
+  display: block;
+  margin-bottom: 2px;
+  color: #303133;
+  font-size: 13px;
+}
+
+.lifecycle-step p {
+  margin: 0;
+  color: #606266;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.step-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #409eff;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.advanced-config-note {
+  width: 100%;
+  margin-bottom: 8px;
+  color: #606266;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
 .rule-helper {
   width: 100%;
   padding: 10px 12px;
@@ -825,6 +969,35 @@ function formatTime(value?: string) {
   margin-bottom: 10px;
 }
 
+.lifecycle-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.lifecycle-summary-item {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  padding: 8px 10px;
+  border: 1px solid #e4e7ed;
+  border-radius: 6px;
+  background: #fff;
+  font-size: 13px;
+}
+
+.lifecycle-summary-item span {
+  color: #909399;
+}
+
+.lifecycle-summary-item strong {
+  color: #303133;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
 .config-list {
   display: grid;
   gap: 6px;
@@ -864,6 +1037,11 @@ function formatTime(value?: string) {
 
 @media (max-width: 760px) {
   .form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .lifecycle-steps,
+  .lifecycle-summary {
     grid-template-columns: 1fr;
   }
 
