@@ -3,7 +3,7 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">平台变量</h1>
-        <p class="page-subtitle">把作业、节点、PromQL 和监控模板结果注册为可复用变量</p>
+        <p class="page-subtitle">统一管理原始查询、转换规则和平台内部数据变量</p>
       </div>
       <el-button type="primary" @click="openCreate">新增变量</el-button>
     </div>
@@ -12,11 +12,13 @@
       <div class="table-toolbar variable-toolbar">
         <el-input v-model="keyword" placeholder="搜索变量" clearable class="keyword-input" @keyup.enter="loadItems" />
         <el-select v-model="sourceType" placeholder="来源" clearable class="filter-select">
-          <el-option label="PromQL" value="promql" />
+          <el-option label="原始 PromQL" value="promql" />
           <el-option label="转换变量" value="transform" />
           <el-option label="作业监控" value="job_monitoring" />
           <el-option label="节点健康" value="node_health" />
           <el-option label="监控表格" value="monitoring_table" />
+          <el-option label="数据源规则" value="datasource" />
+          <el-option label="调度器规则" value="scheduler" />
         </el-select>
         <el-select v-model="valueType" placeholder="值类型" clearable class="filter-select">
           <el-option label="数值" value="number" />
@@ -24,6 +26,7 @@
           <el-option label="布尔" value="bool" />
           <el-option label="枚举" value="enum" />
           <el-option label="表格" value="table" />
+          <el-option label="查询" value="query" />
         </el-select>
         <el-button @click="loadItems">刷新</el-button>
       </div>
@@ -71,11 +74,13 @@
           </el-form-item>
           <el-form-item label="来源">
             <el-select v-model="form.source_type" @change="applySourceDefaults">
-              <el-option label="PromQL" value="promql" />
+              <el-option label="原始 PromQL" value="promql" />
               <el-option label="转换变量" value="transform" />
               <el-option label="作业监控" value="job_monitoring" />
               <el-option label="节点健康" value="node_health" />
               <el-option label="监控表格" value="monitoring_table" />
+              <el-option label="数据源规则" value="datasource" />
+              <el-option label="调度器规则" value="scheduler" />
             </el-select>
           </el-form-item>
           <el-form-item label="值类型">
@@ -85,6 +90,7 @@
               <el-option label="布尔" value="bool" />
               <el-option label="枚举" value="enum" />
               <el-option label="表格" value="table" />
+              <el-option label="查询" value="query" />
             </el-select>
           </el-form-item>
           <el-form-item label="范围">
@@ -119,10 +125,10 @@
         <el-form-item label="配置 JSON">
           <el-input v-model="configText" type="textarea" :rows="8" spellcheck="false" />
         </el-form-item>
-        <el-form-item v-if="form.source_type === 'promql'" label="规则辅助">
+        <el-form-item v-if="form.source_type === 'promql'" label="提取辅助">
           <div class="rule-helper">
             <div class="rule-helper-text">
-              PromQL 返回 metric labels、value、timestamp。extract_rule 用模板把这些样本转换成平台变量样本，例如 <code v-pre>{{ labels.instance|hostname }}</code>、<code v-pre>{{ value }}</code>。
+              原始 PromQL 返回 metric labels、value、timestamp。extract_rule 用模板把这些样本转换成平台变量样本，例如 <code v-pre>{{ labels.instance|hostname }}</code>、<code v-pre>{{ value }}</code>。
             </div>
             <div class="rule-helper-actions">
               <el-button size="small" @click="applyClusterExtractRule">集群变量规则</el-button>
@@ -353,6 +359,14 @@ function applySourceDefaults() {
     form.value_type = 'enum'
     form.scope_type = 'job'
     form.config = { field: 'health', sort: 'cpu', sort_order: 'desc' }
+  } else if (form.source_type === 'datasource') {
+    form.value_type = 'query'
+    form.scope_type = 'cluster'
+    form.config = { display_section: 'datasource_discovery', query: 'up{$selector}' }
+  } else if (form.source_type === 'scheduler') {
+    form.value_type = 'enum'
+    form.scope_type = 'global'
+    form.config = { display_section: 'scheduler_rules', values: ['RUNNING', 'PENDING'] }
   } else {
     form.value_type = 'number'
     form.scope_type = 'node'
@@ -552,7 +566,7 @@ function variableSourceDescription(item: PlatformVariableItem) {
     return '先按作业监控配置执行 job.query.* 查询，聚合出作业明细列表，再从每个 Job 对象读取 config.field 指定的字段。'
   }
   if (item.source_type === 'job_monitoring' && section === 'job_query') {
-    return '这是作业监控的数据源查询变量，PromQL 查询结果会按 config.kind 匹配聚合规则，再合并到作业明细中。'
+    return '这是作业监控的数据源查询变量，原始查询结果会按 config.kind 匹配聚合规则，再合并到作业明细中。'
   }
   if (item.source_type === 'job_monitoring' && section === 'job_aggregation') {
     return '这是作业监控聚合规则变量，config.actions 决定同 kind 查询样本写入 Job 对象的字段、集合或时间。'
@@ -561,10 +575,16 @@ function variableSourceDescription(item: PlatformVariableItem) {
     return '按节点健康模板的列配置查询节点级指标，再从每个节点行读取 config.field 指定的列值。'
   }
   if (item.source_type === 'promql') {
-    return '执行 config.query 中的 PromQL，再按 extract_rule 把返回样本转换成平台变量样本；页面、告警和后台采样都复用同一套规则。'
+    return '执行 config.query 中的原始 PromQL，再按 extract_rule 把返回样本转换成平台变量样本；页面、告警和后台采样都复用同一套规则。'
   }
   if (item.source_type === 'transform') {
     return '读取 config.inputs 指定的平台变量样本，再按 transform_rule 分组、过滤、计算，生成新的平台变量样本。'
+  }
+  if (item.source_type === 'datasource') {
+    return '这是数据源发现或同步规则变量，平台会读取 config.query 等配置生成实际发现查询。'
+  }
+  if (item.source_type === 'scheduler') {
+    return '这是调度器规则变量，例如 Slurm 状态枚举、资源判断规则等，供作业监控和告警复用。'
   }
   return '按变量来源类型解析 config，并生成可缓存、可告警、可复用的样本。'
 }
@@ -578,13 +598,13 @@ function configExplainItems(item: PlatformVariableItem) {
     field: '从聚合后的对象里读取哪个字段，例如 job_id 表示读取作业明细的 job_id 字段。',
     preview_field: '变量预览时优先展示哪个聚合字段。作业查询变量和聚合规则变量通常用它说明预览值来自哪里。',
     formatter: '前端显示格式，例如 bytes、percent、duration、time、integer、list。',
-    query: 'PromQL 查询语句，适用于 PromQL 变量或作业查询变量。',
+    query: '查询语句。原始 PromQL 变量会直接执行；作业、数据源和监控模板变量会按各自规则引用它。',
     extract_rule: 'Prometheus 样本提取规则，声明 subject_type、subject_key、node_key、labels、value 和 filters，把标准 Prometheus 样本转换成平台变量样本。',
     inputs: '转换变量的输入变量列表。每项包含 key、alias、required，规则表达式用 alias 引用输入值。',
     transform_rule: '平台变量转换规则，支持 group_by、filters、value、rules、status_rules、labels、lookup；输入支持 aggregate，表达式支持 sum/avg/min/max/count/fallback。',
-    node_query: '节点详情场景使用的 PromQL 查询语句。',
+    node_query: '节点详情场景使用的查询语句。',
     kind: '作业监控处理类型。job_query 和 job_aggregation 使用同一个 kind 关联查询来源和聚合规则。',
-    actions: '作业聚合动作列表，例如 set_number 写入数值字段，collect_label 收集标签，touch 标记作业被观测到。',
+    actions: '作业聚合动作列表，例如 set_field 写入字段，collect_from_label 收集标签，touch 标记作业被观测到。',
     block_key: '监控模板 block 的稳定 key，用于把旧模板或展示块匹配到该变量。',
     column_type: '节点健康列或监控块的展示类型，例如 stat、status、line_chart。',
     ttl_seconds: '该字段单独的缓存保鲜时间，适合 IPMI 这类低频采集指标。',
@@ -611,11 +631,19 @@ function previewValue(row: PlatformVariablePreviewSample) {
 }
 
 function sourceTypeText(value: string) {
-  return ({ promql: 'PromQL', transform: '转换变量', job_monitoring: '作业监控', node_health: '节点健康', monitoring_table: '监控表格' } as Record<string, string>)[value] || value
+  return ({
+    promql: '原始 PromQL',
+    transform: '转换变量',
+    job_monitoring: '作业监控',
+    node_health: '节点健康',
+    monitoring_table: '监控表格',
+    datasource: '数据源规则',
+    scheduler: '调度器规则',
+  } as Record<string, string>)[value] || value
 }
 
 function valueTypeText(value: string) {
-  return ({ number: '数值', string: '文本', bool: '布尔', enum: '枚举', table: '表格' } as Record<string, string>)[value] || value
+  return ({ number: '数值', string: '文本', bool: '布尔', enum: '枚举', table: '表格', query: '查询' } as Record<string, string>)[value] || value
 }
 
 function formatRetention(seconds: number) {

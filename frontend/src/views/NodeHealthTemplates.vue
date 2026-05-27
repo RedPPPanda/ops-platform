@@ -24,7 +24,7 @@
                       <el-table-column prop="unit" label="单位" width="90" sortable />
                       <el-table-column prop="variable_key" label="平台变量" width="210" sortable />
                       <el-table-column prop="ttl_seconds" label="缓存(秒)" width="100" sortable />
-                      <el-table-column prop="query" label="PromQL" min-width="420" show-overflow-tooltip />
+                      <el-table-column prop="query" label="查询语句" min-width="420" show-overflow-tooltip />
                     </el-table>
                   </div>
                 </template>
@@ -118,7 +118,7 @@
                   <el-input-number v-model="row.ttl_seconds" :min="0" :max="86400" controls-position="right" />
                 </template>
               </el-table-column>
-              <el-table-column label="PromQL" min-width="420">
+              <el-table-column label="查询语句" min-width="420">
                 <template #default="{ row }"><el-input v-model="row.query" type="textarea" :rows="2" /></template>
               </el-table-column>
               <el-table-column label="操作" width="86" fixed="right">

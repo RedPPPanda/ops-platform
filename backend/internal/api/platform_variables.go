@@ -96,6 +96,8 @@ var platformVariableSources = map[string]platformVariableSource{
 	"job_monitoring":   jobMonitoringVariableSource{},
 	"node_health":      nodeHealthVariableSource{},
 	"monitoring_table": nodeHealthVariableSource{},
+	"datasource":       configRuleVariableSource{},
+	"scheduler":        configRuleVariableSource{},
 }
 
 func ListPlatformVariables(c *gin.Context) {
@@ -1290,7 +1292,7 @@ func platformVariablePreviewSamplesToModels(variable models.PlatformVariable, sa
 
 func validPlatformVariableValueType(value string) bool {
 	switch value {
-	case "number", "string", "bool", "enum", "table":
+	case "number", "string", "bool", "enum", "table", "query":
 		return true
 	default:
 		return false
@@ -1708,6 +1710,34 @@ func (nodeHealthVariableSource) Preview(ctx context.Context, variable models.Pla
 		samples = append(samples, platformVariableSample(variable, &clusterID, &row.NodeID, "node", row.Hostname, labels, value.Value, text, nil, observedAt))
 	}
 	return samples, defaultPlatformVariablePreviewColumns(), nil
+}
+
+type configRuleVariableSource struct{}
+
+func (configRuleVariableSource) Preview(ctx context.Context, variable models.PlatformVariable, opts platformVariablePreviewOptions) ([]PlatformVariablePreviewSample, []PlatformVariablePreviewColumn, error) {
+	observedAt := time.Now()
+	sample := PlatformVariablePreviewSample{
+		SubjectType: defaultString(variable.ScopeType, "global"),
+		SubjectKey:  variable.Key,
+		ValueString: configRulePreviewValue(variable),
+		Labels:      models.JSONB{"source_type": variable.SourceType, "display_section": configString(variable.Config, "display_section", "")},
+		Status:      "normal",
+		ObservedAt:  observedAt,
+	}
+	return []PlatformVariablePreviewSample{sample}, defaultPlatformVariablePreviewColumns(), nil
+}
+
+func configRulePreviewValue(variable models.PlatformVariable) string {
+	if query := configString(variable.Config, "query", ""); query != "" {
+		return query
+	}
+	if values := configStringList(variable.Config, "values"); len(values) > 0 {
+		return strings.Join(values, ", ")
+	}
+	if section := configString(variable.Config, "display_section", ""); section != "" {
+		return section
+	}
+	return variable.Key
 }
 
 func variableClusterMonitoringContext(clusterID *uint) (models.Cluster, models.DataSource, models.JSONB, error) {

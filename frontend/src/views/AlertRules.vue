@@ -3,7 +3,7 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">告警规则</h1>
-        <p class="page-subtitle">支持 PromQL 和平台变量两类规则，平台变量可复用作业、节点、监控模板的采样数据</p>
+        <p class="page-subtitle">优先使用平台变量规则；保留原始 PromQL 作为底层数据源查询能力</p>
       </div>
       <el-space>
         <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
@@ -27,7 +27,7 @@
           <el-table-column prop="key" label="标识" min-width="130" />
           <el-table-column label="类型" width="110">
             <template #default="{ row }">
-              <el-tag :type="row.rule_type === 'variable' ? 'success' : 'info'">{{ row.rule_type === 'variable' ? '平台变量' : 'PromQL' }}</el-tag>
+              <el-tag :type="row.rule_type === 'variable' ? 'success' : 'info'">{{ row.rule_type === 'variable' ? '平台变量' : '原始 PromQL' }}</el-tag>
             </template>
           </el-table-column>
           <el-table-column label="来源" min-width="190">
@@ -125,7 +125,7 @@
         <el-form-item v-if="form.scope_type === 'label'" label="标签选择">
           <el-input v-model="selectorText" type="textarea" :rows="4" placeholder='{"role":"gpu"}' />
         </el-form-item>
-        <el-form-item v-if="form.rule_type === 'promql'" label="PromQL">
+        <el-form-item v-if="form.rule_type === 'promql'" label="原始 PromQL">
           <el-input v-model="form.query" type="textarea" :rows="4" />
         </el-form-item>
         <el-form-item v-if="form.rule_type === 'variable'" label="分组配置">
@@ -174,7 +174,7 @@ const selectorText = ref('{}')
 const groupByText = ref('{}')
 const ruleTypeOptions = [
   { label: '平台变量', value: 'variable' },
-  { label: 'PromQL', value: 'promql' },
+  { label: '原始 PromQL', value: 'promql' },
 ]
 const scopeOptions = [
   { label: '全局', value: 'global' },

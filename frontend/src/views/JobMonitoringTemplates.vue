@@ -164,7 +164,7 @@
                   <el-table-column prop="title" label="名称" width="190">
                     <template #default="{ row }"><el-input v-model="row.title" :disabled="Boolean(row.variable_key)" @input="syncVisualToJSON" /></template>
                   </el-table-column>
-                  <el-table-column prop="query" label="PromQL" width="560">
+                  <el-table-column prop="query" label="查询语句" width="560">
                     <template #default="{ row }"><el-input v-model="row.query" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" :disabled="Boolean(row.variable_key)" @input="syncVisualToJSON" /></template>
                   </el-table-column>
                   <el-table-column prop="description" label="说明" width="260">

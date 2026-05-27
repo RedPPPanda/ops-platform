@@ -44,8 +44,8 @@
                       <el-table-column prop="title" label="名称" width="150" sortable />
                       <el-table-column prop="type" label="类型" width="100" sortable />
                       <el-table-column prop="unit" label="单位" width="90" sortable />
-                      <el-table-column prop="query" label="PromQL" min-width="360" show-overflow-tooltip />
-                      <el-table-column prop="node_query" label="节点 PromQL" min-width="360" show-overflow-tooltip />
+                      <el-table-column prop="query" label="查询语句" min-width="360" show-overflow-tooltip />
+                      <el-table-column prop="node_query" label="节点查询" min-width="360" show-overflow-tooltip />
                       <el-table-column label="诊断" width="90" fixed="right">
                         <template #default="{ row: item }">
                           <el-button v-if="item.query && item.type !== 'table'" size="small" @click="openDiagnose(row, item)">测试</el-button>
@@ -173,7 +173,7 @@
                     </div>
                   </template>
                 </el-table-column>
-                <el-table-column label="PromQL / 查询配置" min-width="320">
+                <el-table-column label="查询语句 / 查询配置" min-width="320">
                   <template #default="{ row }">
                     <el-input
                       v-if="row.display_type !== 'table'"
@@ -195,7 +195,7 @@
                     />
                   </template>
                 </el-table-column>
-                <el-table-column label="节点 PromQL / 表格列" min-width="280">
+                <el-table-column label="节点查询 / 表格列" min-width="280">
                   <template #default="{ row }">
                     <el-input
                       v-if="row.display_type !== 'table'"
@@ -316,7 +316,7 @@
           <span>最近样本：{{ formatTime(diagnoseResult.latest_at) }}</span>
         </div>
         <el-alert v-if="diagnoseResult.message" :title="diagnoseResult.message" :type="diagnoseResult.status === 'error' ? 'error' : 'warning'" show-icon :closable="false" />
-        <div class="preview-heading">渲染后的 PromQL</div>
+        <div class="preview-heading">渲染后的查询语句</div>
         <el-input :model-value="diagnoseResult.rendered_query" type="textarea" :rows="3" readonly />
         <div class="preview-heading">样本预览</div>
         <el-table :data="diagnoseResult.samples || []" size="small" border>
