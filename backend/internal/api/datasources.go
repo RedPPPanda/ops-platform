@@ -623,7 +623,7 @@ func prometheusClusterQuery(config models.JSONB, clusterCode string) string {
 	clusterLabel := metricLabelName(config, "cluster", "cluster")
 
 	if statusQuery == "" || statusQuery == "up" {
-		return defaultPrometheusDiscoveryQuery(clusterLabel, clusterCode)
+		return prometheusDiscoveryQueryFromVariables(config, clusterCode, clusterLabel)
 	}
 	if strings.Contains(statusQuery, "$cluster") {
 		return strings.ReplaceAll(statusQuery, "$cluster", clusterCode)
@@ -633,6 +633,36 @@ func prometheusClusterQuery(config models.JSONB, clusterCode string) string {
 	}
 
 	return fmt.Sprintf(`%s{%s="%s"}`, statusQuery, clusterLabel, clusterCode)
+}
+
+func prometheusDiscoveryQueryFromVariables(config models.JSONB, clusterCode string, clusterLabel string) string {
+	var variables []models.PlatformVariable
+	err := database.DB.
+		Where("enabled = ? AND source_type = ? AND config->>'display_section' = ?", true, "datasource", "datasource_discovery").
+		Order("(config->>'display_order')::int ASC, priority ASC, id ASC").
+		Find(&variables).Error
+	if err != nil || len(variables) == 0 {
+		return defaultPrometheusDiscoveryQuery(clusterLabel, clusterCode)
+	}
+	parts := make([]string, 0, len(variables))
+	for _, variable := range variables {
+		query := configString(variable.Config, "query", "")
+		if query == "" || !configBool(variable.Config, "display_enabled", true) {
+			continue
+		}
+		rendered := renderMetricQueryWithVariables(query, map[string]string{
+			"cluster":       clusterCode,
+			"cluster_label": clusterLabel,
+			"selector":      fmt.Sprintf(`%s="%s"`, clusterLabel, escapePrometheusLabelValue(clusterCode)),
+		})
+		if strings.TrimSpace(rendered) != "" {
+			parts = append(parts, "("+rendered+")")
+		}
+	}
+	if len(parts) == 0 {
+		return defaultPrometheusDiscoveryQuery(clusterLabel, clusterCode)
+	}
+	return strings.Join(parts, " or ")
 }
 
 func defaultPrometheusDiscoveryQuery(clusterLabel string, clusterCode string) string {

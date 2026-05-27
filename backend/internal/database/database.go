@@ -359,6 +359,7 @@ func builtinPlatformVariableConfigPatches() []platformVariableConfigPatch {
 	patches = append(patches, jobSupportQueryVariablePatches()...)
 	patches = append(patches, jobTopVariablePatches()...)
 	patches = append(patches, jobSummaryVariablePatches()...)
+	patches = append(patches, dataSourceDiscoveryVariablePatches()...)
 	patches = append(patches, nodeExtPlatformVariablePatches()...)
 	patches = append(patches, monitoringBlockVariablePatches()...)
 	return patches
@@ -766,6 +767,47 @@ func jobSummaryVariablePatches() []platformVariableConfigPatch {
 				"op":              item.op,
 				"field":           item.field,
 				"value":           item.value,
+			},
+		})
+	}
+	return patches
+}
+
+func dataSourceDiscoveryVariablePatches() []platformVariableConfigPatch {
+	items := []struct {
+		key         string
+		name        string
+		query       string
+		order       int
+		description string
+	}{
+		{"datasource.discovery.up", "Prometheus up 发现", `up{$selector}`, 1000, "通过 Prometheus up 指标发现 exporter 目标。"},
+		{"datasource.discovery.node_ext", "node_ext 节点发现", `node_ext_exporter_collector_up{site="$cluster"} * 0 + 1`, 1001, "通过 node_ext exporter 发现节点。"},
+		{"datasource.discovery.nvidia_smi", "NVIDIA SMI 节点发现", `nvidia_smi_utilization_gpu_ratio{$selector} * 0 + 1`, 1002, "通过 NVIDIA SMI 指标发现 GPU 节点。"},
+		{"datasource.discovery.ipmi_power", "IPMI 功耗节点发现", `ipmi_power_watts{$selector} * 0 + 1`, 1003, "通过 IPMI 功耗指标发现 BMC 采集目标。"},
+		{"datasource.discovery.ipmi_total_power", "IPMI 总功耗节点发现", `ipmi_total_power_watts{$selector} * 0 + 1`, 1004, "通过 IPMI 总功耗指标发现 BMC 采集目标。"},
+		{"datasource.discovery.gpfs_read", "GPFS 读节点发现", `gpfs_api_node_read_bps{$selector} * 0 + 1`, 1005, "通过旧 GPFS 节点读取指标发现存储节点。"},
+		{"datasource.discovery.gpfs_write", "GPFS 写节点发现", `gpfs_api_node_write_bps{$selector} * 0 + 1`, 1006, "通过旧 GPFS 节点写入指标发现存储节点。"},
+		{"datasource.discovery.cluster_ext_gpfs_node_read", "cluster_ext GPFS 节点读发现", `cluster_ext_gpfs_api_node_read_bps{site="$cluster"} * 0 + 1`, 1007, "通过 cluster_ext GPFS 节点读取指标发现存储节点。"},
+		{"datasource.discovery.cluster_ext_gpfs_node_write", "cluster_ext GPFS 节点写发现", `cluster_ext_gpfs_api_node_write_bps{site="$cluster"} * 0 + 1`, 1008, "通过 cluster_ext GPFS 节点写入指标发现存储节点。"},
+	}
+	patches := make([]platformVariableConfigPatch, 0, len(items))
+	for _, item := range items {
+		patches = append(patches, platformVariableConfigPatch{
+			Key:              item.key,
+			Name:             item.name,
+			SourceType:       "datasource",
+			ValueType:        "query",
+			ScopeType:        "cluster",
+			Priority:         item.order,
+			Description:      item.description,
+			RefreshSeconds:   300,
+			RetentionSeconds: 7 * 24 * 3600,
+			Config: models.JSONB{
+				"display_section": "datasource_discovery",
+				"display_order":   item.order,
+				"display_enabled": true,
+				"query":           item.query,
 			},
 		})
 	}
