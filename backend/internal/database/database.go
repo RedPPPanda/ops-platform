@@ -358,6 +358,7 @@ func builtinPlatformVariableConfigPatches() []platformVariableConfigPatch {
 	patches = append(patches, jobAggregationRuleVariablePatches()...)
 	patches = append(patches, jobSupportQueryVariablePatches()...)
 	patches = append(patches, jobTopVariablePatches()...)
+	patches = append(patches, jobSummaryVariablePatches()...)
 	patches = append(patches, nodeExtPlatformVariablePatches()...)
 	patches = append(patches, monitoringBlockVariablePatches()...)
 	return patches
@@ -710,6 +711,61 @@ func jobTopVariablePatches() []platformVariableConfigPatch {
 				"sort_by":         item.sortBy,
 				"limit":           5,
 				"positive_only":   item.positiveOnly,
+			},
+		})
+	}
+	return patches
+}
+
+func jobSummaryVariablePatches() []platformVariableConfigPatch {
+	items := []struct {
+		key         string
+		name        string
+		target      string
+		op          string
+		field       string
+		value       string
+		valueType   string
+		unit        string
+		order       int
+		description string
+	}{
+		{"job.summary.running_jobs", "运行作业数", "running_jobs", "count", "", "", "number", "count", 350, "作业监控顶部运行作业数。"},
+		{"job.summary.active_users", "活跃用户数", "active_users", "unique_count", "users", "", "number", "count", 351, "作业监控顶部活跃用户数。"},
+		{"job.summary.total_cpu", "CPU 使用核数合计", "total_cpu", "sum", "cpu", "", "number", "cores", 352, "作业实际 CPU 使用核数合计。"},
+		{"job.summary.total_allocated_cpu", "申请 CPU 合计", "total_allocated_cpu", "sum", "allocated_cpu", "", "number", "cores", 353, "作业申请 CPU 合计。"},
+		{"job.summary.total_memory", "内存合计", "total_memory", "sum", "memory", "", "number", "B", 354, "作业内存使用合计。"},
+		{"job.summary.total_read_bps", "读取速率合计", "total_read_bps", "sum", "read_bps", "", "number", "B/s", 355, "作业读取速率合计。"},
+		{"job.summary.total_write_bps", "写入速率合计", "total_write_bps", "sum", "write_bps", "", "number", "B/s", 356, "作业写入速率合计。"},
+		{"job.summary.total_processes", "进程数合计", "total_processes", "sum", "processes", "", "number", "count", 357, "作业进程数合计。"},
+		{"job.summary.total_allocated_gpu", "申请 GPU 合计", "total_allocated_gpu", "sum", "allocated_gpu", "", "number", "count", 358, "作业申请 GPU 合计。"},
+		{"job.summary.total_gpu_memory", "GPU 显存合计", "total_gpu_memory", "sum", "gpu_memory", "", "number", "B", 359, "作业 GPU 显存合计。"},
+		{"job.summary.total_gpu_processes", "GPU 进程合计", "total_gpu_processes", "sum", "gpu_processes", "", "number", "count", 360, "作业 GPU 进程数合计。"},
+		{"job.summary.idle_jobs", "疑似闲置作业数", "idle_jobs", "count_eq", "health", "idle", "number", "count", 361, "健康状态为 idle 的作业数。"},
+		{"job.summary.overloaded_jobs", "疑似超额作业数", "overloaded_jobs", "count_eq", "health", "overloaded", "number", "count", 362, "健康状态为 overloaded 的作业数。"},
+		{"job.summary.unbounded_memory_jobs", "未限制内存作业数", "unbounded_memory_jobs", "count_false", "memory_limit_set", "", "number", "count", 363, "未设置内存限制的作业数。"},
+	}
+	patches := make([]platformVariableConfigPatch, 0, len(items))
+	for _, item := range items {
+		patches = append(patches, platformVariableConfigPatch{
+			Key:              item.key,
+			Name:             item.name,
+			SourceType:       "job_monitoring",
+			ValueType:        item.valueType,
+			ScopeType:        "job",
+			Unit:             item.unit,
+			Priority:         item.order,
+			Description:      item.description,
+			RefreshSeconds:   60,
+			RetentionSeconds: 7 * 24 * 3600,
+			Config: models.JSONB{
+				"display_section": "job_summary",
+				"display_order":   item.order,
+				"display_enabled": true,
+				"target":          item.target,
+				"op":              item.op,
+				"field":           item.field,
+				"value":           item.value,
 			},
 		})
 	}
