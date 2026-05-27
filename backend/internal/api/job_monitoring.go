@@ -1248,7 +1248,7 @@ func defaultJobMonitoringFieldDefinitions() []JobMonitoringFieldDefinition {
 		if field == "" {
 			continue
 		}
-		if configString(variable.Config, "query", "") != "" || jsonArrayConfigLen(variable.Config, "actions") > 0 || configBool(variable.Config, "derived_field", false) {
+		if configString(variable.Config, "query", "") != "" || jsonArrayConfigLen(variable.Config, "actions") > 0 || configBool(variable.Config, "derived_field", false) || configString(variable.Config, "target", "") != "" || configString(variable.Config, "op", "") != "" {
 			continue
 		}
 		key := strings.TrimSpace(variable.Key)

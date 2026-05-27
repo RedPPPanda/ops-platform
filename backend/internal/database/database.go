@@ -473,6 +473,7 @@ type metricTemplateVariableLookup struct {
 	byBlockKey           map[string]models.PlatformVariable
 	byQuery              map[string]models.PlatformVariable
 	jobColumnByKey       map[string]models.PlatformVariable
+	jobColumnByTitle     map[string]models.PlatformVariable
 	jobAggregationByKind map[string]models.PlatformVariable
 	jobQueryByKind       map[string]models.PlatformVariable
 	jobQueryByQuery      map[string]models.PlatformVariable
@@ -483,6 +484,7 @@ func metricTemplateVariableIndex() (metricTemplateVariableLookup, error) {
 		byBlockKey:           map[string]models.PlatformVariable{},
 		byQuery:              map[string]models.PlatformVariable{},
 		jobColumnByKey:       map[string]models.PlatformVariable{},
+		jobColumnByTitle:     map[string]models.PlatformVariable{},
 		jobAggregationByKind: map[string]models.PlatformVariable{},
 		jobQueryByKind:       map[string]models.PlatformVariable{},
 		jobQueryByQuery:      map[string]models.PlatformVariable{},
@@ -494,9 +496,12 @@ func metricTemplateVariableIndex() (metricTemplateVariableLookup, error) {
 	for _, variable := range variables {
 		config := ensureModelJSONB(variable.Config)
 		if variable.SourceType == "job_monitoring" && variable.ScopeType == "job" {
-			if field := stringValue(config["field"]); field != "" && stringValue(config["query"]) == "" && !hasList(config, "actions") && stringValue(config["derived_field"]) != "true" {
+			if field := stringValue(config["field"]); field != "" && stringValue(config["query"]) == "" && !hasList(config, "actions") && stringValue(config["derived_field"]) != "true" && stringValue(config["target"]) == "" && stringValue(config["op"]) == "" {
 				index.jobColumnByKey[field] = variable
 				index.jobColumnByKey[variable.Key] = variable
+				if variable.Name != "" {
+					index.jobColumnByTitle[variable.Name] = variable
+				}
 			}
 		}
 		if variable.SourceType == "job_monitoring" && hasList(config, "actions") {
@@ -678,8 +683,13 @@ func metricTemplateJobColumnsPreferVariables(raw any, variableIndex metricTempla
 			nextColumn[key] = value
 		}
 		variableKey := strings.TrimSpace(stringValue(nextColumn["variable_key"]))
-		if variableKey == "" {
+		_, variableKeyIsColumn := variableIndex.jobColumnByKey[variableKey]
+		if variableKey == "" || !variableKeyIsColumn {
 			if variable, matched := variableIndex.jobColumnByKey[strings.TrimSpace(stringValue(nextColumn["key"]))]; matched {
+				variableKey = variable.Key
+				nextColumn["variable_key"] = variable.Key
+				changed = true
+			} else if variable, matched := variableIndex.jobColumnByTitle[strings.TrimSpace(stringValue(nextColumn["title"]))]; matched {
 				variableKey = variable.Key
 				nextColumn["variable_key"] = variable.Key
 				changed = true
