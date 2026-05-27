@@ -226,6 +226,41 @@
             <el-form-item v-if="lifecycle.sourceType === 'promql' || lifecycle.sourceType === 'job_query'" label="PromQL">
               <el-input v-model="lifecycle.query" type="textarea" :rows="3" placeholder="输入 PromQL 后点击预览，用样本标签配置提取规则" @input="syncLifecycleToForm" />
             </el-form-item>
+            <div v-if="lifecycle.sourceType === 'promql'" class="sample-mapper">
+              <div class="sample-mapper-header">
+                <div>
+                  <strong>样本映射</strong>
+                  <p>先预览 Prometheus 样本，再从 labels/value/timestamp 中选择对象主键、变量值和维度。</p>
+                </div>
+                <el-button size="small" :loading="mappingPreviewing" @click="runMappingPreview">预览样本</el-button>
+              </div>
+              <el-alert
+                v-if="mappingMessage"
+                class="mapping-message"
+                :title="mappingMessage"
+                :type="mappingError ? 'warning' : 'info'"
+                show-icon
+                :closable="false"
+              />
+              <div v-if="mappingSamples.length" class="mapping-content">
+                <div class="mapping-actions">
+                  <el-button size="small" @click="setLifecycleValuePath('value')">值使用 sample value</el-button>
+                  <el-button size="small" @click="setLifecycleValuePath('timestamp')">值使用 timestamp</el-button>
+                </div>
+                <el-table :data="mappingLabelRows" border size="small" max-height="280">
+                  <el-table-column prop="label" label="Label" min-width="150" />
+                  <el-table-column prop="value" label="示例值" min-width="180" show-overflow-tooltip />
+                  <el-table-column label="映射为" min-width="360">
+                    <template #default="{ row }">
+                      <el-button size="small" @click="setLifecycleSubjectKey(row.label)">对象主键</el-button>
+                      <el-button size="small" @click="setLifecycleValuePath(`labels.${row.label}`)">变量值</el-button>
+                      <el-button size="small" @click="setLifecycleNodeKey(row.label)">节点主键</el-button>
+                      <el-button size="small" @click="addLifecycleDimension(row.label)">维度</el-button>
+                    </template>
+                  </el-table-column>
+                </el-table>
+              </div>
+            </div>
             <div v-if="lifecycle.sourceType === 'transform'" class="form-grid">
               <el-form-item label="输入变量">
                 <el-input v-model="lifecycle.inputsText" type="textarea" :rows="4" placeholder='[{"key":"job.cpu","alias":"cpu","required":true}]' @input="syncLifecycleToForm" />
@@ -400,7 +435,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getClusters, type ClusterItem } from '../api/assets'
 import { getDataSources, type DataSourceItem } from '../api/datasources'
@@ -445,6 +480,10 @@ const configText = ref('{}')
 const dimensionsText = ref('{}')
 const lockFieldsText = ref('{}')
 const activeLifecycleTab = ref<'source' | 'extract' | 'usage' | 'advanced'>('source')
+const mappingPreviewing = ref(false)
+const mappingSamples = ref<PlatformVariablePreviewSample[]>([])
+const mappingMessage = ref('')
+const mappingError = ref(false)
 
 interface VariableLifecycleForm {
   sourceType: string
@@ -468,6 +507,14 @@ interface VariableLifecycleForm {
 }
 
 const lifecycle = reactive<VariableLifecycleForm>(defaultLifecycle())
+
+const mappingLabelRows = computed(() => {
+  const sample = mappingSamples.value[0]
+  const labels = sample?.labels && typeof sample.labels === 'object' ? sample.labels : {}
+  return Object.entries(labels)
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([label, value]) => ({ label, value: stringifyConfigValue(value) }))
+})
 
 const categoryOptions = [
   { label: '作业', value: 'job' },
@@ -576,6 +623,7 @@ async function loadItems() {
 
 function openCreate() {
   editing.value = null
+  resetMappingPreview()
   Object.assign(form, defaultForm())
   Object.assign(lifecycle, lifecycleFromVariable(form))
   syncLifecycleToForm()
@@ -590,6 +638,7 @@ function openEdit(item: PlatformVariableItem) {
     return
   }
   editing.value = item
+  resetMappingPreview()
   Object.assign(form, {
     ...item,
     data_source_id: item.data_source_id || undefined,
@@ -600,6 +649,12 @@ function openEdit(item: PlatformVariableItem) {
   syncTextFromForm()
   activeLifecycleTab.value = 'source'
   dialogVisible.value = true
+}
+
+function resetMappingPreview() {
+  mappingSamples.value = []
+  mappingMessage.value = ''
+  mappingError.value = false
 }
 
 function lifecycleFromVariable(item: PlatformVariablePayload | PlatformVariableItem): VariableLifecycleForm {
@@ -1029,6 +1084,66 @@ async function previewDraft() {
   }
 }
 
+async function runMappingPreview() {
+  if (lifecycle.sourceType !== 'promql') return
+  mappingPreviewing.value = true
+  try {
+    syncLifecycleToForm()
+    const response = await previewPlatformVariableDraft({
+      variable: form,
+      cluster_id: previewClusterID.value,
+      limit: Math.min(previewLimit.value || 20, 20),
+    })
+    mappingSamples.value = response.samples
+    mappingMessage.value = response.message || emptyPreviewMessage(response.samples.length)
+    mappingError.value = false
+  } catch (error) {
+    mappingSamples.value = []
+    mappingMessage.value = apiErrorMessage(error, '预览样本失败')
+    mappingError.value = true
+  } finally {
+    mappingPreviewing.value = false
+  }
+}
+
+function setLifecycleSubjectKey(label: string) {
+  lifecycle.subjectKey = `labels.${label}`
+  if (!lifecycle.subjectType) lifecycle.subjectType = inferredSubjectType(label)
+  syncLifecycleToForm()
+}
+
+function setLifecycleValuePath(path: string) {
+  lifecycle.valuePath = path
+  syncLifecycleToForm()
+}
+
+function setLifecycleNodeKey(label: string) {
+  lifecycle.nodeKey = label === 'instance' ? 'labels.instance|hostname' : `labels.${label}`
+  syncLifecycleToForm()
+}
+
+function addLifecycleDimension(label: string) {
+  const labels = parseJSONValue<Record<string, unknown>>(lifecycle.labelsText, {})
+  const key = dimensionKeyFromLabel(label)
+  labels[key] = `labels.${label}`
+  lifecycle.labelsText = JSON.stringify(labels, null, 2)
+  syncLifecycleToForm()
+}
+
+function inferredSubjectType(label: string) {
+  if (label.includes('job')) return 'job'
+  if (label === 'instance' || label.includes('node') || label.includes('host')) return 'node'
+  if (label === 'site' || label === 'cluster') return 'cluster'
+  return lifecycle.subjectType || form.scope_type || 'global'
+}
+
+function dimensionKeyFromLabel(label: string) {
+  if (label === 'site') return 'cluster'
+  if (label === 'instance') return 'instance'
+  if (label === 'jobid') return 'job_id'
+  return label
+}
+
 async function runPreview() {
   if (!previewTarget.value) return
   previewing.value = true
@@ -1287,6 +1402,50 @@ function formatTime(value?: string) {
   color: #606266;
   font-size: 13px;
   line-height: 1.6;
+}
+
+.sample-mapper {
+  margin-bottom: 16px;
+  padding: 12px;
+  border: 1px solid #e4e7ed;
+  border-radius: 8px;
+  background: #fafafa;
+}
+
+.sample-mapper-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.sample-mapper-header strong {
+  display: block;
+  margin-bottom: 3px;
+  color: #303133;
+}
+
+.sample-mapper-header p {
+  margin: 0;
+  color: #606266;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.mapping-message {
+  margin-bottom: 10px;
+}
+
+.mapping-content {
+  display: grid;
+  gap: 10px;
+}
+
+.mapping-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .rule-helper {
