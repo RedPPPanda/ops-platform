@@ -204,12 +204,110 @@
             <el-switch v-model="form.enabled" />
           </el-form-item>
         </div>
-        <el-form-item label="高级配置">
-          <div class="advanced-config-note">
-            JSON 是生命周期配置的高级落盘形式，用于导入、导出、调试和迁移；普通创建流程应逐步通过来源预览、字段映射和引用配置生成它。
-          </div>
-          <el-input v-model="configText" type="textarea" :rows="8" spellcheck="false" />
-        </el-form-item>
+        <el-tabs v-model="activeLifecycleTab" class="lifecycle-editor">
+          <el-tab-pane label="来源" name="source">
+            <div class="form-grid">
+              <el-form-item label="来源类型">
+                <el-select v-model="lifecycle.sourceType" @change="syncLifecycleToForm">
+                  <el-option label="PromQL 查询" value="promql" />
+                  <el-option label="其他变量转换" value="transform" />
+                  <el-option label="作业对象字段" value="job_field" />
+                  <el-option label="作业查询变量" value="job_query" />
+                  <el-option label="作业聚合规则" value="job_aggregation" />
+                  <el-option label="节点健康变量" value="node_health" />
+                  <el-option label="数据源规则" value="datasource" />
+                  <el-option label="调度器规则" value="scheduler" />
+                </el-select>
+              </el-form-item>
+              <el-form-item label="对象类型">
+                <el-input v-model="lifecycle.subjectType" placeholder="job/node/cluster" @input="syncLifecycleToForm" />
+              </el-form-item>
+            </div>
+            <el-form-item v-if="lifecycle.sourceType === 'promql' || lifecycle.sourceType === 'job_query'" label="PromQL">
+              <el-input v-model="lifecycle.query" type="textarea" :rows="3" placeholder="输入 PromQL 后点击预览，用样本标签配置提取规则" @input="syncLifecycleToForm" />
+            </el-form-item>
+            <div v-if="lifecycle.sourceType === 'transform'" class="form-grid">
+              <el-form-item label="输入变量">
+                <el-input v-model="lifecycle.inputsText" type="textarea" :rows="4" placeholder='[{"key":"job.cpu","alias":"cpu","required":true}]' @input="syncLifecycleToForm" />
+              </el-form-item>
+              <el-form-item label="转换规则">
+                <el-input v-model="lifecycle.transformRuleText" type="textarea" :rows="4" placeholder='{"value":"cpu / allocated_cpu * 100"}' @input="syncLifecycleToForm" />
+              </el-form-item>
+            </div>
+            <div v-if="lifecycle.sourceType === 'job_aggregation'" class="form-grid">
+              <el-form-item label="Kind">
+                <el-input v-model="lifecycle.kind" placeholder="cpu/info/gpu" @input="syncLifecycleToForm" />
+              </el-form-item>
+              <el-form-item label="聚合动作">
+                <el-input v-model="lifecycle.actionsText" type="textarea" :rows="4" placeholder='[{"op":"set_field","target":"cpu"}]' @input="syncLifecycleToForm" />
+              </el-form-item>
+            </div>
+          </el-tab-pane>
+          <el-tab-pane label="提取" name="extract">
+            <div class="form-grid">
+              <el-form-item label="对象主键">
+                <el-input v-model="lifecycle.subjectKey" placeholder="labels.job_id / {{labels.job_id}}" @input="syncLifecycleToForm" />
+              </el-form-item>
+              <el-form-item label="取值">
+                <el-input v-model="lifecycle.valuePath" placeholder="value / labels.job_id / field name" @input="syncLifecycleToForm" />
+              </el-form-item>
+              <el-form-item label="字段">
+                <el-input v-model="lifecycle.field" placeholder="job_id / cpu_usage" @input="syncLifecycleToForm" />
+              </el-form-item>
+              <el-form-item label="节点主键">
+                <el-input v-model="lifecycle.nodeKey" placeholder="labels.instance|hostname" @input="syncLifecycleToForm" />
+              </el-form-item>
+            </div>
+            <el-form-item label="维度映射">
+              <el-input v-model="lifecycle.labelsText" type="textarea" :rows="4" placeholder='{"cluster":"labels.site","user":"labels.user"}' @input="syncLifecycleToForm" />
+            </el-form-item>
+            <el-form-item label="过滤规则">
+              <el-input v-model="lifecycle.filtersText" type="textarea" :rows="3" placeholder='[{"label":"state","operator":"=","value":"RUNNING"}]' @input="syncLifecycleToForm" />
+            </el-form-item>
+          </el-tab-pane>
+          <el-tab-pane label="用途" name="usage">
+            <div class="form-grid">
+              <el-form-item label="默认展示">
+                <el-switch v-model="lifecycle.displayEnabled" @change="syncLifecycleToForm" />
+              </el-form-item>
+              <el-form-item label="展示顺序">
+                <el-input-number v-model="lifecycle.displayOrder" :min="0" controls-position="right" @change="syncLifecycleToForm" />
+              </el-form-item>
+              <el-form-item label="格式化">
+                <el-select v-model="lifecycle.formatter" clearable filterable allow-create @change="syncLifecycleToForm">
+                  <el-option label="文本" value="" />
+                  <el-option label="字节" value="bytes" />
+                  <el-option label="百分比" value="percent" />
+                  <el-option label="整数" value="integer" />
+                  <el-option label="速率" value="rate" />
+                  <el-option label="列表" value="list" />
+                  <el-option label="时间" value="time" />
+                  <el-option label="时长" value="duration" />
+                </el-select>
+              </el-form-item>
+              <el-form-item label="用途区域">
+                <el-select v-model="lifecycle.usageSection" clearable filterable allow-create @change="syncLifecycleToForm">
+                  <el-option label="作业明细" value="job_table" />
+                  <el-option label="节点健康" value="node_health" />
+                  <el-option label="监控块" value="monitoring_block" />
+                  <el-option label="作业 Top" value="job_top" />
+                  <el-option label="作业汇总" value="job_summary" />
+                </el-select>
+              </el-form-item>
+            </div>
+            <el-form-item label="悬浮提示">
+              <el-input v-model="lifecycle.tooltipTemplate" placeholder="{{value}}" @input="syncLifecycleToForm" />
+            </el-form-item>
+          </el-tab-pane>
+          <el-tab-pane label="高级" name="advanced">
+            <el-form-item label="高级配置">
+              <div class="advanced-config-note">
+                JSON 是生命周期配置的高级落盘形式，用于导入、导出、调试和迁移；普通创建和修改流程应优先通过生命周期表单生成它。
+              </div>
+              <el-input v-model="configText" type="textarea" :rows="8" spellcheck="false" @blur="syncLifecycleFromAdvanced" />
+            </el-form-item>
+          </el-tab-pane>
+        </el-tabs>
         <el-form-item v-if="form.source_type === 'promql'" label="提取辅助">
           <div class="rule-helper">
             <div class="rule-helper-text">
@@ -346,6 +444,30 @@ const previewError = ref(false)
 const configText = ref('{}')
 const dimensionsText = ref('{}')
 const lockFieldsText = ref('{}')
+const activeLifecycleTab = ref<'source' | 'extract' | 'usage' | 'advanced'>('source')
+
+interface VariableLifecycleForm {
+  sourceType: string
+  subjectType: string
+  subjectKey: string
+  valuePath: string
+  nodeKey: string
+  field: string
+  query: string
+  kind: string
+  labelsText: string
+  filtersText: string
+  inputsText: string
+  transformRuleText: string
+  actionsText: string
+  usageSection: string
+  displayEnabled: boolean
+  displayOrder: number
+  formatter: string
+  tooltipTemplate: string
+}
+
+const lifecycle = reactive<VariableLifecycleForm>(defaultLifecycle())
 
 const categoryOptions = [
   { label: '作业', value: 'job' },
@@ -394,6 +516,29 @@ function defaultForm(): PlatformVariablePayload {
   }
 }
 
+function defaultLifecycle(): VariableLifecycleForm {
+  return {
+    sourceType: 'job_field',
+    subjectType: 'job',
+    subjectKey: '',
+    valuePath: '',
+    nodeKey: '',
+    field: 'health',
+    query: '',
+    kind: '',
+    labelsText: '{}',
+    filtersText: '[]',
+    inputsText: '[]',
+    transformRuleText: '{}',
+    actionsText: '[]',
+    usageSection: 'job_table',
+    displayEnabled: true,
+    displayOrder: 100,
+    formatter: '',
+    tooltipTemplate: '',
+  }
+}
+
 async function loadOptions() {
   const [clusterRes, sourceRes, templateRes] = await Promise.all([
     getClusters({ page: 1, page_size: 200 }),
@@ -432,7 +577,10 @@ async function loadItems() {
 function openCreate() {
   editing.value = null
   Object.assign(form, defaultForm())
+  Object.assign(lifecycle, lifecycleFromVariable(form))
+  syncLifecycleToForm()
   syncTextFromForm()
+  activeLifecycleTab.value = 'source'
   dialogVisible.value = true
 }
 
@@ -447,57 +595,177 @@ function openEdit(item: PlatformVariableItem) {
     data_source_id: item.data_source_id || undefined,
     metric_template_id: item.metric_template_id || undefined,
   })
+  Object.assign(lifecycle, lifecycleFromVariable(form))
+  syncLifecycleToForm()
   syncTextFromForm()
+  activeLifecycleTab.value = 'source'
   dialogVisible.value = true
 }
 
-function applySourceDefaults() {
-  if (form.source_type === 'promql') {
-    form.value_type = 'number'
-    form.scope_type = 'cluster'
-    form.config = {
-      query: '',
-      extract_rule: {
-        subject_type: 'cluster',
-        subject_key: '{{labels.site}}',
-        value: '{{value}}',
-        include_raw_labels: true,
-        labels: { site: '{{labels.site}}' },
-      },
-    }
-  } else if (form.source_type === 'transform') {
-    form.value_type = 'number'
-    form.scope_type = 'job'
-    form.config = {
-      inputs: [
-        { key: 'job.cpu_usage_cores', alias: 'cpu', required: true },
-        { key: 'job.allocated_cpu_cores', alias: 'allocated_cpu', required: true },
-      ],
-      transform_rule: {
-        group_by: ['cluster_id', 'subject_type', 'subject_key'],
-        value: 'cpu / allocated_cpu * 100',
-        filters: [{ condition: 'allocated_cpu > 0' }],
-        labels: { source: 'transform_rule' },
-      },
-    }
-  } else if (form.source_type === 'job_monitoring') {
-    form.value_type = 'enum'
-    form.scope_type = 'job'
-    form.config = { field: 'health', sort: 'cpu', sort_order: 'desc' }
-  } else if (form.source_type === 'datasource') {
-    form.value_type = 'query'
-    form.scope_type = 'cluster'
-    form.config = { display_section: 'datasource_discovery', query: 'up{$selector}' }
-  } else if (form.source_type === 'scheduler') {
-    form.value_type = 'enum'
-    form.scope_type = 'global'
-    form.config = { display_section: 'scheduler_rules', values: ['RUNNING', 'PENDING'] }
-  } else {
-    form.value_type = 'number'
-    form.scope_type = 'node'
-    form.config = { field: 'cpu_usage' }
+function lifecycleFromVariable(item: PlatformVariablePayload | PlatformVariableItem): VariableLifecycleForm {
+  const config = item.config || {}
+  const extractRule = objectValue(config.extract_rule)
+  const labels = objectValue(extractRule.labels || config.labels)
+  const sourceKind = lifecycleSourceType(item.source_type, config)
+  return {
+    sourceType: sourceKind,
+    subjectType: stringValue(extractRule.subject_type) || item.scope_type || '',
+    subjectKey: normalizeTemplatePath(stringValue(extractRule.subject_key)),
+    valuePath: normalizeTemplatePath(stringValue(extractRule.value)) || stringValue(config.value) || stringValue(config.field),
+    nodeKey: normalizeTemplatePath(stringValue(extractRule.node_key)),
+    field: stringValue(config.field),
+    query: stringValue(config.query),
+    kind: stringValue(config.kind),
+    labelsText: JSON.stringify(unTemplateObject(labels), null, 2),
+    filtersText: JSON.stringify(arrayValue(extractRule.filters || config.filters), null, 2),
+    inputsText: JSON.stringify(arrayValue(config.inputs), null, 2),
+    transformRuleText: JSON.stringify(objectValue(config.transform_rule), null, 2),
+    actionsText: JSON.stringify(arrayValue(config.actions), null, 2),
+    usageSection: stringValue(config.display_section) || defaultUsageSection(sourceKind),
+    displayEnabled: config.display_enabled !== false,
+    displayOrder: numberValue(config.display_order, item.priority || 100),
+    formatter: stringValue(config.formatter),
+    tooltipTemplate: stringValue(config.tooltip_template),
   }
-  syncTextFromForm()
+}
+
+function lifecycleSourceType(sourceType: string, config: Record<string, unknown>) {
+  const section = stringValue(config.display_section)
+  if (sourceType === 'promql') return 'promql'
+  if (sourceType === 'transform') return 'transform'
+  if (sourceType === 'node_health') return 'node_health'
+  if (sourceType === 'datasource') return 'datasource'
+  if (sourceType === 'scheduler') return 'scheduler'
+  if (sourceType === 'job_monitoring') {
+    if (section === 'job_query') return 'job_query'
+    if (section === 'job_aggregation') return 'job_aggregation'
+    return 'job_field'
+  }
+  return sourceType || 'promql'
+}
+
+function syncLifecycleToForm() {
+  const source = lifecycle.sourceType
+  const config = currentConfigObject()
+  const nextConfig: Record<string, unknown> = {}
+  const usageSection = lifecycle.usageSection || defaultUsageSection(source)
+
+  form.source_type = formSourceType(source)
+  form.scope_type = lifecycle.subjectType || form.scope_type || defaultSubjectType(source)
+  form.category = defaultString(form.category, defaultCategory(form.scope_type))
+
+  if (source === 'promql' || source === 'job_query' || source === 'datasource') {
+    nextConfig.query = lifecycle.query
+  }
+  if (source === 'promql') {
+    nextConfig.extract_rule = extractRuleFromLifecycle()
+  }
+  if (source === 'transform') {
+    nextConfig.inputs = parseJSONValue(lifecycle.inputsText, [])
+    nextConfig.transform_rule = parseJSONValue(lifecycle.transformRuleText, {})
+  }
+  if (source === 'job_query') {
+    nextConfig.display_section = 'job_query'
+    nextConfig.kind = lifecycle.kind || config.kind || lifecycle.field || form.key
+  }
+  if (source === 'job_aggregation') {
+    nextConfig.display_section = 'job_aggregation'
+    nextConfig.kind = lifecycle.kind || config.kind || form.key
+    nextConfig.actions = parseJSONValue(lifecycle.actionsText, [])
+  }
+  if (source === 'job_field' || source === 'node_health') {
+    nextConfig.field = lifecycle.field || lifecycle.valuePath
+  }
+  if (source === 'node_health') {
+    nextConfig.query = lifecycle.query
+    nextConfig.display_section = 'node_health'
+  }
+  if (source === 'scheduler') {
+    nextConfig.display_section = 'scheduler_rules'
+    nextConfig.values = config.values || []
+  }
+
+  if (usageSection) nextConfig.display_section = usageSection
+  nextConfig.display_enabled = lifecycle.displayEnabled
+  nextConfig.display_order = lifecycle.displayOrder
+  if (lifecycle.formatter) nextConfig.formatter = lifecycle.formatter
+  if (lifecycle.tooltipTemplate) nextConfig.tooltip_template = lifecycle.tooltipTemplate
+
+  form.config = cleanConfig({ ...stripLifecycleConfig(config), ...nextConfig })
+  configText.value = JSON.stringify(form.config || {}, null, 2)
+}
+
+function syncLifecycleFromAdvanced() {
+  try {
+    form.config = parseJSON(configText.value, '高级配置')
+    Object.assign(lifecycle, lifecycleFromVariable(form))
+    syncLifecycleToForm()
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '高级配置格式错误')
+  }
+}
+
+function extractRuleFromLifecycle() {
+  const labels = parseJSONValue(lifecycle.labelsText, {})
+  const filters = parseJSONValue(lifecycle.filtersText, [])
+  const rule: Record<string, unknown> = {
+    subject_type: lifecycle.subjectType || form.scope_type,
+    subject_key: templatePath(lifecycle.subjectKey || defaultSubjectKey(lifecycle.subjectType)),
+    value: templatePath(lifecycle.valuePath || 'value'),
+    include_raw_labels: true,
+    labels: templateObject(labels),
+  }
+  if (lifecycle.nodeKey) rule.node_key = templatePath(lifecycle.nodeKey)
+  if (Array.isArray(filters) && filters.length > 0) rule.filters = filters
+  return rule
+}
+
+function formSourceType(source: string) {
+  if (source === 'job_field' || source === 'job_query' || source === 'job_aggregation') return 'job_monitoring'
+  if (source === 'node_health') return 'node_health'
+  if (source === 'datasource') return 'datasource'
+  if (source === 'scheduler') return 'scheduler'
+  return source
+}
+
+function defaultUsageSection(source: string) {
+  if (source === 'job_field') return 'job_table'
+  if (source === 'job_query') return 'job_query'
+  if (source === 'job_aggregation') return 'job_aggregation'
+  if (source === 'node_health') return 'node_health'
+  if (source === 'datasource') return 'datasource_discovery'
+  if (source === 'scheduler') return 'scheduler_rules'
+  return ''
+}
+
+function defaultSubjectType(source: string) {
+  if (source.startsWith('job')) return 'job'
+  if (source === 'node_health') return 'node'
+  if (source === 'scheduler') return 'global'
+  return 'cluster'
+}
+
+function defaultSubjectKey(subjectType: string) {
+  if (subjectType === 'job') return 'labels.job_id'
+  if (subjectType === 'node') return 'labels.instance|hostname'
+  if (subjectType === 'cluster') return 'labels.site'
+  return 'subject_key'
+}
+
+function defaultCategory(scopeType: string) {
+  return ['job', 'node', 'cluster'].includes(scopeType) ? scopeType : 'custom'
+}
+
+function applySourceDefaults() {
+  const source = form.source_type === 'job_monitoring' ? 'job_field' : form.source_type
+  Object.assign(lifecycle, defaultLifecycle(), {
+    sourceType: source,
+    subjectType: defaultSubjectType(source),
+    usageSection: defaultUsageSection(source),
+    field: source === 'job_field' ? 'job_id' : '',
+  })
+  form.value_type = source === 'scheduler' ? 'enum' : source === 'datasource' || source === 'job_query' ? 'query' : source === 'job_field' ? 'string' : 'number'
+  syncLifecycleToForm()
 }
 
 function applyClusterExtractRule() {
@@ -513,6 +781,7 @@ function applyClusterExtractRule() {
       labels: { site: '{{labels.site}}' },
     },
   }
+  Object.assign(lifecycle, lifecycleFromVariable(form))
   syncTextFromForm()
 }
 
@@ -534,6 +803,7 @@ function applyNodeExtractRule() {
       },
     },
   }
+  Object.assign(lifecycle, lifecycleFromVariable(form))
   syncTextFromForm()
 }
 
@@ -555,7 +825,108 @@ function applyJobExtractRule() {
       },
     },
   }
+  Object.assign(lifecycle, lifecycleFromVariable(form))
   syncTextFromForm()
+}
+
+function stringValue(value: unknown) {
+  return typeof value === 'string' ? value : value === undefined || value === null ? '' : String(value)
+}
+
+function numberValue(value: unknown, fallback: number) {
+  const next = Number(value)
+  return Number.isFinite(next) ? next : fallback
+}
+
+function objectValue(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+}
+
+function arrayValue(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : []
+}
+
+function defaultString(value: string, fallback: string) {
+  return value && value.trim() ? value : fallback
+}
+
+function parseJSONValue<T>(text: string, fallback: T): T {
+  try {
+    const parsed = JSON.parse(text || JSON.stringify(fallback))
+    return parsed as T
+  } catch {
+    return fallback
+  }
+}
+
+function cleanConfig(config: Record<string, unknown>) {
+  const next: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(config)) {
+    if (value === undefined || value === null || value === '') continue
+    if (Array.isArray(value) && value.length === 0) continue
+    if (value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0) continue
+    next[key] = value
+  }
+  return next
+}
+
+function stripLifecycleConfig(config: Record<string, unknown>) {
+  const lifecycleKeys = new Set([
+    'query',
+    'node_query',
+    'extract_rule',
+    'inputs',
+    'transform_rule',
+    'display_section',
+    'display_enabled',
+    'display_order',
+    'field',
+    'formatter',
+    'tooltip_template',
+    'kind',
+    'actions',
+    'filters',
+    'labels',
+  ])
+  const next: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(config)) {
+    if (!lifecycleKeys.has(key)) next[key] = value
+  }
+  return next
+}
+
+function templatePath(value: string) {
+  const text = value.trim()
+  if (!text) return ''
+  if (text.startsWith('{{') && text.endsWith('}}')) return text
+  if (text === 'value' || text === 'sample.value') return '{{value}}'
+  if (text === 'timestamp' || text === 'sample.timestamp') return '{{timestamp}}'
+  if (text.startsWith('labels.')) return `{{${text}}}`
+  return text
+}
+
+function normalizeTemplatePath(value: string) {
+  const text = value.trim()
+  if (text.startsWith('{{') && text.endsWith('}}')) {
+    return text.slice(2, -2).trim()
+  }
+  return text
+}
+
+function templateObject(value: Record<string, unknown>) {
+  const result: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    result[key] = typeof item === 'string' ? templatePath(item) : item
+  }
+  return result
+}
+
+function unTemplateObject(value: Record<string, unknown>) {
+  const result: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    result[key] = typeof item === 'string' ? normalizeTemplatePath(item) : item
+  }
+  return result
 }
 
 function currentConfigObject() {
@@ -574,6 +945,9 @@ function syncTextFromForm() {
 }
 
 function syncFormFromText() {
+  if (activeLifecycleTab.value !== 'advanced') {
+    syncLifecycleToForm()
+  }
   form.config = parseJSON(configText.value, '配置 JSON')
   form.dimensions = parseJSON(dimensionsText.value, '维度 JSON')
   form.lock_fields = parseJSON(lockFieldsText.value, '锁定字段')
