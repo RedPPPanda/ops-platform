@@ -5,6 +5,7 @@
 本次不采用“自动检测候选变量”的机制。平台变量改为显式维护的配置变量目录：
 
 - 配置文件：`configs/platform-variables/variable-patches.json`
+- 工作方式说明：`docs/platform-variables.md`
 - 启动归一化：`normalizePlatformVariableConfigs`
 - 行为：缺失变量会按配置创建；已存在变量只补齐缺失配置、名称、单位、维度和刷新参数。管理元数据由配置文件控制，包括 `managed_by`、`category`、`visibility`、`editable`、`lock_fields`。
 
