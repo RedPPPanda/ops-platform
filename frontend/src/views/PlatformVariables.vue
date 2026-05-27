@@ -28,12 +28,33 @@
           <el-option label="表格" value="table" />
           <el-option label="查询" value="query" />
         </el-select>
+        <el-select v-model="category" placeholder="分类" clearable class="filter-select">
+          <el-option v-for="item in categoryOptions" :key="item.value" :label="item.label" :value="item.value" />
+        </el-select>
+        <el-select v-model="managedBy" placeholder="维护方式" clearable class="filter-select">
+          <el-option label="系统内置" value="builtin" />
+          <el-option label="用户自定义" value="user" />
+        </el-select>
+        <el-select v-model="editableFilter" placeholder="编辑性" clearable class="filter-select">
+          <el-option label="可编辑" value="true" />
+          <el-option label="只读" value="false" />
+        </el-select>
         <el-button @click="loadItems">刷新</el-button>
       </div>
 
       <el-table :data="items" v-loading="loading" border>
         <el-table-column prop="key" label="Key" min-width="190" sortable />
         <el-table-column prop="name" label="名称" min-width="150" sortable />
+        <el-table-column prop="category" label="分类" width="100" sortable>
+          <template #default="{ row }">{{ categoryText(row.category) }}</template>
+        </el-table-column>
+        <el-table-column prop="managed_by" label="维护" width="105" sortable>
+          <template #default="{ row }">
+            <el-tag :type="row.managed_by === 'builtin' ? 'info' : 'success'" size="small">
+              {{ managedByText(row.managed_by) }}
+            </el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="source_type" label="来源" width="130" sortable>
           <template #default="{ row }">{{ sourceTypeText(row.source_type) }}</template>
         </el-table-column>
@@ -52,12 +73,17 @@
             <el-tag :type="row.enabled ? 'success' : 'info'" size="small">{{ row.enabled ? '启用' : '停用' }}</el-tag>
           </template>
         </el-table-column>
+        <el-table-column label="编辑性" width="90">
+          <template #default="{ row }">
+            <el-tag :type="row.editable ? 'success' : 'warning'" size="small">{{ row.editable ? '可编辑' : '只读' }}</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="description" label="说明" min-width="220" show-overflow-tooltip />
         <el-table-column label="操作" width="220" fixed="right">
           <template #default="{ row }">
             <el-button size="small" @click="openPreview(row)">预览</el-button>
-            <el-button size="small" @click="openEdit(row)">编辑</el-button>
-            <el-button size="small" type="danger" @click="remove(row)">删除</el-button>
+            <el-button size="small" :disabled="!row.editable" @click="openEdit(row)">编辑</el-button>
+            <el-button size="small" type="danger" :disabled="!row.editable" @click="remove(row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -98,6 +124,27 @@
           </el-form-item>
           <el-form-item label="单位">
             <el-input v-model="form.unit" />
+          </el-form-item>
+          <el-form-item label="维护方式">
+            <el-select v-model="form.managed_by">
+              <el-option label="系统内置" value="builtin" />
+              <el-option label="用户自定义" value="user" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="分类">
+            <el-select v-model="form.category" filterable allow-create>
+              <el-option v-for="item in categoryOptions" :key="item.value" :label="item.label" :value="item.value" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="可见性">
+            <el-select v-model="form.visibility">
+              <el-option label="普通" value="normal" />
+              <el-option label="高级" value="advanced" />
+              <el-option label="隐藏" value="hidden" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="可编辑">
+            <el-switch v-model="form.editable" />
           </el-form-item>
           <el-form-item label="数据源">
             <el-select v-model="form.data_source_id" clearable filterable>
@@ -140,6 +187,9 @@
         <el-form-item label="维度 JSON">
           <el-input v-model="dimensionsText" type="textarea" :rows="4" spellcheck="false" />
         </el-form-item>
+        <el-form-item label="锁定字段">
+          <el-input v-model="lockFieldsText" type="textarea" :rows="3" spellcheck="false" />
+        </el-form-item>
         <el-form-item label="说明">
           <el-input v-model="form.description" type="textarea" :rows="2" />
         </el-form-item>
@@ -147,7 +197,7 @@
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button :loading="previewing" @click="previewDraft">预览</el-button>
-        <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+        <el-button type="primary" :loading="saving" :disabled="editing ? !editing.editable : false" @click="save">保存</el-button>
       </template>
     </el-dialog>
 
@@ -234,6 +284,9 @@ const previewVisible = ref(false)
 const keyword = ref('')
 const sourceType = ref('')
 const valueType = ref('')
+const category = ref('')
+const managedBy = ref('')
+const editableFilter = ref('')
 const items = ref<PlatformVariableItem[]>([])
 const dataSources = ref<DataSourceItem[]>([])
 const templates = ref<MetricTemplateItem[]>([])
@@ -248,6 +301,22 @@ const previewMessage = ref('')
 const previewError = ref(false)
 const configText = ref('{}')
 const dimensionsText = ref('{}')
+const lockFieldsText = ref('{}')
+
+const categoryOptions = [
+  { label: '作业', value: 'job' },
+  { label: '节点', value: 'node' },
+  { label: '集群', value: 'cluster' },
+  { label: '存储', value: 'storage' },
+  { label: 'GPU', value: 'gpu' },
+  { label: '硬件', value: 'hardware' },
+  { label: '用户', value: 'user' },
+  { label: '监控', value: 'monitoring' },
+  { label: '数据源', value: 'datasource' },
+  { label: '调度器', value: 'scheduler' },
+  { label: '派生', value: 'derived' },
+  { label: '自定义', value: 'custom' },
+]
 
 const form = reactive<PlatformVariablePayload>(defaultForm())
 
@@ -266,6 +335,11 @@ function defaultForm(): PlatformVariablePayload {
     data_source_id: undefined,
     metric_template_id: undefined,
     unit: '',
+    managed_by: 'user',
+    category: 'custom',
+    visibility: 'normal',
+    editable: true,
+    lock_fields: {},
     dimensions: {},
     config: { field: 'health' },
     refresh_seconds: 60,
@@ -299,6 +373,9 @@ async function loadItems() {
       keyword: keyword.value,
       source_type: sourceType.value,
       value_type: valueType.value,
+      category: category.value,
+      managed_by: managedBy.value,
+      editable: editableFilter.value ? editableFilter.value === 'true' : undefined,
     })
     items.value = result.items
   } catch {
@@ -316,6 +393,10 @@ function openCreate() {
 }
 
 function openEdit(item: PlatformVariableItem) {
+  if (!item.editable) {
+    openPreview(item)
+    return
+  }
   editing.value = item
   Object.assign(form, {
     ...item,
@@ -445,11 +526,13 @@ function currentConfigObject() {
 function syncTextFromForm() {
   configText.value = JSON.stringify(form.config || {}, null, 2)
   dimensionsText.value = JSON.stringify(form.dimensions || {}, null, 2)
+  lockFieldsText.value = JSON.stringify(form.lock_fields || {}, null, 2)
 }
 
 function syncFormFromText() {
   form.config = parseJSON(configText.value, '配置 JSON')
   form.dimensions = parseJSON(dimensionsText.value, '维度 JSON')
+  form.lock_fields = parseJSON(lockFieldsText.value, '锁定字段')
 }
 
 function parseJSON(text: string, label: string) {
@@ -640,6 +723,14 @@ function sourceTypeText(value: string) {
     datasource: '数据源规则',
     scheduler: '调度器规则',
   } as Record<string, string>)[value] || value
+}
+
+function managedByText(value: string) {
+  return value === 'builtin' ? '系统内置' : value === 'user' ? '用户自定义' : value || '-'
+}
+
+function categoryText(value: string) {
+  return categoryOptions.find((item) => item.value === value)?.label || value || '-'
 }
 
 function valueTypeText(value: string) {

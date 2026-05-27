@@ -223,6 +223,11 @@ type platformVariableConfigPatch struct {
 	ValueType        string       `json:"value_type"`
 	ScopeType        string       `json:"scope_type"`
 	Unit             string       `json:"unit"`
+	ManagedBy        string       `json:"managed_by"`
+	Category         string       `json:"category"`
+	Visibility       string       `json:"visibility"`
+	Editable         *bool        `json:"editable"`
+	LockFields       models.JSONB `json:"lock_fields"`
 	Dimensions       models.JSONB `json:"dimensions"`
 	Priority         int          `json:"priority"`
 	Description      string       `json:"description"`
@@ -249,6 +254,11 @@ func normalizePlatformVariableConfigs() error {
 				ValueType:        patch.ValueType,
 				ScopeType:        patch.ScopeType,
 				Unit:             patch.Unit,
+				ManagedBy:        defaultString(strings.TrimSpace(patch.ManagedBy), "builtin"),
+				Category:         defaultString(strings.TrimSpace(patch.Category), "custom"),
+				Visibility:       defaultString(strings.TrimSpace(patch.Visibility), "normal"),
+				Editable:         patchEditable(patch, false),
+				LockFields:       ensureModelJSONB(patch.LockFields),
 				Dimensions:       ensureModelJSONB(patch.Dimensions),
 				Config:           normalizeJobAggregationActionOps(ensureModelJSONB(patch.Config)),
 				RefreshSeconds:   defaultInt(patch.RefreshSeconds, 60),
@@ -273,6 +283,21 @@ func normalizePlatformVariableConfigs() error {
 		}
 		if strings.TrimSpace(variable.Unit) == "" && patch.Unit != "" {
 			updates["unit"] = patch.Unit
+		}
+		if patch.ManagedBy != "" && variable.ManagedBy != patch.ManagedBy {
+			updates["managed_by"] = patch.ManagedBy
+		}
+		if patch.Category != "" && variable.Category != patch.Category {
+			updates["category"] = patch.Category
+		}
+		if patch.Visibility != "" && variable.Visibility != patch.Visibility {
+			updates["visibility"] = patch.Visibility
+		}
+		if patch.Editable != nil && variable.Editable != *patch.Editable {
+			updates["editable"] = *patch.Editable
+		}
+		if len(patch.LockFields) > 0 && !reflect.DeepEqual(ensureModelJSONB(variable.LockFields), ensureModelJSONB(patch.LockFields)) {
+			updates["lock_fields"] = ensureModelJSONB(patch.LockFields)
 		}
 		if len(variable.Dimensions) == 0 && len(patch.Dimensions) > 0 {
 			updates["dimensions"] = ensureModelJSONB(patch.Dimensions)
@@ -406,8 +431,22 @@ func ensureModelJSONB(value models.JSONB) models.JSONB {
 	return value
 }
 
+func patchEditable(patch platformVariableConfigPatch, fallback bool) bool {
+	if patch.Editable == nil {
+		return fallback
+	}
+	return *patch.Editable
+}
+
 func defaultInt(value int, fallback int) int {
 	if value > 0 {
+		return value
+	}
+	return fallback
+}
+
+func defaultString(value string, fallback string) string {
+	if strings.TrimSpace(value) != "" {
 		return value
 	}
 	return fallback

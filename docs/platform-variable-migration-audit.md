@@ -6,7 +6,7 @@
 
 - 配置文件：`configs/platform-variables/builtin-patches.json`
 - 启动归一化：`normalizePlatformVariableConfigs`
-- 行为：缺失变量会按配置创建；已存在变量只补齐缺失配置、名称、单位、维度和刷新参数，不覆盖用户已维护的配置值。
+- 行为：缺失变量会按配置创建；已存在变量只补齐缺失配置、名称、单位、维度和刷新参数。管理元数据由配置文件控制，包括 `managed_by`、`category`、`visibility`、`editable`、`lock_fields`。
 
 这样可以避免自动检测漏掉字段，也避免每次启动把用户改过的变量覆盖回默认值。
 
@@ -211,6 +211,8 @@
 - 平台变量预览页会展示变量获取逻辑和常用 config 字段说明，避免 `field`、`display_section`、`formatter` 这类字段含义不清。
 - 内置平台变量补丁统一从 `configs/platform-variables/builtin-patches.json` 加载，作业监控、节点健康、监控 block、数据源发现、调度器状态规则、GPFS Storage Pool/物理盘表格查询变量已从 Go 硬编码迁出。
 - 启动归一化平台变量时只在配置确实缺失或变化时写库，避免每次启动重复更新已有变量。
+- 平台变量新增管理元数据：`managed_by` 区分系统内置和用户自定义，`category` 用于作业/节点/集群/存储等分类展示，`visibility` 区分普通和高级变量，`editable` 控制是否允许修改和删除，`lock_fields` 控制可编辑变量中仍需锁定的字段。
+- 平台变量页面支持按分类、维护方式、编辑性筛选；只读变量仅开放预览，编辑和删除按钮禁用。
 
 保留在监控模板中的内容：
 

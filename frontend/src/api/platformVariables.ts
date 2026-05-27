@@ -15,6 +15,11 @@ export interface PlatformVariableItem {
   metric_template_id?: number
   metric_template?: MetricTemplateItem
   unit: string
+  managed_by: string
+  category: string
+  visibility: string
+  editable: boolean
+  lock_fields: Record<string, unknown>
   dimensions: Record<string, unknown>
   config: Record<string, unknown>
   refresh_seconds: number
@@ -69,6 +74,10 @@ export async function getPlatformVariables(params: {
   page_size: number
   source_type?: string
   value_type?: string
+  managed_by?: string
+  category?: string
+  visibility?: string
+  editable?: boolean
   enabled?: boolean
   keyword?: string
 }): Promise<PageResponse<PlatformVariableItem>> {

@@ -27,6 +27,11 @@ type PlatformVariableRequest struct {
 	DataSourceID     *uint        `json:"data_source_id"`
 	MetricTemplateID *uint        `json:"metric_template_id"`
 	Unit             string       `json:"unit"`
+	ManagedBy        string       `json:"managed_by"`
+	Category         string       `json:"category"`
+	Visibility       string       `json:"visibility"`
+	Editable         *bool        `json:"editable"`
+	LockFields       models.JSONB `json:"lock_fields"`
 	Dimensions       models.JSONB `json:"dimensions"`
 	Config           models.JSONB `json:"config"`
 	RefreshSeconds   int          `json:"refresh_seconds"`
@@ -112,6 +117,18 @@ func ListPlatformVariables(c *gin.Context) {
 	if enabled := strings.TrimSpace(c.Query("enabled")); enabled != "" {
 		query = query.Where("enabled = ?", enabled == "true" || enabled == "1")
 	}
+	if managedBy := strings.TrimSpace(c.Query("managed_by")); managedBy != "" {
+		query = query.Where("managed_by = ?", managedBy)
+	}
+	if category := strings.TrimSpace(c.Query("category")); category != "" {
+		query = query.Where("category = ?", category)
+	}
+	if visibility := strings.TrimSpace(c.Query("visibility")); visibility != "" {
+		query = query.Where("visibility = ?", visibility)
+	}
+	if editable := strings.TrimSpace(c.Query("editable")); editable != "" {
+		query = query.Where("editable = ?", editable == "true" || editable == "1")
+	}
 	if keyword := strings.TrimSpace(c.Query("keyword")); keyword != "" {
 		like := "%" + keyword + "%"
 		query = query.Where("name ILIKE ? OR key ILIKE ? OR description ILIKE ?", like, like, like)
@@ -159,6 +176,10 @@ func UpdatePlatformVariable(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
 		return
 	}
+	if !existing.Editable {
+		c.JSON(http.StatusForbidden, gin.H{"error": "platform variable is read-only"})
+		return
+	}
 	item, err := platformVariableFromRequest(req, &existing)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -177,6 +198,10 @@ func DeletePlatformVariable(c *gin.Context) {
 	var item models.PlatformVariable
 	if err := database.DB.Where("id = ?", c.Param("id")).First(&item).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "platform variable not found"})
+		return
+	}
+	if !item.Editable {
+		c.JSON(http.StatusForbidden, gin.H{"error": "platform variable is read-only"})
 		return
 	}
 	if err := database.DB.Delete(&item).Error; err != nil {
@@ -314,6 +339,15 @@ func platformVariableFromRequest(req PlatformVariableRequest, existing *models.P
 	item.DataSourceID = req.DataSourceID
 	item.MetricTemplateID = req.MetricTemplateID
 	item.Unit = strings.TrimSpace(req.Unit)
+	item.ManagedBy = defaultString(strings.TrimSpace(req.ManagedBy), "user")
+	item.Category = defaultString(strings.TrimSpace(req.Category), defaultPlatformVariableCategory(sourceType, req.Config))
+	item.Visibility = defaultString(strings.TrimSpace(req.Visibility), "normal")
+	if req.Editable != nil {
+		item.Editable = *req.Editable
+	} else if existing == nil {
+		item.Editable = true
+	}
+	item.LockFields = ensureJSONB(req.LockFields)
 	item.Dimensions = ensureJSONB(req.Dimensions)
 	item.Config = ensureJSONB(req.Config)
 	item.RefreshSeconds = req.RefreshSeconds
@@ -330,7 +364,99 @@ func platformVariableFromRequest(req PlatformVariableRequest, existing *models.P
 	}
 	item.Enabled = req.Enabled
 	item.Description = strings.TrimSpace(req.Description)
+	if existing != nil {
+		applyPlatformVariableFieldLocks(&item, *existing)
+	}
 	return item, nil
+}
+
+func applyPlatformVariableFieldLocks(item *models.PlatformVariable, existing models.PlatformVariable) {
+	for _, field := range jsonStringSlice(existing.LockFields) {
+		switch field {
+		case "key":
+			item.Key = existing.Key
+		case "name":
+			item.Name = existing.Name
+		case "source_type":
+			item.SourceType = existing.SourceType
+		case "value_type":
+			item.ValueType = existing.ValueType
+		case "scope_type":
+			item.ScopeType = existing.ScopeType
+		case "data_source_id":
+			item.DataSourceID = existing.DataSourceID
+		case "metric_template_id":
+			item.MetricTemplateID = existing.MetricTemplateID
+		case "unit":
+			item.Unit = existing.Unit
+		case "managed_by":
+			item.ManagedBy = existing.ManagedBy
+		case "category":
+			item.Category = existing.Category
+		case "visibility":
+			item.Visibility = existing.Visibility
+		case "editable":
+			item.Editable = existing.Editable
+		case "lock_fields":
+			item.LockFields = existing.LockFields
+		case "dimensions":
+			item.Dimensions = existing.Dimensions
+		case "config":
+			item.Config = existing.Config
+		case "refresh_seconds":
+			item.RefreshSeconds = existing.RefreshSeconds
+		case "retention_seconds":
+			item.RetentionSeconds = existing.RetentionSeconds
+		case "priority":
+			item.Priority = existing.Priority
+		case "enabled":
+			item.Enabled = existing.Enabled
+		case "description":
+			item.Description = existing.Description
+		}
+	}
+}
+
+func jsonStringSlice(value models.JSONB) []string {
+	result := []string{}
+	raw, ok := value["fields"]
+	if !ok {
+		return result
+	}
+	items, ok := raw.([]any)
+	if !ok {
+		return result
+	}
+	for _, item := range items {
+		text := strings.TrimSpace(fmt.Sprint(item))
+		if text != "" {
+			result = append(result, text)
+		}
+	}
+	return result
+}
+
+func defaultPlatformVariableCategory(sourceType string, config models.JSONB) string {
+	switch sourceType {
+	case "job_monitoring":
+		return "job"
+	case "node_health":
+		return "node"
+	case "datasource":
+		return "datasource"
+	case "scheduler":
+		return "scheduler"
+	case "transform":
+		return "derived"
+	case "promql":
+		section := strings.TrimSpace(fmt.Sprint(config["display_section"]))
+		if strings.Contains(section, "storage") || strings.Contains(section, "gpfs") {
+			return "storage"
+		}
+		return "monitoring"
+	default:
+		return "custom"
+	}
 }
 
 func previewVariableFromRequest(c *gin.Context, req PlatformVariablePreviewRequest) (models.PlatformVariable, error) {

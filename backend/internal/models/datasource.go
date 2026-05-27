@@ -120,6 +120,11 @@ type PlatformVariable struct {
 	MetricTemplateID *uint           `gorm:"index" json:"metric_template_id"`
 	MetricTemplate   *MetricTemplate `json:"metric_template,omitempty"`
 	Unit             string          `gorm:"size:32" json:"unit"`
+	ManagedBy        string          `gorm:"size:32;default:user;index" json:"managed_by"`
+	Category         string          `gorm:"size:64;default:custom;index" json:"category"`
+	Visibility       string          `gorm:"size:32;default:normal;index" json:"visibility"`
+	Editable         bool            `gorm:"default:true;index" json:"editable"`
+	LockFields       JSONB           `gorm:"type:jsonb;default:'{}'" json:"lock_fields"`
 	Dimensions       JSONB           `gorm:"type:jsonb;default:'{}'" json:"dimensions"`
 	Config           JSONB           `gorm:"type:jsonb;default:'{}'" json:"config"`
 	RefreshSeconds   int             `gorm:"default:60" json:"refresh_seconds"`
