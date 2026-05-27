@@ -39,6 +39,7 @@ type JobMonitoringSummary struct {
 
 type JobMonitoringColumn struct {
 	Key              string                         `json:"key"`
+	VariableKey      string                         `json:"variable_key,omitempty"`
 	Title            string                         `json:"title"`
 	Enabled          bool                           `json:"enabled"`
 	Formatter        string                         `json:"formatter,omitempty"`
@@ -800,19 +801,17 @@ func parseJobMonitoringQueries(raw any) []JobMonitoringQuery {
 		if !ok {
 			continue
 		}
-		queryConfig := resolveJobMonitoringQueryConfig(configText(item, "variable_key"), configText(item, "kind"), configText(item, "query"))
-		kind := defaultString(configText(item, "kind"), queryConfig.Kind)
-		query := defaultString(queryConfig.Query, configText(item, "query"))
-		if kind == "" || query == "" {
+		queryConfig := resolveJobMonitoringQueryConfig(configText(item, "variable_key"))
+		if queryConfig.Kind == "" || queryConfig.Query == "" {
 			continue
 		}
 		queries = append(queries, JobMonitoringQuery{
-			Kind:        kind,
+			Kind:        queryConfig.Kind,
 			VariableKey: queryConfig.VariableKey,
-			Title:       defaultString(queryConfig.Title, defaultString(configText(item, "title"), defaultJobMonitoringQueryTitle(kind))),
-			Query:       query,
+			Title:       defaultString(queryConfig.Title, defaultJobMonitoringQueryTitle(queryConfig.Kind)),
+			Query:       queryConfig.Query,
 			Enabled:     configBool(item, "enabled", true),
-			Description: defaultString(queryConfig.Description, configText(item, "description")),
+			Description: queryConfig.Description,
 		})
 	}
 	if len(queries) == 0 {
@@ -830,20 +829,10 @@ type jobMonitoringQueryVariable struct {
 	Order       int
 }
 
-func resolveJobMonitoringQueryConfig(variableKey string, kind string, query string) jobMonitoringQueryVariable {
+func resolveJobMonitoringQueryConfig(variableKey string) jobMonitoringQueryVariable {
 	variableKey = strings.TrimSpace(variableKey)
 	if variableKey != "" {
 		if item, ok := jobMonitoringQueryVariableByKey(variableKey); ok {
-			return item
-		}
-	}
-	if kind != "" {
-		if item, ok := jobMonitoringQueryVariableByKind(kind); ok {
-			return item
-		}
-	}
-	if query != "" {
-		if item, ok := jobMonitoringQueryVariableByQuery(query); ok {
 			return item
 		}
 	}
@@ -857,30 +846,6 @@ func jobMonitoringQueryVariableByKey(key string) (jobMonitoringQueryVariable, bo
 	}
 	item := jobMonitoringQueryVariableFromPlatformVariable(variable)
 	return item, item.Kind != "" && item.Query != ""
-}
-
-func jobMonitoringQueryVariableByKind(kind string) (jobMonitoringQueryVariable, bool) {
-	var variable models.PlatformVariable
-	if err := database.DB.
-		Where("enabled = ? AND source_type = ? AND config->>'display_section' = ? AND config->>'kind' = ?", true, "job_monitoring", "job_query", kind).
-		First(&variable).Error; err != nil {
-		return jobMonitoringQueryVariable{}, false
-	}
-	item := jobMonitoringQueryVariableFromPlatformVariable(variable)
-	return item, item.Kind != "" && item.Query != ""
-}
-
-func jobMonitoringQueryVariableByQuery(query string) (jobMonitoringQueryVariable, bool) {
-	normalized := normalizeQueryForJobMonitoring(query)
-	if normalized == "" {
-		return jobMonitoringQueryVariable{}, false
-	}
-	for _, item := range jobMonitoringQueryVariables() {
-		if normalizeQueryForJobMonitoring(item.Query) == normalized {
-			return item, true
-		}
-	}
-	return jobMonitoringQueryVariable{}, false
 }
 
 func jobMonitoringQueryVariableFromPlatformVariable(variable models.PlatformVariable) jobMonitoringQueryVariable {
@@ -972,12 +937,15 @@ func parseJobMonitoringDerivedRules(raw any) []JobMonitoringDerivedRule {
 
 func parseJobMonitoringAggregationRules(raw any) []JobMonitoringAggregationRule {
 	defaults := defaultJobMonitoringAggregationRules()
-	if len(defaults) > 0 {
-		return defaults
-	}
 	items, ok := raw.([]any)
 	if !ok || len(items) == 0 {
-		return nil
+		return defaults
+	}
+	byVariableKey := map[string]JobMonitoringAggregationRule{}
+	for _, item := range defaults {
+		if item.VariableKey != "" {
+			byVariableKey[item.VariableKey] = item
+		}
 	}
 	rules := make([]JobMonitoringAggregationRule, 0, len(items))
 	for _, rawItem := range items {
@@ -985,24 +953,18 @@ func parseJobMonitoringAggregationRules(raw any) []JobMonitoringAggregationRule 
 		if !ok {
 			continue
 		}
-		kind := configText(item, "kind")
-		if kind == "" {
+		variableKey := configText(item, "variable_key")
+		if variableKey == "" {
 			continue
 		}
-		actions := parseJobMonitoringAggregationActions(item["actions"])
-		if len(actions) == 0 {
+		rule, ok := byVariableKey[variableKey]
+		if !ok || rule.Kind == "" || len(rule.Actions) == 0 {
 			continue
 		}
-		rules = append(rules, JobMonitoringAggregationRule{
-			Kind:        kind,
-			VariableKey: configText(item, "variable_key"),
-			Title:       configText(item, "title"),
-			Description: configText(item, "description"),
-			Actions:     actions,
-		})
+		rules = append(rules, rule)
 	}
 	if len(rules) == 0 {
-		return nil
+		return defaults
 	}
 	return rules
 }
@@ -1181,6 +1143,9 @@ func parseJobMonitoringColumns(raw any) []JobMonitoringColumn {
 		byKey := map[string]JobMonitoringColumn{}
 		for _, item := range defaults {
 			byKey[item.Key] = item
+			if item.VariableKey != "" {
+				byKey[item.VariableKey] = item
+			}
 		}
 		columns := make([]JobMonitoringColumn, 0, len(items))
 		for _, rawItem := range items {
@@ -1188,11 +1153,15 @@ func parseJobMonitoringColumns(raw any) []JobMonitoringColumn {
 			if !ok {
 				continue
 			}
-			key := configText(item, "key")
-			if key == "" {
+			variableKey := configText(item, "variable_key")
+			key := defaultString(configText(item, "key"), variableKey)
+			if key == "" && variableKey == "" {
 				continue
 			}
-			column, ok := byKey[key]
+			column, ok := byKey[defaultString(variableKey, key)]
+			if !ok && key != "" {
+				column, ok = byKey[key]
+			}
 			if !ok {
 				continue
 			}
@@ -1233,6 +1202,7 @@ func parseJobMonitoringColumns(raw any) []JobMonitoringColumn {
 		}
 		columns = append(columns, JobMonitoringColumn{
 			Key:              key,
+			VariableKey:      configText(item, "variable_key"),
 			Title:            title,
 			Enabled:          configBool(item, "enabled", true),
 			Formatter:        configText(item, "formatter"),
@@ -1252,6 +1222,7 @@ func defaultJobMonitoringColumns() []JobMonitoringColumn {
 		for _, field := range fields {
 			columns = append(columns, JobMonitoringColumn{
 				Key:              field.Field,
+				VariableKey:      field.VariableKey,
 				Title:            field.Title,
 				Enabled:          field.Enabled,
 				Formatter:        field.Formatter,
@@ -1266,7 +1237,7 @@ func defaultJobMonitoringColumns() []JobMonitoringColumn {
 
 func defaultJobMonitoringFieldDefinitions() []JobMonitoringFieldDefinition {
 	var variables []models.PlatformVariable
-	if err := database.DB.Where("enabled = ? AND source_type = ? AND config->>'display_section' = ?", true, "job_monitoring", "job_table").
+	if err := database.DB.Where("enabled = ? AND source_type = ? AND scope_type = ?", true, "job_monitoring", "job").
 		Order("(config->>'display_order')::int ASC, priority ASC, id ASC").
 		Find(&variables).Error; err != nil || len(variables) == 0 {
 		return nil
@@ -1275,6 +1246,9 @@ func defaultJobMonitoringFieldDefinitions() []JobMonitoringFieldDefinition {
 	for _, variable := range variables {
 		field := configString(variable.Config, "field", "")
 		if field == "" {
+			continue
+		}
+		if configString(variable.Config, "query", "") != "" || jsonArrayConfigLen(variable.Config, "actions") > 0 || configBool(variable.Config, "derived_field", false) {
 			continue
 		}
 		key := strings.TrimSpace(variable.Key)
@@ -1298,6 +1272,18 @@ func defaultJobMonitoringFieldDefinitions() []JobMonitoringFieldDefinition {
 		})
 	}
 	return fields
+}
+
+func jsonArrayConfigLen(config models.JSONB, key string) int {
+	value, ok := config[key]
+	if !ok {
+		return 0
+	}
+	items, ok := value.([]any)
+	if !ok {
+		return 0
+	}
+	return len(items)
 }
 
 func jobMonitoringFieldDefinitionMap(fields []JobMonitoringFieldDefinition) map[string]JobMonitoringFieldDefinition {

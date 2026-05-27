@@ -470,18 +470,22 @@ func normalizeMetricTemplateConfigs() error {
 }
 
 type metricTemplateVariableLookup struct {
-	byBlockKey      map[string]models.PlatformVariable
-	byQuery         map[string]models.PlatformVariable
-	jobQueryByKind  map[string]models.PlatformVariable
-	jobQueryByQuery map[string]models.PlatformVariable
+	byBlockKey           map[string]models.PlatformVariable
+	byQuery              map[string]models.PlatformVariable
+	jobColumnByKey       map[string]models.PlatformVariable
+	jobAggregationByKind map[string]models.PlatformVariable
+	jobQueryByKind       map[string]models.PlatformVariable
+	jobQueryByQuery      map[string]models.PlatformVariable
 }
 
 func metricTemplateVariableIndex() (metricTemplateVariableLookup, error) {
 	index := metricTemplateVariableLookup{
-		byBlockKey:      map[string]models.PlatformVariable{},
-		byQuery:         map[string]models.PlatformVariable{},
-		jobQueryByKind:  map[string]models.PlatformVariable{},
-		jobQueryByQuery: map[string]models.PlatformVariable{},
+		byBlockKey:           map[string]models.PlatformVariable{},
+		byQuery:              map[string]models.PlatformVariable{},
+		jobColumnByKey:       map[string]models.PlatformVariable{},
+		jobAggregationByKind: map[string]models.PlatformVariable{},
+		jobQueryByKind:       map[string]models.PlatformVariable{},
+		jobQueryByQuery:      map[string]models.PlatformVariable{},
 	}
 	var variables []models.PlatformVariable
 	if err := DB.Where("enabled = ? AND source_type IN ?", true, []string{"promql", "job_monitoring"}).Find(&variables).Error; err != nil {
@@ -489,6 +493,17 @@ func metricTemplateVariableIndex() (metricTemplateVariableLookup, error) {
 	}
 	for _, variable := range variables {
 		config := ensureModelJSONB(variable.Config)
+		if variable.SourceType == "job_monitoring" && variable.ScopeType == "job" {
+			if field := stringValue(config["field"]); field != "" && stringValue(config["query"]) == "" && !hasList(config, "actions") && stringValue(config["derived_field"]) != "true" {
+				index.jobColumnByKey[field] = variable
+				index.jobColumnByKey[variable.Key] = variable
+			}
+		}
+		if variable.SourceType == "job_monitoring" && hasList(config, "actions") {
+			if kind := stringValue(config["kind"]); kind != "" {
+				index.jobAggregationByKind[kind] = variable
+			}
+		}
 		if variable.SourceType == "job_monitoring" && stringValue(config["display_section"]) == "job_query" {
 			if kind := stringValue(config["kind"]); kind != "" {
 				index.jobQueryByKind[kind] = variable
@@ -569,14 +584,14 @@ func metricTemplateConfigPreferBlocks(config models.JSONB, variableIndex metricT
 		changed = changed || blockChanged
 		blocks = append(blocks, migratedBlock)
 	}
-	if len(blocks) == 0 && !hasList(config, "panels") && !hasList(config, "trends") {
-		return config, false
-	}
-	next["blocks"] = blocks
 	if migratedJobMonitoring, blockChanged := metricTemplateJobMonitoringPreferVariables(next["job_monitoring"], variableIndex); blockChanged {
 		next["job_monitoring"] = migratedJobMonitoring
 		changed = true
 	}
+	if len(blocks) == 0 && !hasList(config, "panels") && !hasList(config, "trends") {
+		return next, changed
+	}
+	next["blocks"] = blocks
 	if hasList(config, "panels") {
 		delete(next, "panels")
 		changed = true
@@ -597,11 +612,19 @@ func metricTemplateJobMonitoringPreferVariables(raw any, variableIndex metricTem
 	for key, value := range jobConfig {
 		next[key] = value
 	}
+	changed := false
+	if migratedColumns, columnsChanged := metricTemplateJobColumnsPreferVariables(jobConfig["columns"], variableIndex); columnsChanged {
+		next["columns"] = migratedColumns
+		changed = true
+	}
+	if migratedAggregations, aggregationsChanged := metricTemplateJobAggregationsPreferVariables(jobConfig["aggregation_rules"], variableIndex); aggregationsChanged {
+		next["aggregation_rules"] = migratedAggregations
+		changed = true
+	}
 	rawQueries, ok := jobConfig["queries"].([]any)
 	if !ok || len(rawQueries) == 0 {
-		return next, false
+		return next, changed
 	}
-	changed := false
 	queries := make([]any, 0, len(rawQueries))
 	for _, rawQuery := range rawQueries {
 		queryMap, ok := jsonMap(rawQuery)
@@ -623,7 +646,7 @@ func metricTemplateJobMonitoringPreferVariables(raw any, variableIndex metricTem
 			}
 		}
 		if strings.TrimSpace(stringValue(nextQuery["variable_key"])) != "" {
-			for _, key := range []string{"query", "title", "description"} {
+			for _, key := range []string{"kind", "query", "title", "description"} {
 				if _, exists := nextQuery[key]; exists {
 					delete(nextQuery, key)
 					changed = true
@@ -636,6 +659,78 @@ func metricTemplateJobMonitoringPreferVariables(raw any, variableIndex metricTem
 		next["queries"] = queries
 	}
 	return next, changed
+}
+
+func metricTemplateJobColumnsPreferVariables(raw any, variableIndex metricTemplateVariableLookup) ([]any, bool) {
+	rawColumns, ok := raw.([]any)
+	if !ok || len(rawColumns) == 0 {
+		return nil, false
+	}
+	changed := false
+	columns := make([]any, 0, len(rawColumns))
+	for _, rawColumn := range rawColumns {
+		columnMap, ok := jsonMap(rawColumn)
+		if !ok {
+			continue
+		}
+		nextColumn := models.JSONB{}
+		for key, value := range columnMap {
+			nextColumn[key] = value
+		}
+		variableKey := strings.TrimSpace(stringValue(nextColumn["variable_key"]))
+		if variableKey == "" {
+			if variable, matched := variableIndex.jobColumnByKey[strings.TrimSpace(stringValue(nextColumn["key"]))]; matched {
+				variableKey = variable.Key
+				nextColumn["variable_key"] = variable.Key
+				changed = true
+			}
+		}
+		if variableKey != "" {
+			for _, key := range []string{"key", "formatter"} {
+				if _, exists := nextColumn[key]; exists {
+					delete(nextColumn, key)
+					changed = true
+				}
+			}
+		}
+		columns = append(columns, nextColumn)
+	}
+	return columns, changed
+}
+
+func metricTemplateJobAggregationsPreferVariables(raw any, variableIndex metricTemplateVariableLookup) ([]any, bool) {
+	rawRules, ok := raw.([]any)
+	if !ok || len(rawRules) == 0 {
+		return nil, false
+	}
+	changed := false
+	rules := make([]any, 0, len(rawRules))
+	for _, rawRule := range rawRules {
+		ruleMap, ok := jsonMap(rawRule)
+		if !ok {
+			continue
+		}
+		nextRule := models.JSONB{}
+		for key, value := range ruleMap {
+			nextRule[key] = value
+		}
+		if strings.TrimSpace(stringValue(nextRule["variable_key"])) == "" {
+			if variable, matched := variableIndex.jobAggregationByKind[strings.TrimSpace(stringValue(nextRule["kind"]))]; matched {
+				nextRule["variable_key"] = variable.Key
+				changed = true
+			}
+		}
+		if strings.TrimSpace(stringValue(nextRule["variable_key"])) != "" {
+			for _, key := range []string{"kind", "title", "description", "actions"} {
+				if _, exists := nextRule[key]; exists {
+					delete(nextRule, key)
+					changed = true
+				}
+			}
+		}
+		rules = append(rules, nextRule)
+	}
+	return rules, changed
 }
 
 func metricPanelBlock(panel map[string]any, key string, query string) models.JSONB {

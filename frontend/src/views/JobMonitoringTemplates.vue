@@ -69,10 +69,10 @@
                   <el-table-column prop="enabled" label="显示" width="82" fixed="left">
                     <template #default="{ row }"><el-switch v-model="row.enabled" @change="syncVisualToJSON" /></template>
                   </el-table-column>
-                  <el-table-column prop="key" label="字段" width="220" sortable>
+                  <el-table-column prop="variable_key" label="平台变量" width="260" sortable>
                     <template #default="{ row }">
-                      <el-select v-model="row.key" filterable allow-create default-first-option class="full-width" @change="handleColumnKeyChange(row)">
-                        <el-option v-for="item in knownColumnOptions" :key="item.key" :label="`${item.key} / ${item.title}`" :value="item.key" />
+                      <el-select v-model="row.variable_key" filterable class="full-width" @change="applyColumnVariable(row)">
+                        <el-option v-for="item in knownColumnOptions" :key="item.variable.key" :label="`${item.variable.key} / ${item.title}`" :value="item.variable.key" />
                       </el-select>
                     </template>
                   </el-table-column>
@@ -149,26 +149,22 @@
                   </el-table-column>
                   <el-table-column prop="variable_key" label="平台变量" width="300">
                     <template #default="{ row }">
-                      <el-select v-model="row.variable_key" filterable clearable class="full-width" @change="applyQueryVariable(row)">
+                      <el-select v-model="row.variable_key" filterable class="full-width" @change="applyQueryVariable(row)">
                         <el-option v-for="item in knownQueryKinds" :key="item.variable.key" :label="`${item.variable.name}（${item.variable.key}）`" :value="item.variable.key" />
                       </el-select>
                     </template>
                   </el-table-column>
                   <el-table-column prop="kind" label="处理器" width="220">
-                    <template #default="{ row }">
-                      <el-select v-model="row.kind" filterable allow-create default-first-option class="full-width" :disabled="Boolean(row.variable_key)" @change="handleQueryKindChange(row)">
-                        <el-option v-for="item in knownQueryKinds" :key="item.kind" :label="`${item.kind} / ${item.title}`" :value="item.kind" />
-                      </el-select>
-                    </template>
+                    <template #default="{ row }">{{ row.kind || '-' }}</template>
                   </el-table-column>
                   <el-table-column prop="title" label="名称" width="190">
-                    <template #default="{ row }"><el-input v-model="row.title" :disabled="Boolean(row.variable_key)" @input="syncVisualToJSON" /></template>
+                    <template #default="{ row }">{{ row.title || '-' }}</template>
                   </el-table-column>
                   <el-table-column prop="query" label="查询语句" width="560">
-                    <template #default="{ row }"><el-input v-model="row.query" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" :disabled="Boolean(row.variable_key)" @input="syncVisualToJSON" /></template>
+                    <template #default="{ row }"><span class="readonly-code">{{ row.query || '-' }}</span></template>
                   </el-table-column>
                   <el-table-column prop="description" label="说明" width="260">
-                    <template #default="{ row }"><el-input v-model="row.description" :disabled="Boolean(row.variable_key)" @input="syncVisualToJSON" /></template>
+                    <template #default="{ row }">{{ row.description || '-' }}</template>
                   </el-table-column>
                   <el-table-column label="操作" width="88" fixed="right">
                     <template #default="{ $index }"><el-button size="small" type="danger" @click="removeQuery($index)">删除</el-button></template>
@@ -188,28 +184,22 @@
                   <el-table ref="aggregationTableRef" :data="config.aggregation_rules" border size="small" row-key="kind" class="config-table aggregation-table" :fit="false">
                   <el-table-column prop="variable_key" label="规则变量" width="300" fixed="left">
                     <template #default="{ row }">
-                      <el-select v-model="row.variable_key" filterable clearable class="full-width" @change="applyAggregationVariable(row)">
+                      <el-select v-model="row.variable_key" filterable class="full-width" @change="applyAggregationVariable(row)">
                         <el-option v-for="item in knownAggregationKinds" :key="item.variable.key" :label="`${item.variable.name}（${item.variable.key}）`" :value="item.variable.key" />
                       </el-select>
                     </template>
                   </el-table-column>
                   <el-table-column prop="kind" label="Kind" width="180">
-                    <template #default="{ row }">
-                      <el-select v-model="row.kind" filterable allow-create default-first-option class="full-width" :disabled="Boolean(row.variable_key)" @change="handleAggregationKindChange(row)">
-                        <el-option v-for="item in knownAggregationKinds" :key="item.kind" :label="`${item.kind} / ${item.title}`" :value="item.kind" />
-                      </el-select>
-                    </template>
+                    <template #default="{ row }">{{ row.kind || '-' }}</template>
                   </el-table-column>
                   <el-table-column prop="title" label="名称" width="220">
-                    <template #default="{ row }"><el-input v-model="row.title" :disabled="Boolean(row.variable_key)" @input="syncVisualToJSON" /></template>
+                    <template #default="{ row }">{{ row.title || '-' }}</template>
                   </el-table-column>
                   <el-table-column prop="actions_text" label="动作配置" width="640">
-                    <template #default="{ row }">
-                      <el-input v-model="row.actions_text" type="textarea" :autosize="{ minRows: 2, maxRows: 8 }" :disabled="Boolean(row.variable_key)" @input="syncVisualToJSON" />
-                    </template>
+                    <template #default="{ row }"><span class="readonly-code">{{ row.actions_text || '[]' }}</span></template>
                   </el-table-column>
                   <el-table-column prop="description" label="说明" width="280">
-                    <template #default="{ row }"><el-input v-model="row.description" :disabled="Boolean(row.variable_key)" @input="syncVisualToJSON" /></template>
+                    <template #default="{ row }">{{ row.description || '-' }}</template>
                   </el-table-column>
                   <el-table-column label="操作" width="88" fixed="right">
                     <template #default="{ $index }"><el-button size="small" type="danger" @click="removeAggregationRule($index)">删除</el-button></template>
@@ -237,6 +227,7 @@ import { getPlatformVariables, type PlatformVariableItem } from '../api/platform
 
 interface JobColumnConfig {
   key: string
+  variable_key: string
   title: string
   enabled: boolean
   tooltip_template?: string
@@ -335,7 +326,7 @@ const aggregationTableRef = ref<TableInstance>()
 const currentTemplate = computed(() => templates.value.find((item) => item.id === selectedTemplateID.value))
 const knownColumnOptions = computed(() =>
   platformVariables.value
-    .filter((item) => item.config?.display_section === 'job_table')
+    .filter((item) => item.scope_type === 'job' && item.source_type === 'job_monitoring' && typeof item.config?.field === 'string' && !item.config?.query && !Array.isArray(item.config?.actions) && item.config?.derived_field !== true && item.config?.derived_field !== 'true')
     .sort((left, right) => variableDisplayOrder(left) - variableDisplayOrder(right))
     .map((item) => ({ key: String(item.config?.field || item.key), title: item.name, variable: item })),
 )
@@ -460,39 +451,23 @@ function serializedConfig() {
     overloaded_cpu_usage_percent: config.overloaded_cpu_usage_percent,
     show_unbounded_memory: config.show_unbounded_memory,
     columns: config.columns.map((item) => ({
-      key: item.key,
+      variable_key: item.variable_key,
       title: item.title,
       enabled: item.enabled,
       tooltip_template: item.tooltip_template || '',
       tooltip_variables: parseTooltipVariablesText(item.tooltip_variables_text, item.tooltip_variables),
     })),
-    queries: config.queries.map((item) => {
-      const query: Record<string, unknown> = {
-        kind: item.kind,
+    queries: config.queries
+      .filter((item) => item.variable_key)
+      .map((item) => ({
+        variable_key: item.variable_key,
         enabled: item.enabled,
-      }
-      if (item.variable_key) {
-        query.variable_key = item.variable_key
-      } else {
-        query.title = item.title
-        query.query = item.query
-        query.description = item.description || ''
-      }
-      return query
-    }),
-    aggregation_rules: config.aggregation_rules.map((item) => {
-      const rule: Record<string, unknown> = {
-        kind: item.kind,
-      }
-      if (item.variable_key) {
-        rule.variable_key = item.variable_key
-      } else {
-        rule.title = item.title
-        rule.description = item.description || ''
-        rule.actions = parseAggregationActionsText(item.actions_text, item.actions)
-      }
-      return rule
-    }),
+      })),
+    aggregation_rules: config.aggregation_rules
+      .filter((item) => item.variable_key)
+      .map((item) => ({
+        variable_key: item.variable_key,
+      })),
     derived_fields: config.derived_fields.map((item) => ({
       key: item.key,
       title: item.title || '',
@@ -585,12 +560,16 @@ function normalizeColumns(rawColumns: unknown[]) {
   for (const raw of rawColumns) {
     if (!raw || typeof raw !== 'object') continue
     const item = raw as Record<string, unknown>
-    const key = String(item.key || '')
-    if (!key) continue
-    const variable = knownColumnOptions.value.find((entry) => entry.key === key)?.variable
+    const variableKey = String(item.variable_key || '')
+    const legacyKey = String(item.key || '')
+    const variable = knownColumnOptions.value.find((entry) => entry.variable.key === variableKey)?.variable
+      || knownColumnOptions.value.find((entry) => entry.key === legacyKey)?.variable
+    if (!variable) continue
+    const key = String(variable.config?.field || variable.key)
     const tooltipVariables = normalizeTooltipVariables(Array.isArray(item.tooltip_variables) ? item.tooltip_variables : Array.isArray(variable?.config?.tooltip_variables) ? variable.config.tooltip_variables : [])
     columns.push({
       key,
+      variable_key: variable.key,
       title: String(item.title || variable?.name || key),
       enabled: item.enabled !== false,
       tooltip_template: String(item.tooltip_template || variable?.config?.tooltip_template || ''),
@@ -636,6 +615,7 @@ function defaultColumns(): JobColumnConfig[] {
     const tooltipVariables = tooltipVariablesFromVariable(variable) || []
     return {
       key: item.key,
+      variable_key: variable.key,
       title: item.title,
       enabled: true,
       tooltip_template: String(variable.config?.tooltip_template || ''),
@@ -671,7 +651,7 @@ function defaultAggregationRules(): AggregationRuleConfig[] {
 }
 
 function addColumn() {
-  config.columns.push({ key: 'custom_field', title: '自定义字段', enabled: true, tooltip_template: '', tooltip_variables: [], tooltip_variables_text: '[]' })
+  config.columns.push({ key: '', variable_key: '', title: '自定义字段', enabled: true, tooltip_template: '', tooltip_variables: [], tooltip_variables_text: '[]' })
   syncVisualToJSON()
   relayoutConfigTables()
 }
@@ -688,19 +668,16 @@ function restoreDefaultColumns() {
   relayoutConfigTables()
 }
 
-function handleColumnKeyChange(row: JobColumnConfig) {
-  const variable = knownColumnOptions.value.find((item) => item.key === row.key)?.variable
-  if (!row.title || row.title === '自定义字段') {
-    row.title = variable?.name || row.key
-  }
-  if (!row.tooltip_template) {
-    row.tooltip_template = String(variable?.config?.tooltip_template || '')
-  }
-  if (!row.tooltip_variables_text || row.tooltip_variables_text === '[]') {
-    const tooltipVariables = (variable && tooltipVariablesFromVariable(variable)) || []
-    row.tooltip_variables = tooltipVariables
-    row.tooltip_variables_text = JSON.stringify(tooltipVariables, null, 2)
-  }
+function applyColumnVariable(row: JobColumnConfig) {
+  const option = knownColumnOptions.value.find((item) => item.variable.key === row.variable_key)
+  const variable = option?.variable
+  if (!variable || !option) return
+  row.key = option.key
+  row.title = variable.name || option.title
+  row.tooltip_template = String(variable.config?.tooltip_template || '')
+  const tooltipVariables = tooltipVariablesFromVariable(variable) || []
+  row.tooltip_variables = tooltipVariables
+  row.tooltip_variables_text = JSON.stringify(tooltipVariables, null, 2)
   syncVisualToJSON()
 }
 
@@ -737,7 +714,7 @@ function relayoutConfigTables() {
 }
 
 function addQuery() {
-  config.queries.push({ kind: 'custom', variable_key: '', title: '自定义查询', enabled: true, query: '', description: '' })
+  config.queries.push({ kind: '', variable_key: '', title: '', enabled: true, query: '', description: '' })
   syncVisualToJSON()
   relayoutConfigTables()
 }
@@ -755,7 +732,7 @@ function restoreDefaultQueries() {
 }
 
 function addAggregationRule() {
-  config.aggregation_rules.push({ kind: 'custom', variable_key: '', title: '自定义聚合规则', description: '', actions: [], actions_text: '[]' })
+  config.aggregation_rules.push({ kind: '', variable_key: '', title: '', description: '', actions: [], actions_text: '[]' })
   syncVisualToJSON()
   relayoutConfigTables()
 }
@@ -770,19 +747,6 @@ function restoreDefaultAggregationRules() {
   config.aggregation_rules = defaultAggregationRules()
   syncVisualToJSON()
   relayoutConfigTables()
-}
-
-function handleAggregationKindChange(row: AggregationRuleConfig) {
-  const variable = knownAggregationKinds.value.find((item) => item.kind === row.kind)?.variable
-  if (variable && !row.variable_key) {
-    row.variable_key = variable.key
-    applyAggregationVariable(row)
-    return
-  }
-  if (!row.title || row.title === '自定义聚合规则') {
-    row.title = row.kind
-  }
-  syncVisualToJSON()
 }
 
 function applyAggregationVariable(row: AggregationRuleConfig) {
@@ -879,19 +843,6 @@ function restoreDefaultDerivedFields() {
   syncVisualToJSON()
 }
 
-function handleQueryKindChange(row: JobQueryConfig) {
-  const variable = knownQueryKinds.value.find((item) => item.kind === row.kind)?.variable
-  if (variable && !row.variable_key) {
-    row.variable_key = variable.key
-    applyQueryVariable(row)
-    return
-  }
-  if (!row.title || row.title === '自定义查询') {
-    row.title = row.kind
-  }
-  syncVisualToJSON()
-}
-
 function applyQueryVariable(row: JobQueryConfig) {
   const variable = knownQueryVariables.value.find((item) => item.key === row.variable_key)
   if (!variable) {
@@ -903,17 +854,6 @@ function applyQueryVariable(row: JobQueryConfig) {
   row.query = String(variable.config?.query || '')
   row.description = variable.description || ''
   syncVisualToJSON()
-}
-
-function parseAggregationActionsText(text: string, fallback: AggregationActionConfig[]) {
-  try {
-    const parsed = JSON.parse(text || '[]')
-    if (!Array.isArray(parsed)) return fallback
-    const actions = normalizeAggregationActions(parsed)
-    return actions.length ? actions : fallback
-  } catch {
-    return fallback
-  }
 }
 
 function tooltipVariablesFromVariable(variable: PlatformVariableItem): TooltipVariableConfig[] | undefined {
@@ -1098,6 +1038,18 @@ onMounted(loadData)
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   font-size: 12px;
   line-height: 1.45;
+}
+
+.readonly-code {
+  display: block;
+  max-height: 92px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #606266;
 }
 
 .full-width {

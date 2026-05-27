@@ -19,6 +19,7 @@ export interface JobMonitoringSummary {
 
 export interface JobMonitoringColumn {
   key: string
+  variable_key?: string
   title: string
   enabled: boolean
   formatter?: string
@@ -36,6 +37,7 @@ export interface JobMonitoringTooltipVariable {
 
 export interface JobMonitoringQuery {
   kind: string
+  variable_key?: string
   title: string
   query: string
   enabled: boolean

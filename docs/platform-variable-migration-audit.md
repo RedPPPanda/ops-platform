@@ -163,15 +163,12 @@
 
 已迁移：
 
-- 作业监控展示字段默认来源改为 `source_type=job_monitoring` 且 `config.display_section=job_table` 的平台变量。
-- 作业监控字段名称、展示顺序、tooltip 模板、tooltip 变量、formatter 等元数据由平台变量配置提供。
+- 作业监控展示字段已改为模板 `columns[].variable_key` 引用平台变量；字段路径、名称、tooltip、formatter 等元数据由平台变量提供。
 - 作业健康和健康说明的默认派生规则迁入平台变量配置，后端默认派生字段优先读取平台变量。
-- 作业监控查询项默认来源改为 `source_type=job_monitoring` 且 `config.display_section=job_query` 的平台变量。
-- 作业监控配置页的查询配置改为选择平台变量，模板中只保存 `variable_key` 和启用状态。
-- 作业监控聚合规则默认来源改为 `source_type=job_monitoring` 且 `config.display_section=job_aggregation` 的平台变量。
-- 作业监控配置页新增“聚合规则”，模板中优先保存聚合规则 `variable_key`，具体 actions 由平台变量维护。
+- 作业监控查询配置改为选择平台变量，模板中只保存 `variable_key` 和启用状态；PromQL、kind、标题和说明由平台变量维护。
+- 作业监控聚合规则改为选择平台变量，模板中只保存聚合规则 `variable_key`；actions 由平台变量维护。
 - 平台变量预览链路现在会展示“查询变量 -> 聚合规则 -> 派生/展示字段”，查询变量和聚合规则不再只显示一个固定字段模板。
-- 后端启动归一化和统一 exporter 模板导入会把旧 `job_monitoring.queries` 中能匹配到的 PromQL 自动补齐 `variable_key`，并清理 query/title/description。
+- 后端启动归一化和统一 exporter 模板导入会把旧 `job_monitoring.columns`、`job_monitoring.queries`、`job_monitoring.aggregation_rules` 中能匹配到的平台变量自动补齐 `variable_key`，并清理模板内重复维护的 field/query/actions/title/description。
 
 仍需继续收口：
 
