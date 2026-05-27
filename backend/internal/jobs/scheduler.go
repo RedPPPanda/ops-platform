@@ -627,10 +627,14 @@ func latestPlatformVariableObservedAt(variableIDs []uint) (map[uint]time.Time, e
 		ObservedAt time.Time
 	}
 	var rows []latestRow
-	if err := database.DB.Model(&models.PlatformVariableSample{}).
-		Select("variable_id, max(observed_at) AS observed_at").
-		Where("variable_id IN ?", variableIDs).
-		Group("variable_id").
+	if err := database.DB.
+		Raw(
+			`SELECT DISTINCT ON (variable_id) variable_id, observed_at
+			FROM platform_variable_samples
+			WHERE variable_id IN ?
+			ORDER BY variable_id, observed_at DESC`,
+			variableIDs,
+		).
 		Scan(&rows).Error; err != nil {
 		return latest, err
 	}

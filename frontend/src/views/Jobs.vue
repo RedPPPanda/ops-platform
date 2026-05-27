@@ -120,136 +120,24 @@
       </div>
       <div class="panel-body">
         <el-table :data="response?.items || []" v-loading="loading" border class="job-table" size="small" @sort-change="handleJobTableSort">
-          <el-table-column v-if="columnEnabled('job_id')" prop="job_id" :label="columnTitle('job_id')" min-width="120" fixed sortable />
-          <el-table-column v-if="columnEnabled('user')" prop="user" :label="columnTitle('user')" min-width="130" sortable>
-            <template #default="{ row }">
-              <el-tooltip :content="columnTooltip('user', row)" placement="top" :disabled="!columnTooltip('user', row)">
-                <span class="list-value">{{ row.user || '-' }}</span>
-              </el-tooltip>
-            </template>
-          </el-table-column>
-          <el-table-column v-if="columnEnabled('job_name')" prop="job_name" :label="columnTitle('job_name')" min-width="150" sortable>
-            <template #default="{ row }">
-              <el-tooltip :content="columnTooltip('job_name', row)" placement="top" :disabled="!columnTooltip('job_name', row)">
-                <span class="list-value">{{ row.job_name || '-' }}</span>
-              </el-tooltip>
-            </template>
-          </el-table-column>
-          <el-table-column v-if="columnEnabled('state')" prop="state" :label="columnTitle('state')" width="100" sortable>
-            <template #default="{ row }">
-              <el-tag size="small" type="success">{{ row.state || '-' }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column v-if="columnEnabled('health')" prop="health" :label="columnTitle('health')" width="120" sortable>
-            <template #default="{ row }">
-              <el-tooltip :content="columnTooltip('health', row, row.health_message || '-')" placement="top">
-                <el-tag size="small" :type="healthTagType(row.health)">{{ healthText(row.health) }}</el-tag>
-              </el-tooltip>
-            </template>
-          </el-table-column>
-          <el-table-column v-if="columnEnabled('nodes')" :label="columnTitle('nodes')" min-width="220" sortable :sort-method="listSortMethod('nodes')">
-            <template #default="{ row }">
-              <el-tooltip :content="columnTooltip('nodes', row, fullList(row.nodes))" placement="top" :disabled="!shouldShowListTooltip('nodes', row, row.nodes)">
-                <span class="list-value">{{ compactList(row.nodes) }}</span>
-              </el-tooltip>
-            </template>
-          </el-table-column>
-          <el-table-column v-if="columnEnabled('programs')" :label="columnTitle('programs')" min-width="140" sortable :sort-method="listSortMethod('programs')">
-            <template #default="{ row }">
-              <el-tooltip :content="columnTooltip('programs', row, fullList(row.programs))" placement="top" :disabled="!shouldShowListTooltip('programs', row, row.programs)">
-                <span class="list-value">{{ compactList(row.programs) }}</span>
-              </el-tooltip>
-            </template>
-          </el-table-column>
-          <el-table-column v-if="columnEnabled('partition')" prop="partition" :label="columnTitle('partition')" min-width="100" sortable>
-            <template #default="{ row }">
-              <el-tooltip :content="columnTooltip('partition', row)" placement="top" :disabled="!columnTooltip('partition', row)">
-                <span class="list-value">{{ row.partition || '-' }}</span>
-              </el-tooltip>
-            </template>
-          </el-table-column>
-          <el-table-column v-if="columnEnabled('roles')" :label="columnTitle('roles')" min-width="120" sortable :sort-method="listSortMethod('roles')">
-            <template #default="{ row }">
-              <el-tooltip :content="columnTooltip('roles', row, fullList(row.roles))" placement="top" :disabled="!shouldShowListTooltip('roles', row, row.roles)">
-                <span class="list-value">{{ compactList(row.roles) }}</span>
-              </el-tooltip>
-            </template>
-          </el-table-column>
-          <el-table-column v-if="columnEnabled('submit_time')" prop="submit_time" :label="columnTitle('submit_time')" min-width="170" sortable="custom">
-            <template #default="{ row }">{{ formatTime(row.submit_time) }}</template>
-          </el-table-column>
-          <el-table-column v-if="columnEnabled('start_time')" prop="start_time" :label="columnTitle('start_time')" min-width="170" sortable="custom">
-            <template #default="{ row }">{{ formatTime(row.start_time) }}</template>
-          </el-table-column>
-          <el-table-column v-if="columnEnabled('elapsed_seconds')" prop="elapsed_seconds" :label="columnTitle('elapsed_seconds')" width="120" sortable="custom">
-            <template #default="{ row }">{{ formatDurationSeconds(row.elapsed_seconds) }}</template>
-          </el-table-column>
-          <el-table-column v-if="columnEnabled('queue_seconds')" prop="queue_seconds" :label="columnTitle('queue_seconds')" width="120" sortable="custom">
-            <template #default="{ row }">{{ formatDurationSeconds(row.queue_seconds) }}</template>
-          </el-table-column>
-          <el-table-column v-if="columnEnabled('time_left_seconds')" prop="time_left_seconds" :label="columnTitle('time_left_seconds')" width="120" sortable="custom">
-            <template #default="{ row }">{{ formatDurationSeconds(row.time_left_seconds) }}</template>
-          </el-table-column>
-          <el-table-column v-if="columnEnabled('cpu')" prop="cpu" :label="columnTitle('cpu')" width="130" sortable="custom">
-            <template #default="{ row }">{{ formatCores(row.cpu) }}</template>
-          </el-table-column>
-          <el-table-column v-if="columnEnabled('allocated_cpu')" prop="allocated_cpu" :label="columnTitle('allocated_cpu')" width="120" sortable="custom">
-            <template #default="{ row }">
-              <el-tooltip :content="columnTooltip('allocated_cpu', row, allocationHelp(row.allocation_accuracy))" placement="top">
-                <span>{{ formatOptionalCores(row.allocated_cpu) }}</span>
-              </el-tooltip>
-            </template>
-          </el-table-column>
-          <el-table-column v-if="columnEnabled('cpu_usage_percent')" prop="cpu_usage_percent" :label="columnTitle('cpu_usage_percent')" width="120" sortable="custom">
-            <template #default="{ row }">{{ formatPercent(row.cpu_usage_percent) }}</template>
-          </el-table-column>
-          <el-table-column v-if="columnEnabled('memory')" prop="memory" width="140" sortable="custom">
-            <template #header>
-              <el-tooltip content="优先使用 cgroup memory.current；缺失时回退到进程 RSS 汇总，RSS 可能重复计算共享内存页。">
-                <span>{{ columnTitle('memory') }}</span>
-              </el-tooltip>
-            </template>
-            <template #default="{ row }">{{ formatBytes(row.memory) }}</template>
-          </el-table-column>
-          <el-table-column v-if="columnEnabled('allocated_memory')" prop="allocated_memory" :label="columnTitle('allocated_memory')" width="110" sortable="custom">
-            <template #default="{ row }">{{ row.memory_limit_set ? formatBytes(row.allocated_memory) : '未设置' }}</template>
-          </el-table-column>
-          <el-table-column v-if="columnEnabled('read_bps')" prop="read_bps" :label="columnTitle('read_bps')" width="120" sortable="custom">
-            <template #default="{ row }">{{ formatRate(row.read_bps) }}</template>
-          </el-table-column>
-          <el-table-column v-if="columnEnabled('write_bps')" prop="write_bps" :label="columnTitle('write_bps')" width="120" sortable="custom">
-            <template #default="{ row }">{{ formatRate(row.write_bps) }}</template>
-          </el-table-column>
-          <el-table-column v-if="columnEnabled('processes')" prop="processes" :label="columnTitle('processes')" width="90" sortable="custom">
-            <template #default="{ row }">{{ formatInteger(row.processes) }}</template>
-          </el-table-column>
-          <el-table-column v-if="columnEnabled('allocated_gpu')" prop="allocated_gpu" :label="columnTitle('allocated_gpu')" width="110" sortable="custom">
-            <template #default="{ row }">{{ formatOptionalGPUCount(row.allocated_gpu) }}</template>
-          </el-table-column>
-          <el-table-column v-if="columnEnabled('gpu_usage_percent')" prop="gpu_usage_percent" :label="columnTitle('gpu_usage_percent')" width="120" sortable="custom">
-            <template #default="{ row }">{{ formatPercent(row.gpu_usage_percent) }}</template>
-          </el-table-column>
-          <el-table-column v-if="columnEnabled('gpu_memory')" prop="gpu_memory" :label="columnTitle('gpu_memory')" width="120" sortable="custom">
-            <template #default="{ row }">{{ formatOptionalBytes(row.gpu_memory) }}</template>
-          </el-table-column>
-          <el-table-column v-if="columnEnabled('gpu_processes')" prop="gpu_processes" :label="columnTitle('gpu_processes')" width="110" sortable="custom">
-            <template #default="{ row }">{{ formatOptionalPositiveInteger(row.gpu_processes) }}</template>
-          </el-table-column>
           <el-table-column
-            v-if="columnEnabled('gpu_identity')"
-            :label="showGPUUUID ? 'GPU UUID' : 'GPU 序号'"
-            min-width="180"
-            sortable
-            :sort-method="listSortMethod(showGPUUUID ? 'gpu_uuids' : 'gpu_indexes')"
+            v-for="column in jobTableColumns"
+            :key="column.key"
+            :prop="jobColumnProp(column)"
+            :label="jobColumnLabel(column)"
+            :min-width="jobColumnMinWidth(column)"
+            :width="jobColumnWidth(column)"
+            :fixed="column.key === 'job_id' ? 'left' : false"
+            :sortable="jobColumnSortable(column)"
+            :sort-method="jobColumnSortMethod(column)"
           >
             <template #default="{ row }">
-              <el-tooltip :content="columnTooltip('gpu_identity', row, fullList(gpuIdentityValues(row)))" placement="top" :disabled="!shouldShowListTooltip('gpu_identity', row, gpuIdentityValues(row))">
-                <span class="list-value">{{ compactList(gpuIdentityValues(row)) }}</span>
+              <el-tooltip :content="columnTooltip(column.key, row, jobColumnFallbackTooltip(column, row))" placement="top" :disabled="!shouldShowColumnTooltip(column, row)">
+                <el-tag v-if="column.key === 'health'" size="small" :type="healthTagType(row.health)">{{ healthText(row.health) }}</el-tag>
+                <el-tag v-else-if="column.key === 'state'" size="small" type="success">{{ formatJobCell(row, column) }}</el-tag>
+                <span v-else class="list-value">{{ formatJobCell(row, column) }}</span>
               </el-tooltip>
             </template>
-          </el-table-column>
-          <el-table-column v-if="columnEnabled('observed_at')" prop="observed_at" :label="columnTitle('observed_at')" min-width="170" sortable>
-            <template #default="{ row }">{{ formatTime(row.observed_at) }}</template>
           </el-table-column>
         </el-table>
         <div class="pagination">
@@ -280,7 +168,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { getClusters, type ClusterItem } from '../api/assets'
-import { getJobMonitoring, type JobMonitoringItem, type JobMonitoringResponse } from '../api/jobs'
+import { getJobMonitoring, type JobMonitoringColumn, type JobMonitoringItem, type JobMonitoringResponse } from '../api/jobs'
 import {
   formatBytes,
   formatCores,
@@ -314,6 +202,25 @@ const response = ref<JobMonitoringResponse | null>(null)
 const jobPage = ref(storedNumber(jobsPageStorageKey) || 1)
 const jobPageSize = ref(storedNumber(jobsPageSizeStorageKey) || 100)
 let initialized = false
+const serverSortableJobFields = new Set([
+  'cpu',
+  'allocated_cpu',
+  'cpu_usage_percent',
+  'memory',
+  'allocated_memory',
+  'read_bps',
+  'write_bps',
+  'processes',
+  'allocated_gpu',
+  'gpu_usage_percent',
+  'gpu_memory',
+  'gpu_processes',
+  'submit_time',
+  'start_time',
+  'elapsed_seconds',
+  'queue_seconds',
+  'time_left_seconds',
+])
 
 const summary = computed(() => response.value?.summary || {
   running_jobs: 0,
@@ -359,7 +266,7 @@ const defaultJobColumns = [
   ['gpu_processes', 'GPU 进程'],
   ['gpu_identity', 'GPU 序号'],
   ['observed_at', '观测时间'],
-].map(([key, title]) => ({ key, title, enabled: true, tooltip_template: defaultColumnTooltip(key), tooltip_variables: defaultColumnTooltipVariables(key) }))
+].map(([key, title]) => ({ key, title, enabled: true, formatter: defaultColumnFormatter(key), tooltip_template: defaultColumnTooltip(key), tooltip_variables: defaultColumnTooltipVariables(key) }))
 const jobConfig = computed(() => response.value?.config || {
   idle_cpu_usage_percent: 10,
   overloaded_cpu_usage_percent: 120,
@@ -381,6 +288,7 @@ const jobColumnMap = computed(() => {
   const entries = (jobConfig.value.columns?.length ? jobConfig.value.columns : defaultJobColumns).map((item) => [item.key, item])
   return Object.fromEntries(entries)
 })
+const jobTableColumns = computed(() => (jobConfig.value.columns?.length ? jobConfig.value.columns : defaultJobColumns).filter((item) => item.enabled !== false))
 
 const rankingRows = computed(() => {
   if (rankingTab.value === 'memory') return response.value?.top_memory || []
@@ -457,9 +365,114 @@ function formatOptionalPositiveInteger(value?: number) {
   return formatInteger(value)
 }
 
-function columnEnabled(key: string) {
-  const item = jobColumnMap.value[key]
-  return item ? item.enabled !== false : false
+function jobColumnProp(column: JobMonitoringColumn) {
+  if (column.key === 'gpu_identity') return showGPUUUID.value ? 'gpu_uuids' : 'gpu_indexes'
+  return column.key
+}
+
+function jobColumnLabel(column: JobMonitoringColumn) {
+  if (column.key === 'gpu_identity') return showGPUUUID.value ? 'GPU UUID' : column.title
+  return column.title || column.key
+}
+
+function jobColumnFormatter(column: JobMonitoringColumn) {
+  return column.formatter || defaultColumnFormatter(column.key)
+}
+
+function jobColumnWidth(column: JobMonitoringColumn) {
+  const widths: Record<string, number> = {
+    state: 100,
+    health: 120,
+    elapsed_seconds: 120,
+    queue_seconds: 120,
+    time_left_seconds: 120,
+    cpu: 130,
+    allocated_cpu: 120,
+    cpu_usage_percent: 120,
+    memory: 140,
+    allocated_memory: 120,
+    read_bps: 120,
+    write_bps: 120,
+    processes: 90,
+    allocated_gpu: 110,
+    gpu_usage_percent: 120,
+    gpu_memory: 120,
+    gpu_processes: 110,
+  }
+  return widths[column.key]
+}
+
+function jobColumnMinWidth(column: JobMonitoringColumn) {
+  const widths: Record<string, number> = {
+    job_id: 120,
+    user: 130,
+    job_name: 150,
+    nodes: 220,
+    programs: 140,
+    partition: 100,
+    roles: 120,
+    submit_time: 170,
+    start_time: 170,
+    gpu_identity: 180,
+    observed_at: 170,
+  }
+  return widths[column.key] || 110
+}
+
+function jobColumnSortable(column: JobMonitoringColumn) {
+  if (serverSortableJobFields.has(column.key)) return 'custom'
+  return true
+}
+
+function jobColumnSortMethod(column: JobMonitoringColumn) {
+  if (serverSortableJobFields.has(column.key)) return undefined
+  return (left: JobMonitoringItem, right: JobMonitoringItem) => compareJobColumnValues(jobColumnRawValue(left, column), jobColumnRawValue(right, column))
+}
+
+function compareJobColumnValues(left: unknown, right: unknown) {
+  if (Array.isArray(left) || Array.isArray(right)) return compactList(left as string[] | undefined).localeCompare(compactList(right as string[] | undefined))
+  if (typeof left === 'number' || typeof right === 'number') return (Number(left) || 0) - (Number(right) || 0)
+  return String(left || '').localeCompare(String(right || ''))
+}
+
+function jobColumnRawValue(row: JobMonitoringItem, column: JobMonitoringColumn) {
+  if (column.key === 'gpu_identity') return gpuIdentityValues(row)
+  return (row as unknown as Record<string, unknown>)[column.key]
+}
+
+function formatJobCell(row: JobMonitoringItem, column: JobMonitoringColumn) {
+  const value = jobColumnRawValue(row, column)
+  const formatter = jobColumnFormatter(column)
+  if (column.key === 'health') return healthText(row.health)
+  if (formatter === 'gpu_identity') return compactList(gpuIdentityValues(row))
+  if (formatter === 'list') return compactList(value as string[] | undefined)
+  if (formatter === 'time') return typeof value === 'number' ? formatUnixSeconds(value) : formatTime(value as string | undefined)
+  if (formatter === 'duration') return formatDurationSeconds(value as number | undefined)
+  if (formatter === 'cores') return formatCores(value as number | undefined)
+  if (formatter === 'cores_optional') return formatOptionalCores(value as number | undefined)
+  if (formatter === 'percent') return formatPercent(value as number | undefined)
+  if (formatter === 'bytes') return formatBytes(value as number | undefined)
+  if (formatter === 'bytes_optional') return formatOptionalBytes(value as number | undefined)
+  if (formatter === 'rate') return formatRate(value as number | undefined)
+  if (formatter === 'integer') return formatInteger(value as number | undefined)
+  if (formatter === 'integer_positive_optional') return formatOptionalPositiveInteger(value as number | undefined)
+  if (formatter === 'gpu_optional') return formatOptionalGPUCount(value as number | undefined)
+  if (value === null || value === undefined || value === '') return '-'
+  return String(value)
+}
+
+function jobColumnFallbackTooltip(column: JobMonitoringColumn, row: JobMonitoringItem) {
+  const formatter = jobColumnFormatter(column)
+  if (formatter === 'list' || formatter === 'gpu_identity') return fullList(jobColumnRawValue(row, column) as string[] | undefined)
+  if (column.key === 'allocated_cpu') return allocationHelp(row.allocation_accuracy)
+  if (column.key === 'health') return row.health_message || '-'
+  return formatJobCell(row, column)
+}
+
+function shouldShowColumnTooltip(column: JobMonitoringColumn, row: JobMonitoringItem) {
+  const tooltip = columnTooltip(column.key, row, jobColumnFallbackTooltip(column, row))
+  const raw = jobColumnRawValue(row, column)
+  return Boolean(tooltip && (Array.isArray(raw) ? hasHiddenListItems(raw) : tooltip !== formatJobCell(row, column)))
 }
 
 function columnTitle(key: string) {
@@ -471,12 +484,6 @@ function columnTooltip(key: string, row: JobMonitoringItem, fallback = '') {
   const variables = jobColumnMap.value[key]?.tooltip_variables || defaultColumnTooltipVariables(key)
   const rendered = template ? renderJobTemplate(template, row, variables) : fallback
   return rendered || fallback
-}
-
-function shouldShowListTooltip(key: string, row: JobMonitoringItem, values?: string[]) {
-  const configured = jobColumnMap.value[key]?.tooltip_template
-  if (configured && configured !== defaultColumnTooltip(key)) return Boolean(columnTooltip(key, row))
-  return hasHiddenListItems(values)
 }
 
 function formatTime(value?: string | null) {
@@ -551,6 +558,34 @@ function defaultColumnTooltip(key: string) {
   return tooltips[key] || ''
 }
 
+function defaultColumnFormatter(key: string) {
+  const formatters: Record<string, string> = {
+    nodes: 'list',
+    programs: 'list',
+    roles: 'list',
+    submit_time: 'time',
+    start_time: 'time',
+    elapsed_seconds: 'duration',
+    queue_seconds: 'duration',
+    time_left_seconds: 'duration',
+    cpu: 'cores',
+    allocated_cpu: 'cores_optional',
+    cpu_usage_percent: 'percent',
+    memory: 'bytes',
+    allocated_memory: 'bytes_optional',
+    read_bps: 'rate',
+    write_bps: 'rate',
+    processes: 'integer',
+    allocated_gpu: 'gpu_optional',
+    gpu_usage_percent: 'percent',
+    gpu_memory: 'bytes_optional',
+    gpu_processes: 'integer_positive_optional',
+    gpu_identity: 'gpu_identity',
+    observed_at: 'time',
+  }
+  return formatters[key] || ''
+}
+
 function defaultColumnTooltipVariables(key: string) {
   const variables: Record<string, { name: string; title?: string; source: string; format?: string; join?: string }[]> = {
     user: [{ name: 'value', title: '用户', source: 'user' }],
@@ -611,10 +646,6 @@ function jobTableSortField(prop?: string) {
     time_left_seconds: 'time_left_seconds',
   }
   return prop ? map[prop] : undefined
-}
-
-function listSortMethod(field: 'nodes' | 'programs' | 'roles' | 'gpu_indexes' | 'gpu_uuids') {
-  return (left: JobMonitoringItem, right: JobMonitoringItem) => compactList(left[field]).localeCompare(compactList(right[field]))
 }
 
 function gpuIdentityValues(row: JobMonitoringItem) {

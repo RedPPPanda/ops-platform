@@ -21,6 +21,7 @@ export interface JobMonitoringColumn {
   key: string
   title: string
   enabled: boolean
+  formatter?: string
   tooltip_template?: string
   tooltip_variables?: JobMonitoringTooltipVariable[]
 }

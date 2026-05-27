@@ -41,6 +41,7 @@ type JobMonitoringColumn struct {
 	Key              string                         `json:"key"`
 	Title            string                         `json:"title"`
 	Enabled          bool                           `json:"enabled"`
+	Formatter        string                         `json:"formatter,omitempty"`
 	TooltipTemplate  string                         `json:"tooltip_template,omitempty"`
 	TooltipVariables []JobMonitoringTooltipVariable `json:"tooltip_variables,omitempty"`
 }
@@ -137,6 +138,7 @@ type JobMonitoringFieldDefinition struct {
 	Field            string                         `json:"field"`
 	Enabled          bool                           `json:"enabled"`
 	ValueType        string                         `json:"value_type,omitempty"`
+	Formatter        string                         `json:"formatter,omitempty"`
 	StorageKind      string                         `json:"storage_kind,omitempty"`
 	Collection       bool                           `json:"collection,omitempty"`
 	SortExpression   string                         `json:"sort_expression,omitempty"`
@@ -1252,6 +1254,7 @@ func parseJobMonitoringColumns(raw any) []JobMonitoringColumn {
 			Key:              key,
 			Title:            title,
 			Enabled:          configBool(item, "enabled", true),
+			Formatter:        configText(item, "formatter"),
 			TooltipTemplate:  defaultString(configText(item, "tooltip_template"), defaultJobMonitoringColumnTooltip(key)),
 			TooltipVariables: parseJobMonitoringTooltipVariables(item["tooltip_variables"], key),
 		})
@@ -1270,6 +1273,7 @@ func defaultJobMonitoringColumns() []JobMonitoringColumn {
 				Key:              field.Field,
 				Title:            field.Title,
 				Enabled:          field.Enabled,
+				Formatter:        field.Formatter,
 				TooltipTemplate:  field.TooltipTemplate,
 				TooltipVariables: field.TooltipVariables,
 			})
@@ -1288,6 +1292,7 @@ func defaultJobMonitoringColumns() []JobMonitoringColumn {
 			Key:              key,
 			Title:            defaultJobMonitoringColumnTitle(key),
 			Enabled:          true,
+			Formatter:        defaultJobMonitoringColumnFormatter(key),
 			TooltipTemplate:  defaultJobMonitoringColumnTooltip(key),
 			TooltipVariables: defaultJobMonitoringTooltipVariables(key),
 		})
@@ -1319,6 +1324,7 @@ func defaultJobMonitoringFieldDefinitions() []JobMonitoringFieldDefinition {
 			Field:            field,
 			Enabled:          configBool(variable.Config, "display_enabled", true),
 			ValueType:        variable.ValueType,
+			Formatter:        configString(variable.Config, "formatter", ""),
 			StorageKind:      defaultString(configString(variable.Config, "storage_kind", ""), jobMonitoringStorageKind(field)),
 			Collection:       configBool(variable.Config, "collection", jobMonitoringFieldIsCollection(field)),
 			SortExpression:   configString(variable.Config, "sort_expression", ""),
@@ -1495,6 +1501,34 @@ func defaultJobMonitoringColumnTooltip(key string) string {
 		"gpu_identity":  "{{items}}",
 	}
 	return tooltips[key]
+}
+
+func defaultJobMonitoringColumnFormatter(key string) string {
+	formatters := map[string]string{
+		"nodes":             "list",
+		"programs":          "list",
+		"roles":             "list",
+		"submit_time":       "time",
+		"start_time":        "time",
+		"elapsed_seconds":   "duration",
+		"queue_seconds":     "duration",
+		"time_left_seconds": "duration",
+		"cpu":               "cores",
+		"allocated_cpu":     "cores_optional",
+		"cpu_usage_percent": "percent",
+		"memory":            "bytes",
+		"allocated_memory":  "bytes_optional",
+		"read_bps":          "rate",
+		"write_bps":         "rate",
+		"processes":         "integer",
+		"allocated_gpu":     "gpu_optional",
+		"gpu_usage_percent": "percent",
+		"gpu_memory":        "bytes_optional",
+		"gpu_processes":     "integer_positive_optional",
+		"gpu_identity":      "gpu_identity",
+		"observed_at":       "time",
+	}
+	return formatters[key]
 }
 
 func defaultJobMonitoringTooltipVariables(key string) []JobMonitoringTooltipVariable {
