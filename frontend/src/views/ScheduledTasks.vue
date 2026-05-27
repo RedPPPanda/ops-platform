@@ -376,34 +376,7 @@ function configHelpByType(type: string) {
 }
 
 function defaultTaskConfig(type: string) {
-  if (type === 'prometheus_status_sync') {
-    return {
-      data_source_ids: [],
-      cluster_ids: [],
-      sync_cluster_status: true,
-      cache_ttl_seconds: 120,
-    }
-  }
-  if (type === 'monitoring_cache_warmup') {
-    return {
-      cluster_ids: [],
-      warm_cluster_monitoring: true,
-      warm_node_table_metrics: false,
-      use_template_cache_ttl: true,
-      fallback_cache_ttl_seconds: 120,
-    }
-  }
-  if (type === 'platform_variable_sampling') {
-    return {
-      cluster_ids: [],
-      variable_ids: [],
-      source_types: [],
-      max_samples_per_variable: 1000,
-      respect_variable_refresh: true,
-      cleanup_expired_samples: true,
-      cleanup_batch_size: 5000,
-    }
-  }
+  void type
   return {}
 }
 

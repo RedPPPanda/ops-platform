@@ -478,7 +478,7 @@ func applyJobAggregationAction(group *jobAggregation, config jobMetricConfig, ki
 	case "set_allocated_cpu":
 		allocatedCPU := value
 		setJobNumericField(&group.item, config, "allocated_cpu", allocatedCPU, false)
-		group.item.AllocationSource = defaultString(action.Source, "cluster_ext_slurm_job_cpus_requested")
+		group.item.AllocationSource = action.Source
 		group.item.AllocationAccuracy = defaultString(action.Accuracy, "job")
 	case "set_allocated_memory":
 		allocatedMemory := value
@@ -1134,7 +1134,7 @@ func defaultJobMonitoringSummaryConfigs() []JobMonitoringSummaryConfig {
 	if err := database.DB.Where("enabled = ? AND source_type = ? AND config->>'display_section' = ?", true, "job_monitoring", "job_summary").
 		Order("(config->>'display_order')::int ASC, priority ASC, id ASC").
 		Find(&variables).Error; err != nil || len(variables) == 0 {
-		return defaultJobMonitoringSummaryConfigFallbacks()
+		return nil
 	}
 	configs := make([]JobMonitoringSummaryConfig, 0, len(variables))
 	for _, variable := range variables {
@@ -1155,28 +1155,9 @@ func defaultJobMonitoringSummaryConfigs() []JobMonitoringSummaryConfig {
 		})
 	}
 	if len(configs) == 0 {
-		return defaultJobMonitoringSummaryConfigFallbacks()
+		return nil
 	}
 	return configs
-}
-
-func defaultJobMonitoringSummaryConfigFallbacks() []JobMonitoringSummaryConfig {
-	return []JobMonitoringSummaryConfig{
-		{Key: "job.summary.running_jobs", Target: "running_jobs", Op: "count", Enabled: true},
-		{Key: "job.summary.active_users", Target: "active_users", Op: "unique_count", Field: "users", Enabled: true},
-		{Key: "job.summary.total_cpu", Target: "total_cpu", Op: "sum", Field: "cpu", Enabled: true},
-		{Key: "job.summary.total_allocated_cpu", Target: "total_allocated_cpu", Op: "sum", Field: "allocated_cpu", Enabled: true},
-		{Key: "job.summary.total_memory", Target: "total_memory", Op: "sum", Field: "memory", Enabled: true},
-		{Key: "job.summary.total_read_bps", Target: "total_read_bps", Op: "sum", Field: "read_bps", Enabled: true},
-		{Key: "job.summary.total_write_bps", Target: "total_write_bps", Op: "sum", Field: "write_bps", Enabled: true},
-		{Key: "job.summary.total_processes", Target: "total_processes", Op: "sum", Field: "processes", Enabled: true},
-		{Key: "job.summary.total_allocated_gpu", Target: "total_allocated_gpu", Op: "sum", Field: "allocated_gpu", Enabled: true},
-		{Key: "job.summary.total_gpu_memory", Target: "total_gpu_memory", Op: "sum", Field: "gpu_memory", Enabled: true},
-		{Key: "job.summary.total_gpu_processes", Target: "total_gpu_processes", Op: "sum", Field: "gpu_processes", Enabled: true},
-		{Key: "job.summary.idle_jobs", Target: "idle_jobs", Op: "count_eq", Field: "health", Value: "idle", Enabled: true},
-		{Key: "job.summary.overloaded_jobs", Target: "overloaded_jobs", Op: "count_eq", Field: "health", Value: "overloaded", Enabled: true},
-		{Key: "job.summary.unbounded_memory_jobs", Target: "unbounded_memory_jobs", Op: "count_false", Field: "memory_limit_set", Enabled: true},
-	}
 }
 
 func jobMonitoringAggregationRuleMap(rules []JobMonitoringAggregationRule) map[string]JobMonitoringAggregationRule {
@@ -1248,14 +1229,14 @@ func parseJobMonitoringColumns(raw any) []JobMonitoringColumn {
 		}
 		title := configText(item, "title")
 		if title == "" {
-			title = defaultJobMonitoringColumnTitle(key)
+			title = key
 		}
 		columns = append(columns, JobMonitoringColumn{
 			Key:              key,
 			Title:            title,
 			Enabled:          configBool(item, "enabled", true),
 			Formatter:        configText(item, "formatter"),
-			TooltipTemplate:  defaultString(configText(item, "tooltip_template"), defaultJobMonitoringColumnTooltip(key)),
+			TooltipTemplate:  configText(item, "tooltip_template"),
 			TooltipVariables: parseJobMonitoringTooltipVariables(item["tooltip_variables"], key),
 		})
 	}
@@ -1280,24 +1261,7 @@ func defaultJobMonitoringColumns() []JobMonitoringColumn {
 		}
 		return columns
 	}
-	keys := []string{
-		"job_id", "user", "job_name", "state", "health", "nodes", "programs", "partition", "roles",
-		"submit_time", "start_time", "elapsed_seconds", "queue_seconds", "time_left_seconds",
-		"cpu", "allocated_cpu", "cpu_usage_percent", "memory", "read_bps", "write_bps", "processes",
-		"allocated_gpu", "gpu_usage_percent", "gpu_memory", "gpu_processes", "gpu_identity", "observed_at",
-	}
-	columns := make([]JobMonitoringColumn, 0, len(keys))
-	for _, key := range keys {
-		columns = append(columns, JobMonitoringColumn{
-			Key:              key,
-			Title:            defaultJobMonitoringColumnTitle(key),
-			Enabled:          true,
-			Formatter:        defaultJobMonitoringColumnFormatter(key),
-			TooltipTemplate:  defaultJobMonitoringColumnTooltip(key),
-			TooltipVariables: defaultJobMonitoringTooltipVariables(key),
-		})
-	}
-	return columns
+	return nil
 }
 
 func defaultJobMonitoringFieldDefinitions() []JobMonitoringFieldDefinition {
@@ -1422,9 +1386,10 @@ func jobTooltipVariablesFromConfig(raw any) []JobMonitoringTooltipVariable {
 }
 
 func parseJobMonitoringTooltipVariables(raw any, columnKey string) []JobMonitoringTooltipVariable {
+	_ = columnKey
 	items, ok := raw.([]any)
 	if !ok || len(items) == 0 {
-		return defaultJobMonitoringTooltipVariables(columnKey)
+		return nil
 	}
 	variables := make([]JobMonitoringTooltipVariable, 0, len(items))
 	for _, rawItem := range items {
@@ -1446,106 +1411,9 @@ func parseJobMonitoringTooltipVariables(raw any, columnKey string) []JobMonitori
 		})
 	}
 	if len(variables) == 0 {
-		return defaultJobMonitoringTooltipVariables(columnKey)
+		return nil
 	}
 	return variables
-}
-
-func defaultJobMonitoringColumnTitle(key string) string {
-	titles := map[string]string{
-		"job_id":             "Job ID",
-		"user":               "用户",
-		"job_name":           "名称",
-		"state":              "状态",
-		"health":             "健康",
-		"nodes":              "节点",
-		"programs":           "程序",
-		"partition":          "分区",
-		"roles":              "节点类型",
-		"submit_time":        "提交时间",
-		"start_time":         "开始时间",
-		"elapsed_seconds":    "运行时长",
-		"queue_seconds":      "排队时长",
-		"time_limit_seconds": "时间限制",
-		"time_left_seconds":  "剩余时间",
-		"cpu":                "CPU 使用核数",
-		"allocated_cpu":      "申请核数",
-		"cpu_usage_percent":  "CPU 利用率",
-		"memory":             "作业内存",
-		"read_bps":           "读取",
-		"write_bps":          "写入",
-		"processes":          "进程",
-		"allocated_gpu":      "申请 GPU",
-		"gpu_usage_percent":  "GPU 利用率",
-		"gpu_memory":         "GPU 显存",
-		"gpu_processes":      "GPU 进程",
-		"gpu_identity":       "GPU 序号",
-		"observed_at":        "观测时间",
-	}
-	if title := titles[key]; title != "" {
-		return title
-	}
-	return key
-}
-
-func defaultJobMonitoringColumnTooltip(key string) string {
-	tooltips := map[string]string{
-		"user":          "{{value}}",
-		"job_name":      "{{value}}",
-		"health":        "{{message}}",
-		"nodes":         "{{items}}",
-		"programs":      "{{items}}",
-		"partition":     "{{value}}",
-		"roles":         "{{items}}",
-		"allocated_cpu": "{{help}}",
-		"gpu_identity":  "{{items}}",
-	}
-	return tooltips[key]
-}
-
-func defaultJobMonitoringColumnFormatter(key string) string {
-	formatters := map[string]string{
-		"nodes":             "list",
-		"programs":          "list",
-		"roles":             "list",
-		"submit_time":       "time",
-		"start_time":        "time",
-		"elapsed_seconds":   "duration",
-		"queue_seconds":     "duration",
-		"time_left_seconds": "duration",
-		"cpu":               "cores",
-		"allocated_cpu":     "cores_optional",
-		"cpu_usage_percent": "percent",
-		"memory":            "bytes",
-		"allocated_memory":  "bytes_optional",
-		"read_bps":          "rate",
-		"write_bps":         "rate",
-		"processes":         "integer",
-		"allocated_gpu":     "gpu_optional",
-		"gpu_usage_percent": "percent",
-		"gpu_memory":        "bytes_optional",
-		"gpu_processes":     "integer_positive_optional",
-		"gpu_identity":      "gpu_identity",
-		"observed_at":       "time",
-	}
-	return formatters[key]
-}
-
-func defaultJobMonitoringTooltipVariables(key string) []JobMonitoringTooltipVariable {
-	variables := map[string][]JobMonitoringTooltipVariable{
-		"user":          {{Name: "value", Title: "用户", Source: "user"}},
-		"job_name":      {{Name: "value", Title: "作业名称", Source: "job_name"}},
-		"health":        {{Name: "message", Title: "健康说明", Source: "health_message"}},
-		"nodes":         {{Name: "items", Title: "完整节点列表", Source: "nodes", Format: "list", Join: ", "}},
-		"programs":      {{Name: "items", Title: "完整程序列表", Source: "programs", Format: "list", Join: ", "}},
-		"partition":     {{Name: "value", Title: "分区", Source: "partition"}},
-		"roles":         {{Name: "items", Title: "完整节点类型列表", Source: "roles", Format: "list", Join: ", "}},
-		"submit_time":   {{Name: "value", Title: "提交时间", Source: "submit_time", Format: "time"}},
-		"start_time":    {{Name: "value", Title: "开始时间", Source: "start_time", Format: "time"}},
-		"allocated_cpu": {{Name: "help", Title: "申请核数说明", Source: "allocation_help"}},
-		"gpu_identity":  {{Name: "items", Title: "GPU 序号或 UUID", Source: "gpu_identity", Format: "list", Join: ", "}},
-	}
-	return variables[key]
 }
 
 func defaultJobMonitoringDerivedFields() []JobMonitoringDerivedField {
@@ -1678,7 +1546,7 @@ func jobMonitoringTemplateConfig(cluster models.Cluster) models.JSONB {
 
 func applyJobAllocation(item *JobMonitoringItem) {
 	if item.AllocatedCPU != nil {
-		item.AllocationSource = defaultString(item.AllocationSource, "cluster_ext_slurm_job_cpus_requested")
+		item.AllocationSource = strings.TrimSpace(item.AllocationSource)
 		item.AllocationAccuracy = defaultString(item.AllocationAccuracy, "job")
 		return
 	}
@@ -2034,11 +1902,11 @@ func validJobState(config jobMetricConfig, value string) bool {
 func defaultJobMonitoringValidStates() map[string]struct{} {
 	var variable models.PlatformVariable
 	if err := database.DB.Where("enabled = ? AND key = ?", true, "scheduler.slurm.valid_job_states").First(&variable).Error; err != nil {
-		return defaultSlurmJobStateSet()
+		return nil
 	}
 	states := configStringList(variable.Config, "values")
 	if len(states) == 0 {
-		return defaultSlurmJobStateSet()
+		return nil
 	}
 	result := map[string]struct{}{}
 	for _, state := range states {
@@ -2047,16 +1915,7 @@ func defaultJobMonitoringValidStates() map[string]struct{} {
 		}
 	}
 	if len(result) == 0 {
-		return defaultSlurmJobStateSet()
-	}
-	return result
-}
-
-func defaultSlurmJobStateSet() map[string]struct{} {
-	states := []string{"BOOT_FAIL", "CANCELLED", "COMPLETED", "CONFIGURING", "COMPLETING", "DEADLINE", "FAILED", "NODE_FAIL", "OUT_OF_MEMORY", "PENDING", "PREEMPTED", "REQUEUED", "RESIZING", "REVOKED", "RUNNING", "SIGNALING", "SPECIAL_EXIT", "STAGE_OUT", "STOPPED", "SUSPENDED", "TIMEOUT"}
-	result := map[string]struct{}{}
-	for _, state := range states {
-		result[state] = struct{}{}
+		return nil
 	}
 	return result
 }
@@ -2236,9 +2095,6 @@ func collectGPUIndexes(target map[string]struct{}, values ...string) {
 }
 
 func collectGPUIndexesFromLabels(target map[string]struct{}, sample PrometheusQueryResult, labels []string) {
-	if len(labels) == 0 {
-		labels = []string{"cuda_visible_devices", "slurm_step_gpus", "slurm_job_gpus"}
-	}
 	values := make([]string, 0, len(labels))
 	for _, label := range labels {
 		if value := strings.TrimSpace(sample.Metric[label]); value != "" {

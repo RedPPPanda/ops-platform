@@ -32,8 +32,9 @@
           <el-option v-for="item in categoryOptions" :key="item.value" :label="item.label" :value="item.value" />
         </el-select>
         <el-select v-model="managedBy" placeholder="维护方式" clearable class="filter-select">
-          <el-option label="系统内置" value="builtin" />
+          <el-option label="配置提供" value="config" />
           <el-option label="用户自定义" value="user" />
+          <el-option label="系统保留" value="system" />
         </el-select>
         <el-select v-model="editableFilter" placeholder="编辑性" clearable class="filter-select">
           <el-option label="可编辑" value="true" />
@@ -50,7 +51,7 @@
         </el-table-column>
         <el-table-column prop="managed_by" label="维护" width="105" sortable>
           <template #default="{ row }">
-            <el-tag :type="row.managed_by === 'builtin' ? 'info' : 'success'" size="small">
+            <el-tag :type="row.managed_by === 'config' ? 'info' : 'success'" size="small">
               {{ managedByText(row.managed_by) }}
             </el-tag>
           </template>
@@ -127,8 +128,9 @@
           </el-form-item>
           <el-form-item label="维护方式">
             <el-select v-model="form.managed_by">
-              <el-option label="系统内置" value="builtin" />
+              <el-option label="配置提供" value="config" />
               <el-option label="用户自定义" value="user" />
+              <el-option label="系统保留" value="system" />
             </el-select>
           </el-form-item>
           <el-form-item label="分类">
@@ -726,7 +728,7 @@ function sourceTypeText(value: string) {
 }
 
 function managedByText(value: string) {
-  return value === 'builtin' ? '系统内置' : value === 'user' ? '用户自定义' : value || '-'
+  return value === 'config' ? '配置提供' : value === 'user' ? '用户自定义' : value === 'system' ? '系统保留' : value || '-'
 }
 
 function categoryText(value: string) {

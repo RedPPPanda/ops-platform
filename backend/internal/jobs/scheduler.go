@@ -8,6 +8,8 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -59,37 +61,20 @@ type prometheusQueryResult struct {
 }
 
 func EnsureDefaultTasks() error {
-	defaults := []models.ScheduledTask{
-		{
-			Key:             "prometheus_status_sync",
-			Name:            "Prometheus 状态同步",
-			Type:            TaskPrometheusStatusSync,
-			Enabled:         true,
-			IntervalSeconds: 60,
-			Config:          defaultTaskConfig(TaskPrometheusStatusSync),
-			Status:          "idle",
-		},
-		{
-			Key:             "monitoring_cache_warmup",
-			Name:            "监控缓存预热",
-			Type:            TaskMonitoringCacheWarm,
-			Enabled:         true,
-			IntervalSeconds: 60,
-			Config:          defaultTaskConfig(TaskMonitoringCacheWarm),
-			Status:          "idle",
-		},
-		{
-			Key:             "platform_variable_sampling",
-			Name:            "平台变量采样",
-			Type:            TaskPlatformVariableSample,
-			Enabled:         true,
-			IntervalSeconds: 60,
-			Config:          defaultTaskConfig(TaskPlatformVariableSample),
-			Status:          "idle",
-		},
-	}
-
+	defaults := defaultTasksFromConfig()
 	for _, item := range defaults {
+		if strings.TrimSpace(item.Key) == "" || !supportedTaskType(item.Type) {
+			continue
+		}
+		if item.IntervalSeconds <= 0 {
+			item.IntervalSeconds = 60
+		}
+		if item.Status == "" || item.Status == "running" {
+			item.Status = "idle"
+		}
+		if len(item.Config) == 0 {
+			item.Config = defaultTaskConfig(item.Type)
+		}
 		var existing models.ScheduledTask
 		err := database.DB.Where("key = ?", item.Key).First(&existing).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -360,36 +345,34 @@ func supportedTaskType(taskType string) bool {
 	}
 }
 
-func defaultTaskConfig(taskType string) models.JSONB {
-	switch taskType {
-	case TaskPrometheusStatusSync:
-		return models.JSONB{
-			"data_source_ids":     []any{},
-			"cluster_ids":         []any{},
-			"sync_cluster_status": true,
-			"cache_ttl_seconds":   120,
+func defaultTasksFromConfig() []models.ScheduledTask {
+	for _, path := range defaultTaskConfigPaths() {
+		content, err := os.ReadFile(path)
+		if err != nil {
+			continue
 		}
-	case TaskMonitoringCacheWarm:
-		return models.JSONB{
-			"cluster_ids":                []any{},
-			"warm_cluster_monitoring":    true,
-			"warm_node_table_metrics":    false,
-			"use_template_cache_ttl":     true,
-			"fallback_cache_ttl_seconds": 120,
+		var tasks []models.ScheduledTask
+		if err := json.Unmarshal(content, &tasks); err != nil {
+			log.Printf("parse scheduled task defaults failed: %v", err)
+			return nil
 		}
-	case TaskPlatformVariableSample:
-		return models.JSONB{
-			"cluster_ids":              []any{},
-			"variable_ids":             []any{},
-			"source_types":             []any{},
-			"max_samples_per_variable": 1000,
-			"respect_variable_refresh": true,
-			"cleanup_expired_samples":  true,
-			"cleanup_batch_size":       5000,
-		}
-	default:
-		return models.JSONB{}
+		return tasks
 	}
+	return nil
+}
+
+func defaultTaskConfigPaths() []string {
+	return []string{
+		filepath.Join("configs", "scheduled-tasks", "defaults.json"),
+		filepath.Join("..", "configs", "scheduled-tasks", "defaults.json"),
+		filepath.Join("..", "..", "configs", "scheduled-tasks", "defaults.json"),
+		filepath.Join("/root/ops-platform", "configs", "scheduled-tasks", "defaults.json"),
+	}
+}
+
+func defaultTaskConfig(taskType string) models.JSONB {
+	_ = taskType
+	return models.JSONB{}
 }
 
 func syncPrometheusStatus(ctx context.Context, config models.JSONB) (taskRunResult, error) {

@@ -243,7 +243,6 @@ import { getDataSources, type DataSourceItem } from '../api/datasources'
 import { formatBytes, formatNumber, formatPercent, formatRate } from '../utils/format'
 
 const pageSize = 100
-const defaultClusterCode = 'hanhai20'
 const monitoringClusterStorageKey = 'ops.monitoring.cluster_id'
 const monitoringModeStorageKey = 'ops.monitoring.mode'
 const monitoringTrendGroupStorageKey = 'ops.monitoring.trend_group'
@@ -255,12 +254,12 @@ const trendsLoading = ref(false)
 const monitorMode = ref<'cluster' | 'node'>(storedString(monitoringModeStorageKey, 'cluster') === 'node' ? 'node' : 'cluster')
 const trendRange = ref(storedString(monitoringTrendRangeStorageKey, '1h'))
 const autoRefreshSeconds = ref(0)
-const activeTrendGroup = ref(storedString(monitoringTrendGroupStorageKey, 'system_resource'))
+const activeTrendGroup = ref(storedString(monitoringTrendGroupStorageKey, ''))
 const clusters = ref<ClusterItem[]>([])
 const nodes = ref<NodeItem[]>([])
 const nodeMetricColumns = ref<NodeTableMetricColumn[]>([])
 const nodeMetricRows = ref<Record<number, NodeTableMetricRow>>({})
-const trendGroups = ref<TrendGroup[]>(defaultTrendGroups())
+const trendGroups = ref<TrendGroup[]>([])
 const dataSources = ref<DataSourceItem[]>([])
 const selectedClusterID = ref<number>()
 const monitoring = ref<ClusterMonitoringSummary | null>(null)
@@ -381,8 +380,7 @@ async function loadClusters() {
     if (!selectedClusterID.value && clusters.value.length) {
       const storedClusterID = storedNumber(monitoringClusterStorageKey)
       const storedCluster = clusters.value.find((item) => item.id === storedClusterID)
-      const defaultCluster = clusters.value.find((item) => item.code === defaultClusterCode) || clusters.value[0]
-      selectedClusterID.value = storedCluster?.id || defaultCluster.id
+      selectedClusterID.value = storedCluster?.id || clusters.value[0].id
       storeNumber(monitoringClusterStorageKey, selectedClusterID.value)
       applyDataSourceAutoRefresh()
       await loadMonitoring()
@@ -402,8 +400,8 @@ async function loadMonitoring(options: { silent?: boolean } = {}) {
     nodeMetricColumns.value = []
     nodeMetricRows.value = {}
     nodeRoleCounts.value = []
-    trendGroups.value = defaultTrendGroups()
-    activeTrendGroup.value = 'system_resource'
+    trendGroups.value = []
+    activeTrendGroup.value = ''
     trendCards.value = defaultTrendCards()
     tableBlockRows.value = {}
     tableBlockLoading.value = {}
@@ -469,8 +467,8 @@ async function loadNodes(options: { silent?: boolean } = {}) {
 async function loadTrendGroups() {
   if (!selectedClusterID.value) {
     trendGroupsRequestSeq += 1
-    trendGroups.value = defaultTrendGroups()
-    activeTrendGroup.value = 'system_resource'
+    trendGroups.value = []
+    activeTrendGroup.value = ''
     return
   }
   const requestSeq = ++trendGroupsRequestSeq
@@ -479,14 +477,14 @@ async function loadTrendGroups() {
     const response = await getMonitoringPanelGroups(clusterID)
     if (requestSeq !== trendGroupsRequestSeq || selectedClusterID.value !== clusterID) return
     const groups = normalizeTrendGroups(response.groups || [])
-    trendGroups.value = groups.length ? groups : defaultTrendGroups()
+    trendGroups.value = groups
     if (!trendGroups.value.some((group) => group.type === activeTrendGroup.value)) {
-      activeTrendGroup.value = trendGroups.value[0]?.type || 'system_resource'
+      activeTrendGroup.value = trendGroups.value[0]?.type || ''
     }
   } catch {
     if (requestSeq === trendGroupsRequestSeq) {
-      trendGroups.value = defaultTrendGroups()
-      activeTrendGroup.value = 'system_resource'
+      trendGroups.value = []
+      activeTrendGroup.value = ''
     }
   }
 }
@@ -965,48 +963,6 @@ function normalizeTemplateBlocks(blocks: MonitoringTemplateBlock[]) {
         fields: Array.isArray(column.fields) ? column.fields.map(String) : [],
       })).filter((column) => column.key),
     }))
-}
-
-function normalizeLineChartBlock(block: MonitoringTemplateBlock): MonitoringTemplateBlock {
-  return {
-    ...block,
-    type: 'line_chart',
-    display_type: 'line_chart',
-    unit: block.unit || '',
-    query: block.query || '',
-    node_query: block.node_query || block.query || '',
-    row_key: [],
-    queries: {},
-    columns: [],
-  }
-}
-
-function variableLineChartBlock(key: string, title: string, variableKey: string, unit = ''): MonitoringTemplateBlock {
-  return normalizeLineChartBlock({
-    key,
-    title,
-    variable_key: variableKey,
-    type: 'line_chart',
-    display_type: 'line_chart',
-    unit,
-  })
-}
-
-function defaultTrendGroups(): TrendGroup[] {
-  return [
-    {
-      type: 'system_resource',
-      title: '集群资源监控',
-      description: '集群整体平均资源使用率、平均负载和总网络传输趋势',
-      blocks: [
-        variableLineChartBlock('cpu_usage', '集群平均 CPU 使用率', 'cluster.cpu_usage_percent', '%'),
-        variableLineChartBlock('memory_usage', '集群平均内存使用率', 'cluster.memory_usage_percent', '%'),
-        variableLineChartBlock('load1', '集群平均 Load1', 'cluster.load1'),
-        variableLineChartBlock('network_rx', '集群总接收带宽', 'cluster.network_receive_bps', 'B/s'),
-        variableLineChartBlock('network_tx', '集群总发送带宽', 'cluster.network_transmit_bps', 'B/s'),
-      ],
-    },
-  ]
 }
 
 function shortTrendMessage(message?: string) {

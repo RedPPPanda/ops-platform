@@ -237,7 +237,7 @@ type platformVariableConfigPatch struct {
 }
 
 func normalizePlatformVariableConfigs() error {
-	for _, patch := range builtinPlatformVariableConfigPatches() {
+	for _, patch := range platformVariableConfigPatches() {
 		if patch.Key == "" {
 			continue
 		}
@@ -254,7 +254,7 @@ func normalizePlatformVariableConfigs() error {
 				ValueType:        patch.ValueType,
 				ScopeType:        patch.ScopeType,
 				Unit:             patch.Unit,
-				ManagedBy:        defaultString(strings.TrimSpace(patch.ManagedBy), "builtin"),
+				ManagedBy:        defaultString(strings.TrimSpace(patch.ManagedBy), "config"),
 				Category:         defaultString(strings.TrimSpace(patch.Category), "custom"),
 				Visibility:       defaultString(strings.TrimSpace(patch.Visibility), "normal"),
 				Editable:         patchEditable(patch, false),
@@ -376,21 +376,17 @@ func normalizedJobAggregationActionOp(op string) string {
 	}
 }
 
-func builtinPlatformVariableConfigPatches() []platformVariableConfigPatch {
-	return readBuiltinPlatformVariableConfigPatches()
-}
-
-func readBuiltinPlatformVariableConfigPatches() []platformVariableConfigPatch {
-	bytes, err := readPlatformVariableConfigPatchFile("builtin-patches.json")
+func platformVariableConfigPatches() []platformVariableConfigPatch {
+	bytes, err := readPlatformVariableConfigPatchFile("variable-patches.json")
 	if err != nil {
 		if !os.IsNotExist(err) {
-			log.Printf("read platform variable builtin patches failed: %v", err)
+			log.Printf("read platform variable config patches failed: %v", err)
 		}
 		return nil
 	}
 	var patches []platformVariableConfigPatch
 	if err := json.Unmarshal(bytes, &patches); err != nil {
-		log.Printf("parse platform variable builtin patches failed: %v", err)
+		log.Printf("parse platform variable config patches failed: %v", err)
 		return nil
 	}
 	return patches

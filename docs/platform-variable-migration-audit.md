@@ -2,9 +2,9 @@
 
 ## 结论
 
-本次不采用“自动检测候选变量”的机制。平台变量改为显式维护的内置变量目录：
+本次不采用“自动检测候选变量”的机制。平台变量改为显式维护的配置变量目录：
 
-- 配置文件：`configs/platform-variables/builtin-patches.json`
+- 配置文件：`configs/platform-variables/variable-patches.json`
 - 启动归一化：`normalizePlatformVariableConfigs`
 - 行为：缺失变量会按配置创建；已存在变量只补齐缺失配置、名称、单位、维度和刷新参数。管理元数据由配置文件控制，包括 `managed_by`、`category`、`visibility`、`editable`、`lock_fields`。
 
@@ -205,14 +205,17 @@
 - 监控模板 blocks 支持保存 `variable_key`。
 - 后端监控面板运行态和诊断态会优先通过 `variable_key` 解析平台变量，带出 key、名称、单位、PromQL、节点级 PromQL、缓存 TTL 和展示元数据。
 - 前端监控模板编辑页支持为 block 选择平台变量；选择变量后查询语句由变量接管，避免同一指标在模板里重复维护 PromQL。
-- 集群监控、加速卡监控、硬件监控、存储和文件系统监控、作业调度监控、用户监控的默认模板优先引用平台变量。
-- 已补齐集群 CPU、内存、负载、网络、GPU、IPMI/硬件、GPFS、Slurm 申请量、Job 资源消耗、用户监控等 block 所需的内置平台变量。
+- 集群监控、加速卡监控、硬件监控、存储和文件系统监控、作业调度监控、用户监控的配置模板优先引用平台变量。
+- 已补齐集群 CPU、内存、负载、网络、GPU、IPMI/硬件、GPFS、Slurm 申请量、Job 资源消耗、用户监控等 block 所需的配置提供的平台变量。
 - 新 exporter 的节点健康列表默认列已迁到 `node_ext.*` 平台变量，模板列只保留 `variable_key`、key 和展示类型。
 - 平台变量预览页会展示变量获取逻辑和常用 config 字段说明，避免 `field`、`display_section`、`formatter` 这类字段含义不清。
-- 内置平台变量补丁统一从 `configs/platform-variables/builtin-patches.json` 加载，作业监控、节点健康、监控 block、数据源发现、调度器状态规则、GPFS Storage Pool/物理盘表格查询变量已从 Go 硬编码迁出。
+- 平台变量配置补丁统一从 `configs/platform-variables/variable-patches.json` 加载，作业监控、节点健康、监控 block、数据源发现、调度器状态规则、GPFS Storage Pool/物理盘表格查询变量已从 Go 硬编码迁出。
 - 启动归一化平台变量时只在配置确实缺失或变化时写库，避免每次启动重复更新已有变量。
-- 平台变量新增管理元数据：`managed_by` 区分系统内置和用户自定义，`category` 用于作业/节点/集群/存储等分类展示，`visibility` 区分普通和高级变量，`editable` 控制是否允许修改和删除，`lock_fields` 控制可编辑变量中仍需锁定的字段。
+- 平台变量新增管理元数据：`managed_by` 区分配置提供、用户自定义和系统保留，`category` 用于作业/节点/集群/存储等分类展示，`visibility` 区分普通和高级变量，`editable` 控制是否允许修改和删除，`lock_fields` 控制可编辑变量中仍需锁定的字段。
 - 平台变量页面支持按分类、维护方式、编辑性筛选；只读变量仅开放预览，编辑和删除按钮禁用。
+- 调度任务默认项迁出到 `configs/scheduled-tasks/defaults.json`，后端启动时只按该配置创建缺失任务；前端新建任务不再写入硬编码默认 JSON。
+- 作业监控运行态去掉了代码里的固定列、固定汇总和固定 Slurm 状态兜底；列、汇总、查询、聚合和有效状态需要来自平台变量或监控模板配置。
+- 作业监控配置页去掉固定列名、固定 tooltip、固定派生字段规则兜底；恢复默认时只从平台变量中重新装配列、查询、聚合和派生字段。
 
 保留在监控模板中的内容：
 
@@ -225,7 +228,7 @@
 
 - 后端启动归一化会把已存在数据库里的纯 PromQL block 按 `block_key` 或 PromQL 匹配并补齐 `variable_key`，匹配成功后清理模板内重复维护的 query、node_query、title、unit。
 - 节点详情仍有一批节点级 instant/stat 查询需要继续补成平台变量，尤其是单节点详情里的 pressure、网络错误、TCP 重传、磁盘繁忙、采集器失败数等字段。
-- 下一步应继续收口使用侧逻辑：作业监控、节点健康、监控 block 的运行时读取应尽量只依赖平台变量和模板引用，避免在接口或前端重复维护字段解释、排序和格式化规则。
+- 下一步应继续收口使用侧逻辑：作业监控、节点健康、监控 block 的运行时读取应尽量只依赖平台变量和模板引用，避免在接口或前端重复维护字段解释、排序和格式化规则。当前作业监控的 top 排名、排序字段映射、健康标签文案仍是后续重点。
 
 ### 告警规则
 
@@ -256,4 +259,4 @@
 2. 把已有监控模板中的纯 PromQL block 自动匹配并补齐 `variable_key`。
 3. 将作业监控底层 `kind` 合并处理器继续拆成可配置 source adapter 元数据。
 4. 扩展变量告警的 `group_by` 和多条件组合能力。
-5. 清理后端作业监控默认 query 的重复定义，只保留必要 source adapter 兜底。
+5. 继续清理作业监控剩余的排序、top 排名、健康标签等展示元数据兜底。

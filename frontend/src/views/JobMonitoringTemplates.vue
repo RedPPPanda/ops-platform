@@ -363,6 +363,11 @@ const knownAggregationKinds = computed<Array<{ kind: string; title: string; vari
     variable: item,
   })),
 )
+const knownDerivedVariables = computed(() =>
+  platformVariables.value
+    .filter((item) => item.config?.derived_field === 'true' || item.config?.derived_field === true)
+    .sort((left, right) => variableDisplayOrder(left) - variableDisplayOrder(right)),
+)
 const config = reactive<JobConfig>(emptyConfig())
 
 function variableDisplayOrder(variable: PlatformVariableItem) {
@@ -507,10 +512,10 @@ function normalizeConfig(raw: unknown): JobConfig {
     idle_cpu_usage_percent: normalizedNumber(source.idle_cpu_usage_percent, defaults.idle_cpu_usage_percent),
     overloaded_cpu_usage_percent: normalizedNumber(source.overloaded_cpu_usage_percent, defaults.overloaded_cpu_usage_percent),
     show_unbounded_memory: typeof source.show_unbounded_memory === 'boolean' ? source.show_unbounded_memory : defaults.show_unbounded_memory,
-    columns: normalizeColumns(Array.isArray(source.columns) ? source.columns : defaultColumns()),
-    queries: normalizeQueries(Array.isArray(source.queries) ? source.queries : defaultQueries()),
-    aggregation_rules: normalizeAggregationRules(Array.isArray(source.aggregation_rules) ? source.aggregation_rules : defaultAggregationRules()),
-    derived_fields: normalizeDerivedFields(Array.isArray(source.derived_fields) ? source.derived_fields : defaultDerivedFields()),
+    columns: normalizeColumns(Array.isArray(source.columns) ? source.columns : []),
+    queries: normalizeQueries(Array.isArray(source.queries) ? source.queries : []),
+    aggregation_rules: normalizeAggregationRules(Array.isArray(source.aggregation_rules) ? source.aggregation_rules : []),
+    derived_fields: normalizeDerivedFields(Array.isArray(source.derived_fields) ? source.derived_fields : []),
   }
 }
 
@@ -526,13 +531,13 @@ function normalizeQueries(rawQueries: unknown[]) {
     queries.push({
       kind,
       variable_key: variableKey,
-      title: String(item.title || variable?.name || defaultQueryTitle(kind)),
+      title: String(item.title || variable?.name || kind),
       query: String(item.query || variable?.config?.query || ''),
       enabled: item.enabled !== false,
       description: String(item.description || variable?.description || ''),
     })
   }
-  return queries.length ? queries : defaultQueries()
+  return queries
 }
 
 function normalizeAggregationRules(rawRules: unknown[]) {
@@ -548,13 +553,13 @@ function normalizeAggregationRules(rawRules: unknown[]) {
     rules.push({
       kind,
       variable_key: variableKey,
-      title: String(item.title || variable?.name || defaultAggregationTitle(kind)),
+      title: String(item.title || variable?.name || kind),
       description: String(item.description || variable?.description || ''),
       actions,
       actions_text: JSON.stringify(actions, null, 2),
     })
   }
-  return rules.length ? rules : defaultAggregationRules()
+  return rules
 }
 
 function normalizeAggregationActions(rawActions: unknown[]) {
@@ -582,17 +587,18 @@ function normalizeColumns(rawColumns: unknown[]) {
     const item = raw as Record<string, unknown>
     const key = String(item.key || '')
     if (!key) continue
-    const tooltipVariables = normalizeTooltipVariables(Array.isArray(item.tooltip_variables) ? item.tooltip_variables : defaultColumnTooltipVariables(key))
+    const variable = knownColumnOptions.value.find((entry) => entry.key === key)?.variable
+    const tooltipVariables = normalizeTooltipVariables(Array.isArray(item.tooltip_variables) ? item.tooltip_variables : Array.isArray(variable?.config?.tooltip_variables) ? variable.config.tooltip_variables : [])
     columns.push({
       key,
-      title: String(item.title || defaultColumnTitle(key)),
+      title: String(item.title || variable?.name || key),
       enabled: item.enabled !== false,
-      tooltip_template: String(item.tooltip_template || defaultColumnTooltip(key)),
+      tooltip_template: String(item.tooltip_template || variable?.config?.tooltip_template || ''),
       tooltip_variables: tooltipVariables,
       tooltip_variables_text: JSON.stringify(tooltipVariables, null, 2),
     })
   }
-  return columns.length ? columns : defaultColumns()
+  return columns
 }
 
 function normalizedNumber(value: unknown, fallback: number) {
@@ -605,9 +611,9 @@ function defaultConfig(): JobConfig {
     idle_cpu_usage_percent: 10,
     overloaded_cpu_usage_percent: 120,
     show_unbounded_memory: false,
-    columns: defaultColumns(),
-    queries: defaultQueries(),
-    aggregation_rules: defaultAggregationRules(),
+    columns: [],
+    queries: [],
+    aggregation_rules: [],
     derived_fields: [],
   }
 }
@@ -627,12 +633,12 @@ function emptyConfig(): JobConfig {
 function defaultColumns(): JobColumnConfig[] {
   return knownColumnOptions.value.map((item) => {
     const variable = item.variable
-    const tooltipVariables = tooltipVariablesFromVariable(variable) || defaultColumnTooltipVariables(item.key)
+    const tooltipVariables = tooltipVariablesFromVariable(variable) || []
     return {
       key: item.key,
       title: item.title,
       enabled: true,
-      tooltip_template: String(variable.config?.tooltip_template || defaultColumnTooltip(item.key)),
+      tooltip_template: String(variable.config?.tooltip_template || ''),
       tooltip_variables: tooltipVariables,
       tooltip_variables_text: JSON.stringify(tooltipVariables, null, 2),
     }
@@ -685,13 +691,13 @@ function restoreDefaultColumns() {
 function handleColumnKeyChange(row: JobColumnConfig) {
   const variable = knownColumnOptions.value.find((item) => item.key === row.key)?.variable
   if (!row.title || row.title === '自定义字段') {
-    row.title = variable?.name || defaultColumnTitle(row.key)
+    row.title = variable?.name || row.key
   }
   if (!row.tooltip_template) {
-    row.tooltip_template = String(variable?.config?.tooltip_template || defaultColumnTooltip(row.key))
+    row.tooltip_template = String(variable?.config?.tooltip_template || '')
   }
   if (!row.tooltip_variables_text || row.tooltip_variables_text === '[]') {
-    const tooltipVariables = (variable && tooltipVariablesFromVariable(variable)) || defaultColumnTooltipVariables(row.key)
+    const tooltipVariables = (variable && tooltipVariablesFromVariable(variable)) || []
     row.tooltip_variables = tooltipVariables
     row.tooltip_variables_text = JSON.stringify(tooltipVariables, null, 2)
   }
@@ -774,7 +780,7 @@ function handleAggregationKindChange(row: AggregationRuleConfig) {
     return
   }
   if (!row.title || row.title === '自定义聚合规则') {
-    row.title = defaultAggregationTitle(row.kind)
+    row.title = row.kind
   }
   syncVisualToJSON()
 }
@@ -795,7 +801,7 @@ function applyAggregationVariable(row: AggregationRuleConfig) {
 }
 
 function normalizeDerivedFields(rawFields: unknown[]) {
-  const fields: DerivedFieldConfig[] = []
+	const fields: DerivedFieldConfig[] = []
   for (const raw of rawFields) {
     if (!raw || typeof raw !== 'object') continue
     const item = raw as Record<string, unknown>
@@ -812,8 +818,8 @@ function normalizeDerivedFields(rawFields: unknown[]) {
       rules,
       rules_text: JSON.stringify(rules, null, 2),
     })
-  }
-  return fields.length ? fields : defaultDerivedFields()
+	}
+	return fields
 }
 
 function normalizeDerivedRules(rawRules: unknown[]) {
@@ -843,51 +849,19 @@ function parseDerivedRulesText(text: string, fallback: DerivedRuleConfig[]) {
 }
 
 function defaultDerivedFields(): DerivedFieldConfig[] {
-  return normalizeDerivedFields([
-    {
-      key: 'cpu_usage_percent',
-      title: 'CPU 利用率',
-      type: 'expression',
-      expression: 'cpu / allocated_cpu * 100',
-      rules: [
-        { field: 'allocated_cpu', operator: 'missing', skip: true },
-        { field: 'allocated_cpu', operator: 'lte', value: '0', skip: true },
-      ],
-    },
-    {
-      key: 'health',
-      title: '作业健康状态',
-      type: 'condition',
-      default_value: 'normal',
-      rules: [
-        { field: 'allocated_cpu', operator: 'missing', result: 'unknown' },
-        { field: 'allocated_cpu', operator: 'lte', value: '0', result: 'unknown' },
-        { field: 'cpu_usage_percent', operator: 'lt', value: '$idle_cpu_usage_percent', result: 'idle' },
-        { field: 'cpu_usage_percent', operator: 'gt', value: '$overloaded_cpu_usage_percent', result: 'overloaded' },
-      ],
-    },
-    {
-      key: 'health_message',
-      title: '作业健康说明',
-      type: 'condition',
-      default_value: '实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}',
-      rules: [
-        { field: 'allocated_cpu', operator: 'missing', template: '缺少 Job 级申请 CPU，无法判断闲置或超额运行' },
-        { field: 'allocated_cpu', operator: 'lte', value: '0', template: '缺少 Job 级申请 CPU，无法判断闲置或超额运行' },
-        { field: 'cpu_usage_percent', operator: 'lt', value: '$idle_cpu_usage_percent', template: 'CPU 使用低于申请量的 {{idle_cpu_usage_percent|percent}}；实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}' },
-        { field: 'cpu_usage_percent', operator: 'gt', value: '$overloaded_cpu_usage_percent', template: 'CPU 使用高于申请量的 {{overloaded_cpu_usage_percent|percent}}，疑似超额运行或节点负载过高；实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}' },
-      ],
-    },
-    {
-      key: 'allocation_help',
-      title: '申请量来源说明',
-      type: 'template',
-      template: '来自 Job 级 Slurm 申请 CPU 指标。',
-      rules: [
-        { field: 'allocation_accuracy', operator: 'eq', value: 'none', template: '缺少 Slurm 申请量指标。' },
-      ],
-    },
-  ])
+	return knownDerivedVariables.value.map((variable) => {
+		const rules = normalizeDerivedRules(Array.isArray(variable.config?.rules) ? variable.config.rules : [])
+		return {
+			key: String(variable.config?.field || variable.key),
+			title: variable.name,
+			type: String(variable.config?.derived_type || 'template'),
+			expression: String(variable.config?.expression || ''),
+			template: String(variable.config?.template || ''),
+			default_value: String(variable.config?.default_value || ''),
+			rules,
+			rules_text: JSON.stringify(rules, null, 2),
+		}
+	})
 }
 
 function addDerivedField() {
@@ -913,7 +887,7 @@ function handleQueryKindChange(row: JobQueryConfig) {
     return
   }
   if (!row.title || row.title === '自定义查询') {
-    row.title = defaultQueryTitle(row.kind)
+    row.title = row.kind
   }
   syncVisualToJSON()
 }
@@ -931,14 +905,6 @@ function applyQueryVariable(row: JobQueryConfig) {
   syncVisualToJSON()
 }
 
-function defaultQueryTitle(kind: string) {
-  return knownQueryKinds.value.find((item) => item.kind === kind)?.title || kind
-}
-
-function defaultAggregationTitle(kind: string) {
-  return knownAggregationKinds.value.find((item) => item.kind === kind)?.title || kind
-}
-
 function parseAggregationActionsText(text: string, fallback: AggregationActionConfig[]) {
   try {
     const parsed = JSON.parse(text || '[]')
@@ -950,79 +916,11 @@ function parseAggregationActionsText(text: string, fallback: AggregationActionCo
   }
 }
 
-function defaultColumnTitle(key: string) {
-  const variable = knownColumnOptions.value.find((item) => item.key === key)?.variable
-  if (variable) return variable.name
-  const titles: Record<string, string> = {
-    job_id: 'Job ID',
-    user: '用户',
-    job_name: '名称',
-    state: '状态',
-    health: '健康',
-    nodes: '节点',
-    programs: '程序',
-    partition: '分区',
-    roles: '节点类型',
-    submit_time: '提交时间',
-    start_time: '开始时间',
-    elapsed_seconds: '运行时长',
-    queue_seconds: '排队时长',
-    time_limit_seconds: '时间限制',
-    time_left_seconds: '剩余时间',
-    cpu: 'CPU 使用核数',
-    allocated_cpu: '申请核数',
-    cpu_usage_percent: 'CPU 利用率',
-    memory: '作业内存',
-    read_bps: '读取',
-    write_bps: '写入',
-    processes: '进程',
-    allocated_gpu: '申请 GPU',
-    gpu_usage_percent: 'GPU 利用率',
-    gpu_memory: 'GPU 显存',
-    gpu_processes: 'GPU 进程',
-    gpu_identity: 'GPU 序号',
-    observed_at: '观测时间',
-  }
-  return titles[key] || key
-}
-
 function tooltipVariablesFromVariable(variable: PlatformVariableItem): TooltipVariableConfig[] | undefined {
   const raw = variable.config?.tooltip_variables
   if (!Array.isArray(raw)) return undefined
   const items = normalizeTooltipVariables(raw)
   return items.length ? items : undefined
-}
-
-function defaultColumnTooltip(key: string) {
-  const tooltips: Record<string, string> = {
-    user: '{{value}}',
-    job_name: '{{value}}',
-    health: '{{message}}',
-    nodes: '{{items}}',
-    programs: '{{items}}',
-    partition: '{{value}}',
-    roles: '{{items}}',
-    allocated_cpu: '{{help}}',
-    gpu_identity: '{{items}}',
-  }
-  return tooltips[key] || ''
-}
-
-function defaultColumnTooltipVariables(key: string): TooltipVariableConfig[] {
-  const variables: Record<string, TooltipVariableConfig[]> = {
-    user: [{ name: 'value', title: '用户', source: 'user' }],
-    job_name: [{ name: 'value', title: '作业名称', source: 'job_name' }],
-    health: [{ name: 'message', title: '健康说明', source: 'health_message' }],
-    nodes: [{ name: 'items', title: '完整节点列表', source: 'nodes', format: 'list', join: ', ' }],
-    programs: [{ name: 'items', title: '完整程序列表', source: 'programs', format: 'list', join: ', ' }],
-    partition: [{ name: 'value', title: '分区', source: 'partition' }],
-    roles: [{ name: 'items', title: '完整节点类型列表', source: 'roles', format: 'list', join: ', ' }],
-    submit_time: [{ name: 'value', title: '提交时间', source: 'submit_time', format: 'time' }],
-    start_time: [{ name: 'value', title: '开始时间', source: 'start_time', format: 'time' }],
-    allocated_cpu: [{ name: 'help', title: '申请核数说明', source: 'allocation_help' }],
-    gpu_identity: [{ name: 'items', title: 'GPU 序号或 UUID', source: 'gpu_identity', format: 'list', join: ', ' }],
-  }
-  return variables[key] || []
 }
 
 function normalizeTooltipVariables(rawVariables: unknown[]) {

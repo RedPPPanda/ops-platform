@@ -184,7 +184,6 @@ import {
 } from '../utils/format'
 
 const loading = ref(false)
-const defaultClusterCode = 'hanhai20'
 const jobsClusterStorageKey = 'ops.jobs.cluster_id'
 const jobsPageStorageKey = 'ops.jobs.page'
 const jobsPageSizeStorageKey = 'ops.jobs.page_size'
@@ -238,40 +237,11 @@ const summary = computed(() => response.value?.summary || {
   overloaded_jobs: 0,
   unbounded_memory_jobs: 0,
 })
-const defaultJobColumns = [
-  ['job_id', 'Job ID'],
-  ['user', '用户'],
-  ['job_name', '名称'],
-  ['state', '状态'],
-  ['health', '健康'],
-  ['nodes', '节点'],
-  ['programs', '程序'],
-  ['partition', '分区'],
-  ['roles', '节点类型'],
-  ['submit_time', '提交时间'],
-  ['start_time', '开始时间'],
-  ['elapsed_seconds', '运行时长'],
-  ['queue_seconds', '排队时长'],
-  ['time_left_seconds', '剩余时间'],
-  ['cpu', 'CPU 使用核数'],
-  ['allocated_cpu', '申请核数'],
-  ['cpu_usage_percent', 'CPU 利用率'],
-  ['memory', '作业内存'],
-  ['read_bps', '读取'],
-  ['write_bps', '写入'],
-  ['processes', '进程'],
-  ['allocated_gpu', '申请 GPU'],
-  ['gpu_usage_percent', 'GPU 利用率'],
-  ['gpu_memory', 'GPU 显存'],
-  ['gpu_processes', 'GPU 进程'],
-  ['gpu_identity', 'GPU 序号'],
-  ['observed_at', '观测时间'],
-].map(([key, title]) => ({ key, title, enabled: true, formatter: defaultColumnFormatter(key), tooltip_template: defaultColumnTooltip(key), tooltip_variables: defaultColumnTooltipVariables(key) }))
 const jobConfig = computed(() => response.value?.config || {
   idle_cpu_usage_percent: 10,
   overloaded_cpu_usage_percent: 120,
   show_unbounded_memory: false,
-  columns: defaultJobColumns,
+  columns: [],
   queries: [],
   derived_fields: [],
   sort_options: [],
@@ -285,10 +255,10 @@ const sortOptions = computed(() => jobConfig.value.sort_options?.length ? jobCon
   { label: 'IO 总量', value: 'io' },
 ])
 const jobColumnMap = computed(() => {
-  const entries = (jobConfig.value.columns?.length ? jobConfig.value.columns : defaultJobColumns).map((item) => [item.key, item])
+  const entries = (jobConfig.value.columns || []).map((item) => [item.key, item])
   return Object.fromEntries(entries)
 })
-const jobTableColumns = computed(() => (jobConfig.value.columns?.length ? jobConfig.value.columns : defaultJobColumns).filter((item) => item.enabled !== false))
+const jobTableColumns = computed(() => (jobConfig.value.columns || []).filter((item) => item.enabled !== false))
 
 const rankingRows = computed(() => {
   if (rankingTab.value === 'memory') return response.value?.top_memory || []
@@ -310,7 +280,7 @@ async function loadClusters() {
   if (!clusterID.value) {
     const storedClusterID = storedNumber(jobsClusterStorageKey)
     const storedCluster = result.items.find((item) => item.id === storedClusterID)
-    const defaultCluster = result.items.find((item) => item.code === defaultClusterCode) || result.items[0]
+    const defaultCluster = result.items[0]
     clusterID.value = storedCluster?.id || defaultCluster?.id
     if (clusterID.value) storeNumber(jobsClusterStorageKey, clusterID.value)
   }
@@ -376,7 +346,7 @@ function jobColumnLabel(column: JobMonitoringColumn) {
 }
 
 function jobColumnFormatter(column: JobMonitoringColumn) {
-  return column.formatter || defaultColumnFormatter(column.key)
+  return column.formatter || ''
 }
 
 function jobColumnWidth(column: JobMonitoringColumn) {
@@ -476,12 +446,12 @@ function shouldShowColumnTooltip(column: JobMonitoringColumn, row: JobMonitoring
 }
 
 function columnTitle(key: string) {
-  return jobColumnMap.value[key]?.title || defaultJobColumns.find((item) => item.key === key)?.title || key
+  return jobColumnMap.value[key]?.title || key
 }
 
 function columnTooltip(key: string, row: JobMonitoringItem, fallback = '') {
-  const template = jobColumnMap.value[key]?.tooltip_template ?? defaultColumnTooltip(key)
-  const variables = jobColumnMap.value[key]?.tooltip_variables || defaultColumnTooltipVariables(key)
+  const template = jobColumnMap.value[key]?.tooltip_template || ''
+  const variables = jobColumnMap.value[key]?.tooltip_variables || []
   const rendered = template ? renderJobTemplate(template, row, variables) : fallback
   return rendered || fallback
 }
@@ -541,66 +511,6 @@ function stringifyJobTemplateValue(key: string, row: JobMonitoringItem, variable
   if (typeof value === 'boolean') return value ? 'true' : 'false'
   if (value === null || value === undefined || value === '') return '-'
   return String(value)
-}
-
-function defaultColumnTooltip(key: string) {
-  const tooltips: Record<string, string> = {
-    user: '{{value}}',
-    job_name: '{{value}}',
-    health: '{{message}}',
-    nodes: '{{items}}',
-    programs: '{{items}}',
-    partition: '{{value}}',
-    roles: '{{items}}',
-    allocated_cpu: '{{help}}',
-    gpu_identity: '{{items}}',
-  }
-  return tooltips[key] || ''
-}
-
-function defaultColumnFormatter(key: string) {
-  const formatters: Record<string, string> = {
-    nodes: 'list',
-    programs: 'list',
-    roles: 'list',
-    submit_time: 'time',
-    start_time: 'time',
-    elapsed_seconds: 'duration',
-    queue_seconds: 'duration',
-    time_left_seconds: 'duration',
-    cpu: 'cores',
-    allocated_cpu: 'cores_optional',
-    cpu_usage_percent: 'percent',
-    memory: 'bytes',
-    allocated_memory: 'bytes_optional',
-    read_bps: 'rate',
-    write_bps: 'rate',
-    processes: 'integer',
-    allocated_gpu: 'gpu_optional',
-    gpu_usage_percent: 'percent',
-    gpu_memory: 'bytes_optional',
-    gpu_processes: 'integer_positive_optional',
-    gpu_identity: 'gpu_identity',
-    observed_at: 'time',
-  }
-  return formatters[key] || ''
-}
-
-function defaultColumnTooltipVariables(key: string) {
-  const variables: Record<string, { name: string; title?: string; source: string; format?: string; join?: string }[]> = {
-    user: [{ name: 'value', title: '用户', source: 'user' }],
-    job_name: [{ name: 'value', title: '作业名称', source: 'job_name' }],
-    health: [{ name: 'message', title: '健康说明', source: 'health_message' }],
-    nodes: [{ name: 'items', title: '完整节点列表', source: 'nodes', format: 'list', join: ', ' }],
-    programs: [{ name: 'items', title: '完整程序列表', source: 'programs', format: 'list', join: ', ' }],
-    partition: [{ name: 'value', title: '分区', source: 'partition' }],
-    roles: [{ name: 'items', title: '完整节点类型列表', source: 'roles', format: 'list', join: ', ' }],
-    submit_time: [{ name: 'value', title: '提交时间', source: 'submit_time', format: 'time' }],
-    start_time: [{ name: 'value', title: '开始时间', source: 'start_time', format: 'time' }],
-    allocated_cpu: [{ name: 'help', title: '申请核数说明', source: 'allocation_help' }],
-    gpu_identity: [{ name: 'items', title: 'GPU 序号或 UUID', source: 'gpu_identity', format: 'list', join: ', ' }],
-  }
-  return variables[key] || []
 }
 
 function hasHiddenListItems(values?: string[]) {
