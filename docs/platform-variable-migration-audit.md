@@ -4,9 +4,9 @@
 
 本次不采用“自动检测候选变量”的机制。平台变量改为显式维护的内置变量目录：
 
-- 配置文件：`configs/platform-variables/defaults.json`
-- 启动种子：`seedDefaultPlatformVariables`
-- 行为：只创建数据库中不存在的变量，不覆盖已存在变量，保证前端可编辑配置不被重置。
+- 配置文件：`configs/platform-variables/builtin-patches.json`
+- 启动归一化：`normalizePlatformVariableConfigs`
+- 行为：缺失变量会按配置创建；已存在变量只补齐缺失配置、名称、单位、维度和刷新参数，不覆盖用户已维护的配置值。
 
 这样可以避免自动检测漏掉字段，也避免每次启动把用户改过的变量覆盖回默认值。
 
@@ -209,7 +209,7 @@
 - 已补齐集群 CPU、内存、负载、网络、GPU、IPMI/硬件、GPFS、Slurm 申请量、Job 资源消耗、用户监控等 block 所需的内置平台变量。
 - 新 exporter 的节点健康列表默认列已迁到 `node_ext.*` 平台变量，模板列只保留 `variable_key`、key 和展示类型。
 - 平台变量预览页会展示变量获取逻辑和常用 config 字段说明，避免 `field`、`display_section`、`formatter` 这类字段含义不清。
-- 内置平台变量补丁支持从 `configs/platform-variables/builtin-patches.json` 加载，数据源发现、调度器状态规则、GPFS Storage Pool/物理盘表格查询变量已从 Go 硬编码迁出。
+- 内置平台变量补丁统一从 `configs/platform-variables/builtin-patches.json` 加载，作业监控、节点健康、监控 block、数据源发现、调度器状态规则、GPFS Storage Pool/物理盘表格查询变量已从 Go 硬编码迁出。
 - 启动归一化平台变量时只在配置确实缺失或变化时写库，避免每次启动重复更新已有变量。
 
 保留在监控模板中的内容：
@@ -223,7 +223,7 @@
 
 - 后端启动归一化会把已存在数据库里的纯 PromQL block 按 `block_key` 或 PromQL 匹配并补齐 `variable_key`，匹配成功后清理模板内重复维护的 query、node_query、title、unit。
 - 节点详情仍有一批节点级 instant/stat 查询需要继续补成平台变量，尤其是单节点详情里的 pressure、网络错误、TCP 重传、磁盘繁忙、采集器失败数等字段。
-- 作业、节点、监控 block 的剩余内置变量补丁仍有一部分在 Go 中构造，下一步应继续迁到 `configs/platform-variables/builtin-patches.json` 或拆分后的同类配置文件。
+- 下一步应继续收口使用侧逻辑：作业监控、节点健康、监控 block 的运行时读取应尽量只依赖平台变量和模板引用，避免在接口或前端重复维护字段解释、排序和格式化规则。
 
 ### 告警规则
 
