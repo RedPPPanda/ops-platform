@@ -92,39 +92,6 @@
 
     <el-dialog v-model="dialogVisible" :title="editing ? '编辑变量' : '新增变量'" width="min(980px, 96vw)">
       <el-form label-width="112px">
-        <div class="lifecycle-panel">
-          <div class="lifecycle-title">变量生命周期</div>
-          <div class="lifecycle-steps">
-            <div class="lifecycle-step">
-              <span class="step-index">1</span>
-              <div>
-                <strong>定义语义</strong>
-                <p>变量 key、名称、值类型和作用对象。</p>
-              </div>
-            </div>
-            <div class="lifecycle-step">
-              <span class="step-index">2</span>
-              <div>
-                <strong>声明来源</strong>
-                <p>PromQL、其他变量、作业聚合、节点健康或调度规则。</p>
-              </div>
-            </div>
-            <div class="lifecycle-step">
-              <span class="step-index">3</span>
-              <div>
-                <strong>提取与转换</strong>
-                <p>从示例样本映射对象主键、值、维度和转换规则。</p>
-              </div>
-            </div>
-            <div class="lifecycle-step">
-              <span class="step-index">4</span>
-              <div>
-                <strong>引用与缓存</strong>
-                <p>被监控模板、作业、节点、告警引用，并按策略采样缓存。</p>
-              </div>
-            </div>
-          </div>
-        </div>
         <div class="form-grid">
           <el-form-item label="Key">
             <el-input v-model="form.key" placeholder="job.health" />
@@ -159,40 +126,10 @@
           <el-form-item label="单位">
             <el-input v-model="form.unit" />
           </el-form-item>
-          <el-form-item label="维护方式">
-            <el-select v-model="form.managed_by">
-              <el-option label="配置提供" value="config" />
-              <el-option label="用户自定义" value="user" />
-              <el-option label="系统保留" value="system" />
-            </el-select>
-          </el-form-item>
           <el-form-item label="分类">
             <el-select v-model="form.category" filterable allow-create>
               <el-option v-for="item in categoryOptions" :key="item.value" :label="item.label" :value="item.value" />
             </el-select>
-          </el-form-item>
-          <el-form-item label="可见性">
-            <el-select v-model="form.visibility">
-              <el-option label="普通" value="normal" />
-              <el-option label="高级" value="advanced" />
-              <el-option label="隐藏" value="hidden" />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="可编辑">
-            <el-switch v-model="form.editable" />
-          </el-form-item>
-          <el-form-item label="数据源">
-            <el-select v-model="form.data_source_id" clearable filterable>
-              <el-option v-for="item in dataSources" :key="item.id" :label="item.name" :value="item.id" />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="模板">
-            <el-select v-model="form.metric_template_id" clearable filterable>
-              <el-option v-for="item in templates" :key="item.id" :label="item.name" :value="item.id" />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="优先级">
-            <el-input-number v-model="form.priority" :min="1" controls-position="right" />
           </el-form-item>
           <el-form-item label="启用">
             <el-switch v-model="form.enabled" />
@@ -294,6 +231,10 @@
               <el-input v-model="lifecycle.filtersText" type="textarea" :rows="3" placeholder='[{"label":"state","operator":"=","value":"RUNNING"}]' @input="syncLifecycleToForm" />
             </el-form-item>
           </el-tab-pane>
+        </el-tabs>
+        <el-collapse v-model="advancedPanels" class="advanced-collapse">
+          <el-collapse-item title="高级配置" name="advanced">
+            <el-tabs v-model="activeLifecycleTab" class="lifecycle-editor advanced-tabs">
           <el-tab-pane label="用途" name="usage">
             <div class="form-grid">
               <el-form-item label="默认展示">
@@ -367,6 +308,38 @@
             </div>
           </el-tab-pane>
           <el-tab-pane label="高级" name="advanced">
+            <div class="form-grid">
+              <el-form-item label="维护方式">
+                <el-select v-model="form.managed_by">
+                  <el-option label="配置提供" value="config" />
+                  <el-option label="用户自定义" value="user" />
+                  <el-option label="系统保留" value="system" />
+                </el-select>
+              </el-form-item>
+              <el-form-item label="可见性">
+                <el-select v-model="form.visibility">
+                  <el-option label="普通" value="normal" />
+                  <el-option label="高级" value="advanced" />
+                  <el-option label="隐藏" value="hidden" />
+                </el-select>
+              </el-form-item>
+              <el-form-item label="可编辑">
+                <el-switch v-model="form.editable" />
+              </el-form-item>
+              <el-form-item label="优先级">
+                <el-input-number v-model="form.priority" :min="1" controls-position="right" />
+              </el-form-item>
+              <el-form-item label="数据源">
+                <el-select v-model="form.data_source_id" clearable filterable>
+                  <el-option v-for="item in dataSources" :key="item.id" :label="item.name" :value="item.id" />
+                </el-select>
+              </el-form-item>
+              <el-form-item label="模板">
+                <el-select v-model="form.metric_template_id" clearable filterable>
+                  <el-option v-for="item in templates" :key="item.id" :label="item.name" :value="item.id" />
+                </el-select>
+              </el-form-item>
+            </div>
             <el-form-item label="高级配置">
               <div class="advanced-config-note">
                 JSON 是生命周期配置的高级落盘形式，用于导入、导出、调试和迁移；普通创建和修改流程应优先通过生命周期表单生成它。
@@ -380,7 +353,9 @@
               <el-input v-model="lockFieldsText" type="textarea" :rows="3" spellcheck="false" />
             </el-form-item>
           </el-tab-pane>
-        </el-tabs>
+            </el-tabs>
+          </el-collapse-item>
+        </el-collapse>
         <el-form-item v-if="form.source_type === 'promql'" label="提取辅助">
           <div class="rule-helper">
             <div class="rule-helper-text">
@@ -530,6 +505,7 @@ const configText = ref('{}')
 const dimensionsText = ref('{}')
 const lockFieldsText = ref('{}')
 const activeLifecycleTab = ref<'source' | 'extract' | 'usage' | 'policy' | 'advanced'>('source')
+const advancedPanels = ref<string[]>([])
 const mappingPreviewing = ref(false)
 const mappingSamples = ref<PlatformVariablePreviewSample[]>([])
 const mappingMessage = ref('')
@@ -691,6 +667,7 @@ function openCreate() {
   syncLifecycleToForm()
   syncTextFromForm()
   activeLifecycleTab.value = 'source'
+  advancedPanels.value = []
   dialogVisible.value = true
 }
 
@@ -710,6 +687,7 @@ function openEdit(item: PlatformVariableItem) {
   syncLifecycleToForm()
   syncTextFromForm()
   activeLifecycleTab.value = 'source'
+  advancedPanels.value = []
   dialogVisible.value = true
 }
 
@@ -1260,7 +1238,9 @@ async function loadPreviewReferences(item: PlatformVariableItem) {
     previewReferences.value = await loadVariableReferences(item)
   } catch (error) {
     previewReferences.value = []
-    ElMessage.error(apiErrorMessage(error, '加载变量引用失败'))
+    if (!isHTTPStatus(error, 404)) {
+      ElMessage.error(apiErrorMessage(error, '加载变量引用失败'))
+    }
   } finally {
     referencesLoading.value = false
   }
@@ -1278,6 +1258,11 @@ function emptyPreviewMessage(count: number) {
 function apiErrorMessage(error: unknown, fallback: string) {
   const value = error as { response?: { data?: { error?: string } }; message?: string }
   return value?.response?.data?.error || value?.message || fallback
+}
+
+function isHTTPStatus(error: unknown, status: number) {
+  const value = error as { response?: { status?: number } }
+  return value?.response?.status === status
 }
 
 function variableSourceDescription(item: PlatformVariableItem) {
