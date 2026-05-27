@@ -1,0 +1,665 @@
+[
+  {
+    "key": "scheduler.slurm.valid_job_states",
+    "name": "Slurm 有效作业状态",
+    "source_type": "scheduler",
+    "value_type": "enum",
+    "scope_type": "global",
+    "priority": 900,
+    "description": "作业监控用于判断 Slurm 调度信息是否有效的状态集合。",
+    "refresh_seconds": 3600,
+    "retention_seconds": 604800,
+    "config": {
+      "display_section": "scheduler_rules",
+      "display_order": 900,
+      "display_enabled": true,
+      "values": [
+        "BOOT_FAIL",
+        "CANCELLED",
+        "COMPLETED",
+        "CONFIGURING",
+        "COMPLETING",
+        "DEADLINE",
+        "FAILED",
+        "NODE_FAIL",
+        "OUT_OF_MEMORY",
+        "PENDING",
+        "PREEMPTED",
+        "REQUEUED",
+        "RESIZING",
+        "REVOKED",
+        "RUNNING",
+        "SIGNALING",
+        "SPECIAL_EXIT",
+        "STAGE_OUT",
+        "STOPPED",
+        "SUSPENDED",
+        "TIMEOUT"
+      ]
+    }
+  },
+  {
+    "key": "datasource.discovery.up",
+    "name": "Prometheus up 发现",
+    "source_type": "datasource",
+    "value_type": "query",
+    "scope_type": "cluster",
+    "priority": 1000,
+    "description": "通过 Prometheus up 指标发现 exporter 目标。",
+    "refresh_seconds": 300,
+    "retention_seconds": 604800,
+    "config": {
+      "display_section": "datasource_discovery",
+      "display_order": 1000,
+      "display_enabled": true,
+      "query": "up{$selector}"
+    }
+  },
+  {
+    "key": "datasource.discovery.node_ext",
+    "name": "node_ext 节点发现",
+    "source_type": "datasource",
+    "value_type": "query",
+    "scope_type": "cluster",
+    "priority": 1001,
+    "description": "通过 node_ext exporter 发现节点。",
+    "refresh_seconds": 300,
+    "retention_seconds": 604800,
+    "config": {
+      "display_section": "datasource_discovery",
+      "display_order": 1001,
+      "display_enabled": true,
+      "query": "node_ext_exporter_collector_up{site=\"$cluster\"} * 0 + 1"
+    }
+  },
+  {
+    "key": "datasource.discovery.nvidia_smi",
+    "name": "NVIDIA SMI 节点发现",
+    "source_type": "datasource",
+    "value_type": "query",
+    "scope_type": "cluster",
+    "priority": 1002,
+    "description": "通过 NVIDIA SMI 指标发现 GPU 节点。",
+    "refresh_seconds": 300,
+    "retention_seconds": 604800,
+    "config": {
+      "display_section": "datasource_discovery",
+      "display_order": 1002,
+      "display_enabled": true,
+      "query": "nvidia_smi_utilization_gpu_ratio{$selector} * 0 + 1"
+    }
+  },
+  {
+    "key": "datasource.discovery.ipmi_power",
+    "name": "IPMI 功耗节点发现",
+    "source_type": "datasource",
+    "value_type": "query",
+    "scope_type": "cluster",
+    "priority": 1003,
+    "description": "通过 IPMI 功耗指标发现 BMC 采集目标。",
+    "refresh_seconds": 300,
+    "retention_seconds": 604800,
+    "config": {
+      "display_section": "datasource_discovery",
+      "display_order": 1003,
+      "display_enabled": true,
+      "query": "ipmi_power_watts{$selector} * 0 + 1"
+    }
+  },
+  {
+    "key": "datasource.discovery.ipmi_total_power",
+    "name": "IPMI 总功耗节点发现",
+    "source_type": "datasource",
+    "value_type": "query",
+    "scope_type": "cluster",
+    "priority": 1004,
+    "description": "通过 IPMI 总功耗指标发现 BMC 采集目标。",
+    "refresh_seconds": 300,
+    "retention_seconds": 604800,
+    "config": {
+      "display_section": "datasource_discovery",
+      "display_order": 1004,
+      "display_enabled": true,
+      "query": "ipmi_total_power_watts{$selector} * 0 + 1"
+    }
+  },
+  {
+    "key": "datasource.discovery.gpfs_read",
+    "name": "GPFS 读节点发现",
+    "source_type": "datasource",
+    "value_type": "query",
+    "scope_type": "cluster",
+    "priority": 1005,
+    "description": "通过旧 GPFS 节点读取指标发现存储节点。",
+    "refresh_seconds": 300,
+    "retention_seconds": 604800,
+    "config": {
+      "display_section": "datasource_discovery",
+      "display_order": 1005,
+      "display_enabled": true,
+      "query": "gpfs_api_node_read_bps{$selector} * 0 + 1"
+    }
+  },
+  {
+    "key": "datasource.discovery.gpfs_write",
+    "name": "GPFS 写节点发现",
+    "source_type": "datasource",
+    "value_type": "query",
+    "scope_type": "cluster",
+    "priority": 1006,
+    "description": "通过旧 GPFS 节点写入指标发现存储节点。",
+    "refresh_seconds": 300,
+    "retention_seconds": 604800,
+    "config": {
+      "display_section": "datasource_discovery",
+      "display_order": 1006,
+      "display_enabled": true,
+      "query": "gpfs_api_node_write_bps{$selector} * 0 + 1"
+    }
+  },
+  {
+    "key": "datasource.discovery.cluster_ext_gpfs_node_read",
+    "name": "cluster_ext GPFS 节点读发现",
+    "source_type": "datasource",
+    "value_type": "query",
+    "scope_type": "cluster",
+    "priority": 1007,
+    "description": "通过 cluster_ext GPFS 节点读取指标发现存储节点。",
+    "refresh_seconds": 300,
+    "retention_seconds": 604800,
+    "config": {
+      "display_section": "datasource_discovery",
+      "display_order": 1007,
+      "display_enabled": true,
+      "query": "cluster_ext_gpfs_api_node_read_bps{site=\"$cluster\"} * 0 + 1"
+    }
+  },
+  {
+    "key": "datasource.discovery.cluster_ext_gpfs_node_write",
+    "name": "cluster_ext GPFS 节点写发现",
+    "source_type": "datasource",
+    "value_type": "query",
+    "scope_type": "cluster",
+    "priority": 1008,
+    "description": "通过 cluster_ext GPFS 节点写入指标发现存储节点。",
+    "refresh_seconds": 300,
+    "retention_seconds": 604800,
+    "config": {
+      "display_section": "datasource_discovery",
+      "display_order": 1008,
+      "display_enabled": true,
+      "query": "cluster_ext_gpfs_api_node_write_bps{site=\"$cluster\"} * 0 + 1"
+    }
+  },
+  {
+    "key": "gpfs.table.storage_pool.info",
+    "name": "GPFS Storage Pool 信息",
+    "source_type": "promql",
+    "value_type": "number",
+    "scope_type": "cluster",
+    "priority": 700,
+    "description": "GPFS Storage Pool 信息表格查询变量。",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "config": {
+      "query": "cluster_ext_gpfs_api_storage_pool_info{site=\"$cluster\"}",
+      "display_section": "monitoring_table_query",
+      "display_type": "table_metric",
+      "display_order": 700,
+      "row_key": ["filesystem", "pool"],
+      "extract_rule": {
+        "subject_type": "cluster",
+        "subject_key": "{{labels.site}}",
+        "value": "{{value}}",
+        "include_raw_labels": true
+      }
+    }
+  },
+  {
+    "key": "gpfs.table.storage_pool.data_total_bytes",
+    "name": "Storage Pool Data 总量",
+    "source_type": "promql",
+    "value_type": "number",
+    "scope_type": "cluster",
+    "unit": "B",
+    "priority": 701,
+    "description": "Storage Pool Data 总量表格查询变量。",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "config": {
+      "query": "cluster_ext_gpfs_api_storage_pool_data_total_bytes{site=\"$cluster\"}",
+      "display_section": "monitoring_table_query",
+      "display_type": "table_metric",
+      "display_order": 701,
+      "row_key": ["filesystem", "pool"],
+      "extract_rule": {
+        "subject_type": "cluster",
+        "subject_key": "{{labels.site}}",
+        "value": "{{value}}",
+        "include_raw_labels": true
+      }
+    }
+  },
+  {
+    "key": "gpfs.table.storage_pool.data_used_bytes",
+    "name": "Storage Pool Data 已用",
+    "source_type": "promql",
+    "value_type": "number",
+    "scope_type": "cluster",
+    "unit": "B",
+    "priority": 702,
+    "description": "Storage Pool Data 已用表格查询变量。",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "config": {
+      "query": "cluster_ext_gpfs_api_storage_pool_data_used_bytes{site=\"$cluster\"}",
+      "display_section": "monitoring_table_query",
+      "display_type": "table_metric",
+      "display_order": 702,
+      "row_key": ["filesystem", "pool"],
+      "extract_rule": {
+        "subject_type": "cluster",
+        "subject_key": "{{labels.site}}",
+        "value": "{{value}}",
+        "include_raw_labels": true
+      }
+    }
+  },
+  {
+    "key": "gpfs.table.storage_pool.data_free_bytes",
+    "name": "Storage Pool Data 可用",
+    "source_type": "promql",
+    "value_type": "number",
+    "scope_type": "cluster",
+    "unit": "B",
+    "priority": 703,
+    "description": "Storage Pool Data 可用表格查询变量。",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "config": {
+      "query": "cluster_ext_gpfs_api_storage_pool_data_free_bytes{site=\"$cluster\"}",
+      "display_section": "monitoring_table_query",
+      "display_type": "table_metric",
+      "display_order": 703,
+      "row_key": ["filesystem", "pool"],
+      "extract_rule": {
+        "subject_type": "cluster",
+        "subject_key": "{{labels.site}}",
+        "value": "{{value}}",
+        "include_raw_labels": true
+      }
+    }
+  },
+  {
+    "key": "gpfs.table.storage_pool.data_usage_ratio",
+    "name": "Storage Pool Data 使用率",
+    "source_type": "promql",
+    "value_type": "number",
+    "scope_type": "cluster",
+    "unit": "ratio",
+    "priority": 704,
+    "description": "Storage Pool Data 使用率表格查询变量。",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "config": {
+      "query": "cluster_ext_gpfs_api_storage_pool_data_usage_ratio{site=\"$cluster\"}",
+      "display_section": "monitoring_table_query",
+      "display_type": "table_metric",
+      "display_order": 704,
+      "row_key": ["filesystem", "pool"],
+      "extract_rule": {
+        "subject_type": "cluster",
+        "subject_key": "{{labels.site}}",
+        "value": "{{value}}",
+        "include_raw_labels": true
+      }
+    }
+  },
+  {
+    "key": "gpfs.table.storage_pool.metadata_total_bytes",
+    "name": "Storage Pool Meta 总量",
+    "source_type": "promql",
+    "value_type": "number",
+    "scope_type": "cluster",
+    "unit": "B",
+    "priority": 705,
+    "description": "Storage Pool Meta 总量表格查询变量。",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "config": {
+      "query": "cluster_ext_gpfs_api_storage_pool_metadata_total_bytes{site=\"$cluster\"}",
+      "display_section": "monitoring_table_query",
+      "display_type": "table_metric",
+      "display_order": 705,
+      "row_key": ["filesystem", "pool"],
+      "extract_rule": {
+        "subject_type": "cluster",
+        "subject_key": "{{labels.site}}",
+        "value": "{{value}}",
+        "include_raw_labels": true
+      }
+    }
+  },
+  {
+    "key": "gpfs.table.storage_pool.metadata_used_bytes",
+    "name": "Storage Pool Meta 已用",
+    "source_type": "promql",
+    "value_type": "number",
+    "scope_type": "cluster",
+    "unit": "B",
+    "priority": 706,
+    "description": "Storage Pool Meta 已用表格查询变量。",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "config": {
+      "query": "cluster_ext_gpfs_api_storage_pool_metadata_used_bytes{site=\"$cluster\"}",
+      "display_section": "monitoring_table_query",
+      "display_type": "table_metric",
+      "display_order": 706,
+      "row_key": ["filesystem", "pool"],
+      "extract_rule": {
+        "subject_type": "cluster",
+        "subject_key": "{{labels.site}}",
+        "value": "{{value}}",
+        "include_raw_labels": true
+      }
+    }
+  },
+  {
+    "key": "gpfs.table.storage_pool.metadata_free_bytes",
+    "name": "Storage Pool Meta 可用",
+    "source_type": "promql",
+    "value_type": "number",
+    "scope_type": "cluster",
+    "unit": "B",
+    "priority": 707,
+    "description": "Storage Pool Meta 可用表格查询变量。",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "config": {
+      "query": "cluster_ext_gpfs_api_storage_pool_metadata_free_bytes{site=\"$cluster\"}",
+      "display_section": "monitoring_table_query",
+      "display_type": "table_metric",
+      "display_order": 707,
+      "row_key": ["filesystem", "pool"],
+      "extract_rule": {
+        "subject_type": "cluster",
+        "subject_key": "{{labels.site}}",
+        "value": "{{value}}",
+        "include_raw_labels": true
+      }
+    }
+  },
+  {
+    "key": "gpfs.table.storage_pool.metadata_usage_ratio",
+    "name": "Storage Pool Meta 使用率",
+    "source_type": "promql",
+    "value_type": "number",
+    "scope_type": "cluster",
+    "unit": "ratio",
+    "priority": 708,
+    "description": "Storage Pool Meta 使用率表格查询变量。",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "config": {
+      "query": "cluster_ext_gpfs_api_storage_pool_metadata_usage_ratio{site=\"$cluster\"}",
+      "display_section": "monitoring_table_query",
+      "display_type": "table_metric",
+      "display_order": 708,
+      "row_key": ["filesystem", "pool"],
+      "extract_rule": {
+        "subject_type": "cluster",
+        "subject_key": "{{labels.site}}",
+        "value": "{{value}}",
+        "include_raw_labels": true
+      }
+    }
+  },
+  {
+    "key": "gpfs.table.pdisk.state",
+    "name": "GPFS 物理盘状态",
+    "source_type": "promql",
+    "value_type": "number",
+    "scope_type": "cluster",
+    "priority": 720,
+    "description": "GPFS 物理盘状态表格查询变量。",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "config": {
+      "query": "cluster_ext_gpfs_api_pdisk_state{site=\"$cluster\"}",
+      "display_section": "monitoring_table_query",
+      "display_type": "table_metric",
+      "display_order": 720,
+      "row_key": ["recovery_group", "pdisk"],
+      "extract_rule": {
+        "subject_type": "cluster",
+        "subject_key": "{{labels.site}}",
+        "value": "{{value}}",
+        "include_raw_labels": true
+      }
+    }
+  },
+  {
+    "key": "gpfs.table.pdisk.info",
+    "name": "GPFS 物理盘信息",
+    "source_type": "promql",
+    "value_type": "number",
+    "scope_type": "cluster",
+    "priority": 721,
+    "description": "GPFS 物理盘信息表格查询变量。",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "config": {
+      "query": "cluster_ext_gpfs_api_pdisk_info{site=\"$cluster\"}",
+      "display_section": "monitoring_table_query",
+      "display_type": "table_metric",
+      "display_order": 721,
+      "row_key": ["recovery_group", "pdisk"],
+      "extract_rule": {
+        "subject_type": "cluster",
+        "subject_key": "{{labels.site}}",
+        "value": "{{value}}",
+        "include_raw_labels": true
+      }
+    }
+  },
+  {
+    "key": "gpfs.table.pdisk.ok",
+    "name": "GPFS 物理盘是否正常",
+    "source_type": "promql",
+    "value_type": "number",
+    "scope_type": "cluster",
+    "priority": 722,
+    "description": "GPFS 物理盘是否正常表格查询变量。",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "config": {
+      "query": "cluster_ext_gpfs_api_pdisk_ok{site=\"$cluster\"}",
+      "display_section": "monitoring_table_query",
+      "display_type": "table_metric",
+      "display_order": 722,
+      "row_key": ["recovery_group", "pdisk"],
+      "extract_rule": {
+        "subject_type": "cluster",
+        "subject_key": "{{labels.site}}",
+        "value": "{{value}}",
+        "include_raw_labels": true
+      }
+    }
+  },
+  {
+    "key": "gpfs.table.pdisk.capacity_bytes",
+    "name": "GPFS 物理盘容量",
+    "source_type": "promql",
+    "value_type": "number",
+    "scope_type": "cluster",
+    "unit": "B",
+    "priority": 723,
+    "description": "GPFS 物理盘容量表格查询变量。",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "config": {
+      "query": "cluster_ext_gpfs_api_pdisk_capacity_bytes{site=\"$cluster\"}",
+      "display_section": "monitoring_table_query",
+      "display_type": "table_metric",
+      "display_order": 723,
+      "row_key": ["recovery_group", "pdisk"],
+      "extract_rule": {
+        "subject_type": "cluster",
+        "subject_key": "{{labels.site}}",
+        "value": "{{value}}",
+        "include_raw_labels": true
+      }
+    }
+  },
+  {
+    "key": "gpfs.table.pdisk.free_bytes",
+    "name": "GPFS 物理盘可用",
+    "source_type": "promql",
+    "value_type": "number",
+    "scope_type": "cluster",
+    "unit": "B",
+    "priority": 724,
+    "description": "GPFS 物理盘可用表格查询变量。",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "config": {
+      "query": "cluster_ext_gpfs_api_pdisk_free_bytes{site=\"$cluster\"}",
+      "display_section": "monitoring_table_query",
+      "display_type": "table_metric",
+      "display_order": 724,
+      "row_key": ["recovery_group", "pdisk"],
+      "extract_rule": {
+        "subject_type": "cluster",
+        "subject_key": "{{labels.site}}",
+        "value": "{{value}}",
+        "include_raw_labels": true
+      }
+    }
+  },
+  {
+    "key": "gpfs.table.pdisk.io_errors",
+    "name": "GPFS 物理盘 IO 错误",
+    "source_type": "promql",
+    "value_type": "number",
+    "scope_type": "cluster",
+    "unit": "count",
+    "priority": 725,
+    "description": "GPFS 物理盘 IO 错误表格查询变量。",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "config": {
+      "query": "cluster_ext_gpfs_api_pdisk_io_errors_total{site=\"$cluster\"}",
+      "display_section": "monitoring_table_query",
+      "display_type": "table_metric",
+      "display_order": 725,
+      "row_key": ["recovery_group", "pdisk"],
+      "extract_rule": {
+        "subject_type": "cluster",
+        "subject_key": "{{labels.site}}",
+        "value": "{{value}}",
+        "include_raw_labels": true
+      }
+    }
+  },
+  {
+    "key": "gpfs.table.pdisk.media_errors",
+    "name": "GPFS 物理盘介质错误",
+    "source_type": "promql",
+    "value_type": "number",
+    "scope_type": "cluster",
+    "unit": "count",
+    "priority": 726,
+    "description": "GPFS 物理盘介质错误表格查询变量。",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "config": {
+      "query": "cluster_ext_gpfs_api_pdisk_media_errors_total{site=\"$cluster\"}",
+      "display_section": "monitoring_table_query",
+      "display_type": "table_metric",
+      "display_order": 726,
+      "row_key": ["recovery_group", "pdisk"],
+      "extract_rule": {
+        "subject_type": "cluster",
+        "subject_key": "{{labels.site}}",
+        "value": "{{value}}",
+        "include_raw_labels": true
+      }
+    }
+  },
+  {
+    "key": "gpfs.table.pdisk.checksum_errors",
+    "name": "GPFS 物理盘校验错误",
+    "source_type": "promql",
+    "value_type": "number",
+    "scope_type": "cluster",
+    "unit": "count",
+    "priority": 727,
+    "description": "GPFS 物理盘校验错误表格查询变量。",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "config": {
+      "query": "cluster_ext_gpfs_api_pdisk_checksum_errors_total{site=\"$cluster\"}",
+      "display_section": "monitoring_table_query",
+      "display_type": "table_metric",
+      "display_order": 727,
+      "row_key": ["recovery_group", "pdisk"],
+      "extract_rule": {
+        "subject_type": "cluster",
+        "subject_key": "{{labels.site}}",
+        "value": "{{value}}",
+        "include_raw_labels": true
+      }
+    }
+  },
+  {
+    "key": "gpfs.table.pdisk.path_errors",
+    "name": "GPFS 物理盘路径错误",
+    "source_type": "promql",
+    "value_type": "number",
+    "scope_type": "cluster",
+    "unit": "count",
+    "priority": 728,
+    "description": "GPFS 物理盘路径错误表格查询变量。",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "config": {
+      "query": "cluster_ext_gpfs_api_pdisk_path_errors_total{site=\"$cluster\"}",
+      "display_section": "monitoring_table_query",
+      "display_type": "table_metric",
+      "display_order": 728,
+      "row_key": ["recovery_group", "pdisk"],
+      "extract_rule": {
+        "subject_type": "cluster",
+        "subject_key": "{{labels.site}}",
+        "value": "{{value}}",
+        "include_raw_labels": true
+      }
+    }
+  },
+  {
+    "key": "gpfs.table.pdisk.timeout_errors",
+    "name": "GPFS 物理盘 IO 超时",
+    "source_type": "promql",
+    "value_type": "number",
+    "scope_type": "cluster",
+    "unit": "count",
+    "priority": 729,
+    "description": "GPFS 物理盘 IO 超时表格查询变量。",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "config": {
+      "query": "cluster_ext_gpfs_api_pdisk_io_timeouts_total{site=\"$cluster\"}",
+      "display_section": "monitoring_table_query",
+      "display_type": "table_metric",
+      "display_order": 729,
+      "row_key": ["recovery_group", "pdisk"],
+      "extract_rule": {
+        "subject_type": "cluster",
+        "subject_key": "{{labels.site}}",
+        "value": "{{value}}",
+        "include_raw_labels": true
+      }
+    }
+  }
+]

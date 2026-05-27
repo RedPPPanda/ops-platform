@@ -641,11 +641,11 @@ func latestPlatformVariableObservedAt(variables []models.PlatformVariable, now t
 	var rows []latestRow
 	if err := database.DB.
 		Raw(
-			`SELECT DISTINCT ON (variable_id) variable_id, observed_at
+			`SELECT variable_id, MAX(observed_at) AS observed_at
 			FROM platform_variable_samples
 			WHERE variable_id IN ?
 			  AND observed_at >= ?
-			ORDER BY variable_id, observed_at DESC`,
+			GROUP BY variable_id`,
 			variableIDs,
 			since,
 		).

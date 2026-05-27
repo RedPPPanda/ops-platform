@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -289,17 +290,17 @@ func readDefaultPlatformVariables() ([]byte, error) {
 }
 
 type platformVariableConfigPatch struct {
-	Key              string
-	Name             string
-	SourceType       string
-	ValueType        string
-	ScopeType        string
-	Unit             string
-	Priority         int
-	Description      string
-	Config           models.JSONB
-	RefreshSeconds   int
-	RetentionSeconds int
+	Key              string       `json:"key"`
+	Name             string       `json:"name"`
+	SourceType       string       `json:"source_type"`
+	ValueType        string       `json:"value_type"`
+	ScopeType        string       `json:"scope_type"`
+	Unit             string       `json:"unit"`
+	Priority         int          `json:"priority"`
+	Description      string       `json:"description"`
+	Config           models.JSONB `json:"config"`
+	RefreshSeconds   int          `json:"refresh_seconds"`
+	RetentionSeconds int          `json:"retention_seconds"`
 }
 
 func normalizePlatformVariableConfigs() error {
@@ -334,7 +335,10 @@ func normalizePlatformVariableConfigs() error {
 		}
 		nextConfig := mergeMissingJSONB(variable.Config, patch.Config)
 		nextConfig = normalizeJobAggregationActionOps(nextConfig)
-		updates := map[string]any{"config": nextConfig}
+		updates := map[string]any{}
+		if !reflect.DeepEqual(ensureModelJSONB(variable.Config), ensureModelJSONB(nextConfig)) {
+			updates["config"] = nextConfig
+		}
 		if strings.TrimSpace(variable.Name) == "" && patch.Name != "" {
 			updates["name"] = patch.Name
 		}
@@ -346,6 +350,9 @@ func normalizePlatformVariableConfigs() error {
 		}
 		if variable.RetentionSeconds <= 0 && patch.RetentionSeconds > 0 {
 			updates["retention_seconds"] = patch.RetentionSeconds
+		}
+		if len(updates) == 0 {
+			continue
 		}
 		if err := DB.Model(&variable).Updates(updates).Error; err != nil {
 			return err
@@ -418,12 +425,43 @@ func builtinPlatformVariableConfigPatches() []platformVariableConfigPatch {
 	patches = append(patches, jobSupportQueryVariablePatches()...)
 	patches = append(patches, jobTopVariablePatches()...)
 	patches = append(patches, jobSummaryVariablePatches()...)
-	patches = append(patches, schedulerVariablePatches()...)
-	patches = append(patches, dataSourceDiscoveryVariablePatches()...)
 	patches = append(patches, nodeExtPlatformVariablePatches()...)
 	patches = append(patches, monitoringBlockVariablePatches()...)
-	patches = append(patches, monitoringTableQueryVariablePatches()...)
+	patches = append(patches, readBuiltinPlatformVariableConfigPatches()...)
 	return patches
+}
+
+func readBuiltinPlatformVariableConfigPatches() []platformVariableConfigPatch {
+	bytes, err := readPlatformVariableConfigPatchFile("builtin-patches.json")
+	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Printf("read platform variable builtin patches failed: %v", err)
+		}
+		return nil
+	}
+	var patches []platformVariableConfigPatch
+	if err := json.Unmarshal(bytes, &patches); err != nil {
+		log.Printf("parse platform variable builtin patches failed: %v", err)
+		return nil
+	}
+	return patches
+}
+
+func readPlatformVariableConfigPatchFile(name string) ([]byte, error) {
+	candidates := []string{
+		filepath.Join("configs", "platform-variables", name),
+		filepath.Join("..", "configs", "platform-variables", name),
+		filepath.Join("..", "..", "configs", "platform-variables", name),
+	}
+	var lastErr error
+	for _, candidate := range candidates {
+		bytes, err := os.ReadFile(candidate)
+		if err == nil {
+			return bytes, nil
+		}
+		lastErr = err
+	}
+	return nil, lastErr
 }
 
 func jobPlatformVariablePatches() []platformVariableConfigPatch {
@@ -835,74 +873,6 @@ func jobSummaryVariablePatches() []platformVariableConfigPatch {
 	return patches
 }
 
-func dataSourceDiscoveryVariablePatches() []platformVariableConfigPatch {
-	items := []struct {
-		key         string
-		name        string
-		query       string
-		order       int
-		description string
-	}{
-		{"datasource.discovery.up", "Prometheus up 发现", `up{$selector}`, 1000, "通过 Prometheus up 指标发现 exporter 目标。"},
-		{"datasource.discovery.node_ext", "node_ext 节点发现", `node_ext_exporter_collector_up{site="$cluster"} * 0 + 1`, 1001, "通过 node_ext exporter 发现节点。"},
-		{"datasource.discovery.nvidia_smi", "NVIDIA SMI 节点发现", `nvidia_smi_utilization_gpu_ratio{$selector} * 0 + 1`, 1002, "通过 NVIDIA SMI 指标发现 GPU 节点。"},
-		{"datasource.discovery.ipmi_power", "IPMI 功耗节点发现", `ipmi_power_watts{$selector} * 0 + 1`, 1003, "通过 IPMI 功耗指标发现 BMC 采集目标。"},
-		{"datasource.discovery.ipmi_total_power", "IPMI 总功耗节点发现", `ipmi_total_power_watts{$selector} * 0 + 1`, 1004, "通过 IPMI 总功耗指标发现 BMC 采集目标。"},
-		{"datasource.discovery.gpfs_read", "GPFS 读节点发现", `gpfs_api_node_read_bps{$selector} * 0 + 1`, 1005, "通过旧 GPFS 节点读取指标发现存储节点。"},
-		{"datasource.discovery.gpfs_write", "GPFS 写节点发现", `gpfs_api_node_write_bps{$selector} * 0 + 1`, 1006, "通过旧 GPFS 节点写入指标发现存储节点。"},
-		{"datasource.discovery.cluster_ext_gpfs_node_read", "cluster_ext GPFS 节点读发现", `cluster_ext_gpfs_api_node_read_bps{site="$cluster"} * 0 + 1`, 1007, "通过 cluster_ext GPFS 节点读取指标发现存储节点。"},
-		{"datasource.discovery.cluster_ext_gpfs_node_write", "cluster_ext GPFS 节点写发现", `cluster_ext_gpfs_api_node_write_bps{site="$cluster"} * 0 + 1`, 1008, "通过 cluster_ext GPFS 节点写入指标发现存储节点。"},
-	}
-	patches := make([]platformVariableConfigPatch, 0, len(items))
-	for _, item := range items {
-		patches = append(patches, platformVariableConfigPatch{
-			Key:              item.key,
-			Name:             item.name,
-			SourceType:       "datasource",
-			ValueType:        "query",
-			ScopeType:        "cluster",
-			Priority:         item.order,
-			Description:      item.description,
-			RefreshSeconds:   300,
-			RetentionSeconds: 7 * 24 * 3600,
-			Config: models.JSONB{
-				"display_section": "datasource_discovery",
-				"display_order":   item.order,
-				"display_enabled": true,
-				"query":           item.query,
-			},
-		})
-	}
-	return patches
-}
-
-func schedulerVariablePatches() []platformVariableConfigPatch {
-	return []platformVariableConfigPatch{
-		{
-			Key:              "scheduler.slurm.valid_job_states",
-			Name:             "Slurm 有效作业状态",
-			SourceType:       "scheduler",
-			ValueType:        "enum",
-			ScopeType:        "global",
-			Priority:         900,
-			Description:      "作业监控用于判断 Slurm 调度信息是否有效的状态集合。",
-			RefreshSeconds:   3600,
-			RetentionSeconds: 7 * 24 * 3600,
-			Config: models.JSONB{
-				"display_section": "scheduler_rules",
-				"display_order":   900,
-				"display_enabled": true,
-				"values": []any{
-					"BOOT_FAIL", "CANCELLED", "COMPLETED", "CONFIGURING", "COMPLETING", "DEADLINE",
-					"FAILED", "NODE_FAIL", "OUT_OF_MEMORY", "PENDING", "PREEMPTED", "REQUEUED",
-					"RESIZING", "REVOKED", "RUNNING", "SIGNALING", "SPECIAL_EXIT", "STAGE_OUT",
-					"STOPPED", "SUSPENDED", "TIMEOUT",
-				},
-			},
-		},
-	}
-}
-
 func jobInfoAggregationActions(includeInstanceNode bool, source string) []any {
 	actions := []any{
 		models.JSONB{"op": "collect_from_label", "target": "nodes", "label": "$node_label"},
@@ -1156,67 +1126,6 @@ func monitoringBlockVariablePatches() []platformVariableConfigPatch {
 				},
 			},
 			Description: item.name + "监控变量。",
-		})
-	}
-	return patches
-}
-
-func monitoringTableQueryVariablePatches() []platformVariableConfigPatch {
-	items := []struct {
-		key      string
-		name     string
-		unit     string
-		query    string
-		rowKeys  []any
-		order    int
-		valueTyp string
-	}{
-		{"gpfs.table.storage_pool.info", "GPFS Storage Pool 信息", "", `cluster_ext_gpfs_api_storage_pool_info{site="$cluster"}`, []any{"filesystem", "pool"}, 700, "number"},
-		{"gpfs.table.storage_pool.data_total_bytes", "Storage Pool Data 总量", "B", `cluster_ext_gpfs_api_storage_pool_data_total_bytes{site="$cluster"}`, []any{"filesystem", "pool"}, 701, "number"},
-		{"gpfs.table.storage_pool.data_used_bytes", "Storage Pool Data 已用", "B", `cluster_ext_gpfs_api_storage_pool_data_used_bytes{site="$cluster"}`, []any{"filesystem", "pool"}, 702, "number"},
-		{"gpfs.table.storage_pool.data_free_bytes", "Storage Pool Data 可用", "B", `cluster_ext_gpfs_api_storage_pool_data_free_bytes{site="$cluster"}`, []any{"filesystem", "pool"}, 703, "number"},
-		{"gpfs.table.storage_pool.data_usage_ratio", "Storage Pool Data 使用率", "ratio", `cluster_ext_gpfs_api_storage_pool_data_usage_ratio{site="$cluster"}`, []any{"filesystem", "pool"}, 704, "number"},
-		{"gpfs.table.storage_pool.metadata_total_bytes", "Storage Pool Meta 总量", "B", `cluster_ext_gpfs_api_storage_pool_metadata_total_bytes{site="$cluster"}`, []any{"filesystem", "pool"}, 705, "number"},
-		{"gpfs.table.storage_pool.metadata_used_bytes", "Storage Pool Meta 已用", "B", `cluster_ext_gpfs_api_storage_pool_metadata_used_bytes{site="$cluster"}`, []any{"filesystem", "pool"}, 706, "number"},
-		{"gpfs.table.storage_pool.metadata_free_bytes", "Storage Pool Meta 可用", "B", `cluster_ext_gpfs_api_storage_pool_metadata_free_bytes{site="$cluster"}`, []any{"filesystem", "pool"}, 707, "number"},
-		{"gpfs.table.storage_pool.metadata_usage_ratio", "Storage Pool Meta 使用率", "ratio", `cluster_ext_gpfs_api_storage_pool_metadata_usage_ratio{site="$cluster"}`, []any{"filesystem", "pool"}, 708, "number"},
-		{"gpfs.table.pdisk.state", "GPFS 物理盘状态", "", `cluster_ext_gpfs_api_pdisk_state{site="$cluster"}`, []any{"recovery_group", "pdisk"}, 720, "number"},
-		{"gpfs.table.pdisk.info", "GPFS 物理盘信息", "", `cluster_ext_gpfs_api_pdisk_info{site="$cluster"}`, []any{"recovery_group", "pdisk"}, 721, "number"},
-		{"gpfs.table.pdisk.ok", "GPFS 物理盘是否正常", "", `cluster_ext_gpfs_api_pdisk_ok{site="$cluster"}`, []any{"recovery_group", "pdisk"}, 722, "number"},
-		{"gpfs.table.pdisk.capacity_bytes", "GPFS 物理盘容量", "B", `cluster_ext_gpfs_api_pdisk_capacity_bytes{site="$cluster"}`, []any{"recovery_group", "pdisk"}, 723, "number"},
-		{"gpfs.table.pdisk.free_bytes", "GPFS 物理盘可用", "B", `cluster_ext_gpfs_api_pdisk_free_bytes{site="$cluster"}`, []any{"recovery_group", "pdisk"}, 724, "number"},
-		{"gpfs.table.pdisk.io_errors", "GPFS 物理盘 IO 错误", "count", `cluster_ext_gpfs_api_pdisk_io_errors_total{site="$cluster"}`, []any{"recovery_group", "pdisk"}, 725, "number"},
-		{"gpfs.table.pdisk.media_errors", "GPFS 物理盘介质错误", "count", `cluster_ext_gpfs_api_pdisk_media_errors_total{site="$cluster"}`, []any{"recovery_group", "pdisk"}, 726, "number"},
-		{"gpfs.table.pdisk.checksum_errors", "GPFS 物理盘校验错误", "count", `cluster_ext_gpfs_api_pdisk_checksum_errors_total{site="$cluster"}`, []any{"recovery_group", "pdisk"}, 727, "number"},
-		{"gpfs.table.pdisk.path_errors", "GPFS 物理盘路径错误", "count", `cluster_ext_gpfs_api_pdisk_path_errors_total{site="$cluster"}`, []any{"recovery_group", "pdisk"}, 728, "number"},
-		{"gpfs.table.pdisk.timeout_errors", "GPFS 物理盘 IO 超时", "count", `cluster_ext_gpfs_api_pdisk_io_timeouts_total{site="$cluster"}`, []any{"recovery_group", "pdisk"}, 729, "number"},
-	}
-	patches := make([]platformVariableConfigPatch, 0, len(items))
-	for _, item := range items {
-		patches = append(patches, platformVariableConfigPatch{
-			Key:              item.key,
-			Name:             item.name,
-			SourceType:       "promql",
-			ValueType:        item.valueTyp,
-			ScopeType:        "cluster",
-			Unit:             item.unit,
-			Priority:         item.order,
-			RefreshSeconds:   60,
-			RetentionSeconds: 7 * 24 * 3600,
-			Config: models.JSONB{
-				"query":           item.query,
-				"display_section": "monitoring_table_query",
-				"display_type":    "table_metric",
-				"display_order":   item.order,
-				"row_key":         item.rowKeys,
-				"extract_rule": models.JSONB{
-					"subject_type":       "cluster",
-					"subject_key":        "{{labels.site}}",
-					"value":              "{{value}}",
-					"include_raw_labels": true,
-				},
-			},
-			Description: item.name + "表格查询变量。",
 		})
 	}
 	return patches
