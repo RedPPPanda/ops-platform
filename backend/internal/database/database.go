@@ -138,16 +138,6 @@ func seedAdminUser() error {
 	}
 
 	if count > 0 {
-		var user models.User
-		if err := DB.Where("username = ?", "admin").First(&user).Error; err != nil {
-			return err
-		}
-		if !user.MustChangePassword {
-			user.MustChangePassword = true
-			if err := DB.Save(&user).Error; err != nil {
-				return err
-			}
-		}
 		return nil
 	}
 
