@@ -41,7 +41,7 @@ type PlatformVariableRequest struct {
 	RefreshSeconds    int          `json:"refresh_seconds"`
 	RetentionSeconds  int          `json:"retention_seconds"`
 	Priority          int          `json:"priority"`
-	Enabled           bool         `json:"enabled"`
+	Enabled           *bool        `json:"enabled"`
 	Description       string       `json:"description"`
 }
 
@@ -959,7 +959,11 @@ func platformVariableFromRequest(req PlatformVariableRequest, existing *models.P
 	if item.Priority <= 0 {
 		item.Priority = 100
 	}
-	item.Enabled = req.Enabled
+	if req.Enabled != nil {
+		item.Enabled = *req.Enabled
+	} else if existing == nil {
+		item.Enabled = true
+	}
 	item.Description = strings.TrimSpace(req.Description)
 	if existing != nil {
 		applyPlatformVariableFieldLocks(&item, *existing)

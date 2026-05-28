@@ -4767,6 +4767,7 @@
   },
   {
     "key": "job.query.hpc_cpu",
+    "enabled": false,
     "name": "HPC CPU 兼容",
     "config": {
       "kind": "cpu",
@@ -4946,6 +4947,7 @@
   },
   {
     "key": "job.query.hpc_memory_rss",
+    "enabled": false,
     "name": "HPC RSS 内存兼容",
     "config": {
       "kind": "memory_rss",
@@ -5061,6 +5063,7 @@
   },
   {
     "key": "job.query.hpc_read",
+    "enabled": false,
     "name": "HPC 读取兼容",
     "config": {
       "kind": "read",
@@ -5176,6 +5179,7 @@
   },
   {
     "key": "job.query.hpc_write",
+    "enabled": false,
     "name": "HPC 写入兼容",
     "config": {
       "kind": "write",
@@ -5290,6 +5294,7 @@
   },
   {
     "key": "job.query.hpc_processes",
+    "enabled": false,
     "name": "HPC 进程数兼容",
     "config": {
       "kind": "processes",
@@ -5405,6 +5410,7 @@
   },
   {
     "key": "job.query.hpc_info",
+    "enabled": false,
     "name": "HPC 标签信息兼容",
     "config": {
       "kind": "hpc_info",
@@ -5520,6 +5526,7 @@
   },
   {
     "key": "job.query.legacy_slurm_info",
+    "enabled": false,
     "name": "旧 Slurm 程序信息兼容",
     "config": {
       "kind": "slurm_info",
@@ -8022,6 +8029,7 @@
   },
   {
     "key": "job.aggregation.hpc_info",
+    "enabled": false,
     "name": "聚合 HPC 标签信息",
     "config": {
       "kind": "hpc_info",
@@ -8148,6 +8156,7 @@
   },
   {
     "key": "job.aggregation.legacy_slurm_info",
+    "enabled": false,
     "name": "聚合旧 Slurm 程序信息",
     "config": {
       "kind": "slurm_info",

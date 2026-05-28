@@ -372,7 +372,7 @@ func jobMonitoringQueryVariables() []jobMonitoringQueryVariable {
 	variables := jobMonitoringVariablesBySchema(platformVariableSelector{
 		ParameterKind: "metric_query",
 		RuntimeType:   "job_monitoring",
-		SourceKind:    "prometheus",
+		SourceKind:    "variable",
 		SubjectType:   "job",
 	})
 	items := make([]jobMonitoringQueryVariable, 0, len(variables))

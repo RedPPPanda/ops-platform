@@ -226,7 +226,7 @@ func platformVariableRequestFromModel(variable models.PlatformVariable) Platform
 		RefreshSeconds:    variable.RefreshSeconds,
 		RetentionSeconds:  variable.RetentionSeconds,
 		Priority:          variable.Priority,
-		Enabled:           variable.Enabled,
+		Enabled:           &variable.Enabled,
 		Description:       variable.Description,
 	}
 }
