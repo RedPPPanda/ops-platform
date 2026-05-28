@@ -125,7 +125,13 @@ func ListMetricTemplates(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"items": items, "total": total, "page": page, "page_size": pageSize})
+	c.JSON(http.StatusOK, gin.H{
+		"items":         items,
+		"total":         total,
+		"page":          page,
+		"page_size":     pageSize,
+		"config_status": configStatusForDir("metric template", metricTemplateConfigDir),
+	})
 }
 
 func DiagnoseMetricTemplate(c *gin.Context) {
@@ -615,7 +621,13 @@ func ListMetricTemplateBindings(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "list metric template bindings failed"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"items": items, "total": total, "page": page, "page_size": pageSize})
+	c.JSON(http.StatusOK, gin.H{
+		"items":         items,
+		"total":         total,
+		"page":          page,
+		"page_size":     pageSize,
+		"config_status": configStatusForDir("metric template binding", metricTemplateBindingConfigDir),
+	})
 }
 
 func CreateMetricTemplateBinding(c *gin.Context) {

@@ -139,7 +139,13 @@ func ListDataSources(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"items": dataSourceResponses(dataSources), "total": total, "page": page, "page_size": pageSize})
+	c.JSON(http.StatusOK, gin.H{
+		"items":         dataSourceResponses(dataSources),
+		"total":         total,
+		"page":          page,
+		"page_size":     pageSize,
+		"config_status": configStatusForDir("data source", dataSourceConfigDir),
+	})
 }
 
 func GetDataSource(c *gin.Context) {

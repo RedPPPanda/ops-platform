@@ -85,7 +85,13 @@ func ListAlertRules(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"items": items, "total": total, "page": page, "page_size": pageSize})
+	c.JSON(http.StatusOK, gin.H{
+		"items":         items,
+		"total":         total,
+		"page":          page,
+		"page_size":     pageSize,
+		"config_status": configStatusForDir("alert rule", alertRuleConfigDir),
+	})
 }
 
 func CreateAlertRule(c *gin.Context) {
