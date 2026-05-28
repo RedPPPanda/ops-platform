@@ -1,0 +1,18 @@
+{
+  "key": "prometheus-main",
+  "name": "Prometheus Main",
+  "type": "prometheus",
+  "url": "http://127.0.0.1:19090",
+  "auth_type": "none",
+  "timeout_seconds": 5,
+  "description": "Main Prometheus data source for HPC clusters.",
+  "config": {
+    "cluster_label": "cluster",
+    "instance_label": "instance"
+  },
+  "cluster_codes": [
+    "hanhai20",
+    "hanhai22",
+    "hanhai25"
+  ]
+}
