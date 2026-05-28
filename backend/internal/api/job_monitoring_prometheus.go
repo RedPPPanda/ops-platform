@@ -10,17 +10,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func jobMetricSelector(clusterCode string, config jobMetricConfig, user string, node string) string {
-	matchers := []string{`cluster="` + escapePrometheusLabelValue(clusterCode) + `"`}
-	if user != "" {
-		matchers = append(matchers, config.UserLabel+`="`+escapePrometheusLabelValue(user)+`"`)
-	}
-	if node != "" {
-		matchers = append(matchers, config.NodeLabel+`="`+escapePrometheusLabelValue(node)+`"`)
-	}
-	return strings.Join(matchers, ",")
-}
-
 func unifiedExporterJobMetricSelector(clusterCode string, user string) string {
 	matchers := []string{`site="` + escapePrometheusLabelValue(clusterCode) + `"`}
 	if user != "" {
@@ -48,7 +37,6 @@ func renderJobMonitoringQuery(query string, clusterCode string, config jobMetric
 		"user_label":            config.UserLabel,
 		"node_label":            config.NodeLabel,
 		"role_label":            config.RoleLabel,
-		"hpc_selector":          jobMetricSelector(clusterCode, config, user, node),
 		"unified_selector":      unifiedExporterJobMetricSelector(clusterCode, user),
 		"unified_node_selector": unifiedExporterNodeJobMetricSelector(clusterCode, user, node),
 	}

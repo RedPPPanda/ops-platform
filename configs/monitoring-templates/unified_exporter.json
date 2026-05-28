@@ -230,14 +230,7 @@
             { "variable_key": "job.query.gpu_processes", "enabled": true },
             { "variable_key": "job.query.gpu_process_memory", "enabled": true },
             { "variable_key": "job.query.gpu_info", "enabled": true },
-            { "variable_key": "job.query.program_info", "enabled": true },
-            { "variable_key": "job.query.hpc_cpu", "enabled": true },
-            { "variable_key": "job.query.hpc_memory_rss", "enabled": true },
-            { "variable_key": "job.query.hpc_read", "enabled": true },
-            { "variable_key": "job.query.hpc_write", "enabled": true },
-            { "variable_key": "job.query.hpc_processes", "enabled": true },
-            { "variable_key": "job.query.hpc_info", "enabled": true },
-            { "variable_key": "job.query.legacy_slurm_info", "enabled": true }
+            { "variable_key": "job.query.program_info", "enabled": true }
           ],
           "aggregation_rules": [
             { "variable_key": "job.aggregation.cpu" },
@@ -260,8 +253,6 @@
             { "variable_key": "job.aggregation.time_left_seconds" },
             { "variable_key": "job.aggregation.cluster_info" },
             { "variable_key": "job.aggregation.cluster_state" },
-            { "variable_key": "job.aggregation.hpc_info" },
-            { "variable_key": "job.aggregation.legacy_slurm_info" },
             { "variable_key": "job.aggregation.program_info" },
             { "variable_key": "job.aggregation.gpu_info" }
           ]
