@@ -315,9 +315,6 @@ func (b *configDiagnosticsBuilder) validateEnabledMetricQuery(item models.Platfo
 		return
 	}
 	key := strings.TrimSpace(item.Key)
-	if configString(item.Config, "kind", "") == "" {
-		b.addError("platform-variables", key, "enabled metric_query requires config.kind", nil)
-	}
 	if configString(item.Config, "query", "") == "" {
 		b.addError("platform-variables", key, "enabled metric_query requires config.query", nil)
 	}
@@ -326,6 +323,15 @@ func (b *configDiagnosticsBuilder) validateEnabledMetricQuery(item models.Platfo
 	}
 	if configString(item.Config, "subject_type", "") == "" {
 		b.addError("platform-variables", key, "enabled metric_query requires config.subject_type", nil)
+	}
+
+	// config.kind is not a generic requirement for every metric_query. It is only
+	// required by the job-monitoring query pipeline, where query results are
+	// dispatched to aggregation rules by kind.
+	if configString(item.Config, "runtime_type", "") == "job_monitoring" &&
+		configString(item.Config, "subject_type", "") == "job" &&
+		configString(item.Config, "kind", "") == "" {
+		b.addError("platform-variables", key, "enabled job_monitoring metric_query requires config.kind", nil)
 	}
 }
 
