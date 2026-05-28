@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
 
+	"ops-platform/backend/internal/config"
 	"ops-platform/backend/internal/database"
 	"ops-platform/backend/internal/models"
 
@@ -214,19 +214,11 @@ func saveMetricTemplateBindingConfigItem(item metricTemplateBindingConfigItem) e
 }
 
 func metricTemplateBindingConfigDir() (string, error) {
-	_, currentFile, _, ok := runtime.Caller(0)
-	if !ok {
-		return "", fmt.Errorf("resolve metric template binding config dir failed")
+	dir, err := config.ResolveConfigDir("metric-template-bindings")
+	if err != nil {
+		return "", fmt.Errorf("resolve metric template binding config dir failed: %w", err)
 	}
-	dir := filepath.Dir(currentFile)
-	for i := 0; i < 4; i++ {
-		candidate := filepath.Join(dir, "configs", "metric-template-bindings")
-		if _, err := os.Stat(candidate); err == nil {
-			return candidate, nil
-		}
-		dir = filepath.Dir(dir)
-	}
-	return filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(currentFile)))), "configs", "metric-template-bindings"), nil
+	return dir, nil
 }
 
 func metricTemplateBindingConfigKey(binding models.MetricTemplateBinding) string {

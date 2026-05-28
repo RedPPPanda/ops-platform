@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
 
+	"ops-platform/backend/internal/config"
 	"ops-platform/backend/internal/database"
 	"ops-platform/backend/internal/models"
 
@@ -232,17 +232,9 @@ func platformVariableRequestFromModel(variable models.PlatformVariable) Platform
 }
 
 func platformVariableConfigDir() (string, error) {
-	_, currentFile, _, ok := runtime.Caller(0)
-	if !ok {
-		return "", fmt.Errorf("resolve platform variable config dir failed")
+	dir, err := config.ResolveConfigDir("platform-variables")
+	if err != nil {
+		return "", fmt.Errorf("resolve platform variable config dir failed: %w", err)
 	}
-	dir := filepath.Dir(currentFile)
-	for i := 0; i < 4; i++ {
-		candidate := filepath.Join(dir, "configs", "platform-variables")
-		if _, err := os.Stat(candidate); err == nil {
-			return candidate, nil
-		}
-		dir = filepath.Dir(dir)
-	}
-	return filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(currentFile)))), "configs", "platform-variables"), nil
+	return dir, nil
 }

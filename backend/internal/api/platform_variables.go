@@ -10,12 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"ops-platform/backend/internal/config"
 	"ops-platform/backend/internal/database"
 	"ops-platform/backend/internal/models"
 
@@ -797,19 +797,11 @@ func loadScheduledTaskReferenceConfigs() ([]scheduledTaskReferenceConfig, error)
 }
 
 func scheduledTaskReferenceConfigDir() (string, error) {
-	_, currentFile, _, ok := runtime.Caller(0)
-	if !ok {
-		return "", fmt.Errorf("resolve scheduled task config dir failed")
+	dir, err := config.ResolveConfigDir("scheduled-tasks")
+	if err != nil {
+		return "", fmt.Errorf("resolve scheduled task config dir failed: %w", err)
 	}
-	dir := filepath.Dir(currentFile)
-	for i := 0; i < 5; i++ {
-		candidate := filepath.Join(dir, "configs", "scheduled-tasks")
-		if _, err := os.Stat(candidate); err == nil {
-			return candidate, nil
-		}
-		dir = filepath.Dir(dir)
-	}
-	return filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(currentFile)))), "configs", "scheduled-tasks"), nil
+	return dir, nil
 }
 
 func parseScheduledTaskReferenceConfig(data []byte) ([]scheduledTaskReferenceConfig, error) {

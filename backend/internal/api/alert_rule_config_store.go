@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
 
+	"ops-platform/backend/internal/config"
 	"ops-platform/backend/internal/database"
 	"ops-platform/backend/internal/models"
 
@@ -256,19 +256,11 @@ func saveAlertRuleConfigItem(item alertRuleConfigItem) error {
 }
 
 func alertRuleConfigDir() (string, error) {
-	_, currentFile, _, ok := runtime.Caller(0)
-	if !ok {
-		return "", fmt.Errorf("resolve alert rule config dir failed")
+	dir, err := config.ResolveConfigDir("alert-rules")
+	if err != nil {
+		return "", fmt.Errorf("resolve alert rule config dir failed: %w", err)
 	}
-	dir := filepath.Dir(currentFile)
-	for i := 0; i < 4; i++ {
-		candidate := filepath.Join(dir, "configs", "alert-rules")
-		if _, err := os.Stat(candidate); err == nil {
-			return candidate, nil
-		}
-		dir = filepath.Dir(dir)
-	}
-	return filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(currentFile)))), "configs", "alert-rules"), nil
+	return dir, nil
 }
 
 func alertRuleConfigKey(name string, id uint) string {

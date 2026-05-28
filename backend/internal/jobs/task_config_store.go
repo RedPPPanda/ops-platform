@@ -6,10 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
+
+	"ops-platform/backend/internal/config"
 )
 
 var scheduledTaskConfigMu sync.Mutex
@@ -108,19 +109,11 @@ func mutateScheduledTaskPackage(mutator func([]TaskUpdateRequest) ([]TaskUpdateR
 }
 
 func scheduledTaskConfigDir() (string, error) {
-	_, currentFile, _, ok := runtime.Caller(0)
-	if !ok {
-		return "", fmt.Errorf("resolve scheduled task config dir failed")
+	dir, err := config.ResolveConfigDir("scheduled-tasks")
+	if err != nil {
+		return "", fmt.Errorf("resolve scheduled task config dir failed: %w", err)
 	}
-	dir := filepath.Dir(currentFile)
-	for i := 0; i < 4; i++ {
-		candidate := filepath.Join(dir, "configs", "scheduled-tasks")
-		if _, err := os.Stat(candidate); err == nil {
-			return candidate, nil
-		}
-		dir = filepath.Dir(dir)
-	}
-	return filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(currentFile)))), "configs", "scheduled-tasks"), nil
+	return dir, nil
 }
 
 func scheduledTaskConfigFileName(key string) string {
