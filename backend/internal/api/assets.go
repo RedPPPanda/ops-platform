@@ -1247,14 +1247,17 @@ func nodeExists(id uint) bool {
 
 func dataSourceExists(id uint) bool {
 	var count int64
-	err := database.DB.Model(&models.DataSource{}).Where("id = ?", id).Count(&count).Error
+	err := database.DB.Model(&models.DataSource{}).Where("definition_source = ? AND id = ?", dataSourceDefinitionSource, id).Count(&count).Error
 	return err == nil && count > 0
 }
 
 func clusterMonitoringDataSource(cluster models.Cluster) (models.DataSource, models.JSONB, bool, error) {
+	if err := syncDataSourceConfigProjection(); err != nil {
+		return models.DataSource{}, nil, false, err
+	}
 	var dataSource models.DataSource
 	err := database.DB.Joins("JOIN data_source_clusters ON data_source_clusters.data_source_id = data_sources.id").
-		Where("data_sources.type = ? AND data_source_clusters.cluster_id = ?", "prometheus", cluster.ID).
+		Where("data_sources.definition_source = ? AND data_sources.type = ? AND data_source_clusters.cluster_id = ?", dataSourceDefinitionSource, "prometheus", cluster.ID).
 		Order("data_sources.id ASC").
 		First(&dataSource).Error
 	if err != nil {
@@ -1268,9 +1271,12 @@ func clusterMonitoringDataSource(cluster models.Cluster) (models.DataSource, mod
 }
 
 func nodeMonitoringDataSource(node models.Node) (models.DataSource, models.JSONB, bool, error) {
+	if err := syncDataSourceConfigProjection(); err != nil {
+		return models.DataSource{}, nil, false, err
+	}
 	var dataSource models.DataSource
 	err := database.DB.Joins("JOIN data_source_clusters ON data_source_clusters.data_source_id = data_sources.id").
-		Where("data_sources.type = ? AND data_source_clusters.cluster_id = ?", "prometheus", node.ClusterID).
+		Where("data_sources.definition_source = ? AND data_sources.type = ? AND data_source_clusters.cluster_id = ?", dataSourceDefinitionSource, "prometheus", node.ClusterID).
 		Order("data_sources.id ASC").
 		First(&dataSource).Error
 	if err != nil {
@@ -1291,6 +1297,9 @@ func metricPanels(config models.JSONB) []metricPanelConfig {
 }
 
 func nodeMetricPanelsFromBindings(node models.Node) []metricPanelConfig {
+	if err := syncMetricTemplateBindingConfigProjection(); err != nil {
+		return []metricPanelConfig{}
+	}
 	if node.Cluster.ID == 0 {
 		var cluster models.Cluster
 		if err := database.DB.Where("id = ?", node.ClusterID).First(&cluster).Error; err == nil {
@@ -1301,7 +1310,7 @@ func nodeMetricPanelsFromBindings(node models.Node) []metricPanelConfig {
 	if err := database.DB.Preload("Template").
 		Where("metric_template_bindings.enabled = ?", true).
 		Joins("JOIN metric_templates ON metric_templates.id = metric_template_bindings.template_id").
-		Where("metric_templates.enabled = ? AND metric_templates.type = ?", true, "node_panel").
+		Where("metric_template_bindings.definition_source = ? AND metric_templates.definition_source = ? AND metric_templates.enabled = ? AND metric_templates.type = ?", metricTemplateBindingDefinitionSource, metricTemplateDefinitionSource, true, "node_panel").
 		Order("metric_template_bindings.priority ASC, metric_template_bindings.id ASC").
 		Find(&bindings).Error; err != nil {
 		return []metricPanelConfig{}
@@ -1388,8 +1397,11 @@ func resolveMetricPanelVariable(panelMap map[string]any) map[string]any {
 	if variableKey == "" {
 		return panelMap
 	}
+	if err := syncPlatformVariableConfigProjection(); err != nil {
+		return panelMap
+	}
 	var variable models.PlatformVariable
-	if err := database.DB.Where("key = ?", variableKey).First(&variable).Error; err != nil {
+	if err := database.DB.Where("definition_source = ? AND key = ?", platformVariableDefinitionSource, variableKey).First(&variable).Error; err != nil {
 		return panelMap
 	}
 	next := map[string]any{}
@@ -1500,11 +1512,14 @@ func nodeHealthTableColumns(cluster models.Cluster, nodes []models.Node, fallbac
 }
 
 func nodeHealthColumnsFromBindings(cluster models.Cluster, nodes []models.Node) []metricPanelConfig {
+	if err := syncMetricTemplateBindingConfigProjection(); err != nil {
+		return []metricPanelConfig{}
+	}
 	var bindings []models.MetricTemplateBinding
 	if err := database.DB.Preload("Template").
 		Where("metric_template_bindings.enabled = ?", true).
 		Joins("JOIN metric_templates ON metric_templates.id = metric_template_bindings.template_id").
-		Where("metric_templates.enabled = ? AND metric_templates.type = ?", true, "node_health_table").
+		Where("metric_template_bindings.definition_source = ? AND metric_templates.definition_source = ? AND metric_templates.enabled = ? AND metric_templates.type = ?", metricTemplateBindingDefinitionSource, metricTemplateDefinitionSource, true, "node_health_table").
 		Order("metric_template_bindings.priority ASC, metric_template_bindings.id ASC").
 		Find(&bindings).Error; err != nil {
 		return []metricPanelConfig{}
@@ -1967,7 +1982,10 @@ func monitoringRulesForCluster(cluster models.Cluster, config models.JSONB) []mo
 	rules := monitoringRulesFrom(config)
 
 	var dbRules []models.AlertRule
-	if err := database.DB.Where("enabled = ? AND rule_type = ? AND data_source_id IN (?)", true, "promql", clusterAlertDataSourceIDs(cluster.ID)).
+	if err := syncAlertRuleConfigProjection(); err != nil {
+		return rules
+	}
+	if err := database.DB.Where("definition_source = ? AND enabled = ? AND rule_type = ? AND data_source_id IN (?)", alertRuleDefinitionSource, true, "promql", clusterAlertDataSourceIDs(cluster.ID)).
 		Order("priority ASC, id ASC").
 		Find(&dbRules).Error; err != nil {
 		return rules
@@ -1986,11 +2004,14 @@ func monitoringRulesForCluster(cluster models.Cluster, config models.JSONB) []mo
 }
 
 func clusterAlertDataSourceIDs(clusterID uint) []uint {
+	if err := syncDataSourceConfigProjection(); err != nil {
+		return []uint{}
+	}
 	var ids []uint
 	_ = database.DB.Table("data_sources").
 		Select("data_sources.id").
 		Joins("JOIN data_source_clusters ON data_source_clusters.data_source_id = data_sources.id").
-		Where("data_source_clusters.cluster_id = ?", clusterID).
+		Where("data_sources.definition_source = ? AND data_source_clusters.cluster_id = ?", dataSourceDefinitionSource, clusterID).
 		Pluck("data_sources.id", &ids).Error
 	return ids
 }

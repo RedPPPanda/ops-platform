@@ -243,8 +243,8 @@
       <el-form label-width="100px" class="template-form">
         <div class="form-grid">
           <el-form-item label="模板">
-            <el-select v-model="bindingForm.template_id" class="full-width" filterable>
-              <el-option v-for="item in templates" :key="item.id" :label="`${item.name} / ${templateTypeLabel(item.type)}`" :value="item.id" />
+            <el-select v-model="bindingForm.template_key" class="full-width" filterable>
+              <el-option v-for="item in templates" :key="item.id" :label="`${item.name} / ${templateTypeLabel(item.type)}`" :value="item.definition_key || item.name" />
             </el-select>
           </el-form-item>
           <el-form-item label="范围">
@@ -257,16 +257,16 @@
             </el-select>
           </el-form-item>
           <el-form-item v-if="bindingForm.target_type === 'cluster' || bindingForm.target_type === 'label'" label="集群">
-            <el-select v-model="bindingForm.cluster_id" class="full-width" clearable>
-              <el-option v-for="cluster in clusters" :key="cluster.id" :label="cluster.name" :value="cluster.id" />
+            <el-select v-model="bindingForm.cluster_code" class="full-width" clearable>
+              <el-option v-for="cluster in clusters" :key="cluster.id" :label="cluster.name" :value="cluster.code" />
             </el-select>
           </el-form-item>
           <el-form-item v-if="bindingForm.target_type === 'role'" label="角色">
             <el-input v-model="bindingForm.role" placeholder="例如 gnode / cnode / io" />
           </el-form-item>
           <el-form-item v-if="bindingForm.target_type === 'node'" label="节点">
-            <el-select v-model="bindingForm.node_id" class="full-width" filterable remote clearable :remote-method="searchNodes" :loading="nodesLoading">
-              <el-option v-for="node in nodes" :key="node.id" :label="`${node.cluster?.name || node.cluster_id} / ${node.hostname}`" :value="node.id" />
+            <el-select v-model="bindingForm.node_hostname" class="full-width" filterable remote clearable :remote-method="searchNodes" :loading="nodesLoading">
+              <el-option v-for="node in nodes" :key="node.id" :label="`${node.cluster?.name || node.cluster_id} / ${node.hostname}`" :value="node.hostname" />
             </el-select>
           </el-form-item>
           <el-form-item label="优先级">
@@ -447,10 +447,10 @@ const templateForm = reactive<MetricTemplatePayload>({
 })
 
 const bindingForm = reactive<MetricTemplateBindingPayload>({
-  template_id: 0,
+  template_key: '',
   target_type: 'global',
-  cluster_id: undefined,
-  node_id: undefined,
+  cluster_code: undefined,
+  node_hostname: undefined,
   role: '',
   selector: {},
   priority: 100,
@@ -799,10 +799,10 @@ async function removeTemplate(item: MetricTemplateItem) {
 function openBindingCreate() {
   editingBinding.value = null
   Object.assign(bindingForm, {
-    template_id: templates.value[0]?.id || 0,
+    template_key: templates.value[0]?.definition_key || '',
     target_type: 'global',
-    cluster_id: undefined,
-    node_id: undefined,
+    cluster_code: undefined,
+    node_hostname: undefined,
     role: '',
     selector: {},
     priority: 100,
@@ -815,10 +815,10 @@ function openBindingCreate() {
 function openBindingEdit(item: MetricTemplateBindingItem) {
   editingBinding.value = item
   Object.assign(bindingForm, {
-    template_id: item.template_id,
+    template_key: item.template?.definition_key || item.template_key || '',
     target_type: item.target_type,
-    cluster_id: item.cluster_id,
-    node_id: item.node_id,
+    cluster_code: item.cluster?.code || item.cluster_code,
+    node_hostname: item.node?.hostname || item.node_hostname,
     role: item.role,
     selector: item.selector || {},
     priority: item.priority,
@@ -839,8 +839,8 @@ async function saveBinding() {
     }
   }
   const payload = { ...bindingForm, selector }
-  if (payload.target_type !== 'cluster' && payload.target_type !== 'label') payload.cluster_id = undefined
-  if (payload.target_type !== 'node') payload.node_id = undefined
+  if (payload.target_type !== 'cluster' && payload.target_type !== 'label') payload.cluster_code = undefined
+  if (payload.target_type !== 'node') payload.node_hostname = undefined
   if (payload.target_type !== 'role') payload.role = ''
   saving.value = true
   try {

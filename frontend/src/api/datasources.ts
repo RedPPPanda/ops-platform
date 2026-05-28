@@ -3,6 +3,8 @@ import type { ClusterItem, PageResponse } from './assets'
 
 export interface DataSourceItem {
   id: number
+  definition_source?: string
+  definition_key?: string
   name: string
   type: string
   url: string
@@ -14,6 +16,7 @@ export interface DataSourceItem {
   description: string
   config: Record<string, unknown>
   cluster_ids: number[]
+  cluster_codes: string[]
   clusters?: ClusterItem[]
   last_checked_at?: string
   last_check_message: string
@@ -33,7 +36,7 @@ export interface DataSourcePayload {
   status: string
   description: string
   config: Record<string, unknown>
-  cluster_ids: number[]
+  cluster_codes: string[]
 }
 
 export interface DataSourceSyncResult {

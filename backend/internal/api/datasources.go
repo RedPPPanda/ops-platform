@@ -32,11 +32,13 @@ type DataSourceRequest struct {
 	Status         string       `json:"status"`
 	Description    string       `json:"description"`
 	Config         models.JSONB `json:"config"`
-	ClusterIDs     []uint       `json:"cluster_ids"`
+	ClusterCodes   []string     `json:"cluster_codes"`
 }
 
 type DataSourceResponse struct {
 	ID               uint             `json:"id"`
+	DefinitionSource string           `json:"definition_source"`
+	DefinitionKey    string           `json:"definition_key"`
 	Name             string           `json:"name"`
 	Type             string           `json:"type"`
 	URL              string           `json:"url"`
@@ -48,6 +50,7 @@ type DataSourceResponse struct {
 	Description      string           `json:"description"`
 	Config           models.JSONB     `json:"config"`
 	ClusterIDs       []uint           `json:"cluster_ids"`
+	ClusterCodes     []string         `json:"cluster_codes"`
 	Clusters         []models.Cluster `json:"clusters,omitempty"`
 	LastCheckedAt    *time.Time       `json:"last_checked_at"`
 	LastCheckMessage string           `json:"last_check_message"`
@@ -106,8 +109,12 @@ type discoveredNode struct {
 }
 
 func ListDataSources(c *gin.Context) {
+	if err := syncDataSourceConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load data source config failed"})
+		return
+	}
 	page, pageSize := pagination(c)
-	query := database.DB.Model(&models.DataSource{}).Preload("Clusters")
+	query := database.DB.Model(&models.DataSource{}).Preload("Clusters").Where("definition_source = ?", dataSourceDefinitionSource)
 
 	if dataSourceType := strings.TrimSpace(c.Query("type")); dataSourceType != "" {
 		query = query.Where("type = ?", dataSourceType)
@@ -136,8 +143,12 @@ func ListDataSources(c *gin.Context) {
 }
 
 func GetDataSource(c *gin.Context) {
+	if err := syncDataSourceConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load data source config failed"})
+		return
+	}
 	var dataSource models.DataSource
-	if err := database.DB.Preload("Clusters").Where("id = ?", c.Param("id")).First(&dataSource).Error; err != nil {
+	if err := database.DB.Preload("Clusters").Where("definition_source = ? AND id = ?", dataSourceDefinitionSource, c.Param("id")).First(&dataSource).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "data source not found"})
 		return
 	}
@@ -146,6 +157,10 @@ func GetDataSource(c *gin.Context) {
 }
 
 func CreateDataSource(c *gin.Context) {
+	if err := syncDataSourceConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load data source config failed"})
+		return
+	}
 	var req DataSourceRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
@@ -157,12 +172,29 @@ func CreateDataSource(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	dataSource.DefinitionSource = dataSourceDefinitionSource
+	dataSource.DefinitionKey = dataSourceConfigKey(dataSource.Name, 0)
+	var existingCount int64
+	if err := database.DB.Model(&models.DataSource{}).Where("definition_source = ? AND definition_key = ?", dataSourceDefinitionSource, dataSource.DefinitionKey).Count(&existingCount).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "check data source config failed"})
+		return
+	}
+	if existingCount > 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "data source config key already exists"})
+		return
+	}
+
+	clusterIDs, err := dataSourceClusterIDsFromCodes(req.ClusterCodes)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 
 	err = database.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&dataSource).Error; err != nil {
 			return err
 		}
-		return replaceDataSourceClusters(tx, dataSource.ID, req.ClusterIDs)
+		return replaceDataSourceClusters(tx, dataSource.ID, clusterIDs)
 	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "create data source failed"})
@@ -173,13 +205,25 @@ func CreateDataSource(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load data source failed"})
 		return
 	}
+	if dataSource.DefinitionKey == "" || dataSource.DefinitionKey == "datasource-0" {
+		dataSource.DefinitionKey = dataSourceConfigKey(dataSource.Name, dataSource.ID)
+		_ = database.DB.Model(&dataSource).Updates(map[string]any{"definition_source": dataSourceDefinitionSource, "definition_key": dataSource.DefinitionKey}).Error
+	}
+	if err := writeDataSourceConfigFile(dataSource, req.ClusterCodes); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "write data source config failed"})
+		return
+	}
 
 	c.JSON(http.StatusCreated, dataSourceResponse(dataSource))
 }
 
 func UpdateDataSource(c *gin.Context) {
+	if err := syncDataSourceConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load data source config failed"})
+		return
+	}
 	var dataSource models.DataSource
-	if err := database.DB.Where("id = ?", c.Param("id")).First(&dataSource).Error; err != nil {
+	if err := database.DB.Where("definition_source = ? AND id = ?", dataSourceDefinitionSource, c.Param("id")).First(&dataSource).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "data source not found"})
 		return
 	}
@@ -197,14 +241,22 @@ func UpdateDataSource(c *gin.Context) {
 	}
 	updated.ID = dataSource.ID
 	updated.CreatedAt = dataSource.CreatedAt
+	updated.DefinitionSource = dataSourceDefinitionSource
+	updated.DefinitionKey = defaultString(dataSource.DefinitionKey, dataSourceConfigKey(updated.Name, updated.ID))
 	updated.LastCheckedAt = dataSource.LastCheckedAt
 	updated.LastCheckMessage = dataSource.LastCheckMessage
+
+	clusterIDs, err := dataSourceClusterIDsFromCodes(req.ClusterCodes)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 
 	err = database.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Save(&updated).Error; err != nil {
 			return err
 		}
-		return replaceDataSourceClusters(tx, updated.ID, req.ClusterIDs)
+		return replaceDataSourceClusters(tx, updated.ID, clusterIDs)
 	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "update data source failed"})
@@ -215,14 +267,26 @@ func UpdateDataSource(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load data source failed"})
 		return
 	}
+	if err := writeDataSourceConfigFile(updated, req.ClusterCodes); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "write data source config failed"})
+		return
+	}
 
 	c.JSON(http.StatusOK, dataSourceResponse(updated))
 }
 
 func DeleteDataSource(c *gin.Context) {
+	if err := syncDataSourceConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load data source config failed"})
+		return
+	}
 	var dataSource models.DataSource
-	if err := database.DB.Where("id = ?", c.Param("id")).First(&dataSource).Error; err != nil {
+	if err := database.DB.Where("definition_source = ? AND id = ?", dataSourceDefinitionSource, c.Param("id")).First(&dataSource).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "data source not found"})
+		return
+	}
+	if err := deleteDataSourceConfigFile(dataSource.DefinitionKey); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "delete data source config failed"})
 		return
 	}
 
@@ -241,8 +305,12 @@ func DeleteDataSource(c *gin.Context) {
 }
 
 func CheckDataSource(c *gin.Context) {
+	if err := syncDataSourceConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load data source config failed"})
+		return
+	}
 	var dataSource models.DataSource
-	if err := database.DB.Where("id = ?", c.Param("id")).First(&dataSource).Error; err != nil {
+	if err := database.DB.Where("definition_source = ? AND id = ?", dataSourceDefinitionSource, c.Param("id")).First(&dataSource).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "data source not found"})
 		return
 	}
@@ -262,8 +330,12 @@ func CheckDataSource(c *gin.Context) {
 }
 
 func SyncDataSourceStatus(c *gin.Context) {
+	if err := syncDataSourceConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load data source config failed"})
+		return
+	}
 	var dataSource models.DataSource
-	if err := database.DB.Preload("Clusters").Where("id = ?", c.Param("id")).First(&dataSource).Error; err != nil {
+	if err := database.DB.Preload("Clusters").Where("definition_source = ? AND id = ?", dataSourceDefinitionSource, c.Param("id")).First(&dataSource).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "data source not found"})
 		return
 	}
@@ -342,8 +414,12 @@ func SyncDataSourceStatus(c *gin.Context) {
 }
 
 func DiscoverDataSourceNodes(c *gin.Context) {
+	if err := syncDataSourceConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load data source config failed"})
+		return
+	}
 	var dataSource models.DataSource
-	if err := database.DB.Preload("Clusters").Where("id = ?", c.Param("id")).First(&dataSource).Error; err != nil {
+	if err := database.DB.Preload("Clusters").Where("definition_source = ? AND id = ?", dataSourceDefinitionSource, c.Param("id")).First(&dataSource).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "data source not found"})
 		return
 	}
@@ -502,6 +578,26 @@ func replaceDataSourceClusters(tx *gorm.DB, dataSourceID uint, clusterIDs []uint
 	return nil
 }
 
+func dataSourceClusterIDsFromCodes(codes []string) ([]uint, error) {
+	ids := []uint{}
+	seen := map[uint]struct{}{}
+	for _, code := range codes {
+		id, err := clusterIDByCode(code)
+		if err != nil {
+			return nil, err
+		}
+		if id == nil {
+			continue
+		}
+		if _, ok := seen[*id]; ok {
+			continue
+		}
+		ids = append(ids, *id)
+		seen[*id] = struct{}{}
+	}
+	return ids, nil
+}
+
 func checkPrometheus(ctx context.Context, dataSource models.DataSource) (string, string) {
 	if dataSource.Type != "prometheus" {
 		return "unhealthy", "unsupported data source type"
@@ -644,9 +740,15 @@ func prometheusClusterQuery(config models.JSONB, clusterCode string) string {
 }
 
 func prometheusDiscoveryQueryFromVariables(config models.JSONB, clusterCode string, clusterLabel string) string {
+	if err := syncPlatformVariableConfigProjection(); err != nil {
+		return ""
+	}
 	var variables []models.PlatformVariable
 	err := database.DB.
-		Where("enabled = ? AND source_type = ? AND config->>'display_section' = ?", true, "datasource", "datasource_discovery").
+		Where("definition_source = ? AND enabled = ?", platformVariableDefinitionSource, true).
+		Where("config->>'parameter_kind' = ?", "discovery_rule").
+		Where("config->>'runtime_type' = ?", "datasource").
+		Where("config->>'source_kind' = ?", "prometheus").
 		Order("(config->>'display_order')::int ASC, priority ASC, id ASC").
 		Find(&variables).Error
 	if err != nil || len(variables) == 0 {
@@ -1146,12 +1248,18 @@ func dataSourceResponses(dataSources []models.DataSource) []DataSourceResponse {
 
 func dataSourceResponse(dataSource models.DataSource) DataSourceResponse {
 	clusterIDs := make([]uint, 0, len(dataSource.Clusters))
+	clusterCodes := make([]string, 0, len(dataSource.Clusters))
 	for _, cluster := range dataSource.Clusters {
 		clusterIDs = append(clusterIDs, cluster.ID)
+		if strings.TrimSpace(cluster.Code) != "" {
+			clusterCodes = append(clusterCodes, cluster.Code)
+		}
 	}
 
 	return DataSourceResponse{
 		ID:               dataSource.ID,
+		DefinitionSource: dataSource.DefinitionSource,
+		DefinitionKey:    dataSource.DefinitionKey,
 		Name:             dataSource.Name,
 		Type:             dataSource.Type,
 		URL:              dataSource.URL,
@@ -1163,6 +1271,7 @@ func dataSourceResponse(dataSource models.DataSource) DataSourceResponse {
 		Description:      dataSource.Description,
 		Config:           ensureJSONB(dataSource.Config),
 		ClusterIDs:       clusterIDs,
+		ClusterCodes:     clusterCodes,
 		Clusters:         dataSource.Clusters,
 		LastCheckedAt:    dataSource.LastCheckedAt,
 		LastCheckMessage: dataSource.LastCheckMessage,

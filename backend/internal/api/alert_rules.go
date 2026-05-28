@@ -17,27 +17,27 @@ import (
 )
 
 type AlertRuleRequest struct {
-	Name         string       `json:"name" binding:"required"`
-	Key          string       `json:"key" binding:"required"`
-	RuleType     string       `json:"rule_type"`
-	DataSourceID *uint        `json:"data_source_id"`
-	VariableID   *uint        `json:"variable_id"`
-	ScopeType    string       `json:"scope_type"`
-	ClusterID    *uint        `json:"cluster_id"`
-	NodeID       *uint        `json:"node_id"`
-	Selector     models.JSONB `json:"selector"`
-	Query        string       `json:"query"`
-	Operator     string       `json:"operator"`
-	Threshold    float64      `json:"threshold"`
-	ValueString  string       `json:"value_string"`
-	ForSeconds   int          `json:"for_seconds"`
-	GroupBy      models.JSONB `json:"group_by"`
-	Severity     string       `json:"severity"`
-	Unit         string       `json:"unit"`
-	Limit        int          `json:"limit"`
-	Priority     int          `json:"priority"`
-	Enabled      *bool        `json:"enabled"`
-	Description  string       `json:"description"`
+	Name          string       `json:"name" binding:"required"`
+	Key           string       `json:"key" binding:"required"`
+	RuleType      string       `json:"rule_type"`
+	DataSourceKey string       `json:"data_source_key"`
+	VariableKey   string       `json:"variable_key"`
+	ScopeType     string       `json:"scope_type"`
+	ClusterCode   string       `json:"cluster_code"`
+	NodeHostname  string       `json:"node_hostname"`
+	Selector      models.JSONB `json:"selector"`
+	Query         string       `json:"query"`
+	Operator      string       `json:"operator"`
+	Threshold     float64      `json:"threshold"`
+	ValueString   string       `json:"value_string"`
+	ForSeconds    int          `json:"for_seconds"`
+	GroupBy       models.JSONB `json:"group_by"`
+	Severity      string       `json:"severity"`
+	Unit          string       `json:"unit"`
+	Limit         int          `json:"limit"`
+	Priority      int          `json:"priority"`
+	Enabled       *bool        `json:"enabled"`
+	Description   string       `json:"description"`
 }
 
 type AlertEvaluationResult struct {
@@ -48,8 +48,13 @@ type AlertEvaluationResult struct {
 }
 
 func ListAlertRules(c *gin.Context) {
+	if err := syncAlertRuleConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load alert rule config failed"})
+		return
+	}
 	page, pageSize := pagination(c)
-	query := database.DB.Model(&models.AlertRule{}).Preload("DataSource").Preload("Variable").Preload("Cluster").Preload("Node")
+	query := database.DB.Model(&models.AlertRule{}).Preload("DataSource").Preload("Variable").Preload("Cluster").Preload("Node").
+		Where("definition_source = ?", alertRuleDefinitionSource)
 
 	if dataSourceID := strings.TrimSpace(c.Query("data_source_id")); dataSourceID != "" {
 		query = query.Where("data_source_id = ?", dataSourceID)
@@ -84,6 +89,10 @@ func ListAlertRules(c *gin.Context) {
 }
 
 func CreateAlertRule(c *gin.Context) {
+	if err := syncAlertRuleConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load alert rule config failed"})
+		return
+	}
 	var req AlertRuleRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
@@ -96,6 +105,20 @@ func CreateAlertRule(c *gin.Context) {
 		return
 	}
 	requestedEnabled := item.Enabled
+	item.DefinitionSource = alertRuleDefinitionSource
+	item.DefinitionKey = alertRuleConfigKey(item.Key, 0)
+	if item.DefinitionKey == "" || item.DefinitionKey == "alert-rule-0" {
+		item.DefinitionKey = alertRuleConfigKey(item.Name, 0)
+	}
+	var existingCount int64
+	if err := database.DB.Model(&models.AlertRule{}).Where("definition_source = ? AND definition_key = ?", alertRuleDefinitionSource, item.DefinitionKey).Count(&existingCount).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "check alert rule config failed"})
+		return
+	}
+	if existingCount > 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "alert rule config key already exists"})
+		return
+	}
 	if err := database.DB.Select("*").Create(&item).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "create alert rule failed"})
 		return
@@ -104,13 +127,25 @@ func CreateAlertRule(c *gin.Context) {
 		item.Enabled = false
 		_ = database.DB.Model(&item).Update("enabled", false).Error
 	}
+	if item.DefinitionKey == "" || item.DefinitionKey == "alert-rule-0" {
+		item.DefinitionKey = alertRuleConfigKey(item.Name, item.ID)
+		_ = database.DB.Model(&item).Updates(map[string]any{"definition_source": alertRuleDefinitionSource, "definition_key": item.DefinitionKey}).Error
+	}
+	if err := writeAlertRuleConfigFile(item); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "write alert rule config failed"})
+		return
+	}
 
 	c.JSON(http.StatusCreated, item)
 }
 
 func UpdateAlertRule(c *gin.Context) {
+	if err := syncAlertRuleConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load alert rule config failed"})
+		return
+	}
 	var existing models.AlertRule
-	if err := database.DB.Where("id = ?", c.Param("id")).First(&existing).Error; err != nil {
+	if err := database.DB.Where("definition_source = ? AND id = ?", alertRuleDefinitionSource, c.Param("id")).First(&existing).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "alert rule not found"})
 		return
 	}
@@ -127,8 +162,15 @@ func UpdateAlertRule(c *gin.Context) {
 		return
 	}
 	item.ID = existing.ID
+	item.CreatedAt = existing.CreatedAt
+	item.DefinitionSource = alertRuleDefinitionSource
+	item.DefinitionKey = defaultString(existing.DefinitionKey, alertRuleConfigKey(item.Key, item.ID))
 	if err := database.DB.Session(&gorm.Session{FullSaveAssociations: false}).Save(&item).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "update alert rule failed"})
+		return
+	}
+	if err := writeAlertRuleConfigFile(item); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "write alert rule config failed"})
 		return
 	}
 
@@ -136,9 +178,17 @@ func UpdateAlertRule(c *gin.Context) {
 }
 
 func DeleteAlertRule(c *gin.Context) {
+	if err := syncAlertRuleConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load alert rule config failed"})
+		return
+	}
 	var item models.AlertRule
-	if err := database.DB.Where("id = ?", c.Param("id")).First(&item).Error; err != nil {
+	if err := database.DB.Where("definition_source = ? AND id = ?", alertRuleDefinitionSource, c.Param("id")).First(&item).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "alert rule not found"})
+		return
+	}
+	if err := deleteAlertRuleConfigFile(item.DefinitionKey); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "delete alert rule config failed"})
 		return
 	}
 	if err := database.DB.Delete(&item).Error; err != nil {
@@ -200,6 +250,10 @@ func AcknowledgeAlertEvent(c *gin.Context) {
 }
 
 func EvaluateAlertRules(c *gin.Context) {
+	if err := syncAlertRuleConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load alert rule config failed"})
+		return
+	}
 	result := AlertEvaluationResult{}
 
 	var clusters []models.Cluster
@@ -252,24 +306,40 @@ func alertRuleFromRequest(req AlertRuleRequest) (models.AlertRule, error) {
 		return models.AlertRule{}, fmt.Errorf("invalid scope type")
 	}
 	query := strings.TrimSpace(req.Query)
+	dataSourceID, err := dataSourceIDByKey(req.DataSourceKey)
+	if err != nil {
+		return models.AlertRule{}, err
+	}
+	variableID, err := platformVariableIDByKey(req.VariableKey)
+	if err != nil {
+		return models.AlertRule{}, err
+	}
+	clusterID, err := clusterIDByCode(req.ClusterCode)
+	if err != nil {
+		return models.AlertRule{}, err
+	}
+	nodeID, err := nodeIDByHostname(req.NodeHostname)
+	if err != nil {
+		return models.AlertRule{}, err
+	}
 	if ruleType == "promql" {
-		if req.DataSourceID == nil || !dataSourceExists(*req.DataSourceID) {
-			return models.AlertRule{}, fmt.Errorf("data source not found")
+		if dataSourceID == nil {
+			return models.AlertRule{}, fmt.Errorf("data_source_key is required")
 		}
 		if query == "" {
 			return models.AlertRule{}, fmt.Errorf("query is required")
 		}
 	}
 	if ruleType == "variable" {
-		if req.VariableID == nil || !platformVariableExists(*req.VariableID) {
-			return models.AlertRule{}, fmt.Errorf("platform variable not found")
+		if variableID == nil {
+			return models.AlertRule{}, fmt.Errorf("variable_key is required")
 		}
 	}
-	if scopeType == "cluster" && (req.ClusterID == nil || !clusterExists(*req.ClusterID)) {
-		return models.AlertRule{}, fmt.Errorf("cluster not found")
+	if scopeType == "cluster" && clusterID == nil {
+		return models.AlertRule{}, fmt.Errorf("cluster_code is required")
 	}
-	if scopeType == "node" && (req.NodeID == nil || !nodeExists(*req.NodeID)) {
-		return models.AlertRule{}, fmt.Errorf("node not found")
+	if scopeType == "node" && nodeID == nil {
+		return models.AlertRule{}, fmt.Errorf("node_hostname is required")
 	}
 
 	limit := req.Limit
@@ -289,11 +359,11 @@ func alertRuleFromRequest(req AlertRuleRequest) (models.AlertRule, error) {
 		Name:         strings.TrimSpace(req.Name),
 		Key:          strings.TrimSpace(req.Key),
 		RuleType:     ruleType,
-		DataSourceID: req.DataSourceID,
-		VariableID:   req.VariableID,
+		DataSourceID: dataSourceID,
+		VariableID:   variableID,
 		ScopeType:    scopeType,
-		ClusterID:    req.ClusterID,
-		NodeID:       req.NodeID,
+		ClusterID:    clusterID,
+		NodeID:       nodeID,
 		Selector:     ensureJSONB(req.Selector),
 		Query:        query,
 		Operator:     defaultString(req.Operator, ">"),
@@ -319,7 +389,7 @@ func evaluateClusterAlertRules(ctx context.Context, cluster models.Cluster, now 
 	}
 
 	var dbRules []models.AlertRule
-	if err := database.DB.Where("enabled = ? AND rule_type = ? AND data_source_id IN (?)", true, "promql", clusterAlertDataSourceIDs(cluster.ID)).
+	if err := database.DB.Where("definition_source = ? AND enabled = ? AND rule_type = ? AND data_source_id IN (?)", alertRuleDefinitionSource, true, "promql", clusterAlertDataSourceIDs(cluster.ID)).
 		Order("priority ASC, id ASC").
 		Find(&dbRules).Error; err != nil {
 		result.Errors++
@@ -385,7 +455,7 @@ func evaluateVariableAlertRules(now time.Time, activeFingerprints map[string]str
 	result := AlertEvaluationResult{}
 	var rules []models.AlertRule
 	if err := database.DB.Preload("Variable").
-		Where("enabled = ? AND rule_type = ? AND variable_id IS NOT NULL", true, "variable").
+		Where("definition_source = ? AND enabled = ? AND rule_type = ? AND variable_id IS NOT NULL", alertRuleDefinitionSource, true, "variable").
 		Order("priority ASC, id ASC").
 		Find(&rules).Error; err != nil {
 		result.Errors++

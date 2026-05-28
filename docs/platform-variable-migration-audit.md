@@ -2,14 +2,14 @@
 
 ## 结论
 
-本次不采用“自动检测候选变量”的机制。平台变量改为显式维护的配置变量目录：
+本次不采用“自动检测候选变量”的机制。平台参数改为显式维护的配置变量目录：
 
 - 配置文件：`configs/platform-variables/variable-patches.json`
 - 工作方式说明：`docs/platform-variables.md`
-- 启动归一化：`normalizePlatformVariableConfigs`
-- 行为：缺失变量会按配置创建；已存在变量只补齐缺失配置、名称、单位、维度和刷新参数。管理元数据由配置文件控制，包括 `managed_by`、`category`、`visibility`、`editable`、`lock_fields`。
+- 导入归一化：`normalizePlatformVariableConfigs`
+- 行为：只有显式导入配置包时才会按配置创建参数；已存在参数只在导入动作中补齐缺失配置、名称、单位、维度和刷新参数。管理元数据由配置文件控制，包括 `managed_by`、`category`、`visibility`、`editable`、`lock_fields`。
 
-这样可以避免自动检测漏掉字段，也避免每次启动把用户改过的变量覆盖回默认值。
+这样可以避免自动检测漏掉字段，也避免每次启动把用户改过的参数覆盖回默认值。
 
 ## 已迁入平台变量目录
 
@@ -168,7 +168,7 @@
 - 作业监控查询配置改为选择平台变量，模板中只保存 `variable_key` 和启用状态；PromQL、kind、标题和说明由平台变量维护。
 - 作业监控聚合规则改为选择平台变量，模板中只保存聚合规则 `variable_key`；actions 由平台变量维护。
 - 平台变量预览链路现在会展示“查询变量 -> 聚合规则 -> 派生/展示字段”，查询变量和聚合规则不再只显示一个固定字段模板。
-- 后端启动归一化和统一 exporter 模板导入会把旧 `job_monitoring.columns`、`job_monitoring.queries`、`job_monitoring.aggregation_rules` 中能匹配到的平台变量自动补齐 `variable_key`，并清理模板内重复维护的 field/query/actions/title/description。
+- 显式导入归一化和统一 exporter 模板导入会把旧 `job_monitoring.columns`、`job_monitoring.queries`、`job_monitoring.aggregation_rules` 中能匹配到的平台变量自动补齐 `variable_key`，并清理模板内重复维护的 field/query/actions/title/description。
 
 仍需继续收口：
 
@@ -208,10 +208,10 @@
 - 新 exporter 的节点健康列表默认列已迁到 `node_ext.*` 平台变量，模板列只保留 `variable_key`、key 和展示类型。
 - 平台变量预览页会展示变量获取逻辑和常用 config 字段说明，避免 `field`、`display_section`、`formatter` 这类字段含义不清。
 - 平台变量配置补丁统一从 `configs/platform-variables/variable-patches.json` 加载，作业监控、节点健康、监控 block、数据源发现、调度器状态规则、GPFS Storage Pool/物理盘表格查询变量已从 Go 硬编码迁出。
-- 启动归一化平台变量时只在配置确实缺失或变化时写库，避免每次启动重复更新已有变量。
+- 显式导入平台变量时只在配置确实缺失或变化时写库，避免重复更新已有参数。
 - 平台变量新增管理元数据：`managed_by` 区分配置提供、用户自定义和系统保留，`category` 用于作业/节点/集群/存储等分类展示，`visibility` 区分普通和高级变量，`editable` 控制是否允许修改和删除，`lock_fields` 控制可编辑变量中仍需锁定的字段。
-- 平台变量页面支持按分类、维护方式、编辑性筛选；只读变量仅开放预览，编辑和删除按钮禁用。
-- 调度任务默认项迁出到 `configs/scheduled-tasks/defaults.json`，后端启动时只按该配置创建缺失任务；前端新建任务不再写入硬编码默认 JSON。
+- 平台变量页面支持按分类、维护方式、编辑性筛选；配置维护项仅开放预览，编辑和删除按钮禁用。
+- 调度任务配置迁出到 `configs/scheduled-tasks/*.json`，这些文件仅作为显式导入包使用；后端启动时不再按它们创建缺失任务，前端新建任务也不再写入硬编码默认 JSON。旧的扁平任务记录已删除，不再兼容旧字段，现有任务必须按新 schema 重建。
 - 作业监控运行态去掉了代码里的固定列、固定汇总和固定 Slurm 状态兜底；列、汇总、查询、聚合和有效状态需要来自平台变量或监控模板配置。
 - 作业监控配置页去掉固定列名、固定 tooltip、固定派生字段规则兜底；恢复默认时只从平台变量中重新装配列、查询、聚合和派生字段。
 
@@ -224,7 +224,7 @@
 
 仍需继续收口：
 
-- 后端启动归一化会把已存在数据库里的纯 PromQL block 按 `block_key` 或 PromQL 匹配并补齐 `variable_key`，匹配成功后清理模板内重复维护的 query、node_query、title、unit。
+- 显式导入归一化会把已存在数据库里的纯 PromQL block 按 `block_key` 或 PromQL 匹配并补齐 `variable_key`，匹配成功后清理模板内重复维护的 query、node_query、title、unit。
 - 节点详情仍有一批节点级 instant/stat 查询需要继续补成平台变量，尤其是单节点详情里的 pressure、网络错误、TCP 重传、磁盘繁忙、采集器失败数等字段。
 - 下一步应继续收口使用侧逻辑：作业监控、节点健康、监控 block 的运行时读取应尽量只依赖平台变量和模板引用，避免在接口或前端重复维护字段解释、排序和格式化规则。当前作业监控的 top 排名、排序字段映射、健康标签文案仍是后续重点。
 

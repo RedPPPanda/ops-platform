@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 )
 
 var jobTemplateVariablePattern = regexp.MustCompile(`\{\{\s*([A-Za-z_][A-Za-z0-9_]*(?:\|[A-Za-z_][A-Za-z0-9_]*)?)\s*\}\}`)
+var jobMonitoringConfigKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 
 type JobMonitoringSummary struct {
 	RunningJobs         int     `json:"running_jobs"`
@@ -43,6 +45,13 @@ type JobMonitoringColumn struct {
 	Title            string                         `json:"title"`
 	Enabled          bool                           `json:"enabled"`
 	Formatter        string                         `json:"formatter,omitempty"`
+	ValueType        string                         `json:"value_type,omitempty"`
+	Unit             string                         `json:"unit,omitempty"`
+	Width            int                            `json:"width,omitempty"`
+	MinWidth         int                            `json:"min_width,omitempty"`
+	Fixed            string                         `json:"fixed,omitempty"`
+	Sortable         bool                           `json:"sortable"`
+	SortKey          string                         `json:"sort_key,omitempty"`
 	TooltipTemplate  string                         `json:"tooltip_template,omitempty"`
 	TooltipVariables []JobMonitoringTooltipVariable `json:"tooltip_variables,omitempty"`
 }
@@ -56,12 +65,20 @@ type JobMonitoringTooltipVariable struct {
 }
 
 type JobMonitoringQuery struct {
-	Kind        string `json:"kind"`
-	VariableKey string `json:"variable_key,omitempty"`
-	Title       string `json:"title"`
-	Query       string `json:"query"`
-	Enabled     bool   `json:"enabled"`
-	Description string `json:"description,omitempty"`
+	Kind        string                      `json:"kind"`
+	VariableKey string                      `json:"variable_key,omitempty"`
+	Title       string                      `json:"title"`
+	Query       string                      `json:"query"`
+	Enabled     bool                        `json:"enabled"`
+	Description string                      `json:"description,omitempty"`
+	Identity    JobMonitoringIdentityConfig `json:"identity,omitempty"`
+}
+
+type JobMonitoringIdentityConfig struct {
+	TargetVariable string   `json:"target_variable,omitempty"`
+	SubjectType    string   `json:"subject_type,omitempty"`
+	ValueFrom      string   `json:"value_from,omitempty"`
+	Labels         []string `json:"labels,omitempty"`
 }
 
 type JobMonitoringDerivedField struct {
@@ -103,8 +120,9 @@ type JobMonitoringSupportQuery struct {
 type JobMonitoringTopConfig struct {
 	Key          string `json:"key"`
 	Title        string `json:"title,omitempty"`
-	ResponseKey  string `json:"response_key"`
 	SortBy       string `json:"sort_by"`
+	Formatter    string `json:"formatter,omitempty"`
+	MetricTitle  string `json:"metric_title,omitempty"`
 	Limit        int    `json:"limit"`
 	PositiveOnly bool   `json:"positive_only"`
 	Enabled      bool   `json:"enabled"`
@@ -118,6 +136,10 @@ type JobMonitoringSummaryConfig struct {
 	Op          string `json:"op"`
 	Field       string `json:"field,omitempty"`
 	Value       string `json:"value,omitempty"`
+	Formatter   string `json:"formatter,omitempty"`
+	Unit        string `json:"unit,omitempty"`
+	ValueType   string `json:"value_type,omitempty"`
+	Emphasis    string `json:"emphasis,omitempty"`
 	Enabled     bool   `json:"enabled"`
 }
 
@@ -140,22 +162,29 @@ type JobMonitoringFieldDefinition struct {
 	Enabled          bool                           `json:"enabled"`
 	ValueType        string                         `json:"value_type,omitempty"`
 	Formatter        string                         `json:"formatter,omitempty"`
+	Unit             string                         `json:"unit,omitempty"`
 	StorageKind      string                         `json:"storage_kind,omitempty"`
 	Collection       bool                           `json:"collection,omitempty"`
 	SortExpression   string                         `json:"sort_expression,omitempty"`
 	SortField        string                         `json:"sort_field,omitempty"`
+	Width            int                            `json:"width,omitempty"`
+	MinWidth         int                            `json:"min_width,omitempty"`
+	Fixed            string                         `json:"fixed,omitempty"`
+	Sortable         bool                           `json:"sortable"`
+	SortKey          string                         `json:"sort_key,omitempty"`
 	TooltipTemplate  string                         `json:"tooltip_template,omitempty"`
 	TooltipVariables []JobMonitoringTooltipVariable `json:"tooltip_variables,omitempty"`
 }
 
 type JobMonitoringAggregationAction struct {
-	Op       string   `json:"op"`
-	Target   string   `json:"target,omitempty"`
-	Label    string   `json:"label,omitempty"`
-	Labels   []string `json:"labels,omitempty"`
-	Value    string   `json:"value,omitempty"`
-	Source   string   `json:"source,omitempty"`
-	Accuracy string   `json:"accuracy,omitempty"`
+	Op             string   `json:"op"`
+	Target         string   `json:"target,omitempty"`
+	TargetVariable string   `json:"target_variable,omitempty"`
+	Label          string   `json:"label,omitempty"`
+	Labels         []string `json:"labels,omitempty"`
+	Value          string   `json:"value,omitempty"`
+	Source         string   `json:"source,omitempty"`
+	Accuracy       string   `json:"accuracy,omitempty"`
 }
 
 type JobMonitoringViewConfig struct {
@@ -175,64 +204,72 @@ type JobMonitoringViewConfig struct {
 }
 
 type JobMonitoringItem struct {
-	JobID              string     `json:"job_id"`
-	User               string     `json:"user"`
-	Users              []string   `json:"users"`
-	JobName            string     `json:"job_name"`
-	State              string     `json:"state"`
-	Partition          string     `json:"partition"`
-	Programs           []string   `json:"programs"`
-	Sources            []string   `json:"sources"`
-	Nodes              []string   `json:"nodes"`
-	Roles              []string   `json:"roles"`
-	CPU                float64    `json:"cpu"`
-	AllocatedCPU       *float64   `json:"allocated_cpu,omitempty"`
-	CPUUsagePercent    *float64   `json:"cpu_usage_percent,omitempty"`
-	AllocationSource   string     `json:"allocation_source"`
-	AllocationAccuracy string     `json:"allocation_accuracy"`
-	AllocationHelp     string     `json:"allocation_help"`
-	Memory             float64    `json:"memory"`
-	AllocatedMemory    *float64   `json:"allocated_memory,omitempty"`
-	MemoryLimitSet     bool       `json:"memory_limit_set"`
-	ReadBPS            float64    `json:"read_bps"`
-	WriteBPS           float64    `json:"write_bps"`
-	Processes          float64    `json:"processes"`
-	AllocatedGPU       *float64   `json:"allocated_gpu,omitempty"`
-	GPUMemory          float64    `json:"gpu_memory"`
-	GPUProcesses       float64    `json:"gpu_processes"`
-	GPUUsagePercent    *float64   `json:"gpu_usage_percent,omitempty"`
-	GPUIndexes         []string   `json:"gpu_indexes"`
-	GPUUUIDs           []string   `json:"gpu_uuids"`
-	GPUProcessNames    []string   `json:"gpu_process_names"`
-	SubmitTime         *time.Time `json:"submit_time,omitempty"`
-	StartTime          *time.Time `json:"start_time,omitempty"`
-	ElapsedSeconds     *float64   `json:"elapsed_seconds,omitempty"`
-	QueueSeconds       *float64   `json:"queue_seconds,omitempty"`
-	TimeLimitSeconds   *float64   `json:"time_limit_seconds,omitempty"`
-	TimeLeftSeconds    *float64   `json:"time_left_seconds,omitempty"`
-	Health             string     `json:"health"`
-	HealthMessage      string     `json:"health_message"`
-	ObservedAt         *time.Time `json:"observed_at"`
+	JobID              string       `json:"job_id"`
+	User               string       `json:"user"`
+	Users              []string     `json:"users"`
+	JobName            string       `json:"job_name"`
+	State              string       `json:"state"`
+	Partition          string       `json:"partition"`
+	Programs           []string     `json:"programs"`
+	Sources            []string     `json:"sources"`
+	Nodes              []string     `json:"nodes"`
+	Roles              []string     `json:"roles"`
+	CPU                float64      `json:"cpu"`
+	AllocatedCPU       *float64     `json:"allocated_cpu,omitempty"`
+	CPUUsagePercent    *float64     `json:"cpu_usage_percent,omitempty"`
+	AllocationSource   string       `json:"allocation_source"`
+	AllocationAccuracy string       `json:"allocation_accuracy"`
+	AllocationHelp     string       `json:"allocation_help"`
+	Memory             float64      `json:"memory"`
+	AllocatedMemory    *float64     `json:"allocated_memory,omitempty"`
+	MemoryLimitSet     bool         `json:"memory_limit_set"`
+	ReadBPS            float64      `json:"read_bps"`
+	WriteBPS           float64      `json:"write_bps"`
+	Processes          float64      `json:"processes"`
+	AllocatedGPU       *float64     `json:"allocated_gpu,omitempty"`
+	GPUMemory          float64      `json:"gpu_memory"`
+	GPUProcesses       float64      `json:"gpu_processes"`
+	GPUUsagePercent    *float64     `json:"gpu_usage_percent,omitempty"`
+	GPUIndexes         []string     `json:"gpu_indexes"`
+	GPUUUIDs           []string     `json:"gpu_uuids"`
+	GPUProcessNames    []string     `json:"gpu_process_names"`
+	SubmitTime         *time.Time   `json:"submit_time,omitempty"`
+	StartTime          *time.Time   `json:"start_time,omitempty"`
+	ElapsedSeconds     *float64     `json:"elapsed_seconds,omitempty"`
+	QueueSeconds       *float64     `json:"queue_seconds,omitempty"`
+	TimeLimitSeconds   *float64     `json:"time_limit_seconds,omitempty"`
+	TimeLeftSeconds    *float64     `json:"time_left_seconds,omitempty"`
+	Health             string       `json:"health"`
+	HealthMessage      string       `json:"health_message"`
+	ObservedAt         *time.Time   `json:"observed_at"`
+	Values             models.JSONB `json:"values"`
+}
+
+type JobMonitoringRecord struct {
+	ID         string       `json:"id"`
+	Labels     models.JSONB `json:"labels"`
+	Values     models.JSONB `json:"values"`
+	Status     string       `json:"status,omitempty"`
+	ObservedAt *time.Time   `json:"observed_at,omitempty"`
 }
 
 type JobMonitoringResponse struct {
-	ClusterID  uint                    `json:"cluster_id"`
-	Source     string                  `json:"source"`
-	CacheKey   string                  `json:"cache_key"`
-	CacheHit   bool                    `json:"cache_hit"`
-	ObservedAt *time.Time              `json:"observed_at"`
-	RateWindow string                  `json:"rate_window"`
-	Total      int                     `json:"total"`
-	Page       int                     `json:"page"`
-	PageSize   int                     `json:"page_size"`
-	Summary    JobMonitoringSummary    `json:"summary"`
-	Config     JobMonitoringViewConfig `json:"config"`
-	Items      []JobMonitoringItem     `json:"items"`
-	TopCPU     []JobMonitoringItem     `json:"top_cpu"`
-	TopMemory  []JobMonitoringItem     `json:"top_memory"`
-	TopIO      []JobMonitoringItem     `json:"top_io"`
-	TopGPU     []JobMonitoringItem     `json:"top_gpu"`
-	Message    string                  `json:"message"`
+	ClusterID     uint                             `json:"cluster_id"`
+	Source        string                           `json:"source"`
+	CacheKey      string                           `json:"cache_key"`
+	CacheHit      bool                             `json:"cache_hit"`
+	ObservedAt    *time.Time                       `json:"observed_at"`
+	RateWindow    string                           `json:"rate_window"`
+	Total         int                              `json:"total"`
+	Page          int                              `json:"page"`
+	PageSize      int                              `json:"page_size"`
+	Summary       JobMonitoringSummary             `json:"summary"`
+	SummaryValues models.JSONB                     `json:"summary_values"`
+	Config        JobMonitoringViewConfig          `json:"config"`
+	Records       []JobMonitoringRecord            `json:"records"`
+	TopResults    map[string][]JobMonitoringRecord `json:"top_results"`
+	Items         []JobMonitoringItem              `json:"-"`
+	Message       string                           `json:"message"`
 }
 
 type jobMetricConfig struct {
@@ -244,6 +281,7 @@ type jobMetricConfig struct {
 	CacheTTL         time.Duration
 	View             JobMonitoringViewConfig
 	Queries          []JobMonitoringQuery
+	QueryIdentities  map[string]JobMonitoringIdentityConfig
 	DerivedFields    []JobMonitoringDerivedField
 	AggregationRules map[string]JobMonitoringAggregationRule
 	SupportQueries   map[string]JobMonitoringSupportQuery
@@ -254,23 +292,34 @@ type jobMetricConfig struct {
 }
 
 type jobAggregation struct {
-	item     JobMonitoringItem
-	users    map[string]struct{}
-	nodes    map[string]struct{}
-	roles    map[string]struct{}
-	programs map[string]struct{}
-	sources  map[string]struct{}
-	gpuIdx   map[string]struct{}
-	gpus     map[string]struct{}
-	gpuProcs map[string]struct{}
-	gpuUtil  map[string]float64
-	sets     map[string]map[string]struct{}
-	touched  bool
+	item           JobMonitoringItem
+	variableValues models.JSONB
+	variableSets   map[string]map[string]struct{}
+	users          map[string]struct{}
+	nodes          map[string]struct{}
+	roles          map[string]struct{}
+	programs       map[string]struct{}
+	sources        map[string]struct{}
+	gpuIdx         map[string]struct{}
+	gpus           map[string]struct{}
+	gpuProcs       map[string]struct{}
+	gpuUtil        map[string]float64
+	sets           map[string]map[string]struct{}
+	touched        bool
 }
 
 type gpuDeviceSnapshot struct {
 	index       string
 	utilization float64
+}
+
+type jobMonitoringRequest struct {
+	User      string
+	Node      string
+	SortBy    string
+	SortOrder string
+	Page      int
+	PageSize  int
 }
 
 func GetJobMonitoring(c *gin.Context) {
@@ -290,29 +339,13 @@ func GetJobMonitoring(c *gin.Context) {
 
 	templateConfig := jobMonitoringTemplateConfig(cluster)
 	jobConfig := parseJobMetricConfig(config, templateConfig)
-	user := strings.TrimSpace(c.Query("user"))
-	node := strings.TrimSpace(c.Query("node"))
-	sortBy := strings.TrimSpace(c.Query("sort"))
-	if sortBy == "" {
-		sortBy = "cpu"
-	}
-	sortOrder := strings.ToLower(strings.TrimSpace(c.Query("sort_order")))
-	if sortOrder != "asc" {
-		sortOrder = "desc"
-	}
-	page := queryInt(c, "page", 1)
-	if page <= 0 {
-		page = 1
-	}
-	pageSize := queryInt(c, "page_size", queryInt(c, "limit", 50))
-	if pageSize <= 0 {
-		pageSize = 50
-	}
-	if pageSize > 500 {
-		pageSize = 500
+	req, err := parseJobMonitoringRequest(c, jobConfig)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
 	}
 
-	cacheKey := jobMonitoringCacheKey(cluster.ID, user, node, sortBy, sortOrder, page, pageSize, jobConfig.RateWindow, jobMonitoringConfigSignature(jobConfig))
+	cacheKey := jobMonitoringCacheKey(cluster.ID, req.User, req.Node, req.SortBy, req.SortOrder, req.Page, req.PageSize, jobConfig.RateWindow, jobMonitoringConfigSignature(jobConfig))
 	var cached JobMonitoringResponse
 	if ok, err := cache.GetJSON(c.Request.Context(), cacheKey, &cached); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load job monitoring cache failed"})
@@ -325,20 +358,19 @@ func GetJobMonitoring(c *gin.Context) {
 	}
 
 	response := JobMonitoringResponse{
-		ClusterID:  cluster.ID,
-		Source:     dataSource.Name,
-		CacheKey:   cacheKey,
-		RateWindow: jobConfig.RateWindow,
-		Config:     jobConfig.View,
-		Page:       page,
-		PageSize:   pageSize,
-		Items:      []JobMonitoringItem{},
-		TopCPU:     []JobMonitoringItem{},
-		TopMemory:  []JobMonitoringItem{},
-		TopIO:      []JobMonitoringItem{},
-		TopGPU:     []JobMonitoringItem{},
+		ClusterID:     cluster.ID,
+		Source:        dataSource.Name,
+		CacheKey:      cacheKey,
+		RateWindow:    jobConfig.RateWindow,
+		Config:        jobConfig.View,
+		Page:          req.Page,
+		PageSize:      req.PageSize,
+		SummaryValues: models.JSONB{},
+		Records:       []JobMonitoringRecord{},
+		TopResults:    map[string][]JobMonitoringRecord{},
+		Items:         []JobMonitoringItem{},
 	}
-	if err := fillJobMonitoringResponse(c, dataSource, cluster, jobConfig, user, node, sortBy, sortOrder, page, pageSize, &response); err != nil {
+	if err := fillJobMonitoringResponse(c, dataSource, cluster, jobConfig, req.User, req.Node, req.SortBy, req.SortOrder, req.Page, req.PageSize, &response); err != nil {
 		response.Message = err.Error()
 		c.JSON(http.StatusOK, response)
 		return
@@ -407,32 +439,132 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 		group.item.GPUUUIDs = sortedSet(group.gpus)
 		group.item.GPUProcessNames = sortedSet(group.gpuProcs)
 		group.item.GPUUsagePercent = averageGPUUtilization(group.gpuUtil)
+		setJobAggregationFinalVariableValues(group)
 		if group.item.User == "" && len(group.item.Users) > 0 {
 			group.item.User = group.item.Users[0]
 		}
 		applyJobAllocation(&group.item)
-		applyJobDerivedFields(&group.item, config.View)
+		group.item.Values = mergeJobMonitoringValues(group.item.Values, group.variableValues)
+		applyJobDerivedFields(&group.item, config)
+		group.item.Values = mergeJobMonitoringValues(jobMonitoringItemValues(group.item, config), group.variableValues)
 		items = append(items, group.item)
 	}
 	applyJobSummaryConfigs(&response.Summary, items, config)
-	applyJobTopConfigs(response, items, config)
 	response.Total = len(items)
+	response.SummaryValues = jobMonitoringSummaryValues(response.Summary, config)
+	response.TopResults = jobMonitoringTopResults(items, config)
 	response.Items = pageJobs(sortJobs(items, sortBy, sortOrder, config), page, pageSize)
+	response.Records = jobMonitoringRecords(response.Items, config)
 	return nil
 }
 
+func parseJobMonitoringRequest(c *gin.Context, config jobMetricConfig) (jobMonitoringRequest, error) {
+	req := jobMonitoringRequest{
+		User:      strings.TrimSpace(c.Query("user")),
+		Node:      strings.TrimSpace(c.Query("node")),
+		SortBy:    strings.TrimSpace(c.Query("sort")),
+		SortOrder: strings.ToLower(strings.TrimSpace(c.Query("sort_order"))),
+		Page:      queryInt(c, "page", 1),
+		PageSize:  queryInt(c, "page_size", queryInt(c, "limit", 50)),
+	}
+	if err := validateJobMonitoringFilterValue("user", req.User); err != nil {
+		return req, err
+	}
+	if err := validateJobMonitoringFilterValue("node", req.Node); err != nil {
+		return req, err
+	}
+	if req.SortBy == "" {
+		req.SortBy = defaultJobMonitoringSort(config)
+	}
+	if !jobMonitoringAllowedSorts(config)[req.SortBy] {
+		return req, fmt.Errorf("unsupported job monitoring sort: %s", req.SortBy)
+	}
+	if req.SortOrder != "asc" {
+		req.SortOrder = "desc"
+	}
+	if req.Page <= 0 {
+		req.Page = 1
+	}
+	if req.PageSize <= 0 {
+		req.PageSize = 50
+	}
+	if req.PageSize > 500 {
+		req.PageSize = 500
+	}
+	return req, nil
+}
+
+func validateJobMonitoringFilterValue(name string, value string) error {
+	if len(value) > 128 {
+		return fmt.Errorf("%s filter is too long", name)
+	}
+	for _, char := range value {
+		if char < 32 || char == 127 {
+			return fmt.Errorf("%s filter contains control characters", name)
+		}
+	}
+	return nil
+}
+
+func defaultJobMonitoringSort(config jobMetricConfig) string {
+	for _, item := range config.View.SortOptions {
+		if strings.TrimSpace(item.Value) != "" {
+			return item.Value
+		}
+	}
+	return "cpu"
+}
+
+func jobMonitoringAllowedSorts(config jobMetricConfig) map[string]bool {
+	allowed := map[string]bool{
+		"cpu":                true,
+		"cpu_usage":          true,
+		"allocated_cpu":      true,
+		"memory":             true,
+		"allocated_memory":   true,
+		"read":               true,
+		"write":              true,
+		"io":                 true,
+		"processes":          true,
+		"allocated_gpu":      true,
+		"gpu_memory":         true,
+		"gpu_processes":      true,
+		"gpu_usage":          true,
+		"submit_time":        true,
+		"start_time":         true,
+		"elapsed_seconds":    true,
+		"queue_seconds":      true,
+		"time_limit_seconds": true,
+		"time_left_seconds":  true,
+	}
+	for key := range config.Fields {
+		allowed[key] = true
+	}
+	for _, item := range config.View.SortOptions {
+		if value := strings.TrimSpace(item.Value); value != "" {
+			allowed[value] = true
+		}
+	}
+	for _, item := range config.View.Columns {
+		if item.Sortable {
+			if value := strings.TrimSpace(item.SortKey); value != "" {
+				allowed[value] = true
+			}
+			if value := strings.TrimSpace(item.Key); value != "" {
+				allowed[value] = true
+			}
+		}
+	}
+	for _, item := range config.TopConfigs {
+		if value := strings.TrimSpace(item.SortBy); value != "" {
+			allowed[value] = true
+		}
+	}
+	return allowed
+}
+
 func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricConfig, kind string, sample PrometheusQueryResult, gpuDevices map[string]gpuDeviceSnapshot, rule JobMonitoringAggregationRule) {
-	jobID := strings.TrimSpace(sample.Metric[config.JobIDLabel])
-	if jobID == "" {
-		jobID = strings.TrimSpace(sample.Metric["job_id"])
-	}
-	if jobID == "" {
-		jobID = strings.TrimSpace(sample.Metric["jobid"])
-	}
-	user := strings.TrimSpace(sample.Metric[config.UserLabel])
-	if user == "" {
-		user = strings.TrimSpace(sample.Metric["user"])
-	}
+	jobID := jobMonitoringSampleIdentity(config, kind, sample)
 	if jobID == "" {
 		return
 	}
@@ -442,24 +574,20 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 			item: JobMonitoringItem{
 				JobID: jobID,
 			},
-			users:    map[string]struct{}{},
-			nodes:    map[string]struct{}{},
-			roles:    map[string]struct{}{},
-			programs: map[string]struct{}{},
-			sources:  map[string]struct{}{},
-			gpuIdx:   map[string]struct{}{},
-			gpus:     map[string]struct{}{},
-			gpuProcs: map[string]struct{}{},
-			gpuUtil:  map[string]float64{},
-			sets:     map[string]map[string]struct{}{},
+			variableValues: models.JSONB{"job.id": jobID},
+			variableSets:   map[string]map[string]struct{}{},
+			users:          map[string]struct{}{},
+			nodes:          map[string]struct{}{},
+			roles:          map[string]struct{}{},
+			programs:       map[string]struct{}{},
+			sources:        map[string]struct{}{},
+			gpuIdx:         map[string]struct{}{},
+			gpus:           map[string]struct{}{},
+			gpuProcs:       map[string]struct{}{},
+			gpuUtil:        map[string]float64{},
+			sets:           map[string]map[string]struct{}{},
 		}
 		groups[jobID] = group
-	}
-	if jobMetricUserUsable(config, kind, sample) && user != "" {
-		group.users[user] = struct{}{}
-		if group.item.User == "" || group.item.User == "unknown" {
-			group.item.User = user
-		}
 	}
 
 	if len(rule.Actions) == 0 {
@@ -474,32 +602,43 @@ func applyJobAggregationAction(group *jobAggregation, config jobMetricConfig, ki
 	switch strings.TrimSpace(action.Op) {
 	case "set_field":
 		setJobNumericField(&group.item, config, action.Target, value, false)
+		setJobAggregationVariableNumber(group, action.TargetVariable, value, false)
 	case "set_field_if_zero":
 		setJobNumericField(&group.item, config, action.Target, value, true)
+		setJobAggregationVariableNumber(group, action.TargetVariable, value, true)
 	case "set_allocated_cpu":
 		allocatedCPU := value
 		setJobNumericField(&group.item, config, "allocated_cpu", allocatedCPU, false)
+		setJobAggregationVariableNumber(group, action.TargetVariable, allocatedCPU, false)
 		group.item.AllocationSource = action.Source
 		group.item.AllocationAccuracy = defaultString(action.Accuracy, "job")
 	case "set_allocated_memory":
 		allocatedMemory := value
 		setJobNumericField(&group.item, config, "allocated_memory", allocatedMemory, false)
+		setJobAggregationVariableNumber(group, action.TargetVariable, allocatedMemory, false)
 		group.item.MemoryLimitSet = allocatedMemory > 0
 	case "set_time_field":
 		setJobTimeField(&group.item, config, action.Target, value)
+		setJobAggregationVariableTime(group, action.TargetVariable, value)
 	case "collect_from_label":
 		collectJobLabel(group, action.Target, resolveJobAggregationLabel(action.Label, config), sample)
+		collectJobVariableLabel(group, action.TargetVariable, resolveJobAggregationLabel(action.Label, config), sample)
 	case "collect_instance_hostname":
 		if node := hostnameFromInstance(sample.Metric["instance"]); node != "" {
 			collectJobSet(group, action.Target, node)
+			collectJobVariableSet(group, action.TargetVariable, node)
 		}
 	case "set_from_label":
 		if jobAggregationSchedulerLabelUsable(config, kind, action.Target, sample) {
-			setJobStringField(&group.item, config, action.Target, strings.TrimSpace(sample.Metric[resolveJobAggregationLabel(action.Label, config)]), false)
+			text := strings.TrimSpace(sample.Metric[resolveJobAggregationLabel(action.Label, config)])
+			setJobStringField(&group.item, config, action.Target, text, false)
+			setJobAggregationVariableString(group, action.TargetVariable, text, false)
 		}
 	case "set_from_label_if_empty":
 		if jobAggregationSchedulerLabelUsable(config, kind, action.Target, sample) {
-			setJobStringField(&group.item, config, action.Target, strings.TrimSpace(sample.Metric[resolveJobAggregationLabel(action.Label, config)]), true)
+			text := strings.TrimSpace(sample.Metric[resolveJobAggregationLabel(action.Label, config)])
+			setJobStringField(&group.item, config, action.Target, text, true)
+			setJobAggregationVariableString(group, action.TargetVariable, text, true)
 		}
 	case "set_job_name_if_empty":
 		if !jobAggregationSchedulerLabelUsable(config, kind, "job_name", sample) {
@@ -511,6 +650,7 @@ func applyJobAggregationAction(group *jobAggregation, config jobMetricConfig, ki
 		}
 		if !strings.EqualFold(jobName, "job_name") && jobName != "" && group.item.JobName == "" {
 			group.item.JobName = jobName
+			setJobAggregationVariableString(group, action.TargetVariable, jobName, true)
 		}
 	case "collect_gpu_device":
 		hasDeviceIndex := false
@@ -532,6 +672,7 @@ func applyJobAggregationAction(group *jobAggregation, config jobMetricConfig, ki
 	case "add_source":
 		if value := strings.TrimSpace(action.Value); value != "" {
 			group.sources[value] = struct{}{}
+			collectJobVariableSet(group, action.TargetVariable, value)
 		}
 	case "touch":
 		group.touched = true
@@ -539,8 +680,71 @@ func applyJobAggregationAction(group *jobAggregation, config jobMetricConfig, ki
 		if observedAt := prometheusSampleTimestamp(sample); observedAt != nil {
 			if group.item.ObservedAt == nil || observedAt.After(*group.item.ObservedAt) {
 				group.item.ObservedAt = observedAt
+				setJobAggregationVariableValue(group, action.TargetVariable, observedAt)
 			}
 		}
+	}
+}
+
+func setJobAggregationVariableNumber(group *jobAggregation, variableKey string, value float64, onlyIfZero bool) {
+	if !isFiniteFloat(value) {
+		return
+	}
+	if onlyIfZero {
+		if current, ok := jobAggregationVariableNumber(group, variableKey); ok && current > 0 {
+			return
+		}
+	}
+	setJobAggregationVariableValue(group, variableKey, value)
+}
+
+func setJobAggregationVariableTime(group *jobAggregation, variableKey string, value float64) {
+	if ts := unixSecondsTime(value); ts != nil {
+		setJobAggregationVariableValue(group, variableKey, ts)
+	}
+}
+
+func setJobAggregationVariableString(group *jobAggregation, variableKey string, value string, onlyIfEmpty bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return
+	}
+	variableKey = strings.TrimSpace(variableKey)
+	if onlyIfEmpty && variableKey != "" {
+		if current, ok := group.variableValues[variableKey]; ok && strings.TrimSpace(fmt.Sprint(current)) != "" {
+			return
+		}
+	}
+	setJobAggregationVariableValue(group, variableKey, value)
+}
+
+func setJobAggregationVariableValue(group *jobAggregation, variableKey string, value any) {
+	variableKey = strings.TrimSpace(variableKey)
+	if variableKey == "" {
+		return
+	}
+	if group.variableValues == nil {
+		group.variableValues = models.JSONB{}
+	}
+	group.variableValues[variableKey] = value
+}
+
+func jobAggregationVariableNumber(group *jobAggregation, variableKey string) (float64, bool) {
+	variableKey = strings.TrimSpace(variableKey)
+	if variableKey == "" || group.variableValues == nil {
+		return 0, false
+	}
+	switch value := group.variableValues[variableKey].(type) {
+	case float64:
+		return value, true
+	case float32:
+		return float64(value), true
+	case int:
+		return float64(value), true
+	case int64:
+		return float64(value), true
+	default:
+		return 0, false
 	}
 }
 
@@ -612,6 +816,13 @@ func collectJobLabel(group *jobAggregation, target string, label string, sample 
 	collectJobSet(group, target, strings.TrimSpace(sample.Metric[label]))
 }
 
+func collectJobVariableLabel(group *jobAggregation, variableKey string, label string, sample PrometheusQueryResult) {
+	if label == "" {
+		return
+	}
+	collectJobVariableSet(group, variableKey, strings.TrimSpace(sample.Metric[label]))
+}
+
 func collectJobSet(group *jobAggregation, target string, value string) {
 	if value == "" {
 		return
@@ -624,6 +835,8 @@ func collectJobSet(group *jobAggregation, target string, value string) {
 	}
 	group.sets[target][value] = struct{}{}
 	switch target {
+	case "users":
+		group.users[value] = struct{}{}
 	case "nodes":
 		group.nodes[value] = struct{}{}
 	case "roles":
@@ -637,6 +850,55 @@ func collectJobSet(group *jobAggregation, target string, value string) {
 	case "gpu_process_names":
 		group.gpuProcs[value] = struct{}{}
 	}
+}
+
+func collectJobVariableSet(group *jobAggregation, variableKey string, value string) {
+	variableKey = strings.TrimSpace(variableKey)
+	value = strings.TrimSpace(value)
+	if variableKey == "" || value == "" {
+		return
+	}
+	if group.variableSets == nil {
+		group.variableSets = map[string]map[string]struct{}{}
+	}
+	if group.variableSets[variableKey] == nil {
+		group.variableSets[variableKey] = map[string]struct{}{}
+	}
+	group.variableSets[variableKey][value] = struct{}{}
+	setJobAggregationVariableValue(group, variableKey, sortedSet(group.variableSets[variableKey]))
+}
+
+func setJobAggregationFinalVariableValues(group *jobAggregation) {
+	setJobAggregationVariableValue(group, "job.users", group.item.Users)
+	setJobAggregationVariableValue(group, "job.nodes", group.item.Nodes)
+	setJobAggregationVariableValue(group, "job.roles", group.item.Roles)
+	setJobAggregationVariableValue(group, "job.programs", group.item.Programs)
+	setJobAggregationVariableValue(group, "job.sources", group.item.Sources)
+	setJobAggregationVariableValue(group, "job.gpu_process_names", group.item.GPUProcessNames)
+	if len(group.item.GPUIndexes) > 0 {
+		setJobAggregationVariableValue(group, "job.gpu_identity", group.item.GPUIndexes)
+	} else {
+		setJobAggregationVariableValue(group, "job.gpu_identity", group.item.GPUUUIDs)
+	}
+	if group.item.GPUUsagePercent != nil {
+		setJobAggregationVariableValue(group, "job.gpu_usage_percent", *group.item.GPUUsagePercent)
+	}
+}
+
+func mergeJobMonitoringValues(values models.JSONB, generated models.JSONB) models.JSONB {
+	if values == nil {
+		values = models.JSONB{}
+	}
+	for key, value := range generated {
+		if strings.TrimSpace(key) == "" {
+			continue
+		}
+		if _, exists := values[key]; exists {
+			continue
+		}
+		values[key] = value
+	}
+	return values
 }
 
 func jobMonitoringStorageField(config jobMetricConfig, target string) string {
@@ -696,6 +958,226 @@ func jobMonitoringItemValueField(value reflect.Value, jsonField string) reflect.
 	return reflect.Value{}
 }
 
+func jobMonitoringItemValues(item JobMonitoringItem, config jobMetricConfig) models.JSONB {
+	values := models.JSONB{}
+	for key, field := range config.Fields {
+		if strings.TrimSpace(key) == "" || strings.TrimSpace(field.Field) == "" {
+			continue
+		}
+		if value, ok := jobMonitoringItemJSONValue(item, field.Field); ok {
+			values[key] = value
+		}
+	}
+	for _, column := range config.View.Columns {
+		if !column.Enabled || strings.TrimSpace(column.Key) == "" {
+			continue
+		}
+		key := column.Key
+		field := jobMonitoringStorageField(config, key)
+		if key == "gpu_identity" {
+			if len(item.GPUIndexes) > 0 {
+				values[key] = item.GPUIndexes
+			} else {
+				values[key] = item.GPUUUIDs
+			}
+			continue
+		}
+		if value, ok := jobMonitoringItemJSONValue(item, field); ok {
+			values[key] = value
+		}
+	}
+	return values
+}
+
+func jobMonitoringItemJSONValue(item JobMonitoringItem, field string) (any, bool) {
+	if value, ok := jobMonitoringValue(item, jobMetricConfig{}, field); ok {
+		return value, true
+	}
+	return nil, false
+}
+
+func jobMonitoringValue(item JobMonitoringItem, config jobMetricConfig, key string) (any, bool) {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return nil, false
+	}
+	if item.Values != nil {
+		if value, ok := item.Values[key]; ok {
+			return value, true
+		}
+	}
+	if definition, ok := config.Fields[key]; ok {
+		if value, ok := jobMonitoringStructValue(item, definition.Field); ok {
+			return value, true
+		}
+	}
+	if value, ok := jobMonitoringStructValue(item, key); ok {
+		return value, true
+	}
+	return nil, false
+}
+
+func jobMonitoringStructValue(item JobMonitoringItem, field string) (any, bool) {
+	structField := jobMonitoringItemValueField(reflect.ValueOf(item), field)
+	if !structField.IsValid() {
+		return nil, false
+	}
+	switch structField.Kind() {
+	case reflect.String:
+		return structField.String(), true
+	case reflect.Bool:
+		return structField.Bool(), true
+	case reflect.Float64:
+		return structField.Float(), true
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return structField.Int(), true
+	case reflect.Slice:
+		values := make([]string, 0, structField.Len())
+		for i := 0; i < structField.Len(); i++ {
+			values = append(values, fmt.Sprint(structField.Index(i).Interface()))
+		}
+		return values, true
+	case reflect.Pointer:
+		if structField.IsNil() {
+			return nil, true
+		}
+		if structField.Type() == reflect.TypeOf((*time.Time)(nil)) {
+			return structField.Interface().(*time.Time), true
+		}
+		if structField.Type().Elem().Kind() == reflect.Float64 {
+			return structField.Elem().Float(), true
+		}
+	}
+	return nil, false
+}
+
+func jobMonitoringNumericValue(item JobMonitoringItem, config jobMetricConfig, key string) (float64, bool) {
+	value, ok := jobMonitoringValue(item, config, key)
+	if !ok || value == nil {
+		return 0, false
+	}
+	switch typed := value.(type) {
+	case float64:
+		return typed, isFiniteFloat(typed)
+	case float32:
+		value := float64(typed)
+		return value, isFiniteFloat(value)
+	case int:
+		return float64(typed), true
+	case int64:
+		return float64(typed), true
+	case int32:
+		return float64(typed), true
+	case uint:
+		return float64(typed), true
+	case uint64:
+		return float64(typed), true
+	case uint32:
+		return float64(typed), true
+	case json.Number:
+		parsed, err := typed.Float64()
+		return parsed, err == nil && isFiniteFloat(parsed)
+	case *time.Time:
+		if typed == nil || typed.IsZero() {
+			return 0, false
+		}
+		return float64(typed.Unix()), true
+	case time.Time:
+		if typed.IsZero() {
+			return 0, false
+		}
+		return float64(typed.Unix()), true
+	case string:
+		parsed, err := strconv.ParseFloat(strings.TrimSpace(typed), 64)
+		return parsed, err == nil && isFiniteFloat(parsed)
+	default:
+		return 0, false
+	}
+}
+
+func jobMonitoringRecords(items []JobMonitoringItem, config jobMetricConfig) []JobMonitoringRecord {
+	records := make([]JobMonitoringRecord, 0, len(items))
+	for _, item := range items {
+		records = append(records, jobMonitoringRecord(item, config))
+	}
+	return records
+}
+
+func jobMonitoringRecord(item JobMonitoringItem, config jobMetricConfig) JobMonitoringRecord {
+	values := item.Values
+	if len(values) == 0 {
+		values = jobMonitoringItemValues(item, config)
+	}
+	return JobMonitoringRecord{
+		ID: item.JobID,
+		Labels: models.JSONB{
+			"job_id":    item.JobID,
+			"user":      item.User,
+			"state":     item.State,
+			"partition": item.Partition,
+			"nodes":     item.Nodes,
+			"roles":     item.Roles,
+		},
+		Values:     values,
+		Status:     item.Health,
+		ObservedAt: item.ObservedAt,
+	}
+}
+
+func jobMonitoringSummaryValues(summary JobMonitoringSummary, config jobMetricConfig) models.JSONB {
+	values := models.JSONB{}
+	for _, item := range config.SummaryConfigs {
+		if !item.Enabled || strings.TrimSpace(item.Target) == "" {
+			continue
+		}
+		if value, ok := jobMonitoringSummaryJSONValue(summary, item.Target); ok {
+			values[item.Target] = value
+			if item.VariableKey != "" {
+				values[item.VariableKey] = value
+			}
+			if item.Key != "" {
+				values[item.Key] = value
+			}
+		}
+	}
+	return values
+}
+
+func jobMonitoringSummaryJSONValue(summary JobMonitoringSummary, field string) (any, bool) {
+	value := reflect.ValueOf(summary)
+	structField := jobMonitoringItemValueField(value, field)
+	if !structField.IsValid() {
+		return nil, false
+	}
+	switch structField.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return structField.Int(), true
+	case reflect.Float64:
+		return structField.Float(), true
+	default:
+		return nil, false
+	}
+}
+
+func jobMonitoringTopResults(items []JobMonitoringItem, config jobMetricConfig) map[string][]JobMonitoringRecord {
+	results := map[string][]JobMonitoringRecord{}
+	for _, item := range config.TopConfigs {
+		if !item.Enabled || strings.TrimSpace(item.Key) == "" {
+			continue
+		}
+		limit := item.Limit
+		if limit <= 0 {
+			limit = 5
+		}
+		if item.PositiveOnly {
+			results[item.Key] = jobMonitoringRecords(topPositiveJobs(items, item.SortBy, limit, config), config)
+			continue
+		}
+		results[item.Key] = jobMonitoringRecords(topJobs(items, item.SortBy, limit, config), config)
+	}
+	return results
+}
+
 func resolveJobAggregationLabel(label string, config jobMetricConfig) string {
 	switch strings.TrimSpace(label) {
 	case "$node_label":
@@ -709,6 +1191,35 @@ func resolveJobAggregationLabel(label string, config jobMetricConfig) string {
 	default:
 		return strings.TrimSpace(label)
 	}
+}
+
+func jobMonitoringQueryIdentityMap(queries []JobMonitoringQuery) map[string]JobMonitoringIdentityConfig {
+	result := map[string]JobMonitoringIdentityConfig{}
+	for _, query := range queries {
+		kind := strings.TrimSpace(query.Kind)
+		if kind == "" || len(query.Identity.Labels) == 0 {
+			continue
+		}
+		result[kind] = query.Identity
+	}
+	return result
+}
+
+func jobMonitoringSampleIdentity(config jobMetricConfig, kind string, sample PrometheusQueryResult) string {
+	identity, ok := config.QueryIdentities[strings.TrimSpace(kind)]
+	if !ok || len(identity.Labels) == 0 {
+		return ""
+	}
+	switch strings.TrimSpace(identity.ValueFrom) {
+	case "", "labels":
+		for _, label := range identity.Labels {
+			value := strings.TrimSpace(sample.Metric[resolveJobAggregationLabel(label, config)])
+			if value != "" {
+				return value
+			}
+		}
+	}
+	return ""
 }
 
 func jobMonitoringDataSource(c *gin.Context) (models.Cluster, models.DataSource, models.JSONB, bool, error) {
@@ -765,6 +1276,7 @@ func parseJobMetricConfig(config models.JSONB, templateConfig models.JSONB) jobM
 		CacheTTL:         time.Duration(ttlSeconds) * time.Second,
 		View:             view,
 		Queries:          queries,
+		QueryIdentities:  jobMonitoringQueryIdentityMap(queries),
 		DerivedFields:    derivedFields,
 		AggregationRules: jobMonitoringAggregationRuleMap(aggregationRules),
 		SupportQueries:   jobMonitoringSupportQueryMap(supportQueries),
@@ -772,6 +1284,190 @@ func parseJobMetricConfig(config models.JSONB, templateConfig models.JSONB) jobM
 		SummaryConfigs:   summaryConfigs,
 		Fields:           jobMonitoringFieldDefinitionMap(fields),
 		ValidJobStates:   defaultJobMonitoringValidStates(),
+	}
+}
+
+func validateJobMonitoringTemplateConfig(config models.JSONB) error {
+	raw, ok := jsonMap(config["job_monitoring"])
+	if !ok {
+		return fmt.Errorf("job_monitoring config is required")
+	}
+	if err := validateJobMonitoringConfigArray(raw, "columns", validateJobMonitoringColumnConfig); err != nil {
+		return err
+	}
+	if err := validateJobMonitoringConfigArray(raw, "queries", validateJobMonitoringQueryConfig); err != nil {
+		return err
+	}
+	if err := validateJobMonitoringConfigArray(raw, "derived_fields", validateJobMonitoringDerivedFieldConfig); err != nil {
+		return err
+	}
+	if err := validateJobMonitoringConfigArray(raw, "top_configs", validateJobMonitoringTopConfig); err != nil {
+		return err
+	}
+	if err := validateJobMonitoringConfigArray(raw, "summary_configs", validateJobMonitoringSummaryConfig); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateJobMonitoringConfigArray(config map[string]any, key string, validate func(int, map[string]any) error) error {
+	raw := config[key]
+	if raw == nil {
+		return nil
+	}
+	items, ok := raw.([]any)
+	if !ok {
+		return fmt.Errorf("job_monitoring.%s must be an array", key)
+	}
+	for index, rawItem := range items {
+		item, ok := jsonMap(rawItem)
+		if !ok {
+			return fmt.Errorf("job_monitoring.%s[%d] must be an object", key, index)
+		}
+		if err := validate(index, item); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateJobMonitoringColumnConfig(index int, item map[string]any) error {
+	key := strings.TrimSpace(configText(item, "key"))
+	if err := validateJobMonitoringConfigKey(fmt.Sprintf("job_monitoring.columns[%d].key", index), key); err != nil {
+		return err
+	}
+	if formatter := strings.TrimSpace(configText(item, "formatter")); formatter != "" && !jobMonitoringAllowedFormatters()[formatter] {
+		return fmt.Errorf("job_monitoring.columns[%d].formatter is unsupported: %s", index, formatter)
+	}
+	if sortKey := strings.TrimSpace(configText(item, "sort_key")); sortKey != "" {
+		if err := validateJobMonitoringConfigKey(fmt.Sprintf("job_monitoring.columns[%d].sort_key", index), sortKey); err != nil {
+			return err
+		}
+	}
+	for _, widthKey := range []string{"width", "min_width"} {
+		if value, ok := item[widthKey]; ok && value != nil {
+			width := configInteger(item, widthKey, 0)
+			if width < 0 || width > 600 {
+				return fmt.Errorf("job_monitoring.columns[%d].%s must be between 0 and 600", index, widthKey)
+			}
+		}
+	}
+	if fixed := strings.TrimSpace(configText(item, "fixed")); fixed != "" && fixed != "left" && fixed != "right" {
+		return fmt.Errorf("job_monitoring.columns[%d].fixed must be left or right", index)
+	}
+	return validateJobMonitoringTooltipVariables(fmt.Sprintf("job_monitoring.columns[%d]", index), item["tooltip_variables"])
+}
+
+func validateJobMonitoringQueryConfig(index int, item map[string]any) error {
+	if err := validateJobMonitoringConfigKey(fmt.Sprintf("job_monitoring.queries[%d].kind", index), strings.TrimSpace(configText(item, "kind"))); err != nil {
+		return err
+	}
+	if configBool(item, "enabled", true) && strings.TrimSpace(configText(item, "query")) == "" {
+		return fmt.Errorf("job_monitoring.queries[%d].query is required when enabled", index)
+	}
+	return nil
+}
+
+func validateJobMonitoringDerivedFieldConfig(index int, item map[string]any) error {
+	if err := validateJobMonitoringConfigKey(fmt.Sprintf("job_monitoring.derived_fields[%d].key", index), strings.TrimSpace(configText(item, "key"))); err != nil {
+		return err
+	}
+	fieldType := strings.TrimSpace(configText(item, "type"))
+	switch fieldType {
+	case "expression", "rules", "template", "":
+		return nil
+	default:
+		return fmt.Errorf("job_monitoring.derived_fields[%d].type is unsupported: %s", index, fieldType)
+	}
+}
+
+func validateJobMonitoringTopConfig(index int, item map[string]any) error {
+	if err := validateJobMonitoringConfigKey(fmt.Sprintf("job_monitoring.top_configs[%d].key", index), strings.TrimSpace(configText(item, "key"))); err != nil {
+		return err
+	}
+	if err := validateJobMonitoringConfigKey(fmt.Sprintf("job_monitoring.top_configs[%d].sort_by", index), strings.TrimSpace(configText(item, "sort_by"))); err != nil {
+		return err
+	}
+	if formatter := strings.TrimSpace(configText(item, "formatter")); formatter != "" && !jobMonitoringAllowedFormatters()[formatter] {
+		return fmt.Errorf("job_monitoring.top_configs[%d].formatter is unsupported: %s", index, formatter)
+	}
+	if limit := configInteger(item, "limit", 5); limit < 1 || limit > 50 {
+		return fmt.Errorf("job_monitoring.top_configs[%d].limit must be between 1 and 50", index)
+	}
+	return nil
+}
+
+func validateJobMonitoringSummaryConfig(index int, item map[string]any) error {
+	if err := validateJobMonitoringConfigKey(fmt.Sprintf("job_monitoring.summary_configs[%d].key", index), strings.TrimSpace(configText(item, "key"))); err != nil {
+		return err
+	}
+	if err := validateJobMonitoringConfigKey(fmt.Sprintf("job_monitoring.summary_configs[%d].target", index), strings.TrimSpace(configText(item, "target"))); err != nil {
+		return err
+	}
+	if formatter := strings.TrimSpace(configText(item, "formatter")); formatter != "" && !jobMonitoringAllowedFormatters()[formatter] {
+		return fmt.Errorf("job_monitoring.summary_configs[%d].formatter is unsupported: %s", index, formatter)
+	}
+	op := strings.TrimSpace(configText(item, "op"))
+	switch op {
+	case "count", "count_unique", "sum", "count_where", "count_missing", "":
+		return nil
+	default:
+		return fmt.Errorf("job_monitoring.summary_configs[%d].op is unsupported: %s", index, op)
+	}
+}
+
+func validateJobMonitoringTooltipVariables(path string, raw any) error {
+	if raw == nil {
+		return nil
+	}
+	items, ok := raw.([]any)
+	if !ok {
+		return fmt.Errorf("%s.tooltip_variables must be an array", path)
+	}
+	for index, rawItem := range items {
+		item, ok := jsonMap(rawItem)
+		if !ok {
+			return fmt.Errorf("%s.tooltip_variables[%d] must be an object", path, index)
+		}
+		if err := validateJobMonitoringConfigKey(fmt.Sprintf("%s.tooltip_variables[%d].name", path, index), strings.TrimSpace(configText(item, "name"))); err != nil {
+			return err
+		}
+		if err := validateJobMonitoringConfigKey(fmt.Sprintf("%s.tooltip_variables[%d].source", path, index), strings.TrimSpace(configText(item, "source"))); err != nil {
+			return err
+		}
+		if formatter := strings.TrimSpace(configText(item, "format")); formatter != "" && !jobMonitoringAllowedFormatters()[formatter] {
+			return fmt.Errorf("%s.tooltip_variables[%d].format is unsupported: %s", path, index, formatter)
+		}
+	}
+	return nil
+}
+
+func validateJobMonitoringConfigKey(path string, value string) error {
+	if value == "" {
+		return fmt.Errorf("%s is required", path)
+	}
+	if !jobMonitoringConfigKeyPattern.MatchString(value) {
+		return fmt.Errorf("%s must be an ASCII identifier", path)
+	}
+	return nil
+}
+
+func jobMonitoringAllowedFormatters() map[string]bool {
+	return map[string]bool{
+		"list":                      true,
+		"time":                      true,
+		"duration":                  true,
+		"cores":                     true,
+		"cores_optional":            true,
+		"percent":                   true,
+		"bytes":                     true,
+		"bytes_optional":            true,
+		"rate":                      true,
+		"integer":                   true,
+		"integer_positive_optional": true,
+		"gpu_optional":              true,
+		"gpu_identity":              true,
+		"number":                    true,
 	}
 }
 
@@ -812,6 +1508,7 @@ func parseJobMonitoringQueries(raw any) []JobMonitoringQuery {
 			Query:       queryConfig.Query,
 			Enabled:     configBool(item, "enabled", true),
 			Description: queryConfig.Description,
+			Identity:    queryConfig.Identity,
 		})
 	}
 	if len(queries) == 0 {
@@ -826,6 +1523,7 @@ type jobMonitoringQueryVariable struct {
 	Title       string
 	Query       string
 	Description string
+	Identity    JobMonitoringIdentityConfig
 	Order       int
 }
 
@@ -840,8 +1538,11 @@ func resolveJobMonitoringQueryConfig(variableKey string) jobMonitoringQueryVaria
 }
 
 func jobMonitoringQueryVariableByKey(key string) (jobMonitoringQueryVariable, bool) {
+	if err := syncPlatformVariableConfigProjection(); err != nil {
+		return jobMonitoringQueryVariable{}, false
+	}
 	var variable models.PlatformVariable
-	if err := database.DB.Where("enabled = ? AND key = ?", true, key).First(&variable).Error; err != nil {
+	if err := database.DB.Where("definition_source = ? AND enabled = ? AND key = ?", platformVariableDefinitionSource, true, key).First(&variable).Error; err != nil {
 		return jobMonitoringQueryVariable{}, false
 	}
 	item := jobMonitoringQueryVariableFromPlatformVariable(variable)
@@ -855,17 +1556,31 @@ func jobMonitoringQueryVariableFromPlatformVariable(variable models.PlatformVari
 		Title:       defaultString(variable.Name, configString(variable.Config, "title", "")),
 		Query:       configString(variable.Config, "query", ""),
 		Description: defaultString(variable.Description, configString(variable.Config, "description", "")),
+		Identity:    jobMonitoringIdentityConfigFromConfig(variable.Config["identity"]),
 		Order:       configInt(variable.Config, "display_order", variable.Priority),
 	}
 }
 
-func jobMonitoringQueryVariables() []jobMonitoringQueryVariable {
-	var variables []models.PlatformVariable
-	if err := database.DB.Where("enabled = ? AND source_type = ? AND config->>'display_section' = ?", true, "job_monitoring", "job_query").
-		Order("(config->>'display_order')::int ASC, priority ASC, id ASC").
-		Find(&variables).Error; err != nil {
-		return nil
+func jobMonitoringIdentityConfigFromConfig(raw any) JobMonitoringIdentityConfig {
+	item, ok := jsonMap(raw)
+	if !ok {
+		return JobMonitoringIdentityConfig{}
 	}
+	return JobMonitoringIdentityConfig{
+		TargetVariable: configText(item, "target_variable"),
+		SubjectType:    configText(item, "subject_type"),
+		ValueFrom:      configText(item, "value_from"),
+		Labels:         configTextList(item, "labels"),
+	}
+}
+
+func jobMonitoringQueryVariables() []jobMonitoringQueryVariable {
+	variables := jobMonitoringVariablesBySchema(platformVariableSelector{
+		ParameterKind: "metric_query",
+		RuntimeType:   "job_monitoring",
+		SourceKind:    "prometheus",
+		SubjectType:   "job",
+	})
 	items := make([]jobMonitoringQueryVariable, 0, len(variables))
 	for _, variable := range variables {
 		item := jobMonitoringQueryVariableFromPlatformVariable(variable)
@@ -875,6 +1590,46 @@ func jobMonitoringQueryVariables() []jobMonitoringQueryVariable {
 		items = append(items, item)
 	}
 	return items
+}
+
+type platformVariableSelector struct {
+	ParameterKind string
+	ParameterRole string
+	RuntimeType   string
+	SourceKind    string
+	SubjectType   string
+	DerivedField  *bool
+}
+
+func jobMonitoringVariablesBySchema(selector platformVariableSelector) []models.PlatformVariable {
+	if err := syncPlatformVariableConfigProjection(); err != nil {
+		return nil
+	}
+	query := database.DB.Where("definition_source = ? AND enabled = ?", platformVariableDefinitionSource, true)
+	if value := strings.TrimSpace(selector.ParameterKind); value != "" {
+		query = query.Where("config->>'parameter_kind' = ?", value)
+	}
+	if value := strings.TrimSpace(selector.ParameterRole); value != "" {
+		query = query.Where("config->>'parameter_role' = ?", value)
+	}
+	if value := strings.TrimSpace(selector.RuntimeType); value != "" {
+		query = query.Where("config->>'runtime_type' = ?", value)
+	}
+	if value := strings.TrimSpace(selector.SourceKind); value != "" {
+		query = query.Where("config->>'source_kind' = ?", value)
+	}
+	if value := strings.TrimSpace(selector.SubjectType); value != "" {
+		query = query.Where("config->>'subject_type' = ? OR scope_type = ?", value, value)
+	}
+	if selector.DerivedField != nil {
+		query = query.Where("config->>'derived_field' = ?", strconv.FormatBool(*selector.DerivedField))
+	}
+	var variables []models.PlatformVariable
+	err := query.Order("(config->>'display_order')::int ASC, priority ASC, id ASC").Find(&variables).Error
+	if err != nil {
+		return nil
+	}
+	return variables
 }
 
 func parseJobMonitoringDerivedFields(raw any) []JobMonitoringDerivedField {
@@ -990,23 +1745,27 @@ func parseJobMonitoringAggregationActions(raw any) []JobMonitoringAggregationAct
 			continue
 		}
 		actions = append(actions, JobMonitoringAggregationAction{
-			Op:       op,
-			Target:   configText(item, "target"),
-			Label:    configText(item, "label"),
-			Labels:   configTextList(item, "labels"),
-			Value:    configText(item, "value"),
-			Source:   configText(item, "source"),
-			Accuracy: configText(item, "accuracy"),
+			Op:             op,
+			Target:         configText(item, "target"),
+			TargetVariable: configText(item, "target_variable"),
+			Label:          configText(item, "label"),
+			Labels:         configTextList(item, "labels"),
+			Value:          configText(item, "value"),
+			Source:         configText(item, "source"),
+			Accuracy:       configText(item, "accuracy"),
 		})
 	}
 	return actions
 }
 
 func defaultJobMonitoringAggregationRules() []JobMonitoringAggregationRule {
-	var variables []models.PlatformVariable
-	if err := database.DB.Where("enabled = ? AND source_type = ? AND config->>'display_section' = ?", true, "job_monitoring", "job_aggregation").
-		Order("(config->>'display_order')::int ASC, priority ASC, id ASC").
-		Find(&variables).Error; err == nil && len(variables) > 0 {
+	variables := jobMonitoringVariablesBySchema(platformVariableSelector{
+		ParameterKind: "aggregation_rule",
+		RuntimeType:   "job_monitoring",
+		SourceKind:    "variable",
+		SubjectType:   "job",
+	})
+	if len(variables) > 0 {
 		rules := make([]JobMonitoringAggregationRule, 0, len(variables))
 		for _, variable := range variables {
 			rule := JobMonitoringAggregationRule{
@@ -1028,12 +1787,11 @@ func defaultJobMonitoringAggregationRules() []JobMonitoringAggregationRule {
 }
 
 func defaultJobMonitoringSupportQueries() []JobMonitoringSupportQuery {
-	var variables []models.PlatformVariable
-	if err := database.DB.Where("enabled = ? AND source_type = ? AND config->>'display_section' = ?", true, "job_monitoring", "job_support_query").
-		Order("(config->>'display_order')::int ASC, priority ASC, id ASC").
-		Find(&variables).Error; err != nil {
-		return nil
-	}
+	variables := jobMonitoringVariablesBySchema(platformVariableSelector{
+		ParameterRole: "support",
+		RuntimeType:   "job_monitoring",
+		SubjectType:   "job",
+	})
 	queries := make([]JobMonitoringSupportQuery, 0, len(variables))
 	for _, variable := range variables {
 		kind := configString(variable.Config, "kind", "")
@@ -1065,24 +1823,24 @@ func jobMonitoringSupportQueryMap(queries []JobMonitoringSupportQuery) map[strin
 }
 
 func defaultJobMonitoringTopConfigs() []JobMonitoringTopConfig {
-	var variables []models.PlatformVariable
-	if err := database.DB.Where("enabled = ? AND source_type = ? AND config->>'display_section' = ?", true, "job_monitoring", "job_top").
-		Order("(config->>'display_order')::int ASC, priority ASC, id ASC").
-		Find(&variables).Error; err != nil {
-		return nil
-	}
+	variables := jobMonitoringVariablesBySchema(platformVariableSelector{
+		ParameterKind: "top",
+		ParameterRole: "top",
+		RuntimeType:   "job_monitoring",
+		SubjectType:   "job",
+	})
 	configs := make([]JobMonitoringTopConfig, 0, len(variables))
 	for _, variable := range variables {
-		responseKey := configString(variable.Config, "response_key", "")
 		sortBy := configString(variable.Config, "sort_by", "")
-		if responseKey == "" || sortBy == "" {
+		if sortBy == "" {
 			continue
 		}
 		configs = append(configs, JobMonitoringTopConfig{
 			Key:          variable.Key,
-			Title:        defaultString(variable.Name, responseKey),
-			ResponseKey:  responseKey,
+			Title:        defaultString(variable.Name, variable.Key),
 			SortBy:       sortBy,
+			Formatter:    configString(variable.Config, "formatter", defaultJobMonitoringTopFormatter(sortBy)),
+			MetricTitle:  configString(variable.Config, "metric_title", defaultJobMonitoringTopMetricTitle(sortBy)),
 			Limit:        maxInt(configInt(variable.Config, "limit", 5), 1),
 			PositiveOnly: configBool(variable.Config, "positive_only", false),
 			Enabled:      configBool(variable.Config, "display_enabled", true),
@@ -1092,10 +1850,13 @@ func defaultJobMonitoringTopConfigs() []JobMonitoringTopConfig {
 }
 
 func defaultJobMonitoringSummaryConfigs() []JobMonitoringSummaryConfig {
-	var variables []models.PlatformVariable
-	if err := database.DB.Where("enabled = ? AND source_type = ? AND config->>'display_section' = ?", true, "job_monitoring", "job_summary").
-		Order("(config->>'display_order')::int ASC, priority ASC, id ASC").
-		Find(&variables).Error; err != nil || len(variables) == 0 {
+	variables := jobMonitoringVariablesBySchema(platformVariableSelector{
+		ParameterKind: "summary",
+		ParameterRole: "summary",
+		RuntimeType:   "job_monitoring",
+		SubjectType:   "job",
+	})
+	if len(variables) == 0 {
 		return nil
 	}
 	configs := make([]JobMonitoringSummaryConfig, 0, len(variables))
@@ -1113,6 +1874,10 @@ func defaultJobMonitoringSummaryConfigs() []JobMonitoringSummaryConfig {
 			Op:          op,
 			Field:       configString(variable.Config, "field", ""),
 			Value:       configString(variable.Config, "value", ""),
+			Formatter:   configString(variable.Config, "formatter", defaultJobMonitoringFormatter(variable.ValueType, variable.Unit)),
+			Unit:        variable.Unit,
+			ValueType:   variable.ValueType,
+			Emphasis:    configString(variable.Config, "emphasis", defaultJobMonitoringSummaryEmphasis(target)),
 			Enabled:     configBool(variable.Config, "display_enabled", true),
 		})
 	}
@@ -1206,6 +1971,13 @@ func parseJobMonitoringColumns(raw any) []JobMonitoringColumn {
 			Title:            title,
 			Enabled:          configBool(item, "enabled", true),
 			Formatter:        configText(item, "formatter"),
+			ValueType:        configText(item, "value_type"),
+			Unit:             configText(item, "unit"),
+			Width:            configInteger(item, "width", 0),
+			MinWidth:         configInteger(item, "min_width", 0),
+			Fixed:            configText(item, "fixed"),
+			Sortable:         configBool(item, "sortable", true),
+			SortKey:          configText(item, "sort_key"),
 			TooltipTemplate:  configText(item, "tooltip_template"),
 			TooltipVariables: parseJobMonitoringTooltipVariables(item["tooltip_variables"], key),
 		})
@@ -1226,6 +1998,13 @@ func defaultJobMonitoringColumns() []JobMonitoringColumn {
 				Title:            field.Title,
 				Enabled:          field.Enabled,
 				Formatter:        field.Formatter,
+				ValueType:        field.ValueType,
+				Unit:             field.Unit,
+				Width:            field.Width,
+				MinWidth:         field.MinWidth,
+				Fixed:            field.Fixed,
+				Sortable:         field.Sortable,
+				SortKey:          field.SortKey,
 				TooltipTemplate:  field.TooltipTemplate,
 				TooltipVariables: field.TooltipVariables,
 			})
@@ -1236,10 +2015,13 @@ func defaultJobMonitoringColumns() []JobMonitoringColumn {
 }
 
 func defaultJobMonitoringFieldDefinitions() []JobMonitoringFieldDefinition {
-	var variables []models.PlatformVariable
-	if err := database.DB.Where("enabled = ? AND source_type = ? AND scope_type = ?", true, "job_monitoring", "job").
-		Order("(config->>'display_order')::int ASC, priority ASC, id ASC").
-		Find(&variables).Error; err != nil || len(variables) == 0 {
+	variables := jobMonitoringVariablesBySchema(platformVariableSelector{
+		ParameterKind: "object_field",
+		RuntimeType:   "job_monitoring",
+		SourceKind:    "variable",
+		SubjectType:   "job",
+	})
+	if len(variables) == 0 {
 		return nil
 	}
 	fields := make([]JobMonitoringFieldDefinition, 0, len(variables))
@@ -1263,10 +2045,16 @@ func defaultJobMonitoringFieldDefinitions() []JobMonitoringFieldDefinition {
 			Enabled:          configBool(variable.Config, "display_enabled", true),
 			ValueType:        variable.ValueType,
 			Formatter:        configString(variable.Config, "formatter", ""),
+			Unit:             variable.Unit,
 			StorageKind:      defaultString(configString(variable.Config, "storage_kind", ""), jobMonitoringStorageKind(field)),
 			Collection:       configBool(variable.Config, "collection", jobMonitoringFieldIsCollection(field)),
 			SortExpression:   configString(variable.Config, "sort_expression", ""),
 			SortField:        configString(variable.Config, "sort_field", ""),
+			Width:            configInt(variable.Config, "width", 0),
+			MinWidth:         configInt(variable.Config, "min_width", defaultJobMonitoringColumnMinWidth(field)),
+			Fixed:            configString(variable.Config, "fixed", defaultJobMonitoringColumnFixed(field)),
+			Sortable:         configBool(variable.Config, "sortable", true),
+			SortKey:          defaultString(configString(variable.Config, "sort_key", ""), defaultJobMonitoringColumnSortKey(field)),
 			TooltipTemplate:  configString(variable.Config, "tooltip_template", ""),
 			TooltipVariables: jobTooltipVariablesFromConfig(variable.Config["tooltip_variables"]),
 		})
@@ -1403,10 +2191,13 @@ func parseJobMonitoringTooltipVariables(raw any, columnKey string) []JobMonitori
 }
 
 func defaultJobMonitoringDerivedFields() []JobMonitoringDerivedField {
-	var variables []models.PlatformVariable
-	if err := database.DB.Where("enabled = ? AND source_type = ? AND config->>'derived_field' = ?", true, "job_monitoring", "true").
-		Order("priority ASC, id ASC").
-		Find(&variables).Error; err == nil && len(variables) > 0 {
+	derived := true
+	variables := jobMonitoringVariablesBySchema(platformVariableSelector{
+		RuntimeType:  "job_monitoring",
+		SubjectType:  "job",
+		DerivedField: &derived,
+	})
+	if len(variables) > 0 {
 		fields := make([]JobMonitoringDerivedField, 0, len(variables))
 		for _, variable := range variables {
 			field := configString(variable.Config, "field", "")
@@ -1441,6 +2232,7 @@ func defaultJobMonitoringQueries() []JobMonitoringQuery {
 				Query:       variable.Query,
 				Enabled:     true,
 				Description: variable.Description,
+				Identity:    variable.Identity,
 			})
 		}
 		return queries
@@ -1481,6 +2273,141 @@ func defaultJobMonitoringSortOptions(columns []JobMonitoringColumn) []JobMonitor
 	return options
 }
 
+func defaultJobMonitoringFormatter(valueType string, unit string) string {
+	switch unit {
+	case "B":
+		return "bytes"
+	case "B/s":
+		return "rate"
+	case "cores":
+		return "cores"
+	case "%":
+		return "percent"
+	case "seconds":
+		return "duration"
+	}
+	switch valueType {
+	case "number":
+		return "number"
+	case "table":
+		return "list"
+	default:
+		return ""
+	}
+}
+
+func defaultJobMonitoringTopFormatter(sortBy string) string {
+	switch sortBy {
+	case "memory", "gpu_memory":
+		return "bytes"
+	case "read", "write", "io":
+		return "rate"
+	case "gpu_usage", "cpu_usage":
+		return "percent"
+	case "processes", "gpu_processes", "allocated_gpu":
+		return "integer"
+	default:
+		return "cores"
+	}
+}
+
+func defaultJobMonitoringTopMetricTitle(sortBy string) string {
+	switch sortBy {
+	case "memory":
+		return "内存"
+	case "io":
+		return "IO"
+	case "gpu_memory", "gpu_usage", "allocated_gpu":
+		return "GPU"
+	default:
+		return "指标值"
+	}
+}
+
+func defaultJobMonitoringSummaryEmphasis(target string) string {
+	switch target {
+	case "running_jobs", "active_users", "total_cpu", "total_memory":
+		return "primary"
+	case "idle_jobs", "overloaded_jobs", "unbounded_memory_jobs":
+		return "risk"
+	default:
+		return ""
+	}
+}
+
+func defaultJobMonitoringColumnMinWidth(field string) int {
+	switch field {
+	case "job_id":
+		return 120
+	case "user":
+		return 130
+	case "job_name":
+		return 150
+	case "nodes":
+		return 220
+	case "programs":
+		return 140
+	case "partition", "state":
+		return 100
+	case "roles":
+		return 120
+	case "submit_time", "start_time", "observed_at":
+		return 170
+	case "gpu_identity":
+		return 180
+	default:
+		return 110
+	}
+}
+
+func defaultJobMonitoringColumnFixed(field string) string {
+	if field == "job_id" {
+		return "left"
+	}
+	return ""
+}
+
+func defaultJobMonitoringColumnSortKey(field string) string {
+	switch field {
+	case "cpu":
+		return "cpu"
+	case "allocated_cpu":
+		return "allocated_cpu"
+	case "cpu_usage_percent":
+		return "cpu_usage"
+	case "memory":
+		return "memory"
+	case "allocated_memory":
+		return "allocated_memory"
+	case "read_bps":
+		return "read"
+	case "write_bps":
+		return "write"
+	case "processes":
+		return "processes"
+	case "allocated_gpu":
+		return "allocated_gpu"
+	case "gpu_usage_percent":
+		return "gpu_usage"
+	case "gpu_memory":
+		return "gpu_memory"
+	case "gpu_processes":
+		return "gpu_processes"
+	case "submit_time":
+		return "submit_time"
+	case "start_time":
+		return "start_time"
+	case "elapsed_seconds":
+		return "elapsed_seconds"
+	case "queue_seconds":
+		return "queue_seconds"
+	case "time_left_seconds":
+		return "time_left_seconds"
+	default:
+		return ""
+	}
+}
+
 func defaultJobMonitoringHealthLabels() []JobMonitoringValueLabel {
 	return []JobMonitoringValueLabel{
 		{Value: "idle", Label: "疑似闲置", Type: "warning"},
@@ -1511,13 +2438,16 @@ func defaultJobMonitoringQueryTitle(kind string) string {
 }
 
 func jobMonitoringTemplateConfig(cluster models.Cluster) models.JSONB {
+	if err := syncMetricTemplateBindingConfigProjection(); err != nil {
+		return models.JSONB{}
+	}
 	var nodes []models.Node
 	_ = database.DB.Where("cluster_id = ?", cluster.ID).Find(&nodes).Error
 	var bindings []models.MetricTemplateBinding
 	if err := database.DB.Preload("Template").
 		Where("metric_template_bindings.enabled = ?", true).
 		Joins("JOIN metric_templates ON metric_templates.id = metric_template_bindings.template_id").
-		Where("metric_templates.enabled = ? AND metric_templates.type = ?", true, "job_panel").
+		Where("metric_template_bindings.definition_source = ? AND metric_templates.definition_source = ? AND metric_templates.enabled = ? AND metric_templates.type = ?", metricTemplateBindingDefinitionSource, metricTemplateDefinitionSource, true, "job_panel").
 		Order("metric_template_bindings.priority ASC, metric_template_bindings.id ASC").
 		Find(&bindings).Error; err != nil {
 		return models.JSONB{}
@@ -1541,7 +2471,8 @@ func applyJobAllocation(item *JobMonitoringItem) {
 	item.MemoryLimitSet = item.AllocatedMemory != nil && *item.AllocatedMemory > 0
 }
 
-func applyJobDerivedFields(item *JobMonitoringItem, view JobMonitoringViewConfig) {
+func applyJobDerivedFields(item *JobMonitoringItem, config jobMetricConfig) {
+	view := config.View
 	fields := view.DerivedFields
 	if len(fields) == 0 {
 		fields = defaultJobMonitoringDerivedFields()
@@ -1550,34 +2481,37 @@ func applyJobDerivedFields(item *JobMonitoringItem, view JobMonitoringViewConfig
 		if !strings.EqualFold(field.Type, "expression") {
 			continue
 		}
-		if value, ok := evaluateJobDerivedExpression(item, view, field); ok {
-			setJobDerivedNumericField(item, field.Key, value)
+		if value, ok := evaluateJobDerivedExpression(item, config, field); ok {
+			setJobDerivedNumericField(item, config, field.Key, value)
 		}
 	}
 	for _, field := range fields {
 		if strings.EqualFold(field.Type, "expression") {
 			continue
 		}
-		value := evaluateJobDerivedField(item, view, field)
+		value := evaluateJobDerivedField(item, config, field)
 		if value == "" {
 			continue
 		}
-		setJobDerivedField(item, field.Key, value)
+		setJobDerivedField(item, config, field.Key, value)
 	}
 	if item.Health == "" {
 		item.Health = "normal"
+		setJobDerivedField(item, config, "health", item.Health)
 	}
 	if item.HealthMessage == "" {
 		item.HealthMessage = "资源使用正常"
+		setJobDerivedField(item, config, "health_message", item.HealthMessage)
 	}
 	if item.AllocationHelp == "" {
 		item.AllocationHelp = defaultJobAllocationHelp(item.AllocationAccuracy)
+		setJobDerivedField(item, config, "allocation_help", item.AllocationHelp)
 	}
 }
 
-func evaluateJobDerivedExpression(item *JobMonitoringItem, view JobMonitoringViewConfig, field JobMonitoringDerivedField) (float64, bool) {
+func evaluateJobDerivedExpression(item *JobMonitoringItem, config jobMetricConfig, field JobMonitoringDerivedField) (float64, bool) {
 	for _, rule := range field.Rules {
-		if jobDerivedRuleMatches(item, view, rule) && rule.Skip {
+		if jobDerivedRuleMatches(item, config, rule) && rule.Skip {
 			return 0, false
 		}
 	}
@@ -1588,50 +2522,50 @@ func evaluateJobDerivedExpression(item *JobMonitoringItem, view JobMonitoringVie
 	if expression == "" {
 		return 0, false
 	}
-	value, err := evalNumericExpression(expression, jobDerivedNumericValues(item, view))
+	value, err := evalNumericExpression(expression, jobDerivedNumericValues(item, config))
 	return value, err == nil && isFiniteFloat(value)
 }
 
-func evaluateJobDerivedField(item *JobMonitoringItem, view JobMonitoringViewConfig, field JobMonitoringDerivedField) string {
+func evaluateJobDerivedField(item *JobMonitoringItem, config jobMetricConfig, field JobMonitoringDerivedField) string {
 	for _, rule := range field.Rules {
-		if jobDerivedRuleMatches(item, view, rule) {
+		if jobDerivedRuleMatches(item, config, rule) {
 			if rule.Skip {
 				return ""
 			}
 			if rule.Template != "" {
-				return renderJobDerivedTemplate(rule.Template, item, view)
+				return renderJobDerivedTemplate(rule.Template, item, config)
 			}
 			if rule.Result != "" {
-				return renderJobDerivedTemplate(rule.Result, item, view)
+				return renderJobDerivedTemplate(rule.Result, item, config)
 			}
 		}
 	}
 	if field.Template != "" {
-		return renderJobDerivedTemplate(field.Template, item, view)
+		return renderJobDerivedTemplate(field.Template, item, config)
 	}
-	return renderJobDerivedTemplate(field.DefaultValue, item, view)
+	return renderJobDerivedTemplate(field.DefaultValue, item, config)
 }
 
-func jobDerivedRuleMatches(item *JobMonitoringItem, view JobMonitoringViewConfig, rule JobMonitoringDerivedRule) bool {
+func jobDerivedRuleMatches(item *JobMonitoringItem, config jobMetricConfig, rule JobMonitoringDerivedRule) bool {
 	if rule.Field == "" || rule.Operator == "" {
 		return false
 	}
-	value, exists := jobDerivedFieldValue(item, view, rule.Field)
+	value, exists := jobDerivedFieldValue(item, config, rule.Field)
 	switch strings.ToLower(rule.Operator) {
 	case "missing":
 		return !exists || strings.TrimSpace(value) == ""
 	case "present":
 		return exists && strings.TrimSpace(value) != ""
 	case "eq":
-		return strings.EqualFold(value, resolveJobDerivedRuleValue(rule.Value, view))
+		return strings.EqualFold(value, resolveJobDerivedRuleValue(rule.Value, config.View))
 	case "ne":
-		return !strings.EqualFold(value, resolveJobDerivedRuleValue(rule.Value, view))
+		return !strings.EqualFold(value, resolveJobDerivedRuleValue(rule.Value, config.View))
 	case "lt", "lte", "gt", "gte":
-		left, ok := jobDerivedFieldNumber(item, view, rule.Field)
+		left, ok := jobDerivedFieldNumber(item, config, rule.Field)
 		if !ok {
 			return false
 		}
-		right, err := strconv.ParseFloat(resolveJobDerivedRuleValue(rule.Value, view), 64)
+		right, err := strconv.ParseFloat(resolveJobDerivedRuleValue(rule.Value, config.View), 64)
 		if err != nil {
 			return false
 		}
@@ -1660,15 +2594,34 @@ func resolveJobDerivedRuleValue(value string, view JobMonitoringViewConfig) stri
 	}
 }
 
-func setJobDerivedField(item *JobMonitoringItem, key string, value string) {
+func setJobDerivedField(item *JobMonitoringItem, config jobMetricConfig, key string, value string) {
 	setJobStringField(item, jobMetricConfig{}, key, value, false)
+	setJobDerivedVariableValue(item, config, key, value)
 }
 
-func setJobDerivedNumericField(item *JobMonitoringItem, key string, value float64) {
+func setJobDerivedNumericField(item *JobMonitoringItem, config jobMetricConfig, key string, value float64) {
 	setJobNumericField(item, jobMetricConfig{}, key, value, false)
+	setJobDerivedVariableValue(item, config, key, value)
 }
 
-func jobDerivedNumericValues(item *JobMonitoringItem, view JobMonitoringViewConfig) map[string]float64 {
+func setJobDerivedVariableValue(item *JobMonitoringItem, config jobMetricConfig, key string, value any) {
+	if item.Values == nil {
+		item.Values = models.JSONB{}
+	}
+	if strings.TrimSpace(key) != "" {
+		item.Values[key] = value
+	}
+	if definition, ok := config.Fields[key]; ok {
+		if definition.Key != "" {
+			item.Values[definition.Key] = value
+		}
+		if definition.VariableKey != "" {
+			item.Values[definition.VariableKey] = value
+		}
+	}
+}
+
+func jobDerivedNumericValues(item *JobMonitoringItem, config jobMetricConfig) map[string]float64 {
 	keys := []string{
 		"cpu", "allocated_cpu", "cpu_usage_percent", "memory", "read_bps", "write_bps", "processes",
 		"allocated_gpu", "gpu_memory", "gpu_processes", "gpu_usage_percent",
@@ -1677,33 +2630,43 @@ func jobDerivedNumericValues(item *JobMonitoringItem, view JobMonitoringViewConf
 	}
 	values := map[string]float64{}
 	for _, key := range keys {
-		if value, ok := jobDerivedFieldNumber(item, view, key); ok {
+		if value, ok := jobDerivedFieldNumber(item, config, key); ok {
+			values[key] = value
+		}
+	}
+	for key := range config.Fields {
+		if value, ok := jobDerivedFieldNumber(item, config, key); ok {
+			values[key] = value
+		}
+	}
+	for key := range item.Values {
+		if value, ok := jobDerivedFieldNumber(item, config, key); ok {
 			values[key] = value
 		}
 	}
 	return values
 }
 
-func renderJobDerivedTemplate(template string, item *JobMonitoringItem, view JobMonitoringViewConfig) string {
+func renderJobDerivedTemplate(template string, item *JobMonitoringItem, config jobMetricConfig) string {
 	return jobTemplateVariablePattern.ReplaceAllStringFunc(template, func(match string) string {
 		name := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(match, "{{"), "}}"))
-		value, _ := jobDerivedFormattedValue(item, view, name)
+		value, _ := jobDerivedFormattedValue(item, config, name)
 		return value
 	})
 }
 
-func jobDerivedFormattedValue(item *JobMonitoringItem, view JobMonitoringViewConfig, raw string) (string, bool) {
+func jobDerivedFormattedValue(item *JobMonitoringItem, config jobMetricConfig, raw string) (string, bool) {
 	parts := strings.SplitN(raw, "|", 2)
 	key := strings.TrimSpace(parts[0])
 	format := ""
 	if len(parts) == 2 {
 		format = strings.TrimSpace(parts[1])
 	}
-	value, ok := jobDerivedFieldValue(item, view, key)
+	value, ok := jobDerivedFieldValue(item, config, key)
 	if !ok {
 		return "-", false
 	}
-	number, numeric := jobDerivedFieldNumber(item, view, key)
+	number, numeric := jobDerivedFieldNumber(item, config, key)
 	if numeric {
 		switch format {
 		case "cores":
@@ -1722,60 +2685,66 @@ func jobDerivedFormattedValue(item *JobMonitoringItem, view JobMonitoringViewCon
 	return value, true
 }
 
-func jobDerivedFieldValue(item *JobMonitoringItem, view JobMonitoringViewConfig, key string) (string, bool) {
+func jobDerivedFieldValue(item *JobMonitoringItem, config jobMetricConfig, key string) (string, bool) {
 	switch key {
 	case "allocation_help":
 		return defaultString(item.AllocationHelp, defaultJobAllocationHelp(item.AllocationAccuracy)), true
 	case "idle_cpu_usage_percent":
-		return strconv.FormatFloat(view.IdleCPUUsagePercent, 'f', -1, 64), true
+		return strconv.FormatFloat(config.View.IdleCPUUsagePercent, 'f', -1, 64), true
 	case "overloaded_cpu_usage_percent":
-		return strconv.FormatFloat(view.OverloadedCPUUsagePercent, 'f', -1, 64), true
+		return strconv.FormatFloat(config.View.OverloadedCPUUsagePercent, 'f', -1, 64), true
 	case "gpu_identity":
 		if len(item.GPUIndexes) > 0 {
 			return strings.Join(item.GPUIndexes, ", "), true
 		}
 		return strings.Join(item.GPUUUIDs, ", "), len(item.GPUUUIDs) > 0
 	}
-	if number, ok := jobDerivedFieldNumber(item, view, key); ok {
+	if number, ok := jobDerivedFieldNumber(item, config, key); ok {
 		return strconv.FormatFloat(number, 'f', -1, 64), true
 	}
-	structField := jobMonitoringItemValueField(reflect.ValueOf(*item), key)
-	if !structField.IsValid() {
+	value, ok := jobMonitoringValue(*item, config, key)
+	if !ok || value == nil {
 		return "", false
 	}
-	switch structField.Kind() {
-	case reflect.String:
-		value := strings.TrimSpace(structField.String())
+	switch typed := value.(type) {
+	case string:
+		value := strings.TrimSpace(typed)
 		return value, value != ""
-	case reflect.Bool:
-		return strconv.FormatBool(structField.Bool()), true
-	case reflect.Slice:
-		items := make([]string, 0, structField.Len())
-		for i := 0; i < structField.Len(); i++ {
-			if value := strings.TrimSpace(fmt.Sprint(structField.Index(i).Interface())); value != "" {
+	case bool:
+		return strconv.FormatBool(typed), true
+	case []string:
+		items := make([]string, 0, len(typed))
+		for _, item := range typed {
+			if value := strings.TrimSpace(item); value != "" {
 				items = append(items, value)
 			}
 		}
 		return strings.Join(items, ", "), len(items) > 0
-	case reflect.Pointer:
-		if structField.IsNil() {
-			return "", false
+	case []any:
+		items := make([]string, 0, len(typed))
+		for _, item := range typed {
+			if value := strings.TrimSpace(fmt.Sprint(item)); value != "" {
+				items = append(items, value)
+			}
 		}
-		if structField.Type() == reflect.TypeOf((*time.Time)(nil)) {
-			return formatJobTimeValue(structField.Interface().(*time.Time)), true
-		}
+		return strings.Join(items, ", "), len(items) > 0
+	case *time.Time:
+		return formatJobTimeValue(typed), typed != nil
+	case time.Time:
+		return formatJobTimeValue(&typed), !typed.IsZero()
 	}
-	return "", false
+	valueText := strings.TrimSpace(fmt.Sprint(value))
+	return valueText, valueText != ""
 }
 
-func jobDerivedFieldNumber(item *JobMonitoringItem, view JobMonitoringViewConfig, key string) (float64, bool) {
+func jobDerivedFieldNumber(item *JobMonitoringItem, config jobMetricConfig, key string) (float64, bool) {
 	switch key {
 	case "idle_cpu_usage_percent":
-		return view.IdleCPUUsagePercent, true
+		return config.View.IdleCPUUsagePercent, true
 	case "overloaded_cpu_usage_percent":
-		return view.OverloadedCPUUsagePercent, true
+		return config.View.OverloadedCPUUsagePercent, true
 	default:
-		return jobNumericFieldValue(*item, key)
+		return jobNumericFieldValue(*item, key, config)
 	}
 }
 
@@ -1859,13 +2828,6 @@ func averageGPUUtilization(values map[string]float64) *float64 {
 	return &average
 }
 
-func jobMetricUserUsable(config jobMetricConfig, kind string, sample PrometheusQueryResult) bool {
-	if kind != "cluster_info" && kind != "cluster_state" {
-		return true
-	}
-	return jobSchedulerInfoUsable(config, kind, sample)
-}
-
 func jobSchedulerInfoUsable(config jobMetricConfig, kind string, sample PrometheusQueryResult) bool {
 	if kind != "cluster_info" && kind != "cluster_state" {
 		return true
@@ -1886,8 +2848,11 @@ func validJobState(config jobMetricConfig, value string) bool {
 }
 
 func defaultJobMonitoringValidStates() map[string]struct{} {
+	if err := syncPlatformVariableConfigProjection(); err != nil {
+		return nil
+	}
 	var variable models.PlatformVariable
-	if err := database.DB.Where("enabled = ? AND key = ?", true, "scheduler.slurm.valid_job_states").First(&variable).Error; err != nil {
+	if err := database.DB.Where("definition_source = ? AND enabled = ? AND key = ?", platformVariableDefinitionSource, true, "scheduler.slurm.valid_job_states").First(&variable).Error; err != nil {
 		return nil
 	}
 	states := configStringList(variable.Config, "values")
@@ -1979,7 +2944,7 @@ func unifiedExporterNodeJobMetricSelector(clusterCode string, user string, node 
 		matchers = append(matchers, `user="`+escapePrometheusLabelValue(user)+`"`)
 	}
 	if node != "" {
-		matchers = append(matchers, `instance=~"`+escapePrometheusLabelValue(node)+`:.*"`)
+		matchers = append(matchers, `instance=~"`+escapePrometheusRegexValue(node)+`:.*"`)
 	}
 	return strings.Join(matchers, ",")
 }
@@ -2009,7 +2974,7 @@ func renderJobMonitoringQuery(query string, clusterCode string, config jobMetric
 		variables["hostname"] = node
 		variables["node"] = node
 		variables["node_matcher"] = config.NodeLabel + `="` + escapePrometheusLabelValue(node) + `"`
-		variables["unified_node_matcher"] = `instance=~"` + escapePrometheusLabelValue(node) + `:.*"`
+		variables["unified_node_matcher"] = `instance=~"` + escapePrometheusRegexValue(node) + `:.*"`
 	} else {
 		variables["hostname"] = ""
 		variables["node"] = ""
@@ -2097,6 +3062,10 @@ func escapePrometheusLabelValue(value string) string {
 	return value
 }
 
+func escapePrometheusRegexValue(value string) string {
+	return escapePrometheusLabelValue(regexp.QuoteMeta(value))
+}
+
 func jobMonitoringCacheKey(clusterID uint, user string, node string, sortBy string, sortOrder string, page int, pageSize int, rateWindow string, querySignature string) string {
 	parts := []string{
 		fmt.Sprintf("ops:jobs:monitoring:v5:%d", clusterID),
@@ -2139,7 +3108,7 @@ func jobMonitoringConfigSignature(config jobMetricConfig) string {
 		parts = append(parts, fmt.Sprintf("support:%s:%s:%s:%v", kind, item.VariableKey, item.Query, item.Labels))
 	}
 	for _, item := range config.TopConfigs {
-		parts = append(parts, fmt.Sprintf("top:%s:%s:%s:%d:%t:%t", item.Key, item.ResponseKey, item.SortBy, item.Limit, item.PositiveOnly, item.Enabled))
+		parts = append(parts, fmt.Sprintf("top:%s:%s:%d:%t:%t", item.Key, item.SortBy, item.Limit, item.PositiveOnly, item.Enabled))
 	}
 	for _, item := range config.SummaryConfigs {
 		parts = append(parts, fmt.Sprintf("summary:%s:%s:%s:%s:%s:%t", item.Key, item.Target, item.Op, item.Field, item.Value, item.Enabled))
@@ -2199,52 +3168,24 @@ func topPositiveJobs(items []JobMonitoringItem, sortBy string, limit int, config
 	return topJobs(filtered, sortBy, limit, config)
 }
 
-func applyJobTopConfigs(response *JobMonitoringResponse, items []JobMonitoringItem, metricConfig jobMetricConfig) {
-	for _, topConfig := range metricConfig.TopConfigs {
-		if !topConfig.Enabled {
-			continue
-		}
-		limit := topConfig.Limit
-		if limit <= 0 {
-			limit = 5
-		}
-		var top []JobMonitoringItem
-		if topConfig.PositiveOnly {
-			top = topPositiveJobs(items, topConfig.SortBy, limit, metricConfig)
-		} else {
-			top = topJobs(items, topConfig.SortBy, limit, metricConfig)
-		}
-		switch topConfig.ResponseKey {
-		case "top_cpu":
-			response.TopCPU = top
-		case "top_memory":
-			response.TopMemory = top
-		case "top_io":
-			response.TopIO = top
-		case "top_gpu":
-			response.TopGPU = top
-		}
-	}
-}
-
 func applyJobSummaryConfigs(summary *JobMonitoringSummary, items []JobMonitoringItem, config jobMetricConfig) {
 	for _, summaryConfig := range config.SummaryConfigs {
 		if !summaryConfig.Enabled {
 			continue
 		}
-		value := evaluateJobSummaryValue(items, summaryConfig)
+		value := evaluateJobSummaryValue(items, summaryConfig, config)
 		setJobSummaryValue(summary, summaryConfig.Target, value)
 	}
 }
 
-func evaluateJobSummaryValue(items []JobMonitoringItem, config JobMonitoringSummaryConfig) float64 {
-	switch strings.ToLower(strings.TrimSpace(config.Op)) {
+func evaluateJobSummaryValue(items []JobMonitoringItem, summaryConfig JobMonitoringSummaryConfig, config jobMetricConfig) float64 {
+	switch strings.ToLower(strings.TrimSpace(summaryConfig.Op)) {
 	case "count":
 		return float64(len(items))
 	case "sum":
 		total := 0.0
 		for _, item := range items {
-			if value := jobNumericSortValue(item, config.Field); value >= 0 {
+			if value := jobNumericSortValue(item, summaryConfig.Field, config); value >= 0 {
 				total += value
 			}
 		}
@@ -2252,13 +3193,13 @@ func evaluateJobSummaryValue(items []JobMonitoringItem, config JobMonitoringSumm
 	case "unique_count":
 		values := map[string]struct{}{}
 		for _, item := range items {
-			collectJobSummaryUniqueValues(values, item, config.Field)
+			collectJobSummaryUniqueValues(values, item, summaryConfig.Field, config)
 		}
 		return float64(len(values))
 	case "count_eq":
 		total := 0
 		for _, item := range items {
-			if strings.EqualFold(jobStringValue(item, config.Field), config.Value) {
+			if strings.EqualFold(jobStringValue(item, summaryConfig.Field, config), summaryConfig.Value) {
 				total++
 			}
 		}
@@ -2266,7 +3207,7 @@ func evaluateJobSummaryValue(items []JobMonitoringItem, config JobMonitoringSumm
 	case "count_false":
 		total := 0
 		for _, item := range items {
-			if value, ok := jobBoolValue(item, config.Field); ok && !value {
+			if value, ok := jobBoolValue(item, summaryConfig.Field, config); ok && !value {
 				total++
 			}
 		}
@@ -2274,7 +3215,7 @@ func evaluateJobSummaryValue(items []JobMonitoringItem, config JobMonitoringSumm
 	case "count_missing":
 		total := 0
 		for _, item := range items {
-			if jobFieldMissing(item, config.Field) {
+			if jobFieldMissing(item, summaryConfig.Field, config) {
 				total++
 			}
 		}
@@ -2314,61 +3255,78 @@ func jobMonitoringSummaryField(summary *JobMonitoringSummary, jsonField string) 
 	return reflect.Value{}
 }
 
-func collectJobSummaryUniqueValues(values map[string]struct{}, item JobMonitoringItem, field string) {
-	structField := jobMonitoringItemValueField(reflect.ValueOf(item), field)
-	if !structField.IsValid() {
+func collectJobSummaryUniqueValues(values map[string]struct{}, item JobMonitoringItem, field string, config jobMetricConfig) {
+	value, ok := jobMonitoringValue(item, config, field)
+	if !ok || value == nil {
 		return
 	}
-	switch structField.Kind() {
-	case reflect.String:
-		if value := strings.TrimSpace(structField.String()); value != "" {
-			values[value] = struct{}{}
-		}
-	case reflect.Slice:
-		for i := 0; i < structField.Len(); i++ {
-			if value := strings.TrimSpace(fmt.Sprint(structField.Index(i).Interface())); value != "" {
+	switch typed := value.(type) {
+	case []string:
+		for _, item := range typed {
+			if value := strings.TrimSpace(item); value != "" {
 				values[value] = struct{}{}
 			}
 		}
+	case []any:
+		for _, item := range typed {
+			if value := strings.TrimSpace(fmt.Sprint(item)); value != "" {
+				values[value] = struct{}{}
+			}
+		}
+	default:
+		if value := strings.TrimSpace(fmt.Sprint(typed)); value != "" {
+			values[value] = struct{}{}
+		}
 	}
 }
 
-func jobStringValue(item JobMonitoringItem, field string) string {
-	structField := jobMonitoringItemValueField(reflect.ValueOf(item), field)
-	if !structField.IsValid() {
+func jobStringValue(item JobMonitoringItem, field string, config jobMetricConfig) string {
+	value, ok := jobMonitoringValue(item, config, field)
+	if !ok || value == nil {
 		return ""
 	}
-	if structField.Kind() == reflect.String {
-		return strings.TrimSpace(structField.String())
+	switch typed := value.(type) {
+	case string:
+		return strings.TrimSpace(typed)
+	default:
+		return strings.TrimSpace(fmt.Sprint(typed))
 	}
-	return strings.TrimSpace(fmt.Sprint(structField.Interface()))
 }
 
-func jobBoolValue(item JobMonitoringItem, field string) (bool, bool) {
-	structField := jobMonitoringItemValueField(reflect.ValueOf(item), field)
-	if !structField.IsValid() || structField.Kind() != reflect.Bool {
+func jobBoolValue(item JobMonitoringItem, field string, config jobMetricConfig) (bool, bool) {
+	value, ok := jobMonitoringValue(item, config, field)
+	if !ok || value == nil {
 		return false, false
 	}
-	return structField.Bool(), true
+	switch typed := value.(type) {
+	case bool:
+		return typed, true
+	case string:
+		parsed, err := strconv.ParseBool(strings.TrimSpace(typed))
+		return parsed, err == nil
+	default:
+		return false, false
+	}
 }
 
-func jobFieldMissing(item JobMonitoringItem, field string) bool {
-	structField := jobMonitoringItemValueField(reflect.ValueOf(item), field)
-	if !structField.IsValid() {
+func jobFieldMissing(item JobMonitoringItem, field string, config jobMetricConfig) bool {
+	value, ok := jobMonitoringValue(item, config, field)
+	if !ok || value == nil {
 		return true
 	}
-	switch structField.Kind() {
-	case reflect.Pointer:
-		return structField.IsNil()
-	case reflect.String:
-		return strings.TrimSpace(structField.String()) == ""
-	case reflect.Slice:
-		return structField.Len() == 0
-	case reflect.Float64:
-		return structField.Float() <= 0
-	case reflect.Bool:
-		return !structField.Bool()
+	switch typed := value.(type) {
+	case string:
+		return strings.TrimSpace(typed) == ""
+	case []string:
+		return len(typed) == 0
+	case []any:
+		return len(typed) == 0
+	case bool:
+		return !typed
 	default:
+		if number, ok := jobMonitoringNumericValue(item, config, field); ok {
+			return number <= 0
+		}
 		return false
 	}
 }
@@ -2384,83 +3342,67 @@ func jobSortValue(item JobMonitoringItem, sortBy string, config jobMetricConfig)
 	case "cpu_usage":
 		return jobSortValue(item, "cpu_usage_percent", config)
 	case "allocated_cpu":
-		return jobNumericSortValue(item, "allocated_cpu")
+		return jobNumericSortValue(item, "allocated_cpu", config)
 	case "memory":
-		return jobNumericSortValue(item, "memory")
+		return jobNumericSortValue(item, "memory", config)
 	case "allocated_memory":
-		return jobNumericSortValue(item, "allocated_memory")
+		return jobNumericSortValue(item, "allocated_memory", config)
 	case "read":
-		return jobNumericSortValue(item, "read_bps")
+		return jobNumericSortValue(item, "read_bps", config)
 	case "write":
-		return jobNumericSortValue(item, "write_bps")
+		return jobNumericSortValue(item, "write_bps", config)
 	case "io":
-		return jobNumericSortValue(item, "read_bps") + jobNumericSortValue(item, "write_bps")
+		return jobNumericSortValue(item, "read_bps", config) + jobNumericSortValue(item, "write_bps", config)
 	case "processes":
-		return jobNumericSortValue(item, "processes")
+		return jobNumericSortValue(item, "processes", config)
 	case "allocated_gpu":
-		return jobNumericSortValue(item, "allocated_gpu")
+		return jobNumericSortValue(item, "allocated_gpu", config)
 	case "gpu_memory":
-		return jobNumericSortValue(item, "gpu_memory")
+		return jobNumericSortValue(item, "gpu_memory", config)
 	case "gpu_processes":
-		return jobNumericSortValue(item, "gpu_processes")
+		return jobNumericSortValue(item, "gpu_processes", config)
 	case "gpu_usage":
 		return jobSortValue(item, "gpu_usage_percent", config)
 	case "submit_time":
-		return jobNumericSortValue(item, "submit_time")
+		return jobNumericSortValue(item, "submit_time", config)
 	case "start_time":
-		return jobNumericSortValue(item, "start_time")
+		return jobNumericSortValue(item, "start_time", config)
 	case "elapsed_seconds":
-		return jobNumericSortValue(item, "elapsed_seconds")
+		return jobNumericSortValue(item, "elapsed_seconds", config)
 	case "queue_seconds":
-		return jobNumericSortValue(item, "queue_seconds")
+		return jobNumericSortValue(item, "queue_seconds", config)
 	case "time_limit_seconds":
-		return jobNumericSortValue(item, "time_limit_seconds")
+		return jobNumericSortValue(item, "time_limit_seconds", config)
 	case "time_left_seconds":
-		return jobNumericSortValue(item, "time_left_seconds")
+		return jobNumericSortValue(item, "time_left_seconds", config)
 	default:
-		return jobNumericSortValue(item, "cpu")
+		return jobNumericSortValue(item, "cpu", config)
 	}
 }
 
 func jobConfiguredSortValue(item JobMonitoringItem, definition JobMonitoringFieldDefinition, config jobMetricConfig) (float64, bool) {
 	if expression := strings.TrimSpace(definition.SortExpression); expression != "" {
-		value, err := evalNumericExpression(expression, jobDerivedNumericValues(&item, config.View))
+		value, err := evalNumericExpression(expression, jobDerivedNumericValues(&item, config))
 		return value, err == nil && isFiniteFloat(value)
 	}
 	if field := strings.TrimSpace(definition.SortField); field != "" {
-		return jobNumericFieldValue(item, field)
+		return jobNumericFieldValue(item, field, config)
 	}
-	return jobNumericFieldValue(item, definition.Field)
+	if value, ok := jobNumericFieldValue(item, definition.Key, config); ok {
+		return value, true
+	}
+	return jobNumericFieldValue(item, definition.Field, config)
 }
 
-func jobNumericSortValue(item JobMonitoringItem, field string) float64 {
-	if value, ok := jobNumericFieldValue(item, field); ok {
+func jobNumericSortValue(item JobMonitoringItem, field string, config jobMetricConfig) float64 {
+	if value, ok := jobNumericFieldValue(item, field, config); ok {
 		return value
 	}
 	return -1
 }
 
-func jobNumericFieldValue(item JobMonitoringItem, field string) (float64, bool) {
-	value := reflect.ValueOf(item)
-	structField := jobMonitoringItemValueField(value, field)
-	if !structField.IsValid() {
-		return 0, false
-	}
-	switch structField.Kind() {
-	case reflect.Float64:
-		return structField.Float(), true
-	case reflect.Pointer:
-		if structField.IsNil() {
-			return 0, false
-		}
-		if structField.Type() == reflect.TypeOf((*time.Time)(nil)) {
-			return float64(structField.Interface().(*time.Time).Unix()), true
-		}
-		if structField.Type().Elem().Kind() == reflect.Float64 {
-			return structField.Elem().Float(), true
-		}
-	}
-	return 0, false
+func jobNumericFieldValue(item JobMonitoringItem, field string, config jobMetricConfig) (float64, bool) {
+	return jobMonitoringNumericValue(item, config, field)
 }
 
 func configBool(config map[string]any, key string, fallback bool) bool {
@@ -2498,6 +3440,32 @@ func configText(config map[string]any, key string) string {
 		return strings.TrimSpace(typed)
 	default:
 		return strings.TrimSpace(fmt.Sprint(typed))
+	}
+}
+
+func configInteger(config map[string]any, key string, fallback int) int {
+	if config == nil {
+		return fallback
+	}
+	value, ok := config[key]
+	if !ok || value == nil {
+		return fallback
+	}
+	switch typed := value.(type) {
+	case int:
+		return typed
+	case int64:
+		return int(typed)
+	case float64:
+		return int(typed)
+	case string:
+		parsed, err := strconv.Atoi(strings.TrimSpace(typed))
+		if err != nil {
+			return fallback
+		}
+		return parsed
+	default:
+		return fallback
 	}
 }
 

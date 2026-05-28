@@ -659,12 +659,15 @@ func monitoringRangeDataSource(c *gin.Context) (models.DataSource, models.JSONB,
 	}
 
 	if raw := strings.TrimSpace(c.Query("data_source_id")); raw != "" {
+		if err := syncDataSourceConfigProjection(); err != nil {
+			return models.DataSource{}, models.JSONB{}, nil, nil, err
+		}
 		id, err := strconv.ParseUint(raw, 10, 64)
 		if err != nil || id == 0 {
 			return models.DataSource{}, models.JSONB{}, nil, nil, errInvalidQuery("invalid data_source_id")
 		}
 		var dataSource models.DataSource
-		if err := database.DB.Where("id = ?", uint(id)).First(&dataSource).Error; err != nil {
+		if err := database.DB.Where("definition_source = ? AND id = ?", dataSourceDefinitionSource, uint(id)).First(&dataSource).Error; err != nil {
 			return models.DataSource{}, models.JSONB{}, nil, nil, errInvalidQuery("data source not found")
 		}
 		return dataSource, dataSource.Config, nil, nil, nil

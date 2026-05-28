@@ -8,62 +8,37 @@
         <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
       </div>
       <div class="toolbar-right">
+        <el-button @click="openTemplateCreate">新建模板</el-button>
+        <el-button :disabled="!currentTemplate" @click="openTemplateEdit">编辑模板</el-button>
+        <el-button :disabled="!currentTemplate" @click="openBindingCreate">新建绑定</el-button>
+        <el-button type="danger" :disabled="!currentTemplate" @click="removeCurrentTemplate">删除模板</el-button>
         <el-button type="primary" :loading="saving" :disabled="!currentTemplate" @click="saveConfig">保存配置</el-button>
       </div>
     </div>
 
     <div class="panel-body">
       <el-empty v-if="!currentTemplate" description="暂无作业监控模板" />
-      <el-tabs v-else v-model="editorMode" class="config-tabs" @tab-change="handleEditorTabChange">
-        <el-tab-pane label="可视化配置" name="visual">
+      <el-tabs v-else v-model="pageTab" class="config-tabs">
+        <el-tab-pane label="视图配置" name="config">
+          <el-tabs v-model="editorMode" class="config-tabs" @tab-change="handleEditorTabChange">
+            <el-tab-pane label="可视化配置" name="visual">
           <div class="job-config">
-            <div class="form-grid">
-              <el-form-item label="疑似闲置阈值">
-                <el-input-number v-model="config.idle_cpu_usage_percent" :min="0" :max="100" :step="1" controls-position="right" @change="syncVisualToJSON" />
-                <span class="unit-text">% CPU 申请量</span>
-              </el-form-item>
-              <el-form-item label="疑似超额阈值">
-                <el-input-number v-model="config.overloaded_cpu_usage_percent" :min="100" :max="1000" :step="10" controls-position="right" @change="syncVisualToJSON" />
-                <span class="unit-text">% CPU 申请量</span>
-              </el-form-item>
-            </div>
-
-            <div class="template-help">
-              <div class="help-block">
-                <div class="help-title">模板语法</div>
-                <div class="help-text">
-                  使用 <code v-pre>{{ field }}</code> 引用字段，使用 <code v-pre>{{ field|formatter }}</code> 套用格式化方式，例如 <code v-pre>{{ cpu|cores }}</code> 表示把 CPU 使用核数按“核数”格式显示。
-                </div>
-              </div>
-              <div class="help-block">
-                <div class="help-title">悬浮提示变量</div>
-                <div class="help-text">
-                  “悬浮提示模板”引用的是“悬浮变量配置”里的 <code>name</code>，每个变量通过 <code>source</code> 指向作业字段；派生字段模板则直接引用作业字段。
-                </div>
-              </div>
-              <div class="help-block help-block-wide">
-                <div class="help-title">可用字段</div>
-                <div class="help-tags">
-                  <el-tag v-for="item in knownColumnOptions" :key="item.key" size="small" effect="plain">{{ item.key }} / {{ item.title }}</el-tag>
-                </div>
-              </div>
-              <div class="help-block help-block-wide">
-                <div class="help-title">可用格式化器</div>
-                <div class="help-tags">
-                  <el-tag v-for="item in formatterOptions" :key="item.key" size="small" effect="plain" type="info">{{ item.key }} / {{ item.title }}</el-tag>
-                </div>
-              </div>
-            </div>
-
             <el-tabs v-model="activeConfigTab" class="config-subtabs" stretch @tab-click="rememberConfigScroll" @tab-change="restoreConfigScroll">
               <el-tab-pane label="展示字段" name="columns">
                 <div class="section-header">
-                  <span>字段与悬浮提示</span>
+                  <span>字段变量与显示设置</span>
                   <div class="section-actions">
-                    <el-button size="small" type="primary" @click="addColumn">新增字段</el-button>
+                    <el-button size="small" type="primary" @click="addColumn">添加变量列</el-button>
                     <el-button size="small" @click="restoreDefaultColumns">恢复默认字段</el-button>
                   </div>
                 </div>
+                <el-alert
+                  title="此处只配置作业监控页面展示哪些平台变量。查询、聚合、派生和健康规则请在平台变量中维护。"
+                  type="info"
+                  show-icon
+                  :closable="false"
+                  class="section-alert"
+                />
                 <div class="table-scroll">
                   <el-table ref="columnTableRef" :data="config.columns" border size="small" class="config-table column-table">
                   <el-table-column prop="enabled" label="显示" width="82" fixed="left">
@@ -82,9 +57,22 @@
                   <el-table-column prop="tooltip_template" label="悬浮提示模板" width="280">
                     <template #default="{ row }"><el-input v-model="row.tooltip_template" placeholder="例如 {{items}}" @input="syncVisualToJSON" /></template>
                   </el-table-column>
-                  <el-table-column prop="tooltip_variables_text" label="悬浮变量配置" min-width="520">
+                  <el-table-column label="悬浮变量" min-width="520">
                     <template #default="{ row }">
-                      <el-input v-model="row.tooltip_variables_text" type="textarea" :autosize="{ minRows: 2, maxRows: 6 }" @input="syncVisualToJSON" />
+                      <div class="tooltip-variable-editor">
+                        <div v-for="(variable, variableIndex) in row.tooltip_variables" :key="variableIndex" class="tooltip-variable-row">
+                          <el-input v-model="variable.name" size="small" placeholder="占位名" @input="syncTooltipVariables(row)" />
+                          <el-select v-model="variable.source" size="small" filterable placeholder="字段" @change="syncTooltipVariables(row)">
+                            <el-option v-for="item in knownColumnOptions" :key="item.key" :label="`${item.title} / ${item.key}`" :value="item.key" />
+                          </el-select>
+                          <el-select v-model="variable.format" size="small" clearable placeholder="格式" @change="syncTooltipVariables(row)">
+                            <el-option v-for="item in formatterOptions" :key="item.key" :label="item.title" :value="item.key" />
+                          </el-select>
+                          <el-input v-model="variable.join" size="small" placeholder="分隔符" @input="syncTooltipVariables(row)" />
+                          <el-button size="small" type="danger" @click="removeTooltipVariable(row, variableIndex)">删除</el-button>
+                        </div>
+                        <el-button size="small" @click="addTooltipVariable(row)">新增悬浮变量</el-button>
+                      </div>
                     </template>
                   </el-table-column>
                   <el-table-column label="操作" width="88" fixed="right">
@@ -93,136 +81,124 @@
                   </el-table>
                 </div>
               </el-tab-pane>
-              <el-tab-pane v-if="false" label="派生字段" name="derived">
-                <div class="section-header">
-                  <span>规则生成字段</span>
-                  <div class="section-actions">
-                    <el-button size="small" type="primary" @click="addDerivedField">新增派生字段</el-button>
-                    <el-button size="small" @click="restoreDefaultDerivedFields">恢复默认派生字段</el-button>
-                  </div>
-                </div>
-                <div class="table-scroll">
-                  <el-table :data="config.derived_fields" border size="small" row-key="key" class="config-table derived-table" :fit="false">
-                  <el-table-column prop="key" label="字段" width="180" fixed="left">
-                    <template #default="{ row }"><el-input v-model="row.key" @input="syncVisualToJSON" /></template>
-                  </el-table-column>
-                  <el-table-column prop="title" label="名称" width="180">
-                    <template #default="{ row }"><el-input v-model="row.title" @input="syncVisualToJSON" /></template>
-                  </el-table-column>
-                  <el-table-column prop="type" label="类型" width="130">
-                    <template #default="{ row }">
-                      <el-select v-model="row.type" class="full-width" @change="syncVisualToJSON">
-                        <el-option label="条件" value="condition" />
-                        <el-option label="模板" value="template" />
-                      </el-select>
-                    </template>
-                  </el-table-column>
-                  <el-table-column prop="template" label="模板" width="340">
-                    <template #default="{ row }"><el-input v-model="row.template" @input="syncVisualToJSON" /></template>
-                  </el-table-column>
-                  <el-table-column prop="default_value" label="默认值" width="320">
-                    <template #default="{ row }"><el-input v-model="row.default_value" @input="syncVisualToJSON" /></template>
-                  </el-table-column>
-                  <el-table-column prop="rules_text" label="规则 JSON" width="520">
-                    <template #default="{ row }">
-                      <el-input v-model="row.rules_text" type="textarea" :autosize="{ minRows: 2, maxRows: 8 }" @input="syncVisualToJSON" />
-                    </template>
-                  </el-table-column>
-                  <el-table-column label="操作" width="88" fixed="right">
-                    <template #default="{ $index }"><el-button size="small" type="danger" @click="removeDerivedField($index)">删除</el-button></template>
-                  </el-table-column>
-                  </el-table>
-                </div>
-              </el-tab-pane>
-              <el-tab-pane label="查询变量" name="queries">
-                <div class="section-header">
-                  <span>作业数据来源</span>
-                  <div class="section-actions">
-                    <el-button size="small" type="primary" @click="addQuery">新增查询</el-button>
-                    <el-button size="small" @click="restoreDefaultQueries">恢复默认查询</el-button>
-                  </div>
-                </div>
-                <div class="table-scroll">
-                  <el-table ref="queryTableRef" :data="config.queries" border size="small" row-key="kind" class="config-table query-table" :fit="false">
-                  <el-table-column prop="enabled" label="启用" width="78" fixed="left">
-                    <template #default="{ row }"><el-switch v-model="row.enabled" @change="syncVisualToJSON" /></template>
-                  </el-table-column>
-                  <el-table-column prop="variable_key" label="平台变量" width="300">
-                    <template #default="{ row }">
-                      <el-select v-model="row.variable_key" filterable class="full-width" @change="applyQueryVariable(row)">
-                        <el-option v-for="item in knownQueryKinds" :key="item.variable.key" :label="`${item.variable.name}（${item.variable.key}）`" :value="item.variable.key" />
-                      </el-select>
-                    </template>
-                  </el-table-column>
-                  <el-table-column prop="kind" label="处理器" width="220">
-                    <template #default="{ row }">{{ row.kind || '-' }}</template>
-                  </el-table-column>
-                  <el-table-column prop="title" label="名称" width="190">
-                    <template #default="{ row }">{{ row.title || '-' }}</template>
-                  </el-table-column>
-                  <el-table-column prop="query" label="查询语句" width="560">
-                    <template #default="{ row }"><span class="readonly-code">{{ row.query || '-' }}</span></template>
-                  </el-table-column>
-                  <el-table-column prop="description" label="说明" width="260">
-                    <template #default="{ row }">{{ row.description || '-' }}</template>
-                  </el-table-column>
-                  <el-table-column label="操作" width="88" fixed="right">
-                    <template #default="{ $index }"><el-button size="small" type="danger" @click="removeQuery($index)">删除</el-button></template>
-                  </el-table-column>
-                  </el-table>
-                </div>
-              </el-tab-pane>
-              <el-tab-pane label="聚合规则" name="aggregation">
-                <div class="section-header">
-                  <span>查询结果如何合并成作业</span>
-                  <div class="section-actions">
-                    <el-button size="small" type="primary" @click="addAggregationRule">新增规则</el-button>
-                    <el-button size="small" @click="restoreDefaultAggregationRules">恢复默认规则</el-button>
-                  </div>
-                </div>
-                <div class="table-scroll">
-                  <el-table ref="aggregationTableRef" :data="config.aggregation_rules" border size="small" row-key="kind" class="config-table aggregation-table" :fit="false">
-                  <el-table-column prop="variable_key" label="规则变量" width="300" fixed="left">
-                    <template #default="{ row }">
-                      <el-select v-model="row.variable_key" filterable class="full-width" @change="applyAggregationVariable(row)">
-                        <el-option v-for="item in knownAggregationKinds" :key="item.variable.key" :label="`${item.variable.name}（${item.variable.key}）`" :value="item.variable.key" />
-                      </el-select>
-                    </template>
-                  </el-table-column>
-                  <el-table-column prop="kind" label="Kind" width="180">
-                    <template #default="{ row }">{{ row.kind || '-' }}</template>
-                  </el-table-column>
-                  <el-table-column prop="title" label="名称" width="220">
-                    <template #default="{ row }">{{ row.title || '-' }}</template>
-                  </el-table-column>
-                  <el-table-column prop="actions_text" label="动作配置" width="640">
-                    <template #default="{ row }"><span class="readonly-code">{{ row.actions_text || '[]' }}</span></template>
-                  </el-table-column>
-                  <el-table-column prop="description" label="说明" width="280">
-                    <template #default="{ row }">{{ row.description || '-' }}</template>
-                  </el-table-column>
-                  <el-table-column label="操作" width="88" fixed="right">
-                    <template #default="{ $index }"><el-button size="small" type="danger" @click="removeAggregationRule($index)">删除</el-button></template>
-                  </el-table-column>
-                  </el-table>
-                </div>
-              </el-tab-pane>
             </el-tabs>
           </div>
+            </el-tab-pane>
+            <el-tab-pane label="JSON" name="json">
+              <el-input v-model="configText" type="textarea" :rows="22" @change="syncJSONToVisual" />
+            </el-tab-pane>
+          </el-tabs>
         </el-tab-pane>
-        <el-tab-pane label="JSON" name="json">
-          <el-input v-model="configText" type="textarea" :rows="22" @change="syncJSONToVisual" />
+        <el-tab-pane label="绑定" name="bindings">
+          <div class="section-header">
+            <span>作业监控模板绑定</span>
+            <div class="section-actions">
+              <el-button size="small" type="primary" @click="openBindingCreate">新建绑定</el-button>
+            </div>
+          </div>
+          <el-table :data="bindings" v-loading="loading" border>
+            <el-table-column label="模板" min-width="190" sortable :sort-method="bindingTemplateSortMethod">
+              <template #default="{ row }">{{ row.template?.name || row.template_id }}</template>
+            </el-table-column>
+            <el-table-column prop="target_type" label="范围" width="110" sortable />
+            <el-table-column label="目标" min-width="180" sortable :sort-method="bindingTargetSortMethod">
+              <template #default="{ row }">{{ bindingTarget(row) }}</template>
+            </el-table-column>
+            <el-table-column prop="priority" label="优先级" width="90" sortable />
+            <el-table-column prop="enabled" label="状态" width="90" sortable>
+              <template #default="{ row }">
+                <el-tag :type="row.enabled ? 'success' : 'info'">{{ row.enabled ? '启用' : '停用' }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="170" fixed="right">
+              <template #default="{ row }">
+                <el-button size="small" @click="openBindingEdit(row)">编辑</el-button>
+                <el-button size="small" type="danger" @click="removeBinding(row)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
         </el-tab-pane>
       </el-tabs>
     </div>
+
+    <el-dialog v-model="templateDialogVisible" :title="editingTemplate ? '编辑作业监控模板' : '新建作业监控模板'" width="640px">
+      <el-form label-width="90px">
+        <el-form-item label="名称"><el-input v-model="templateForm.name" /></el-form-item>
+        <el-form-item label="说明"><el-input v-model="templateForm.description" /></el-form-item>
+        <el-form-item label="启用"><el-switch v-model="templateForm.enabled" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="templateDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="saveTemplateMeta">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="bindingDialogVisible" :title="editingBinding ? '编辑绑定' : '新建绑定'" width="760px">
+      <el-form label-width="100px" class="template-form">
+        <div class="form-grid binding-form-grid">
+          <el-form-item label="模板">
+            <el-select v-model="bindingForm.template_key" class="full-width" filterable>
+              <el-option v-for="item in templates" :key="item.id" :label="item.name" :value="item.definition_key || item.name" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="范围">
+            <el-select v-model="bindingForm.target_type" class="full-width">
+              <el-option label="全局" value="global" />
+              <el-option label="集群" value="cluster" />
+              <el-option label="角色" value="role" />
+              <el-option label="节点" value="node" />
+              <el-option label="标签选择器" value="label" />
+            </el-select>
+          </el-form-item>
+          <el-form-item v-if="bindingForm.target_type === 'cluster' || bindingForm.target_type === 'label'" label="集群">
+            <el-select v-model="bindingForm.cluster_code" class="full-width" clearable>
+              <el-option v-for="cluster in clusters" :key="cluster.id" :label="cluster.name" :value="cluster.code" />
+            </el-select>
+          </el-form-item>
+          <el-form-item v-if="bindingForm.target_type === 'role'" label="角色">
+            <el-input v-model="bindingForm.role" placeholder="例如 gnode / cnode / io" />
+          </el-form-item>
+          <el-form-item v-if="bindingForm.target_type === 'node'" label="节点">
+            <el-select v-model="bindingForm.node_hostname" class="full-width" filterable remote clearable :remote-method="searchNodes" :loading="nodesLoading">
+              <el-option v-for="node in nodes" :key="node.id" :label="`${node.cluster?.name || node.cluster_id} / ${node.hostname}`" :value="node.hostname" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="优先级">
+            <el-input-number v-model="bindingForm.priority" :min="1" :max="10000" controls-position="right" />
+          </el-form-item>
+          <el-form-item label="启用"><el-switch v-model="bindingForm.enabled" /></el-form-item>
+        </div>
+        <el-form-item v-if="bindingForm.target_type === 'label'" label="选择器">
+          <el-input v-model="selectorText" type="textarea" :rows="5" placeholder='{"role":"gnode"}' />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="bindingDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="saveBinding">保存</el-button>
+      </template>
+    </el-dialog>
   </section>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
-import { ElMessage, type TableInstance } from 'element-plus'
+import { ElMessage, ElMessageBox, type TableInstance } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
-import { getMetricTemplates, updateMetricTemplate, type MetricTemplateItem } from '../api/metricTemplates'
+import { getClusters, getNodes, type ClusterItem, type NodeItem } from '../api/assets'
+import {
+  createMetricTemplate,
+  createMetricTemplateBinding,
+  deleteMetricTemplate,
+  deleteMetricTemplateBinding,
+  getMetricTemplateBindings,
+  getMetricTemplates,
+  updateMetricTemplate,
+  updateMetricTemplateBinding,
+  type MetricTemplateBindingItem,
+  type MetricTemplateBindingPayload,
+  type MetricTemplateItem,
+  type MetricTemplatePayload,
+} from '../api/metricTemplates'
 import { getPlatformVariables, type PlatformVariableItem } from '../api/platformVariables'
 
 interface JobColumnConfig {
@@ -243,66 +219,18 @@ interface TooltipVariableConfig {
   join?: string
 }
 
-interface JobQueryConfig {
-  kind: string
-  variable_key?: string
-  title: string
-  query: string
-  enabled: boolean
-  description?: string
-}
-
-interface AggregationActionConfig {
-  op: string
-  target?: string
-  label?: string
-  value?: string
-  source?: string
-  accuracy?: string
-}
-
-interface AggregationRuleConfig {
-  kind: string
-  variable_key?: string
-  title: string
-  description?: string
-  actions: AggregationActionConfig[]
-  actions_text: string
-}
-
-interface DerivedRuleConfig {
-  field?: string
-  operator?: string
-  value?: string
-  result?: string
-  template?: string
-  skip?: boolean
-}
-
-interface DerivedFieldConfig {
-  key: string
-  title?: string
-  type: string
-  expression?: string
-  template?: string
-  default_value?: string
-  rules: DerivedRuleConfig[]
-  rules_text: string
-}
-
 interface JobConfig {
-  idle_cpu_usage_percent: number
-  overloaded_cpu_usage_percent: number
   show_unbounded_memory: boolean
   columns: JobColumnConfig[]
-  queries: JobQueryConfig[]
-  aggregation_rules: AggregationRuleConfig[]
-  derived_fields: DerivedFieldConfig[]
 }
 
 const loading = ref(false)
 const saving = ref(false)
 const templates = ref<MetricTemplateItem[]>([])
+const bindings = ref<MetricTemplateBindingItem[]>([])
+const clusters = ref<ClusterItem[]>([])
+const nodes = ref<NodeItem[]>([])
+const nodesLoading = ref(false)
 const selectedTemplateID = ref<number>()
 const platformVariables = ref<PlatformVariableItem[]>([])
 const formatterOptions = [
@@ -316,12 +244,35 @@ const formatterOptions = [
   { key: 'duration', title: '秒数时长' },
 ]
 const configText = ref('')
+const pageTab = ref<'config' | 'bindings'>('config')
 const editorMode = ref<'visual' | 'json'>('visual')
-const activeConfigTab = ref<'columns' | 'derived' | 'queries' | 'aggregation'>('columns')
+const activeConfigTab = ref<'columns'>('columns')
 const configTabScrollTop = ref(0)
 const columnTableRef = ref<TableInstance>()
-const queryTableRef = ref<TableInstance>()
-const aggregationTableRef = ref<TableInstance>()
+const templateDialogVisible = ref(false)
+const bindingDialogVisible = ref(false)
+const editingTemplate = ref<MetricTemplateItem | null>(null)
+const editingBinding = ref<MetricTemplateBindingItem | null>(null)
+const selectorText = ref('{}')
+
+const templateForm = reactive<MetricTemplatePayload>({
+  name: '',
+  type: 'job_panel',
+  enabled: true,
+  config: {},
+  description: '',
+})
+
+const bindingForm = reactive<MetricTemplateBindingPayload>({
+  template_key: '',
+  target_type: 'cluster',
+  cluster_code: undefined,
+  node_hostname: undefined,
+  role: '',
+  selector: {},
+  priority: 100,
+  enabled: true,
+})
 
 const currentTemplate = computed(() => templates.value.find((item) => item.id === selectedTemplateID.value))
 const knownColumnOptions = computed(() =>
@@ -329,35 +280,6 @@ const knownColumnOptions = computed(() =>
     .filter((item) => item.scope_type === 'job' && item.source_type === 'job_monitoring' && typeof item.config?.field === 'string' && !item.config?.query && !Array.isArray(item.config?.actions) && item.config?.derived_field !== true && item.config?.derived_field !== 'true')
     .sort((left, right) => variableDisplayOrder(left) - variableDisplayOrder(right))
     .map((item) => ({ key: String(item.config?.field || item.key), title: item.name, variable: item })),
-)
-const knownQueryVariables = computed(() =>
-  platformVariables.value
-    .filter((item) => item.config?.display_section === 'job_query' && typeof item.config?.query === 'string' && item.config.query.trim())
-    .sort((left, right) => variableDisplayOrder(left) - variableDisplayOrder(right)),
-)
-const knownQueryKinds = computed<Array<{ kind: string; title: string; variable: PlatformVariableItem }>>(() =>
-  knownQueryVariables.value.map((item) => ({
-    kind: String(item.config?.kind || item.key),
-    title: item.name,
-    variable: item,
-  })),
-)
-const knownAggregationVariables = computed(() =>
-  platformVariables.value
-    .filter((item) => item.config?.display_section === 'job_aggregation' && Array.isArray(item.config?.actions))
-    .sort((left, right) => variableDisplayOrder(left) - variableDisplayOrder(right)),
-)
-const knownAggregationKinds = computed<Array<{ kind: string; title: string; variable: PlatformVariableItem }>>(() =>
-  knownAggregationVariables.value.map((item) => ({
-    kind: String(item.config?.kind || item.key),
-    title: item.name,
-    variable: item,
-  })),
-)
-const knownDerivedVariables = computed(() =>
-  platformVariables.value
-    .filter((item) => item.config?.derived_field === 'true' || item.config?.derived_field === true)
-    .sort((left, right) => variableDisplayOrder(left) - variableDisplayOrder(right)),
 )
 const config = reactive<JobConfig>(emptyConfig())
 
@@ -369,15 +291,21 @@ function variableDisplayOrder(variable: PlatformVariableItem) {
 async function loadData() {
   loading.value = true
   try {
-    const [templateRes, variableRes] = await Promise.all([
+    const [templateRes, bindingRes, clusterRes, nodeRes, variableRes] = await Promise.all([
       getMetricTemplates({ page: 1, page_size: 100, type: 'job_panel' }),
+      getMetricTemplateBindings({ page: 1, page_size: 100, type: 'job_panel' }),
+      getClusters({ page: 1, page_size: 100 }),
+      getNodes({ page: 1, page_size: 100, sort_by: 'hostname', sort_order: 'asc' }),
       getPlatformVariables({ page: 1, page_size: 500, source_type: 'job_monitoring', enabled: true }),
     ])
     const response = templateRes
     platformVariables.value = variableRes.items
     templates.value = response.items
+    bindings.value = bindingRes.items
+    clusters.value = clusterRes.items
+    nodes.value = nodeRes.items
     if (!selectedTemplateID.value || !templates.value.some((item) => item.id === selectedTemplateID.value)) {
-      selectedTemplateID.value = templates.value[0]?.id
+      selectedTemplateID.value = templates.value.find((item) => item.config?.job_monitoring)?.id || templates.value[0]?.id
     }
     loadTemplateConfig()
   } catch {
@@ -420,6 +348,162 @@ async function saveConfig() {
   }
 }
 
+function openTemplateCreate() {
+  editingTemplate.value = null
+  const nextConfig = serializedConfig()
+  Object.assign(templateForm, {
+    name: `作业监控模板 ${templates.value.length + 1}`,
+    type: 'job_panel',
+    enabled: true,
+    description: '',
+    config: { job_monitoring: nextConfig },
+  })
+  templateDialogVisible.value = true
+}
+
+function openTemplateEdit() {
+  const template = currentTemplate.value
+  if (!template) return
+  editingTemplate.value = template
+  Object.assign(templateForm, {
+    name: template.name,
+    type: 'job_panel',
+    enabled: template.enabled,
+    description: template.description,
+    config: template.config || { job_monitoring: serializedConfig() },
+  })
+  templateDialogVisible.value = true
+}
+
+async function saveTemplateMeta() {
+  const payload: MetricTemplatePayload = {
+    name: templateForm.name.trim(),
+    type: 'job_panel',
+    enabled: templateForm.enabled,
+    description: templateForm.description,
+    config: editingTemplate.value?.config || templateForm.config || { job_monitoring: serializedConfig() },
+  }
+  if (!payload.name) {
+    ElMessage.warning('请填写模板名称')
+    return
+  }
+  saving.value = true
+  try {
+    const saved = editingTemplate.value
+      ? await updateMetricTemplate(editingTemplate.value.id, payload)
+      : await createMetricTemplate(payload)
+    selectedTemplateID.value = saved.id
+    ElMessage.success('模板已保存')
+    templateDialogVisible.value = false
+    await loadData()
+  } catch {
+    ElMessage.error('保存模板失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function removeCurrentTemplate() {
+  const template = currentTemplate.value
+  if (!template) return
+  try {
+    await ElMessageBox.confirm(`确认删除模板 ${template.name}？关联绑定也会被删除。`, '删除模板', { type: 'warning' })
+    await deleteMetricTemplate(template.id)
+    selectedTemplateID.value = undefined
+    ElMessage.success('模板已删除')
+    await loadData()
+  } catch (error) {
+    if (error !== 'cancel') ElMessage.error('删除模板失败')
+  }
+}
+
+function openBindingCreate() {
+  editingBinding.value = null
+  Object.assign(bindingForm, {
+    template_key: currentTemplate.value?.definition_key || templates.value[0]?.definition_key || '',
+    target_type: 'cluster',
+    cluster_code: clusters.value[0]?.code,
+    node_hostname: undefined,
+    role: '',
+    selector: {},
+    priority: 100,
+    enabled: true,
+  })
+  selectorText.value = '{}'
+  bindingDialogVisible.value = true
+}
+
+function openBindingEdit(item: MetricTemplateBindingItem) {
+  editingBinding.value = item
+  Object.assign(bindingForm, {
+    template_key: item.template?.definition_key || item.template_key || '',
+    target_type: item.target_type,
+    cluster_code: item.cluster?.code || item.cluster_code,
+    node_hostname: item.node?.hostname || item.node_hostname,
+    role: item.role,
+    selector: item.selector || {},
+    priority: item.priority,
+    enabled: item.enabled,
+  })
+  selectorText.value = JSON.stringify(item.selector || {}, null, 2)
+  bindingDialogVisible.value = true
+}
+
+async function saveBinding() {
+  if (!bindingForm.template_key) {
+    ElMessage.warning('请选择模板')
+    return
+  }
+  let selector: Record<string, unknown> = {}
+  if (bindingForm.target_type === 'label') {
+    try {
+      selector = JSON.parse(selectorText.value || '{}')
+    } catch {
+      ElMessage.error('选择器必须是合法 JSON')
+      return
+    }
+  }
+  const payload = { ...bindingForm, selector }
+  if (payload.target_type !== 'cluster' && payload.target_type !== 'label') payload.cluster_code = undefined
+  if (payload.target_type !== 'node') payload.node_hostname = undefined
+  if (payload.target_type !== 'role') payload.role = ''
+  saving.value = true
+  try {
+    if (editingBinding.value) await updateMetricTemplateBinding(editingBinding.value.id, payload)
+    else await createMetricTemplateBinding(payload)
+    ElMessage.success('绑定已保存')
+    bindingDialogVisible.value = false
+    await loadData()
+  } catch {
+    ElMessage.error('保存绑定失败')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function removeBinding(item: MetricTemplateBindingItem) {
+  try {
+    await ElMessageBox.confirm('确认删除该模板绑定？', '删除绑定', { type: 'warning' })
+    await deleteMetricTemplateBinding(item.id)
+    ElMessage.success('绑定已删除')
+    await loadData()
+  } catch (error) {
+    if (error !== 'cancel') ElMessage.error('删除绑定失败')
+  }
+}
+
+async function searchNodes(keyword: string) {
+  nodesLoading.value = true
+  try {
+    const res = await getNodes({ page: 1, page_size: 100, keyword, sort_by: 'hostname', sort_order: 'asc' })
+    nodes.value = res.items
+  } catch {
+    ElMessage.error('搜索节点失败')
+  } finally {
+    nodesLoading.value = false
+  }
+}
+
 function syncVisualToJSON() {
   configText.value = JSON.stringify(serializedConfig(), null, 2)
 }
@@ -447,8 +531,6 @@ function parseJSONConfig() {
 
 function serializedConfig() {
   return {
-    idle_cpu_usage_percent: config.idle_cpu_usage_percent,
-    overloaded_cpu_usage_percent: config.overloaded_cpu_usage_percent,
     show_unbounded_memory: config.show_unbounded_memory,
     columns: config.columns.map((item) => ({
       variable_key: item.variable_key,
@@ -457,102 +539,16 @@ function serializedConfig() {
       tooltip_template: item.tooltip_template || '',
       tooltip_variables: parseTooltipVariablesText(item.tooltip_variables_text, item.tooltip_variables),
     })),
-    queries: config.queries
-      .filter((item) => item.variable_key)
-      .map((item) => ({
-        variable_key: item.variable_key,
-        enabled: item.enabled,
-      })),
-    aggregation_rules: config.aggregation_rules
-      .filter((item) => item.variable_key)
-      .map((item) => ({
-        variable_key: item.variable_key,
-      })),
-    derived_fields: config.derived_fields.map((item) => ({
-      key: item.key,
-      title: item.title || '',
-      type: item.type || 'template',
-      expression: item.expression || '',
-      template: item.template || '',
-      default_value: item.default_value || '',
-      rules: parseDerivedRulesText(item.rules_text, item.rules),
-    })),
   }
 }
 
 function normalizeConfig(raw: unknown): JobConfig {
   const source = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
-  const defaults = defaultConfig()
+  const columns = normalizeColumns(Array.isArray(source.columns) ? source.columns : [])
   return {
-    idle_cpu_usage_percent: normalizedNumber(source.idle_cpu_usage_percent, defaults.idle_cpu_usage_percent),
-    overloaded_cpu_usage_percent: normalizedNumber(source.overloaded_cpu_usage_percent, defaults.overloaded_cpu_usage_percent),
-    show_unbounded_memory: typeof source.show_unbounded_memory === 'boolean' ? source.show_unbounded_memory : defaults.show_unbounded_memory,
-    columns: normalizeColumns(Array.isArray(source.columns) ? source.columns : []),
-    queries: normalizeQueries(Array.isArray(source.queries) ? source.queries : []),
-    aggregation_rules: normalizeAggregationRules(Array.isArray(source.aggregation_rules) ? source.aggregation_rules : []),
-    derived_fields: normalizeDerivedFields(Array.isArray(source.derived_fields) ? source.derived_fields : []),
+    show_unbounded_memory: typeof source.show_unbounded_memory === 'boolean' ? source.show_unbounded_memory : false,
+    columns: columns.length ? columns : defaultColumns(),
   }
-}
-
-function normalizeQueries(rawQueries: unknown[]) {
-  const queries: JobQueryConfig[] = []
-  for (const raw of rawQueries) {
-    if (!raw || typeof raw !== 'object') continue
-    const item = raw as Record<string, unknown>
-    const variableKey = String(item.variable_key || '')
-    const variable = knownQueryVariables.value.find((entry) => entry.key === variableKey)
-    const kind = String(item.kind || variable?.config?.kind || '')
-    if (!kind && !variableKey) continue
-    queries.push({
-      kind,
-      variable_key: variableKey,
-      title: String(item.title || variable?.name || kind),
-      query: String(item.query || variable?.config?.query || ''),
-      enabled: item.enabled !== false,
-      description: String(item.description || variable?.description || ''),
-    })
-  }
-  return queries
-}
-
-function normalizeAggregationRules(rawRules: unknown[]) {
-  const rules: AggregationRuleConfig[] = []
-  for (const raw of rawRules) {
-    if (!raw || typeof raw !== 'object') continue
-    const item = raw as Record<string, unknown>
-    const variableKey = String(item.variable_key || '')
-    const variable = knownAggregationVariables.value.find((entry) => entry.key === variableKey)
-    const kind = String(item.kind || variable?.config?.kind || '')
-    if (!kind && !variableKey) continue
-    const actions = normalizeAggregationActions(Array.isArray(item.actions) ? item.actions : Array.isArray(variable?.config?.actions) ? variable.config.actions : [])
-    rules.push({
-      kind,
-      variable_key: variableKey,
-      title: String(item.title || variable?.name || kind),
-      description: String(item.description || variable?.description || ''),
-      actions,
-      actions_text: JSON.stringify(actions, null, 2),
-    })
-  }
-  return rules
-}
-
-function normalizeAggregationActions(rawActions: unknown[]) {
-  const actions: AggregationActionConfig[] = []
-  for (const raw of rawActions) {
-    if (!raw || typeof raw !== 'object') continue
-    const item = raw as Record<string, unknown>
-    const op = String(item.op || '')
-    if (!op) continue
-    const next: AggregationActionConfig = { op }
-    for (const key of ['target', 'label', 'value', 'source', 'accuracy'] as const) {
-      if (item[key] !== undefined && item[key] !== null && String(item[key]) !== '') {
-        next[key] = String(item[key])
-      }
-    }
-    actions.push(next)
-  }
-  return actions
 }
 
 function normalizeColumns(rawColumns: unknown[]) {
@@ -580,32 +576,10 @@ function normalizeColumns(rawColumns: unknown[]) {
   return columns
 }
 
-function normalizedNumber(value: unknown, fallback: number) {
-  const next = Number(value)
-  return Number.isFinite(next) ? next : fallback
-}
-
-function defaultConfig(): JobConfig {
-  return {
-    idle_cpu_usage_percent: 10,
-    overloaded_cpu_usage_percent: 120,
-    show_unbounded_memory: false,
-    columns: [],
-    queries: [],
-    aggregation_rules: [],
-    derived_fields: [],
-  }
-}
-
 function emptyConfig(): JobConfig {
   return {
-    idle_cpu_usage_percent: 10,
-    overloaded_cpu_usage_percent: 120,
     show_unbounded_memory: false,
     columns: [],
-    queries: [],
-    aggregation_rules: [],
-    derived_fields: [],
   }
 }
 
@@ -621,31 +595,6 @@ function defaultColumns(): JobColumnConfig[] {
       tooltip_template: String(variable.config?.tooltip_template || ''),
       tooltip_variables: tooltipVariables,
       tooltip_variables_text: JSON.stringify(tooltipVariables, null, 2),
-    }
-  })
-}
-
-function defaultQueries(): JobQueryConfig[] {
-  return knownQueryVariables.value.map((variable) => ({
-    kind: String(variable.config?.kind || variable.key),
-    variable_key: variable.key,
-    title: variable.name,
-    query: String(variable.config?.query || ''),
-    enabled: variable.config?.display_enabled !== false,
-    description: variable.description || '',
-  }))
-}
-
-function defaultAggregationRules(): AggregationRuleConfig[] {
-  return knownAggregationVariables.value.map((variable) => {
-    const actions = normalizeAggregationActions(Array.isArray(variable.config?.actions) ? variable.config.actions : [])
-    return {
-      kind: String(variable.config?.kind || variable.key),
-      variable_key: variable.key,
-      title: variable.name,
-      description: variable.description || '',
-      actions,
-      actions_text: JSON.stringify(actions, null, 2),
     }
   })
 }
@@ -681,6 +630,22 @@ function applyColumnVariable(row: JobColumnConfig) {
   syncVisualToJSON()
 }
 
+function addTooltipVariable(row: JobColumnConfig) {
+  row.tooltip_variables.push({ name: 'items', source: row.key || knownColumnOptions.value[0]?.key || '', format: '', join: ', ' })
+  syncTooltipVariables(row)
+}
+
+function removeTooltipVariable(row: JobColumnConfig, index: number) {
+  row.tooltip_variables.splice(index, 1)
+  syncTooltipVariables(row)
+}
+
+function syncTooltipVariables(row: JobColumnConfig) {
+  row.tooltip_variables = normalizeTooltipVariables(row.tooltip_variables)
+  row.tooltip_variables_text = JSON.stringify(row.tooltip_variables, null, 2)
+  syncVisualToJSON()
+}
+
 function handleEditorTabChange(name: string | number) {
   if (name === 'json') {
     syncVisualToJSON()
@@ -707,153 +672,8 @@ function relayoutConfigTables() {
   nextTick(() => {
     window.requestAnimationFrame(() => {
       columnTableRef.value?.doLayout()
-      queryTableRef.value?.doLayout()
-      aggregationTableRef.value?.doLayout()
     })
   })
-}
-
-function addQuery() {
-  config.queries.push({ kind: '', variable_key: '', title: '', enabled: true, query: '', description: '' })
-  syncVisualToJSON()
-  relayoutConfigTables()
-}
-
-function removeQuery(index: number) {
-  config.queries.splice(index, 1)
-  syncVisualToJSON()
-  relayoutConfigTables()
-}
-
-function restoreDefaultQueries() {
-  config.queries = defaultQueries()
-  syncVisualToJSON()
-  relayoutConfigTables()
-}
-
-function addAggregationRule() {
-  config.aggregation_rules.push({ kind: '', variable_key: '', title: '', description: '', actions: [], actions_text: '[]' })
-  syncVisualToJSON()
-  relayoutConfigTables()
-}
-
-function removeAggregationRule(index: number) {
-  config.aggregation_rules.splice(index, 1)
-  syncVisualToJSON()
-  relayoutConfigTables()
-}
-
-function restoreDefaultAggregationRules() {
-  config.aggregation_rules = defaultAggregationRules()
-  syncVisualToJSON()
-  relayoutConfigTables()
-}
-
-function applyAggregationVariable(row: AggregationRuleConfig) {
-  const variable = knownAggregationVariables.value.find((item) => item.key === row.variable_key)
-  if (!variable) {
-    syncVisualToJSON()
-    return
-  }
-  const actions = normalizeAggregationActions(Array.isArray(variable.config?.actions) ? variable.config.actions : [])
-  row.kind = String(variable.config?.kind || row.kind || variable.key)
-  row.title = variable.name
-  row.description = variable.description || ''
-  row.actions = actions
-  row.actions_text = JSON.stringify(actions, null, 2)
-  syncVisualToJSON()
-}
-
-function normalizeDerivedFields(rawFields: unknown[]) {
-	const fields: DerivedFieldConfig[] = []
-  for (const raw of rawFields) {
-    if (!raw || typeof raw !== 'object') continue
-    const item = raw as Record<string, unknown>
-    const key = String(item.key || '')
-    if (!key) continue
-    const rules = normalizeDerivedRules(Array.isArray(item.rules) ? item.rules : [])
-    fields.push({
-      key,
-      title: String(item.title || ''),
-      type: String(item.type || 'template'),
-      expression: String(item.expression || ''),
-      template: String(item.template || ''),
-      default_value: String(item.default_value || ''),
-      rules,
-      rules_text: JSON.stringify(rules, null, 2),
-    })
-	}
-	return fields
-}
-
-function normalizeDerivedRules(rawRules: unknown[]) {
-  const rules: DerivedRuleConfig[] = []
-  for (const raw of rawRules) {
-    if (!raw || typeof raw !== 'object') continue
-    const item = raw as Record<string, unknown>
-    rules.push({
-      field: String(item.field || ''),
-      operator: String(item.operator || ''),
-      value: String(item.value || ''),
-      result: String(item.result || ''),
-      template: String(item.template || ''),
-      skip: item.skip === true,
-    })
-  }
-  return rules
-}
-
-function parseDerivedRulesText(text: string, fallback: DerivedRuleConfig[]) {
-  try {
-    const parsed = JSON.parse(text || '[]')
-    return normalizeDerivedRules(Array.isArray(parsed) ? parsed : [])
-  } catch {
-    return fallback
-  }
-}
-
-function defaultDerivedFields(): DerivedFieldConfig[] {
-	return knownDerivedVariables.value.map((variable) => {
-		const rules = normalizeDerivedRules(Array.isArray(variable.config?.rules) ? variable.config.rules : [])
-		return {
-			key: String(variable.config?.field || variable.key),
-			title: variable.name,
-			type: String(variable.config?.derived_type || 'template'),
-			expression: String(variable.config?.expression || ''),
-			template: String(variable.config?.template || ''),
-			default_value: String(variable.config?.default_value || ''),
-			rules,
-			rules_text: JSON.stringify(rules, null, 2),
-		}
-	})
-}
-
-function addDerivedField() {
-  config.derived_fields.push({ key: 'custom_field', title: '自定义派生字段', type: 'template', expression: '', template: '', default_value: '', rules: [], rules_text: '[]' })
-  syncVisualToJSON()
-}
-
-function removeDerivedField(index: number) {
-  config.derived_fields.splice(index, 1)
-  syncVisualToJSON()
-}
-
-function restoreDefaultDerivedFields() {
-  config.derived_fields = defaultDerivedFields()
-  syncVisualToJSON()
-}
-
-function applyQueryVariable(row: JobQueryConfig) {
-  const variable = knownQueryVariables.value.find((item) => item.key === row.variable_key)
-  if (!variable) {
-    syncVisualToJSON()
-    return
-  }
-  row.kind = String(variable.config?.kind || row.kind || variable.key)
-  row.title = variable.name
-  row.query = String(variable.config?.query || '')
-  row.description = variable.description || ''
-  syncVisualToJSON()
 }
 
 function tooltipVariablesFromVariable(variable: PlatformVariableItem): TooltipVariableConfig[] | undefined {
@@ -890,6 +710,23 @@ function parseTooltipVariablesText(text: string, fallback: TooltipVariableConfig
   } catch {
     return fallback
   }
+}
+
+function bindingTarget(item: MetricTemplateBindingItem) {
+  if (item.target_type === 'global') return '全局'
+  if (item.target_type === 'cluster') return item.cluster?.name || item.cluster_id || '-'
+  if (item.target_type === 'node') return item.node?.hostname || item.node_id || '-'
+  if (item.target_type === 'role') return item.role || '-'
+  if (item.target_type === 'label') return JSON.stringify(item.selector || {})
+  return '-'
+}
+
+function bindingTemplateSortMethod(left: MetricTemplateBindingItem, right: MetricTemplateBindingItem) {
+  return String(left.template?.name || left.template_id || '').localeCompare(String(right.template?.name || right.template_id || ''))
+}
+
+function bindingTargetSortMethod(left: MetricTemplateBindingItem, right: MetricTemplateBindingItem) {
+  return String(bindingTarget(left)).localeCompare(String(bindingTarget(right)))
 }
 
 onMounted(loadData)
@@ -940,72 +777,6 @@ onMounted(loadData)
   gap: 14px;
 }
 
-.form-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.unit-text {
-  margin-left: 8px;
-  color: var(--ops-text-muted);
-  font-size: 12px;
-}
-
-.template-help {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  padding: 12px;
-  border: 1px solid var(--ops-border);
-  border-radius: 8px;
-  background: #fbfcfe;
-  min-width: 0;
-}
-
-.help-block {
-  min-width: 0;
-}
-
-.help-block-wide {
-  grid-column: 1 / -1;
-}
-
-.help-title {
-  margin-bottom: 6px;
-  color: var(--ops-text);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.help-text {
-  color: var(--ops-text-muted);
-  font-size: 12px;
-  line-height: 1.7;
-}
-
-.help-text code {
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: #eef2f7;
-  color: var(--ops-text);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  font-size: 12px;
-}
-
-.help-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-}
-
-.column-toolbar {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
 .section-header {
   display: flex;
   align-items: center;
@@ -1014,6 +785,10 @@ onMounted(loadData)
   font-weight: 600;
   margin-bottom: 10px;
   min-width: 0;
+}
+
+.section-alert {
+  margin-bottom: 12px;
 }
 
 .section-actions {
@@ -1040,16 +815,18 @@ onMounted(loadData)
   line-height: 1.45;
 }
 
-.readonly-code {
-  display: block;
-  max-height: 92px;
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-  font-size: 12px;
-  line-height: 1.45;
-  color: #606266;
+.tooltip-variable-editor {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tooltip-variable-row {
+  display: grid;
+  grid-template-columns: 100px minmax(160px, 1fr) 130px 90px 64px;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
 }
 
 .full-width {
@@ -1090,6 +867,10 @@ onMounted(loadData)
   }
 
   .form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .tooltip-variable-row {
     grid-template-columns: 1fr;
   }
 }

@@ -1,0 +1,40 @@
+{
+  "key": "platform_variable_sampling",
+  "name": "平台变量采样",
+  "type": "platform_variable_sampling",
+  "enabled": true,
+  "interval_seconds": 60,
+  "config": {
+    "source": {
+      "kind": "prometheus",
+      "data_source_keys": [],
+      "cluster_codes": []
+    },
+    "query": {
+      "mode": "platform_variable_sampling",
+      "template": "",
+      "variable_keys": [],
+      "source_types": [],
+      "parameter_kinds": [],
+      "runtime_types": [],
+      "subject_types": [],
+      "availability_contexts": []
+    },
+    "transform": {
+      "mode": "sample"
+    },
+    "sink": {
+      "kind": "sample_table",
+      "target": "platform_variable_samples",
+      "ttl_seconds": 604800,
+      "cleanup_expired_samples": true,
+      "cleanup_batch_size": 5000
+    },
+    "policy": {
+      "max_samples_per_variable": 1000,
+      "respect_variable_refresh": true,
+      "cleanup_expired_samples": true,
+      "cleanup_batch_size": 5000
+    }
+  }
+}

@@ -3,6 +3,8 @@ import type { ClusterItem, NodeItem, PageResponse } from './assets'
 
 export interface MetricTemplateItem {
   id: number
+  definition_source?: string
+  definition_key?: string
   name: string
   type: string
   enabled: boolean
@@ -14,12 +16,17 @@ export interface MetricTemplateItem {
 
 export interface MetricTemplateBindingItem {
   id: number
+  definition_source?: string
+  definition_key?: string
   template_id: number
+  template_key?: string
   template?: MetricTemplateItem
   target_type: string
   cluster_id?: number
+  cluster_code?: string
   cluster?: ClusterItem
   node_id?: number
+  node_hostname?: string
   node?: NodeItem
   role: string
   selector: Record<string, unknown>
@@ -127,7 +134,16 @@ export interface DiagnoseMetricTemplateResponse {
 }
 
 export type MetricTemplatePayload = Omit<MetricTemplateItem, 'id' | 'created_at' | 'updated_at'>
-export type MetricTemplateBindingPayload = Omit<MetricTemplateBindingItem, 'id' | 'template' | 'cluster' | 'node' | 'created_at' | 'updated_at'>
+export interface MetricTemplateBindingPayload {
+  template_key: string
+  target_type: string
+  cluster_code?: string
+  node_hostname?: string
+  role: string
+  selector: Record<string, unknown>
+  priority: number
+  enabled: boolean
+}
 
 export async function getMetricTemplates(params: {
   page: number

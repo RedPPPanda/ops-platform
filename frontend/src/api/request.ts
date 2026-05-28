@@ -16,9 +16,12 @@ request.interceptors.request.use((config) => {
 request.interceptors.response.use(
   (response) => response.data,
   (error) => {
-    if (error.response?.status === 401) {
+    const requestUrl = String(error.config?.url || '')
+    const isLoginRequest = requestUrl.includes('/api/v1/auth/login')
+    if (error.response?.status === 401 && !isLoginRequest) {
+      const portal = localStorage.getItem('portal') === 'admin' ? 'admin' : 'user'
       localStorage.removeItem('token')
-      window.location.href = '/login'
+      window.location.href = portal === 'admin' ? '/admin/login' : '/login'
     }
     return Promise.reject(error)
   },

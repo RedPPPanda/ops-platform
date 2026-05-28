@@ -2,23 +2,18 @@
   <section class="page">
     <div class="page-header">
       <div>
-        <h1 class="page-title">平台变量</h1>
-        <p class="page-subtitle">统一管理原始查询、转换规则和平台内部数据变量</p>
+        <h1 class="page-title">平台参数</h1>
+        <p class="page-subtitle">统一管理可调用的数据参数、来源链路、对象域和使用范围</p>
       </div>
-      <el-button type="primary" @click="openCreate">新增变量</el-button>
+      <el-button type="primary" @click="openCreate">新增参数</el-button>
     </div>
 
     <el-card shadow="never">
       <div class="table-toolbar variable-toolbar">
-        <el-input v-model="keyword" placeholder="搜索变量" clearable class="keyword-input" @keyup.enter="loadItems" />
-        <el-select v-model="sourceType" placeholder="来源" clearable class="filter-select">
-          <el-option label="原始 PromQL" value="promql" />
-          <el-option label="转换变量" value="transform" />
-          <el-option label="作业监控" value="job_monitoring" />
-          <el-option label="节点健康" value="node_health" />
-          <el-option label="监控表格" value="monitoring_table" />
-          <el-option label="数据源规则" value="datasource" />
-          <el-option label="调度器规则" value="scheduler" />
+        <el-input v-model="keyword" placeholder="搜索参数" clearable class="keyword-input" @keyup.enter="loadItems" />
+        <el-select v-model="variableKind" placeholder="参数来源" clearable class="filter-select">
+          <el-option label="Prometheus 查询" value="prometheus" />
+          <el-option label="基于参数生成" value="derived" />
         </el-select>
         <el-select v-model="valueType" placeholder="值类型" clearable class="filter-select">
           <el-option label="数值" value="number" />
@@ -43,7 +38,21 @@
         <el-button @click="loadItems">刷新</el-button>
       </div>
 
-      <el-table :data="items" v-loading="loading" border>
+      <div class="parameter-overview">
+        <button
+          v-for="item in parameterViewOptions"
+          :key="item.value"
+          class="parameter-view"
+          :class="{ active: parameterView === item.value }"
+          type="button"
+          @click="parameterView = item.value"
+        >
+          <span>{{ item.label }}</span>
+          <strong>{{ parameterViewCount(item.value) }}</strong>
+        </button>
+      </div>
+
+      <el-table :data="filteredItems" v-loading="loading" border>
         <el-table-column prop="key" label="Key" min-width="190" sortable />
         <el-table-column prop="name" label="名称" min-width="150" sortable />
         <el-table-column prop="category" label="分类" width="100" sortable>
@@ -56,8 +65,20 @@
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="source_type" label="来源" width="130" sortable>
-          <template #default="{ row }">{{ sourceTypeText(row.source_type) }}</template>
+        <el-table-column label="来源" width="140" sortable :sort-method="variableKindSortMethod">
+          <template #default="{ row }">{{ variableKindText(row) }}</template>
+        </el-table-column>
+        <el-table-column label="参数类型" width="130" sortable :sort-method="parameterKindSortMethod">
+          <template #default="{ row }">{{ parameterKindText(row) }}</template>
+        </el-table-column>
+        <el-table-column label="对象域" width="100" sortable :sort-method="subjectSortMethod">
+          <template #default="{ row }">{{ row.scope_type || '-' }}</template>
+        </el-table-column>
+        <el-table-column label="参数角色" min-width="140" show-overflow-tooltip>
+          <template #default="{ row }">{{ parameterRoleSummary(row) }}</template>
+        </el-table-column>
+        <el-table-column label="可调用范围" min-width="180" show-overflow-tooltip>
+          <template #default="{ row }">{{ parameterAvailabilitySummary(row) }}</template>
         </el-table-column>
         <el-table-column prop="value_type" label="类型" width="100" sortable>
           <template #default="{ row }">{{ valueTypeText(row.value_type) }}</template>
@@ -90,7 +111,7 @@
       </el-table>
     </el-card>
 
-    <el-dialog v-model="dialogVisible" :title="editing ? '编辑变量' : '新增变量'" width="min(980px, 96vw)">
+    <el-dialog v-model="dialogVisible" :title="editing ? '编辑参数' : '新增参数'" width="min(980px, 96vw)">
       <el-form label-width="112px">
         <div class="form-grid">
           <el-form-item label="Key">
@@ -99,15 +120,25 @@
           <el-form-item label="名称">
             <el-input v-model="form.name" />
           </el-form-item>
-          <el-form-item label="来源">
-            <el-select v-model="form.source_type" @change="applySourceDefaults">
-              <el-option label="原始 PromQL" value="promql" />
-              <el-option label="转换变量" value="transform" />
-              <el-option label="作业监控" value="job_monitoring" />
-              <el-option label="节点健康" value="node_health" />
-              <el-option label="监控表格" value="monitoring_table" />
-              <el-option label="数据源规则" value="datasource" />
-              <el-option label="调度器规则" value="scheduler" />
+          <el-form-item label="参数来源">
+            <el-select v-model="lifecycle.sourceType" @change="applySourceDefaults">
+              <el-option label="Prometheus 查询" value="promql" />
+              <el-option label="基于参数生成" value="transform" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="参数类型">
+            <el-select v-model="lifecycle.parameterKind" filterable @change="syncLifecycleToForm">
+              <el-option v-for="item in parameterKindOptions" :key="item.value" :label="item.label" :value="item.value" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="运行类型">
+            <el-select v-model="lifecycle.runtimeType" filterable @change="syncLifecycleToForm">
+              <el-option v-for="item in runtimeTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="参数角色">
+            <el-select v-model="lifecycle.parameterRole" filterable @change="syncLifecycleToForm">
+              <el-option v-for="item in parameterRoleOptions" :key="item.value" :label="item.label" :value="item.value" />
             </el-select>
           </el-form-item>
           <el-form-item label="值类型">
@@ -138,23 +169,22 @@
         <el-tabs v-model="activeLifecycleTab" class="lifecycle-editor">
           <el-tab-pane label="来源" name="source">
             <div class="form-grid">
-              <el-form-item label="来源类型">
+              <el-form-item label="参数来源">
                 <el-select v-model="lifecycle.sourceType" @change="syncLifecycleToForm">
-                  <el-option label="PromQL 查询" value="promql" />
-                  <el-option label="其他变量转换" value="transform" />
-                  <el-option label="作业对象字段" value="job_field" />
-                  <el-option label="作业查询变量" value="job_query" />
-                  <el-option label="作业聚合规则" value="job_aggregation" />
-                  <el-option label="节点健康变量" value="node_health" />
-                  <el-option label="数据源规则" value="datasource" />
-                  <el-option label="调度器规则" value="scheduler" />
+                  <el-option label="Prometheus 查询" value="promql" />
+                  <el-option label="基于参数生成" value="transform" />
+                </el-select>
+              </el-form-item>
+              <el-form-item label="运行类型">
+                <el-select v-model="lifecycle.runtimeType" filterable @change="syncLifecycleToForm">
+                  <el-option v-for="item in runtimeTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
                 </el-select>
               </el-form-item>
               <el-form-item label="对象类型">
                 <el-input v-model="lifecycle.subjectType" placeholder="job/node/cluster" @input="syncLifecycleToForm" />
               </el-form-item>
             </div>
-            <el-form-item v-if="lifecycle.sourceType === 'promql' || lifecycle.sourceType === 'job_query'" label="PromQL">
+            <el-form-item v-if="lifecycle.sourceType === 'promql'" label="PromQL">
               <el-input v-model="lifecycle.query" type="textarea" :rows="3" placeholder="输入 PromQL 后点击预览，用样本标签配置提取规则" @input="syncLifecycleToForm" />
             </el-form-item>
             <div v-if="lifecycle.sourceType === 'promql'" class="sample-mapper">
@@ -193,14 +223,14 @@
               </div>
             </div>
             <div v-if="lifecycle.sourceType === 'transform'" class="form-grid">
-              <el-form-item label="输入变量">
+              <el-form-item label="输入参数">
                 <el-input v-model="lifecycle.inputsText" type="textarea" :rows="4" placeholder='[{"key":"job.cpu","alias":"cpu","required":true}]' @input="syncLifecycleToForm" />
               </el-form-item>
               <el-form-item label="转换规则">
                 <el-input v-model="lifecycle.transformRuleText" type="textarea" :rows="4" placeholder='{"value":"cpu / allocated_cpu * 100"}' @input="syncLifecycleToForm" />
               </el-form-item>
             </div>
-            <div v-if="lifecycle.sourceType === 'job_aggregation'" class="form-grid">
+            <div v-if="lifecycle.parameterKind === 'aggregation_rule'" class="form-grid">
               <el-form-item label="Kind">
                 <el-input v-model="lifecycle.kind" placeholder="cpu/info/gpu" @input="syncLifecycleToForm" />
               </el-form-item>
@@ -235,7 +265,7 @@
         <el-collapse v-model="advancedPanels" class="advanced-collapse">
           <el-collapse-item title="高级配置" name="advanced">
             <el-tabs v-model="activeLifecycleTab" class="lifecycle-editor advanced-tabs">
-          <el-tab-pane label="用途" name="usage">
+          <el-tab-pane label="调用" name="call">
             <div class="form-grid">
               <el-form-item label="默认展示">
                 <el-switch v-model="lifecycle.displayEnabled" @change="syncLifecycleToForm" />
@@ -255,13 +285,27 @@
                   <el-option label="时长" value="duration" />
                 </el-select>
               </el-form-item>
-              <el-form-item label="用途区域">
-                <el-select v-model="lifecycle.usageSection" clearable filterable allow-create @change="syncLifecycleToForm">
-                  <el-option label="作业明细" value="job_table" />
-                  <el-option label="节点健康" value="node_health" />
-                  <el-option label="监控块" value="monitoring_block" />
-                  <el-option label="作业 Top" value="job_top" />
-                  <el-option label="作业汇总" value="job_summary" />
+              <el-form-item label="可调用">
+                <el-switch v-model="lifecycle.availabilityCallable" @change="syncLifecycleToForm" />
+              </el-form-item>
+              <el-form-item label="调用范围">
+                <el-select v-model="lifecycle.availabilityScope" @change="syncLifecycleToForm">
+                  <el-option label="全局" value="global" />
+                  <el-option label="对象域" value="subject" />
+                  <el-option label="集群内" value="cluster" />
+                  <el-option label="系统内部" value="internal" />
+                </el-select>
+              </el-form-item>
+              <el-form-item label="可用上下文">
+                <el-select v-model="lifecycle.availabilityContexts" multiple filterable allow-create @change="syncLifecycleToForm">
+                  <el-option v-for="item in availabilityContextOptions" :key="item.value" :label="item.label" :value="item.value" />
+                </el-select>
+              </el-form-item>
+              <el-form-item label="可见性">
+                <el-select v-model="lifecycle.availabilityVisibility" @change="syncLifecycleToForm">
+                  <el-option label="普通" value="normal" />
+                  <el-option label="高级" value="advanced" />
+                  <el-option label="内部" value="internal" />
                 </el-select>
               </el-form-item>
             </div>
@@ -330,13 +374,13 @@
                 <el-input-number v-model="form.priority" :min="1" controls-position="right" />
               </el-form-item>
               <el-form-item label="数据源">
-                <el-select v-model="form.data_source_id" clearable filterable>
-                  <el-option v-for="item in dataSources" :key="item.id" :label="item.name" :value="item.id" />
+                <el-select v-model="form.data_source_key" clearable filterable>
+                  <el-option v-for="item in dataSources" :key="item.id" :label="item.name" :value="item.definition_key" />
                 </el-select>
               </el-form-item>
               <el-form-item label="模板">
-                <el-select v-model="form.metric_template_id" clearable filterable>
-                  <el-option v-for="item in templates" :key="item.id" :label="item.name" :value="item.id" />
+                <el-select v-model="form.metric_template_key" clearable filterable>
+                  <el-option v-for="item in templates" :key="item.id" :label="item.name" :value="item.definition_key || item.name" />
                 </el-select>
               </el-form-item>
             </div>
@@ -356,7 +400,7 @@
             </el-tabs>
           </el-collapse-item>
         </el-collapse>
-        <el-form-item v-if="form.source_type === 'promql'" label="提取辅助">
+        <el-form-item v-if="lifecycle.sourceType === 'promql'" label="提取辅助">
           <div class="rule-helper">
             <div class="rule-helper-text">
               原始 PromQL 返回 metric labels、value、timestamp。extract_rule 用模板把这些样本转换成平台变量样本，例如 <code v-pre>{{ labels.instance|hostname }}</code>、<code v-pre>{{ value }}</code>。
@@ -424,8 +468,8 @@
             <template #default="{ row }">{{ referenceSourceText(row.source_type) }}</template>
           </el-table-column>
           <el-table-column prop="source_name" label="配置项" min-width="170" show-overflow-tooltip />
-          <el-table-column prop="usage_type" label="用途" width="135">
-            <template #default="{ row }">{{ referenceUsageText(row.usage_type) }}</template>
+          <el-table-column prop="relation_type" label="关系" width="135">
+            <template #default="{ row }">{{ referenceRelationText(row.relation_type) }}</template>
           </el-table-column>
           <el-table-column prop="path" label="配置路径" min-width="220" show-overflow-tooltip />
           <el-table-column prop="description" label="说明" min-width="240" show-overflow-tooltip />
@@ -482,11 +526,12 @@ const previewing = ref(false)
 const dialogVisible = ref(false)
 const previewVisible = ref(false)
 const keyword = ref('')
-const sourceType = ref('')
+const variableKind = ref('')
 const valueType = ref('')
 const category = ref('')
 const managedBy = ref('')
 const editableFilter = ref('')
+const parameterView = ref('all')
 const items = ref<PlatformVariableItem[]>([])
 const dataSources = ref<DataSourceItem[]>([])
 const templates = ref<MetricTemplateItem[]>([])
@@ -504,7 +549,7 @@ const referencesLoading = ref(false)
 const configText = ref('{}')
 const dimensionsText = ref('{}')
 const lockFieldsText = ref('{}')
-const activeLifecycleTab = ref<'source' | 'extract' | 'usage' | 'policy' | 'advanced'>('source')
+const activeLifecycleTab = ref<'source' | 'extract' | 'call' | 'policy' | 'advanced'>('source')
 const advancedPanels = ref<string[]>([])
 const mappingPreviewing = ref(false)
 const mappingSamples = ref<PlatformVariablePreviewSample[]>([])
@@ -513,6 +558,9 @@ const mappingError = ref(false)
 
 interface VariableLifecycleForm {
   sourceType: string
+  parameterKind: string
+  runtimeType: string
+  parameterRole: string
   subjectType: string
   subjectKey: string
   valuePath: string
@@ -525,7 +573,10 @@ interface VariableLifecycleForm {
   inputsText: string
   transformRuleText: string
   actionsText: string
-  usageSection: string
+  availabilityScope: string
+  availabilityCallable: boolean
+  availabilityContexts: string[]
+  availabilityVisibility: string
   displayEnabled: boolean
   displayOrder: number
   formatter: string
@@ -563,7 +614,67 @@ const categoryOptions = [
   { label: '自定义', value: 'custom' },
 ]
 
+const parameterKindOptions = [
+  { label: 'Prometheus 查询', value: 'metric_query' },
+  { label: '对象身份', value: 'object_identity' },
+  { label: '对象字段', value: 'object_field' },
+  { label: '派生参数', value: 'derived' },
+  { label: '聚合规则', value: 'aggregation_rule' },
+  { label: '展示参数', value: 'display' },
+  { label: 'Top 配置', value: 'top' },
+  { label: '汇总配置', value: 'summary' },
+  { label: '调度规则', value: 'scheduler_rule' },
+  { label: '发现规则', value: 'discovery_rule' },
+  { label: '常量', value: 'constant' },
+]
+
+const runtimeTypeOptions = [
+  { label: 'PromQL', value: 'promql' },
+  { label: '转换参数', value: 'transform' },
+  { label: '作业监控', value: 'job_monitoring' },
+  { label: '节点健康', value: 'node_health' },
+  { label: '数据源规则', value: 'datasource' },
+  { label: '调度规则', value: 'scheduler' },
+]
+
+const parameterRoleOptions = [
+  { label: '身份', value: 'identity' },
+  { label: '来源', value: 'source' },
+  { label: '字段', value: 'field' },
+  { label: '规则', value: 'rule' },
+  { label: '汇总', value: 'summary' },
+  { label: 'Top', value: 'top' },
+  { label: '辅助', value: 'support' },
+  { label: '配置', value: 'config' },
+]
+
+const availabilityContextOptions = [
+  { label: '作业监控', value: 'job_monitoring' },
+  { label: '节点健康', value: 'node_health' },
+  { label: '监控看板', value: 'dashboard' },
+  { label: '告警', value: 'alert' },
+  { label: '报表', value: 'report' },
+  { label: '调度', value: 'scheduler' },
+]
+
 const form = reactive<PlatformVariablePayload>(defaultForm())
+
+const parameterViewOptions = [
+  { label: '全部参数', value: 'all' },
+  { label: '对象身份', value: 'identity' },
+  { label: 'Prometheus 查询', value: 'metric_query' },
+  { label: '对象字段', value: 'object_field' },
+  { label: '派生参数', value: 'derived' },
+  { label: '规则参数', value: 'rule' },
+  { label: '可调用', value: 'callable' },
+]
+
+const filteredItems = computed(() => {
+  return items.value.filter((item) => {
+    if (variableKind.value && variableKindValue(item) !== variableKind.value) return false
+    return parameterViewMatches(item, parameterView.value)
+  })
+})
 
 onMounted(() => {
   loadOptions()
@@ -574,19 +685,19 @@ function defaultForm(): PlatformVariablePayload {
   return {
     key: '',
     name: '',
-    source_type: 'job_monitoring',
-    value_type: 'enum',
-    scope_type: 'job',
-    data_source_id: undefined,
-    metric_template_id: undefined,
+    source_type: '',
+    value_type: 'string',
+    scope_type: '',
+    data_source_key: undefined,
+    metric_template_key: undefined,
     unit: '',
     managed_by: 'user',
-    category: 'custom',
+    category: '',
     visibility: 'normal',
     editable: true,
     lock_fields: {},
     dimensions: {},
-    config: { field: 'health' },
+    config: {},
     refresh_seconds: 60,
     retention_seconds: 604800,
     priority: 100,
@@ -597,12 +708,15 @@ function defaultForm(): PlatformVariablePayload {
 
 function defaultLifecycle(): VariableLifecycleForm {
   return {
-    sourceType: 'job_field',
-    subjectType: 'job',
+    sourceType: '',
+    parameterKind: '',
+    runtimeType: '',
+    parameterRole: '',
+    subjectType: '',
     subjectKey: '',
     valuePath: '',
     nodeKey: '',
-    field: 'health',
+    field: '',
     query: '',
     kind: '',
     labelsText: '{}',
@@ -610,7 +724,10 @@ function defaultLifecycle(): VariableLifecycleForm {
     inputsText: '[]',
     transformRuleText: '{}',
     actionsText: '[]',
-    usageSection: 'job_table',
+    availabilityScope: '',
+    availabilityCallable: true,
+    availabilityContexts: [],
+    availabilityVisibility: 'normal',
     displayEnabled: true,
     displayOrder: 100,
     formatter: '',
@@ -645,7 +762,7 @@ async function loadItems() {
       page: 1,
       page_size: 200,
       keyword: keyword.value,
-      source_type: sourceType.value,
+      source_kind: variableKind.value === 'derived' ? 'variable' : variableKind.value || undefined,
       value_type: valueType.value,
       category: category.value,
       managed_by: managedBy.value,
@@ -680,8 +797,8 @@ function openEdit(item: PlatformVariableItem) {
   resetMappingPreview()
   Object.assign(form, {
     ...item,
-    data_source_id: item.data_source_id || undefined,
-    metric_template_id: item.metric_template_id || undefined,
+    data_source_key: item.data_source?.definition_key || item.data_source_key || undefined,
+    metric_template_key: item.metric_template?.definition_key || item.metric_template_key || undefined,
   })
   Object.assign(lifecycle, lifecycleFromVariable(form))
   syncLifecycleToForm()
@@ -702,8 +819,12 @@ function lifecycleFromVariable(item: PlatformVariablePayload | PlatformVariableI
   const extractRule = objectValue(config.extract_rule)
   const labels = objectValue(extractRule.labels || config.labels)
   const sourceKind = lifecycleSourceType(item.source_type, config)
+  const availability = objectValue(config.availability)
   return {
     sourceType: sourceKind,
+    parameterKind: stringValue(config.parameter_kind),
+    runtimeType: stringValue(config.runtime_type),
+    parameterRole: stringValue(config.parameter_role),
     subjectType: stringValue(extractRule.subject_type) || item.scope_type || '',
     subjectKey: normalizeTemplatePath(stringValue(extractRule.subject_key)),
     valuePath: normalizeTemplatePath(stringValue(extractRule.value)) || stringValue(config.value) || stringValue(config.field),
@@ -716,7 +837,10 @@ function lifecycleFromVariable(item: PlatformVariablePayload | PlatformVariableI
     inputsText: JSON.stringify(arrayValue(config.inputs), null, 2),
     transformRuleText: JSON.stringify(objectValue(config.transform_rule), null, 2),
     actionsText: JSON.stringify(arrayValue(config.actions), null, 2),
-    usageSection: stringValue(config.display_section) || defaultUsageSection(sourceKind),
+    availabilityScope: stringValue(availability.scope),
+    availabilityCallable: availability.callable === true,
+    availabilityContexts: stringArrayValue(availability.contexts),
+    availabilityVisibility: stringValue(availability.visibility) || 'normal',
     displayEnabled: config.display_enabled !== false,
     displayOrder: numberValue(config.display_order, item.priority || 100),
     formatter: stringValue(config.formatter),
@@ -731,31 +855,38 @@ function lifecycleFromVariable(item: PlatformVariablePayload | PlatformVariableI
 }
 
 function lifecycleSourceType(sourceType: string, config: Record<string, unknown>) {
-  const section = stringValue(config.display_section)
-  if (sourceType === 'promql') return 'promql'
-  if (sourceType === 'transform') return 'transform'
-  if (sourceType === 'node_health') return 'node_health'
-  if (sourceType === 'datasource') return 'datasource'
-  if (sourceType === 'scheduler') return 'scheduler'
-  if (sourceType === 'job_monitoring') {
-    if (section === 'job_query') return 'job_query'
-    if (section === 'job_aggregation') return 'job_aggregation'
-    return 'job_field'
-  }
-  return sourceType || 'promql'
+  const sourceKind = stringValue(config.source_kind)
+  if (sourceKind === 'prometheus') return 'promql'
+  if (sourceKind === 'variable') return 'transform'
+  if (sourceType === 'prometheus') return 'promql'
+  if (sourceType === 'variable') return 'transform'
+  return 'transform'
 }
 
 function syncLifecycleToForm() {
   const source = lifecycle.sourceType
   const config = currentConfigObject()
   const nextConfig: Record<string, unknown> = {}
-  const usageSection = lifecycle.usageSection || defaultUsageSection(source)
 
   form.source_type = formSourceType(source)
-  form.scope_type = lifecycle.subjectType || form.scope_type || defaultSubjectType(source)
-  form.category = defaultString(form.category, defaultCategory(form.scope_type))
+  form.scope_type = lifecycle.subjectType || form.scope_type || ''
+  form.category = form.scope_type ? defaultString(form.category, defaultCategory(form.scope_type)) : form.category
 
-  if (source === 'promql' || source === 'job_query' || source === 'datasource') {
+  if (source) nextConfig.source_kind = source === 'promql' ? 'prometheus' : 'variable'
+  if (lifecycle.subjectType || form.scope_type) nextConfig.subject_type = lifecycle.subjectType || form.scope_type
+  if (lifecycle.parameterKind) nextConfig.parameter_kind = lifecycle.parameterKind
+  if (lifecycle.runtimeType) nextConfig.runtime_type = lifecycle.runtimeType
+  if (lifecycle.parameterRole) nextConfig.parameter_role = lifecycle.parameterRole
+  if (lifecycle.availabilityScope || lifecycle.availabilityContexts.length || lifecycle.availabilityVisibility) {
+    nextConfig.availability = {
+      scope: lifecycle.availabilityScope,
+      callable: lifecycle.availabilityCallable,
+      contexts: [...lifecycle.availabilityContexts],
+      visibility: lifecycle.availabilityVisibility,
+    }
+  }
+
+  if (source === 'promql') {
     nextConfig.query = lifecycle.query
   }
   if (source === 'promql') {
@@ -765,28 +896,18 @@ function syncLifecycleToForm() {
     nextConfig.inputs = parseJSONValue(lifecycle.inputsText, [])
     nextConfig.transform_rule = parseJSONValue(lifecycle.transformRuleText, {})
   }
-  if (source === 'job_query') {
-    nextConfig.display_section = 'job_query'
+  if (lifecycle.kind) {
     nextConfig.kind = lifecycle.kind || config.kind || lifecycle.field || form.key
   }
-  if (source === 'job_aggregation') {
-    nextConfig.display_section = 'job_aggregation'
+  if (lifecycle.parameterKind === 'aggregation_rule') {
     nextConfig.kind = lifecycle.kind || config.kind || form.key
     nextConfig.actions = parseJSONValue(lifecycle.actionsText, [])
   }
-  if (source === 'job_field' || source === 'node_health') {
-    nextConfig.field = lifecycle.field || lifecycle.valuePath
-  }
-  if (source === 'node_health') {
-    nextConfig.query = lifecycle.query
-    nextConfig.display_section = 'node_health'
-  }
-  if (source === 'scheduler') {
-    nextConfig.display_section = 'scheduler_rules'
+  if (lifecycle.field || lifecycle.valuePath) nextConfig.field = lifecycle.field || lifecycle.valuePath
+  if (lifecycle.runtimeType === 'scheduler') {
     nextConfig.values = config.values || []
   }
 
-  if (usageSection) nextConfig.display_section = usageSection
   nextConfig.display_enabled = lifecycle.displayEnabled
   nextConfig.display_order = lifecycle.displayOrder
   if (lifecycle.formatter) nextConfig.formatter = lifecycle.formatter
@@ -828,28 +949,7 @@ function extractRuleFromLifecycle() {
 }
 
 function formSourceType(source: string) {
-  if (source === 'job_field' || source === 'job_query' || source === 'job_aggregation') return 'job_monitoring'
-  if (source === 'node_health') return 'node_health'
-  if (source === 'datasource') return 'datasource'
-  if (source === 'scheduler') return 'scheduler'
-  return source
-}
-
-function defaultUsageSection(source: string) {
-  if (source === 'job_field') return 'job_table'
-  if (source === 'job_query') return 'job_query'
-  if (source === 'job_aggregation') return 'job_aggregation'
-  if (source === 'node_health') return 'node_health'
-  if (source === 'datasource') return 'datasource_discovery'
-  if (source === 'scheduler') return 'scheduler_rules'
-  return ''
-}
-
-function defaultSubjectType(source: string) {
-  if (source.startsWith('job')) return 'job'
-  if (source === 'node_health') return 'node'
-  if (source === 'scheduler') return 'global'
-  return 'cluster'
+  return source === 'promql' ? 'prometheus' : 'variable'
 }
 
 function defaultSubjectKey(subjectType: string) {
@@ -864,14 +964,17 @@ function defaultCategory(scopeType: string) {
 }
 
 function applySourceDefaults() {
-  const source = form.source_type === 'job_monitoring' ? 'job_field' : form.source_type
+  const source = lifecycle.sourceType
   Object.assign(lifecycle, defaultLifecycle(), {
     sourceType: source,
-    subjectType: defaultSubjectType(source),
-    usageSection: defaultUsageSection(source),
-    field: source === 'job_field' ? 'job_id' : '',
+    parameterKind: source === 'promql' ? 'metric_query' : '',
+    runtimeType: source === 'promql' ? 'promql' : '',
+    parameterRole: source === 'promql' ? 'source' : '',
+    subjectType: '',
+    availabilityScope: '',
+    availabilityContexts: [],
+    field: '',
   })
-  form.value_type = source === 'scheduler' ? 'enum' : source === 'datasource' || source === 'job_query' ? 'query' : source === 'job_field' ? 'string' : 'number'
   syncLifecycleToForm()
 }
 
@@ -953,6 +1056,11 @@ function arrayValue(value: unknown): unknown[] {
   return Array.isArray(value) ? value : []
 }
 
+function stringArrayValue(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value.map((item) => stringValue(item).trim()).filter(Boolean)
+}
+
 function defaultString(value: string, fallback: string) {
   return value && value.trim() ? value : fallback
 }
@@ -984,7 +1092,14 @@ function stripLifecycleConfig(config: Record<string, unknown>) {
     'extract_rule',
     'inputs',
     'transform_rule',
+    'source_kind',
+    'subject_type',
+    'usage',
     'display_section',
+    'parameter_kind',
+    'runtime_type',
+    'parameter_role',
+    'availability',
     'display_enabled',
     'display_order',
     'field',
@@ -1078,6 +1193,36 @@ async function save() {
   saving.value = true
   try {
     syncFormFromText()
+    if (!form.source_type.trim()) {
+      throw new Error('请选择参数来源')
+    }
+    if (!form.scope_type.trim()) {
+      throw new Error('请选择对象范围')
+    }
+    if (!lifecycle.parameterKind.trim()) {
+      throw new Error('请选择参数类型')
+    }
+    if (!lifecycle.runtimeType.trim()) {
+      throw new Error('请选择运行类型')
+    }
+    if (!lifecycle.parameterRole.trim()) {
+      throw new Error('请选择参数角色')
+    }
+    if (!lifecycle.availabilityScope.trim()) {
+      throw new Error('请选择调用范围')
+    }
+    if (lifecycle.availabilityCallable && lifecycle.availabilityContexts.length === 0) {
+      throw new Error('请选择至少一个可用上下文')
+    }
+    if (!lifecycle.availabilityVisibility.trim()) {
+      throw new Error('请选择可见性')
+    }
+    if (lifecycle.sourceType === 'promql' && !lifecycle.query.trim()) {
+      throw new Error('请输入 PromQL')
+    }
+    if (lifecycle.sourceType === 'transform' && !lifecycle.inputsText.trim()) {
+      throw new Error('请输入输入参数')
+    }
     if (editing.value) {
       await updatePlatformVariable(editing.value.id, form)
     } else {
@@ -1266,32 +1411,24 @@ function isHTTPStatus(error: unknown, status: number) {
 }
 
 function variableSourceDescription(item: PlatformVariableItem) {
-  const section = String(item.config?.display_section || '')
-  if (item.source_type === 'job_monitoring' && section === 'job_table') {
-    return '这是作业对象字段变量。当前实现从作业聚合对象读取字段；后续应能追溯到产生该字段的查询变量和聚合规则。'
-  }
-  if (item.source_type === 'job_monitoring' && section === 'job_query') {
-    return '这是作业监控的数据源查询变量，原始查询结果会按 config.kind 匹配聚合规则，再合并到作业明细中。'
-  }
-  if (item.source_type === 'job_monitoring' && section === 'job_aggregation') {
-    return '这是作业监控聚合规则变量，config.actions 决定同 kind 查询样本写入 Job 对象的字段、集合或时间。'
-  }
-  if (item.source_type === 'node_health') {
-    return '按节点健康模板的列配置查询节点级指标，再从每个节点行读取 config.field 指定的列值。'
-  }
-  if (item.source_type === 'promql') {
+  const sourceKind = variableKindValue(item)
+  const kind = parameterKindValue(item)
+  if (sourceKind === 'prometheus') {
     return '执行 config.query 中的原始 PromQL，再按 extract_rule 把返回样本转换成平台变量样本；页面、告警和后台采样都复用同一套规则。'
   }
-  if (item.source_type === 'transform') {
+  if (kind === 'aggregation_rule') {
+    return '该参数读取查询样本并执行聚合动作，生成对象字段；规则本身由配置声明，不再靠旧用途字段触发。'
+  }
+  if (kind === 'object_field' || kind === 'object_identity') {
+    return '该参数表示对象身份或对象字段，值来自 Prometheus 查询参数、转换参数或 generated_by 声明的聚合动作。'
+  }
+  if (kind === 'top' || kind === 'summary') {
+    return '该参数表示视图配置，控制相关模块如何组织 Top 或汇总结果，不直接生成业务数据。'
+  }
+  if (sourceKind === 'derived') {
     return '读取 config.inputs 指定的平台变量样本，再按 transform_rule 分组、过滤、计算，生成新的平台变量样本。'
   }
-  if (item.source_type === 'datasource') {
-    return '这是数据源发现或同步规则变量，平台会读取 config.query 等配置生成实际发现查询。'
-  }
-  if (item.source_type === 'scheduler') {
-    return '这是调度器规则变量，例如 Slurm 状态枚举、资源判断规则等，供作业监控和告警复用。'
-  }
-  return '按变量来源类型解析 config，并生成可缓存、可告警、可复用的样本。'
+  return '按变量语义解析 config，并生成可缓存、可告警、可复用的样本。'
 }
 
 function variableLifecycleItems(item: PlatformVariableItem) {
@@ -1303,35 +1440,98 @@ function variableLifecycleItems(item: PlatformVariableItem) {
     { label: '对象', value: String(extractRule.subject_type || item.scope_type || '-') },
     { label: '主键', value: String(extractRule.subject_key || config.field || config.key || '-') },
     { label: '取值', value: String(extractRule.value || config.field || config.query || '-') },
-    { label: '用途', value: variableUsageSummary(item) },
+    { label: '调用', value: parameterAvailabilitySummary(item) },
     { label: '策略', value: variablePolicySummary(item) },
   ]
 }
 
 function variableSourceSummary(item: PlatformVariableItem) {
   const config = item.config || {}
-  if (item.source_type === 'promql') return config.query ? 'PromQL 查询' : 'PromQL 查询未配置'
-  if (item.source_type === 'transform') return '其他平台变量转换'
-  if (item.source_type === 'job_monitoring') {
-    const section = String(config.display_section || '')
-    if (section === 'job_table') return '作业聚合对象字段'
-    if (section === 'job_query') return '作业查询变量'
-    if (section === 'job_aggregation') return '作业聚合规则'
-    if (section === 'job_support_query') return '作业辅助查询'
-    if (section === 'job_top') return '作业 Top 配置'
-    if (section === 'job_summary') return '作业汇总配置'
-    return '作业监控变量'
-  }
-  return sourceTypeText(item.source_type)
+  if (variableKindValue(item) === 'prometheus') return config.query ? 'Prometheus 查询' : 'Prometheus 查询未配置'
+  return '基于变量生成'
 }
 
-function variableUsageSummary(item: PlatformVariableItem) {
-  const config = item.config || {}
-  const section = String(config.display_section || '')
-  if (section) return section
-  if (item.source_type === 'promql') return '可被监控模板、告警、后台采样引用'
-  if (item.source_type === 'transform') return '可被告警、报表、页面和其他变量引用'
-  return '按引用方配置使用'
+function parameterRoleSummary(item: PlatformVariableItem) {
+  const kind = parameterKindText(item)
+  const role = parameterRoleValue(item)
+  return role ? `${kind} / ${role}` : kind
+}
+
+function variableKindValue(item: PlatformVariableItem) {
+  const sourceKind = String(item.config?.source_kind || '')
+  if (sourceKind === 'prometheus') return 'prometheus'
+  if (sourceKind === 'variable') return 'derived'
+  return item.source_type === 'prometheus' ? 'prometheus' : 'derived'
+}
+
+function variableKindText(item: PlatformVariableItem) {
+  return variableKindValue(item) === 'prometheus' ? 'Prometheus 查询' : '基于参数生成'
+}
+
+function variableKindSortMethod(left: PlatformVariableItem, right: PlatformVariableItem) {
+  return variableKindText(left).localeCompare(variableKindText(right))
+}
+
+function parameterKindSortMethod(left: PlatformVariableItem, right: PlatformVariableItem) {
+  return parameterKindText(left).localeCompare(parameterKindText(right))
+}
+
+function parameterKindText(item: PlatformVariableItem) {
+  const kind = String(item.config?.parameter_kind || '')
+  const role = String(item.config?.parameter_role || '')
+  if (kind === 'object_identity' || role === 'identity') return '对象身份'
+  if (kind === 'metric_query') return '指标查询'
+  if (kind === 'object_field') return '对象字段'
+  if (kind === 'derived') return '派生参数'
+  if (kind === 'aggregation_rule') return '聚合规则'
+  if (kind === 'summary') return '汇总参数'
+  if (kind === 'top') return 'Top 参数'
+  if (kind === 'scheduler_rule') return '调度规则'
+  if (kind === 'discovery_rule') return '发现规则'
+  return role || kind || '-'
+}
+
+function parameterKindValue(item: PlatformVariableItem) {
+  return String(item.config?.parameter_kind || '')
+}
+
+function parameterRoleValue(item: PlatformVariableItem) {
+  return String(item.config?.parameter_role || '')
+}
+
+function parameterViewMatches(item: PlatformVariableItem, view: string) {
+  const kind = parameterKindValue(item)
+  const role = parameterRoleValue(item)
+  if (view === 'all') return true
+  if (view === 'identity') return kind === 'object_identity' || role === 'identity'
+  if (view === 'metric_query') return kind === 'metric_query'
+  if (view === 'object_field') return kind === 'object_field'
+  if (view === 'derived') return kind === 'derived'
+  if (view === 'rule') return ['aggregation_rule', 'scheduler_rule', 'discovery_rule'].includes(kind) || role === 'rule'
+  if (view === 'callable') return parameterCallable(item)
+  return true
+}
+
+function parameterViewCount(view: string) {
+  return items.value.filter((item) => parameterViewMatches(item, view)).length
+}
+
+function parameterCallable(item: PlatformVariableItem) {
+  const availability = (item.config?.availability || {}) as Record<string, unknown>
+  return availability.callable === true
+}
+
+function parameterAvailabilitySummary(item: PlatformVariableItem) {
+  const availability = (item.config?.availability || {}) as Record<string, unknown>
+  if (Object.keys(availability).length === 0) return '-'
+  const callable = parameterCallable(item) ? '可调用' : '不可调用'
+  const scope = availability.scope === 'global' ? '全局' : availability.scope === 'internal' ? '内部' : '对象域'
+  const contexts = Array.isArray(availability.contexts) ? availability.contexts.join(', ') : ''
+  return contexts ? `${scope} / ${callable} / ${contexts}` : `${scope} / ${callable}`
+}
+
+function subjectSortMethod(left: PlatformVariableItem, right: PlatformVariableItem) {
+  return String(left.scope_type || '').localeCompare(String(right.scope_type || ''))
 }
 
 function variablePolicySummary(item: PlatformVariableItem) {
@@ -1344,19 +1544,20 @@ function variablePolicySummary(item: PlatformVariableItem) {
 function configExplainItems(item: PlatformVariableItem) {
   const config = item.config || {}
   const labels: Record<string, string> = {
-    display_section: '这个变量在平台里的使用区域，例如 job_table 表示作业明细字段，job_query 表示作业查询源，job_aggregation 表示作业聚合规则，monitoring_block 表示监控图表块。',
+    source_kind: '变量数据来源，只允许 prometheus 或 variable；页面名、作业名、节点名不再作为来源类型。',
+    subject_type: '变量绑定的对象域，例如 job、node、cluster、global。',
     display_order: '默认展示排序，数字越小越靠前。',
     display_enabled: '是否默认在对应页面展示；关闭后变量仍可存在，但默认配置不会显示。',
     field: '从聚合后的对象里读取哪个字段，例如 job_id 表示读取作业明细的 job_id 字段。',
     preview_field: '变量预览时优先展示哪个聚合字段。作业查询变量和聚合规则变量通常用它说明预览值来自哪里。',
     formatter: '前端显示格式，例如 bytes、percent、duration、time、integer、list。',
-    query: '查询语句。原始 PromQL 变量会直接执行；作业、数据源和监控模板变量会按各自规则引用它。',
+    query: 'Prometheus 查询变量会直接执行该 PromQL。',
     extract_rule: 'Prometheus 样本提取规则，声明 subject_type、subject_key、node_key、labels、value 和 filters，把标准 Prometheus 样本转换成平台变量样本。',
     inputs: '转换变量的输入变量列表。每项包含 key、alias、required，规则表达式用 alias 引用输入值。',
     transform_rule: '平台变量转换规则，支持 group_by、filters、value、rules、status_rules、labels、lookup；输入支持 aggregate，表达式支持 sum/avg/min/max/count/fallback。',
     node_query: '节点详情场景使用的查询语句。',
-    kind: '作业监控处理类型。job_query 和 job_aggregation 使用同一个 kind 关联查询来源和聚合规则。',
-    actions: '作业聚合动作列表，例如 set_field 写入字段，collect_from_label 收集标签，touch 标记作业被观测到。',
+    kind: '作业处理类型。查询参数和聚合规则使用同一个 kind 关联查询样本和聚合动作。',
+    actions: '变量聚合动作列表，例如 set_field 写入字段，collect_from_label 收集标签，touch 标记对象被观测到。',
     block_key: '监控模板 block 的稳定 key，用于把旧模板或展示块匹配到该变量。',
     column_type: '节点健康列或监控块的展示类型，例如 stat、status、line_chart。',
     ttl_seconds: '该字段单独的缓存保鲜时间，适合 IPMI 这类低频采集指标。',
@@ -1388,18 +1589,6 @@ function previewValue(row: PlatformVariablePreviewSample) {
   return row.value_string || '-'
 }
 
-function sourceTypeText(value: string) {
-  return ({
-    promql: '原始 PromQL',
-    transform: '转换变量',
-    job_monitoring: '作业监控',
-    node_health: '节点健康',
-    monitoring_table: '监控表格',
-    datasource: '数据源规则',
-    scheduler: '调度器规则',
-  } as Record<string, string>)[value] || value
-}
-
 function managedByText(value: string) {
   return value === 'config' ? '配置提供' : value === 'user' ? '用户自定义' : value === 'system' ? '系统保留' : value || '-'
 }
@@ -1424,14 +1613,14 @@ function referenceSourceText(value: string) {
   )[value] || value
 }
 
-function referenceUsageText(value: string) {
+function referenceRelationText(value: string) {
   return (
     {
       template_config: '模板配置',
-      variable_dependency: '变量依赖',
-      variable_dimension: '变量维度',
-      variable_input: '变量输入',
-      variable_key: '变量引用',
+      variable_dependency: '参数依赖',
+      variable_dimension: '参数维度',
+      variable_input: '参数输入',
+      variable_key: '参数引用',
       display_block: '展示块',
       tooltip_template: '悬浮提示',
       rule_variable: '告警变量',
@@ -1468,6 +1657,51 @@ function formatTime(value?: string) {
 .filter-select,
 .preview-toolbar .el-select {
   width: 160px;
+}
+
+.parameter-overview {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.parameter-view {
+  min-width: 0;
+  height: 58px;
+  padding: 8px 10px;
+  border: 1px solid #dcdfe6;
+  border-radius: 6px;
+  background: #fff;
+  color: #303133;
+  text-align: left;
+  cursor: pointer;
+}
+
+.parameter-view span {
+  display: block;
+  overflow: hidden;
+  color: #606266;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.parameter-view strong {
+  display: block;
+  margin-top: 4px;
+  font-size: 20px;
+  line-height: 1;
+}
+
+.parameter-view.active {
+  border-color: #409eff;
+  background: #ecf5ff;
+}
+
+.parameter-view.active span,
+.parameter-view.active strong {
+  color: #1d4f91;
 }
 
 .form-grid {
@@ -1728,7 +1962,8 @@ function formatTime(value?: string) {
   }
 
   .lifecycle-steps,
-  .lifecycle-summary {
+  .lifecycle-summary,
+  .parameter-overview {
     grid-template-columns: 1fr;
   }
 

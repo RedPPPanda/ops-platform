@@ -73,6 +73,11 @@ export interface ScheduledTasksResponse {
   total: number
 }
 
+export interface ScheduledTaskConfigPackage {
+  items: ScheduledTaskPayload[]
+  total?: number
+}
+
 export type ScheduledTaskPayload = Pick<ScheduledTask, 'key' | 'name' | 'type' | 'enabled' | 'interval_seconds' | 'config'>
 
 export async function getHealth(): Promise<HealthStatus> {
@@ -89,6 +94,14 @@ export async function getCacheEntries(params: { pattern?: string; limit?: number
 
 export async function getScheduledTasks(): Promise<ScheduledTasksResponse> {
   return request.get('/api/v1/system/tasks')
+}
+
+export async function exportScheduledTasks(): Promise<ScheduledTaskConfigPackage> {
+  return request.get('/api/v1/system/tasks/export')
+}
+
+export async function importScheduledTasks(data: ScheduledTaskConfigPackage): Promise<{ imported: number }> {
+  return request.post('/api/v1/system/tasks/import', data)
 }
 
 export async function createScheduledTask(data: ScheduledTaskPayload): Promise<ScheduledTask> {

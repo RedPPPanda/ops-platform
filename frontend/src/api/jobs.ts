@@ -23,6 +23,13 @@ export interface JobMonitoringColumn {
   title: string
   enabled: boolean
   formatter?: string
+  value_type?: string
+  unit?: string
+  width?: number
+  min_width?: number
+  fixed?: string
+  sortable?: boolean
+  sort_key?: string
   tooltip_template?: string
   tooltip_variables?: JobMonitoringTooltipVariable[]
 }
@@ -75,10 +82,26 @@ export interface JobMonitoringSupportQuery {
 export interface JobMonitoringTopConfig {
   key: string
   title?: string
-  response_key: string
   sort_by: string
+  formatter?: string
+  metric_title?: string
   limit: number
   positive_only: boolean
+  enabled: boolean
+}
+
+export interface JobMonitoringSummaryConfig {
+  key: string
+  variable_key?: string
+  title?: string
+  target: string
+  op: string
+  field?: string
+  value?: string
+  formatter?: string
+  unit?: string
+  value_type?: string
+  emphasis?: string
   enabled: boolean
 }
 
@@ -103,49 +126,17 @@ export interface JobMonitoringConfig {
   aggregation_rules?: unknown[]
   support_queries?: JobMonitoringSupportQuery[]
   top_configs?: JobMonitoringTopConfig[]
+  summary_configs?: JobMonitoringSummaryConfig[]
   sort_options?: JobMonitoringSortOption[]
   health_labels?: JobMonitoringValueLabel[]
   allocation_accuracy_labels?: JobMonitoringValueLabel[]
 }
 
-export interface JobMonitoringItem {
-  job_id: string
-  user: string
-  users: string[]
-  job_name: string
-  state: string
-  partition: string
-  programs: string[]
-  sources: string[]
-  nodes: string[]
-  roles: string[]
-  cpu: number
-  allocated_cpu?: number
-  cpu_usage_percent?: number
-  allocation_source: string
-  allocation_accuracy: string
-  allocation_help: string
-  memory: number
-  allocated_memory?: number
-  memory_limit_set: boolean
-  read_bps: number
-  write_bps: number
-  processes: number
-  allocated_gpu?: number
-  gpu_memory: number
-  gpu_processes: number
-  gpu_usage_percent?: number
-  gpu_indexes: string[]
-  gpu_uuids: string[]
-  gpu_process_names: string[]
-  submit_time?: string
-  start_time?: string
-  elapsed_seconds?: number
-  queue_seconds?: number
-  time_limit_seconds?: number
-  time_left_seconds?: number
-  health: string
-  health_message: string
+export interface JobMonitoringRecord {
+  id: string
+  labels: Record<string, unknown>
+  values: Record<string, unknown>
+  status?: string
   observed_at?: string
 }
 
@@ -160,12 +151,10 @@ export interface JobMonitoringResponse {
   page: number
   page_size: number
   summary: JobMonitoringSummary
+  summary_values?: Record<string, unknown>
   config: JobMonitoringConfig
-  items: JobMonitoringItem[]
-  top_cpu: JobMonitoringItem[]
-  top_memory: JobMonitoringItem[]
-  top_io: JobMonitoringItem[]
-  top_gpu: JobMonitoringItem[]
+  records: JobMonitoringRecord[]
+  top_results: Record<string, JobMonitoringRecord[]>
   message: string
 }
 

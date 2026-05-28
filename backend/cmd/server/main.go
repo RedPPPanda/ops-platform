@@ -21,9 +21,6 @@ func main() {
 		log.Fatalf("init redis failed: %v", err)
 	}
 
-	if err := jobs.EnsureDefaultTasks(); err != nil {
-		log.Fatalf("seed scheduled tasks failed: %v", err)
-	}
 	go jobs.StartScheduler(context.Background())
 
 	r := router.SetupRouter()

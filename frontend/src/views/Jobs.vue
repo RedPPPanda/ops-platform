@@ -38,73 +38,26 @@
         />
 
         <div class="summary-grid">
-          <div class="summary-item primary">
-            <span>运行 Job</span>
-            <strong>{{ summary.running_jobs }}</strong>
-          </div>
-          <div class="summary-item primary">
-            <span>活跃用户</span>
-            <strong>{{ summary.active_users }}</strong>
-          </div>
-          <div class="summary-item primary">
-            <span>CPU 使用核数</span>
-            <strong>{{ formatCores(summary.total_cpu) }}</strong>
-          </div>
-          <div class="summary-item primary">
-            <span>作业内存</span>
-            <strong>{{ formatBytes(summary.total_memory) }}</strong>
-          </div>
-          <div class="summary-item">
-            <span>申请核数</span>
-            <strong>{{ formatCores(summary.total_allocated_cpu) }}</strong>
-          </div>
-          <div class="summary-item">
-            <span>IO 读取</span>
-            <strong>{{ formatRate(summary.total_read_bps) }}</strong>
-          </div>
-          <div class="summary-item">
-            <span>IO 写入</span>
-            <strong>{{ formatRate(summary.total_write_bps) }}</strong>
-          </div>
-          <div class="summary-item">
-            <span>申请 GPU</span>
-            <strong>{{ formatGPUCount(summary.total_allocated_gpu) }}</strong>
-          </div>
-          <div class="summary-item">
-            <span>GPU 显存</span>
-            <strong>{{ formatBytes(summary.total_gpu_memory) }}</strong>
-          </div>
-          <div class="summary-item">
-            <span>GPU 进程</span>
-            <strong>{{ formatInteger(summary.total_gpu_processes) }}</strong>
-          </div>
-          <div class="summary-item risk">
-            <span>疑似闲置</span>
-            <strong>{{ summary.idle_jobs }}</strong>
-          </div>
-          <div class="summary-item risk">
-            <span>疑似超额运行</span>
-            <strong>{{ summary.overloaded_jobs }}</strong>
-          </div>
-          <div v-if="jobConfig.show_unbounded_memory" class="summary-item risk">
-            <span>内存未限制</span>
-            <strong>{{ summary.unbounded_memory_jobs }}</strong>
+          <div v-for="block in summaryBlocks" :key="block.key" class="summary-item" :class="block.emphasis">
+            <span>{{ block.title || block.target }}</span>
+            <strong>{{ formatConfiguredValue(summaryValue(block.target), block.formatter, block.unit) }}</strong>
           </div>
         </div>
       </div>
 
-      <div class="ranking-panel">
+      <div v-if="topBlocks.length" class="ranking-panel">
         <el-tabs v-model="rankingTab" class="ranking-tabs">
-          <el-tab-pane label="CPU" name="cpu" />
-          <el-tab-pane label="内存" name="memory" />
-          <el-tab-pane label="IO" name="io" />
-          <el-tab-pane label="GPU" name="gpu" />
+          <el-tab-pane v-for="block in topBlocks" :key="block.key" :label="block.title || block.key" :name="block.key" />
         </el-tabs>
         <el-table :data="rankingRows" size="small" border class="ranking-table">
-          <el-table-column prop="job_id" label="Job ID" min-width="110" sortable />
-          <el-table-column prop="user" label="用户" min-width="110" show-overflow-tooltip sortable />
-          <el-table-column :label="rankingMetricLabel" min-width="120" sortable :sort-method="rankingSortMethod">
-            <template #default="{ row }">{{ rankingMetricValue(row) }}</template>
+          <el-table-column label="Job ID" min-width="110" sortable :sort-method="rankingTextSortMethod('job_id')">
+            <template #default="{ row }">{{ recordValue(row, 'job_id') || row.id }}</template>
+          </el-table-column>
+          <el-table-column label="用户" min-width="110" show-overflow-tooltip sortable :sort-method="rankingTextSortMethod('user')">
+            <template #default="{ row }">{{ recordValue(row, 'user') || '-' }}</template>
+          </el-table-column>
+          <el-table-column :label="activeTopBlock?.metric_title || '指标值'" min-width="120" sortable :sort-method="rankingSortMethod">
+            <template #default="{ row }">{{ rankingMetricValue(row, activeTopBlock) }}</template>
           </el-table-column>
         </el-table>
       </div>
@@ -114,12 +67,12 @@
       <div class="table-header">
         <div>
           <div class="section-title">作业明细</div>
-          <div class="section-meta">共 {{ response?.total || 0 }} 条，当前 {{ response?.items?.length || 0 }} 条</div>
+          <div class="section-meta">共 {{ response?.total || 0 }} 条，当前 {{ currentRecordCount }} 条</div>
         </div>
         <el-checkbox v-model="showGPUUUID">显示 GPU UUID</el-checkbox>
       </div>
       <div class="panel-body">
-        <el-table :data="response?.items || []" v-loading="loading" border class="job-table" size="small" @sort-change="handleJobTableSort">
+        <el-table :data="jobRecords" v-loading="loading" border class="job-table" size="small" @sort-change="handleJobTableSort">
           <el-table-column
             v-for="column in jobTableColumns"
             :key="column.key"
@@ -127,13 +80,13 @@
             :label="jobColumnLabel(column)"
             :min-width="jobColumnMinWidth(column)"
             :width="jobColumnWidth(column)"
-            :fixed="column.key === 'job_id' ? 'left' : false"
+            :fixed="jobColumnFixed(column)"
             :sortable="jobColumnSortable(column)"
             :sort-method="jobColumnSortMethod(column)"
           >
             <template #default="{ row }">
               <el-tooltip :content="columnTooltip(column.key, row, jobColumnFallbackTooltip(column, row))" placement="top" :disabled="!shouldShowColumnTooltip(column, row)">
-                <el-tag v-if="column.key === 'health'" size="small" :type="healthTagType(row.health)">{{ healthText(row.health) }}</el-tag>
+                <el-tag v-if="column.key === 'health'" size="small" :type="healthTagType(jobStatus(row))">{{ healthText(jobStatus(row)) }}</el-tag>
                 <el-tag v-else-if="column.key === 'state'" size="small" type="success">{{ formatJobCell(row, column) }}</el-tag>
                 <span v-else class="list-value">{{ formatJobCell(row, column) }}</span>
               </el-tooltip>
@@ -168,12 +121,11 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { getClusters, type ClusterItem } from '../api/assets'
-import { getJobMonitoring, type JobMonitoringColumn, type JobMonitoringItem, type JobMonitoringResponse } from '../api/jobs'
+import { getJobMonitoring, type JobMonitoringColumn, type JobMonitoringRecord, type JobMonitoringResponse, type JobMonitoringTopConfig } from '../api/jobs'
 import {
   formatBytes,
   formatCores,
   formatDurationSeconds,
-  formatGPUCount,
   formatInteger,
   formatOptionalBytes,
   formatOptionalCores,
@@ -196,7 +148,7 @@ const node = ref('')
 const sortBy = ref(storedString(jobsSortByStorageKey, 'cpu'))
 const sortOrder = ref<'asc' | 'desc'>(storedString(jobsSortOrderStorageKey, 'desc') === 'asc' ? 'asc' : 'desc')
 const showGPUUUID = ref(false)
-const rankingTab = ref<'cpu' | 'memory' | 'io' | 'gpu'>('cpu')
+const rankingTab = ref('')
 const response = ref<JobMonitoringResponse | null>(null)
 const jobPage = ref(storedNumber(jobsPageStorageKey) || 1)
 const jobPageSize = ref(storedNumber(jobsPageSizeStorageKey) || 100)
@@ -244,6 +196,8 @@ const jobConfig = computed(() => response.value?.config || {
   columns: [],
   queries: [],
   derived_fields: [],
+  summary_configs: [],
+  top_configs: [],
   sort_options: [],
   health_labels: [],
   allocation_accuracy_labels: [],
@@ -259,19 +213,19 @@ const jobColumnMap = computed(() => {
   return Object.fromEntries(entries)
 })
 const jobTableColumns = computed(() => (jobConfig.value.columns || []).filter((item) => item.enabled !== false))
+const summaryBlocks = computed(() => (jobConfig.value.summary_configs || [])
+  .filter((item) => item.enabled !== false)
+  .filter((item) => item.target !== 'unbounded_memory_jobs' || jobConfig.value.show_unbounded_memory)
+)
+const topBlocks = computed(() => (jobConfig.value.top_configs || []).filter((item) => item.enabled !== false))
+const activeTopBlock = computed(() => topBlocks.value.find((item) => item.key === rankingTab.value) || topBlocks.value[0])
+const jobRecords = computed(() => response.value?.records || [])
+const currentRecordCount = computed(() => jobRecords.value.length)
 
 const rankingRows = computed(() => {
-  if (rankingTab.value === 'memory') return response.value?.top_memory || []
-  if (rankingTab.value === 'io') return response.value?.top_io || []
-  if (rankingTab.value === 'gpu') return response.value?.top_gpu || []
-  return response.value?.top_cpu || []
-})
-
-const rankingMetricLabel = computed(() => {
-  if (rankingTab.value === 'memory') return '内存'
-  if (rankingTab.value === 'io') return 'IO'
-  if (rankingTab.value === 'gpu') return '显存'
-  return '使用核数'
+  const block = activeTopBlock.value
+  if (!block) return []
+  return response.value?.top_results?.[block.key] || []
 })
 
 async function loadClusters() {
@@ -299,10 +253,18 @@ async function loadData() {
       page: jobPage.value,
       page_size: jobPageSize.value,
     })
+    syncRankingTab()
   } catch (error) {
     ElMessage.error('加载作业监控失败')
   } finally {
     loading.value = false
+  }
+}
+
+function syncRankingTab() {
+  const blocks = (response.value?.config.top_configs || []).filter((item) => item.enabled !== false)
+  if (!blocks.some((item) => item.key === rankingTab.value)) {
+    rankingTab.value = blocks[0]?.key || ''
   }
 }
 
@@ -350,6 +312,7 @@ function jobColumnFormatter(column: JobMonitoringColumn) {
 }
 
 function jobColumnWidth(column: JobMonitoringColumn) {
+  if (column.width) return column.width
   const widths: Record<string, number> = {
     state: 100,
     health: 120,
@@ -373,6 +336,7 @@ function jobColumnWidth(column: JobMonitoringColumn) {
 }
 
 function jobColumnMinWidth(column: JobMonitoringColumn) {
+  if (column.min_width) return column.min_width
   const widths: Record<string, number> = {
     job_id: 120,
     user: 130,
@@ -389,14 +353,20 @@ function jobColumnMinWidth(column: JobMonitoringColumn) {
   return widths[column.key] || 110
 }
 
+function jobColumnFixed(column: JobMonitoringColumn) {
+  if (column.fixed === 'left' || column.fixed === 'right') return column.fixed
+  return false
+}
+
 function jobColumnSortable(column: JobMonitoringColumn) {
-  if (serverSortableJobFields.has(column.key)) return 'custom'
+  if (column.sortable === false) return false
+  if (column.sort_key || serverSortableJobFields.has(column.key)) return 'custom'
   return true
 }
 
 function jobColumnSortMethod(column: JobMonitoringColumn) {
-  if (serverSortableJobFields.has(column.key)) return undefined
-  return (left: JobMonitoringItem, right: JobMonitoringItem) => compareJobColumnValues(jobColumnRawValue(left, column), jobColumnRawValue(right, column))
+  if (column.sort_key || serverSortableJobFields.has(column.key)) return undefined
+  return (left: JobMonitoringRecord, right: JobMonitoringRecord) => compareJobColumnValues(jobColumnRawValue(left, column), jobColumnRawValue(right, column))
 }
 
 function compareJobColumnValues(left: unknown, right: unknown) {
@@ -405,16 +375,20 @@ function compareJobColumnValues(left: unknown, right: unknown) {
   return String(left || '').localeCompare(String(right || ''))
 }
 
-function jobColumnRawValue(row: JobMonitoringItem, column: JobMonitoringColumn) {
+function jobColumnRawValue(row: JobMonitoringRecord, column: JobMonitoringColumn) {
   if (column.key === 'gpu_identity') return gpuIdentityValues(row)
-  return (row as unknown as Record<string, unknown>)[column.key]
+  return recordValue(row, column.key)
 }
 
-function formatJobCell(row: JobMonitoringItem, column: JobMonitoringColumn) {
+function formatJobCell(row: JobMonitoringRecord, column: JobMonitoringColumn) {
   const value = jobColumnRawValue(row, column)
   const formatter = jobColumnFormatter(column)
-  if (column.key === 'health') return healthText(row.health)
+  if (column.key === 'health') return healthText(jobStatus(row))
   if (formatter === 'gpu_identity') return compactList(gpuIdentityValues(row))
+  return formatConfiguredValue(value, formatter, column.unit)
+}
+
+function formatConfiguredValue(value: unknown, formatter = '', unit = '') {
   if (formatter === 'list') return compactList(value as string[] | undefined)
   if (formatter === 'time') return typeof value === 'number' ? formatUnixSeconds(value) : formatTime(value as string | undefined)
   if (formatter === 'duration') return formatDurationSeconds(value as number | undefined)
@@ -427,19 +401,24 @@ function formatJobCell(row: JobMonitoringItem, column: JobMonitoringColumn) {
   if (formatter === 'integer') return formatInteger(value as number | undefined)
   if (formatter === 'integer_positive_optional') return formatOptionalPositiveInteger(value as number | undefined)
   if (formatter === 'gpu_optional') return formatOptionalGPUCount(value as number | undefined)
+  if (formatter === 'number') return isFiniteNumber(value as number) ? formatInteger(value as number) : '-'
+  if (!formatter && unit === 'B') return formatBytes(value as number | undefined)
+  if (!formatter && unit === 'B/s') return formatRate(value as number | undefined)
+  if (!formatter && unit === 'cores') return formatCores(value as number | undefined)
+  if (!formatter && unit === 'count') return formatInteger(value as number | undefined)
   if (value === null || value === undefined || value === '') return '-'
   return String(value)
 }
 
-function jobColumnFallbackTooltip(column: JobMonitoringColumn, row: JobMonitoringItem) {
+function jobColumnFallbackTooltip(column: JobMonitoringColumn, row: JobMonitoringRecord) {
   const formatter = jobColumnFormatter(column)
   if (formatter === 'list' || formatter === 'gpu_identity') return fullList(jobColumnRawValue(row, column) as string[] | undefined)
-  if (column.key === 'allocated_cpu') return allocationHelp(row.allocation_accuracy)
-  if (column.key === 'health') return row.health_message || '-'
+  if (column.key === 'allocated_cpu') return allocationHelp(recordString(row, 'allocation_accuracy'))
+  if (column.key === 'health') return recordString(row, 'health_message') || '-'
   return formatJobCell(row, column)
 }
 
-function shouldShowColumnTooltip(column: JobMonitoringColumn, row: JobMonitoringItem) {
+function shouldShowColumnTooltip(column: JobMonitoringColumn, row: JobMonitoringRecord) {
   const tooltip = columnTooltip(column.key, row, jobColumnFallbackTooltip(column, row))
   const raw = jobColumnRawValue(row, column)
   return Boolean(tooltip && (Array.isArray(raw) ? hasHiddenListItems(raw) : tooltip !== formatJobCell(row, column)))
@@ -449,7 +428,7 @@ function columnTitle(key: string) {
   return jobColumnMap.value[key]?.title || key
 }
 
-function columnTooltip(key: string, row: JobMonitoringItem, fallback = '') {
+function columnTooltip(key: string, row: JobMonitoringRecord, fallback = '') {
   const template = jobColumnMap.value[key]?.tooltip_template || ''
   const variables = jobColumnMap.value[key]?.tooltip_variables || []
   const rendered = template ? renderJobTemplate(template, row, variables) : fallback
@@ -477,7 +456,7 @@ function fullList(values?: string[]) {
   return values.join(', ')
 }
 
-function renderJobTemplate(template: string, row: JobMonitoringItem, variables: { name: string; source: string; format?: string; join?: string }[]) {
+function renderJobTemplate(template: string, row: JobMonitoringRecord, variables: { name: string; source: string; format?: string; join?: string }[]) {
   const variableMap = Object.fromEntries(variables.map((item) => [item.name, item]))
   return template.replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g, (_, name: string) => {
     const variable = variableMap[name]
@@ -486,16 +465,16 @@ function renderJobTemplate(template: string, row: JobMonitoringItem, variables: 
   })
 }
 
-function stringifyJobTemplateValue(key: string, row: JobMonitoringItem, variable?: { format?: string; join?: string }) {
+function stringifyJobTemplateValue(key: string, row: JobMonitoringRecord, variable?: { format?: string; join?: string }) {
   const derived: Record<string, unknown> = {
-    allocation_help: row.allocation_help || allocationHelp(row.allocation_accuracy),
+    allocation_help: recordValue(row, 'allocation_help') || allocationHelp(recordString(row, 'allocation_accuracy')),
     gpu_identity: gpuIdentityValues(row),
-    health_text: healthText(row.health),
-    observed_time: formatTime(row.observed_at),
-    submit_time_text: formatTime(row.submit_time),
-    start_time_text: formatTime(row.start_time),
+    health_text: healthText(jobStatus(row)),
+    observed_time: formatTime(recordString(row, 'observed_at')),
+    submit_time_text: formatTime(recordString(row, 'submit_time')),
+    start_time_text: formatTime(recordString(row, 'start_time')),
   }
-  const value = key in derived ? derived[key] : (row as unknown as Record<string, unknown>)[key]
+  const value = key in derived ? derived[key] : recordValue(row, key)
   const format = variable?.format || ''
   if (Array.isArray(value)) return value.length ? value.map((item) => String(item)).join(variable?.join || ', ') : '-'
   if (typeof value === 'number') {
@@ -517,25 +496,29 @@ function hasHiddenListItems(values?: string[]) {
   return Boolean(values && values.length > 4)
 }
 
-function rankingSortMethod(left: JobMonitoringItem, right: JobMonitoringItem) {
-  return rankingMetricRawValue(left) - rankingMetricRawValue(right)
+function rankingSortMethod(left: JobMonitoringRecord, right: JobMonitoringRecord) {
+  return rankingMetricRawValue(left, activeTopBlock.value) - rankingMetricRawValue(right, activeTopBlock.value)
 }
 
-function rankingMetricRawValue(row: JobMonitoringItem) {
-  if (rankingTab.value === 'memory') return row.memory
-  if (rankingTab.value === 'io') return row.read_bps + row.write_bps
-  if (rankingTab.value === 'gpu') return row.gpu_memory
-  return row.cpu
+function rankingTextSortMethod(key: string) {
+  return (left: JobMonitoringRecord, right: JobMonitoringRecord) => String(recordValue(left, key) || '').localeCompare(String(recordValue(right, key) || ''))
 }
 
-function rankingMetricValue(row: JobMonitoringItem) {
-  if (rankingTab.value === 'memory') return formatBytes(row.memory)
-  if (rankingTab.value === 'io') return formatRate(row.read_bps + row.write_bps)
-  if (rankingTab.value === 'gpu') return formatOptionalBytes(row.gpu_memory)
-  return formatCores(row.cpu)
+function rankingMetricRawValue(row: JobMonitoringRecord, block?: JobMonitoringTopConfig) {
+  const sortBy = block?.sort_by || 'cpu'
+  if (sortBy === 'io') return Number(recordValue(row, 'read_bps') || 0) + Number(recordValue(row, 'write_bps') || 0)
+  const field = sortBy === 'read' ? 'read_bps' : sortBy === 'write' ? 'write_bps' : sortBy === 'gpu_usage' ? 'gpu_usage_percent' : sortBy === 'cpu_usage' ? 'cpu_usage_percent' : sortBy
+  const value = recordValue(row, field)
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0
+}
+
+function rankingMetricValue(row: JobMonitoringRecord, block?: JobMonitoringTopConfig) {
+  return formatConfiguredValue(rankingMetricRawValue(row, block), block?.formatter || '')
 }
 
 function jobTableSortField(prop?: string) {
+  const configured = jobTableColumns.value.find((item) => jobColumnProp(item) === prop || item.key === prop)
+  if (configured?.sort_key) return configured.sort_key
   const map: Record<string, string> = {
     cpu: 'cpu',
     allocated_cpu: 'allocated_cpu',
@@ -558,8 +541,30 @@ function jobTableSortField(prop?: string) {
   return prop ? map[prop] : undefined
 }
 
-function gpuIdentityValues(row: JobMonitoringItem) {
-  return showGPUUUID.value ? row.gpu_uuids : row.gpu_indexes
+function summaryValue(target: string) {
+  return response.value?.summary_values?.[target] ?? (summary.value as unknown as Record<string, unknown>)[target]
+}
+
+function gpuIdentityValues(row: JobMonitoringRecord) {
+  return (showGPUUUID.value ? recordValue(row, 'gpu_uuids') : recordValue(row, 'gpu_indexes')) as string[] | undefined
+}
+
+function jobStatus(row: JobMonitoringRecord) {
+  return recordString(row, 'health') || row.status || undefined
+}
+
+function recordString(row: JobMonitoringRecord, key: string) {
+  const value = recordValue(row, key)
+  return typeof value === 'string' ? value : ''
+}
+
+function recordValue(row: JobMonitoringRecord, key: string): unknown {
+  if (row.values && key in row.values) return row.values[key]
+  if (row.labels && key in row.labels) return row.labels[key]
+  if (key === 'observed_at') return row.observed_at
+  if (key === 'health') return row.status
+  if (key === 'job_id') return row.id
+  return undefined
 }
 
 function healthTagType(value?: string) {

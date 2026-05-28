@@ -1,6 +1,8 @@
 # Platform Variables
 
-平台变量是平台内部统一复用的数据语义层。它不等同于一条 Prometheus 指标，也不等同于某个页面字段；它描述“这个数据在平台里代表什么、从哪里来、如何提取或转换、如何被引用、如何缓存和告警”。
+平台变量是旧名称。新的产品和配置语义按“平台参数”推进，详见 [platform-parameters.md](./platform-parameters.md)。
+
+平台参数是平台内部统一复用的数据语义层。它不等同于一条 Prometheus 指标，也不等同于某个页面字段；它描述“这个数据在平台里代表什么、从哪里来、如何提取或转换、如何被引用、如何缓存和告警”。
 
 ## 目标模型
 
@@ -66,24 +68,25 @@ cache:
 
 ## 当前实现状态
 
-当前代码仍处于迁移阶段，数据库字段和配置文件还使用较扁平的结构：
+当前代码仍处于模型收敛阶段，配置文件已经按新来源模型组织：
 
 - 主配置文件：`configs/platform-variables/variable-patches.json`
 - 数据库表：`platform_variables`
-- 启动归一化入口：`normalizePlatformVariableConfigs`
 - 当前主要字段：`key`、`name`、`source_type`、`value_type`、`scope_type`、`unit`、`managed_by`、`category`、`visibility`、`editable`、`config`
 
-这些字段目前可以承载生命周期信息，但不应被视为最终产品交互模型。后续开发应逐步把 `config` 中的内部字段迁到清晰的生命周期概念。
+`source_type` 只允许 `prometheus` 或 `variable`。对象域写入 `scope_type` / `config.subject_type`，用途写入 `config.usage`。
 
 ## 当前变量如何生成
 
 当前流程：
 
-1. `configs/platform-variables/variable-patches.json` 显式声明平台变量。
-2. 后端启动时 `normalizePlatformVariableConfigs` 将配置同步到 `platform_variables` 表。
-3. 页面、监控模板、作业监控、告警和后台任务通过变量 key/id 引用变量。
+1. `configs/platform-variables/variable-patches.json` 显式声明平台参数配置包。
+2. 平台启动不会自动把这个配置包写入数据库；只有显式导入配置包或用户创建时，数据库里才会出现参数记录。
+3. 页面、监控模板、作业监控、告警和后台任务通过参数 key/id 引用参数。
 4. 预览或后台采样根据 `source_type` 和 `config` 执行查询、提取、转换。
 5. 采样结果写入 `platform_variable_samples`，后续可供告警、报表、缓存和页面复用。
+
+如果系统里没有接入 Prometheus 数据源，也没有显式导入参数配置包，那么平台只应表现为一个框架，不应自动出现业务参数或示例数据。
 
 变量不是从 Prometheus 自动全量扫描出来的。Prometheus 样本结构是标准的，但业务语义不是标准的；平台必须通过配置知道哪个 label 是节点、哪个 label 是作业、哪个值是业务变量、哪些样本需要合并。
 
@@ -130,7 +133,7 @@ cache:
 当前作业监控仍有迁移期结构。它包括：
 
 - 查询变量：从 PromQL 拉取作业相关样本。
-- 聚合规则变量：说明某类样本如何写入作业对象。
+- 聚合规则变量：说明某类样本如何生成作业字段变量。
 - 字段变量：说明某个作业对象字段如何作为变量被展示或引用。
 - 派生变量：从作业对象或其他变量计算新值，例如 CPU 利用率、健康状态、健康说明。
 
@@ -142,19 +145,26 @@ cache:
 - 提取：值来自 `labels.job_id` 或聚合对象字段 `job_id`。
 - 引用：作业明细表、告警分组、派生变量都可以引用 `job.id`。
 
-当前迁移期配置可能仍类似：
+当前配置应类似：
 
 ```json
 {
   "display_enabled": true,
   "display_order": 1,
-  "display_section": "job_table",
+  "source_kind": "variable",
+  "subject_type": "job",
+  "usage": "job_table",
   "field": "job_id",
-  "formatter": ""
+  "formatter": "",
+  "generated_by": {
+    "type": "job_identity",
+    "query_usage": "job_query",
+    "labels": ["$job_id_label", "job_id", "jobid"]
+  }
 }
 ```
 
-这只能说明“它怎么在作业表显示”，不能完整说明“它怎么产生、属于谁、被谁引用”。后续需要把这类配置升级成生命周期配置。
+`field` 仍是当前内部聚合对象的读取落点，`generated_by` 才表达变量生成链路。聚合 action 也应声明 `target_variable`，让“Prometheus 样本 -> 作业对象身份 -> 字段变量 -> 展示/告警引用”的链路能被平台统一解析。
 
 ### 节点健康和监控模板来源
 
@@ -182,5 +192,5 @@ cache:
 
 - 变量语义、查询、提取、维度、转换、健康规则、阈值、单位、格式、tooltip：平台变量生命周期配置。
 - 页面结构、block 顺序、表格分页、绑定到哪个集群/角色/节点：监控模板和绑定。
-- 部署默认任务：`configs/scheduled-tasks/defaults.json`。
+- 调度任务导入包：`configs/scheduled-tasks/*.json`，仅在显式导入时使用；它描述任务定义、执行策略和缓存/采样范围，不是启动时自动生成的默认任务列表。旧的扁平任务配置不再兼容。
 - 通用执行机制、解析器、缓存、权限、API：代码。

@@ -78,6 +78,7 @@ func SetupRouter() *gin.Engine {
 			authProtected.Use(middleware.AuthRequired())
 			{
 				authProtected.GET("/me", middleware.Audit("auth.me", "auth"), api.Me)
+				authProtected.PUT("/password", middleware.Audit("auth.password", "auth"), api.ChangePassword)
 			}
 		}
 
@@ -178,6 +179,18 @@ func SetupRouter() *gin.Engine {
 				middleware.RequirePermission("datasource_write_sync"),
 				middleware.Audit("system.tasks.create", "system"),
 				jobs.CreateTask,
+			)
+			systemRoutes.GET(
+				"/tasks/export",
+				middleware.RequirePermission("datasource_write_sync"),
+				middleware.Audit("system.tasks.export", "system"),
+				jobs.ExportTasks,
+			)
+			systemRoutes.POST(
+				"/tasks/import",
+				middleware.RequirePermission("datasource_write_sync"),
+				middleware.Audit("system.tasks.import", "system"),
+				jobs.ImportTasks,
 			)
 			systemRoutes.PUT(
 				"/tasks/:id",

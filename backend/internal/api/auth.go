@@ -17,6 +17,10 @@ type LoginRequest struct {
 	Portal   string `json:"portal" binding:"required,oneof=admin user"`
 }
 
+type ChangePasswordRequest struct {
+	Password string `json:"password" binding:"required"`
+}
+
 func Login(c *gin.Context) {
 	var req LoginRequest
 
@@ -76,11 +80,12 @@ func Login(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"token": token,
 		"user": gin.H{
-			"id":       user.ID,
-			"username": user.Username,
-			"nickname": user.Nickname,
-			"role":     user.Role,
-			"status":   user.Status,
+			"id":                   user.ID,
+			"username":             user.Username,
+			"nickname":             user.Nickname,
+			"role":                 user.Role,
+			"status":               user.Status,
+			"must_change_password": user.MustChangePassword,
 		},
 	})
 }
@@ -111,12 +116,51 @@ func writeLoginAudit(c *gin.Context, username string, status int, message string
 
 func Me(c *gin.Context) {
 	userID, _ := c.Get("user_id")
-	username, _ := c.Get("username")
-	role, _ := c.Get("role")
+	var user models.User
+	if err := database.DB.Where("id = ?", userID).First(&user).Error; err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"id":       userID,
-		"username": username,
-		"role":     role,
+		"id":                   userID,
+		"username":             user.Username,
+		"nickname":             user.Nickname,
+		"role":                 user.Role,
+		"status":               user.Status,
+		"must_change_password": user.MustChangePassword,
 	})
+}
+
+func ChangePassword(c *gin.Context) {
+	userID, _ := c.Get("user_id")
+	var req ChangePasswordRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		return
+	}
+	if len(req.Password) < 8 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "password must be at least 8 characters"})
+		return
+	}
+
+	var user models.User
+	if err := database.DB.Where("id = ?", userID).First(&user).Error; err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "user not found"})
+		return
+	}
+
+	hash, err := services.HashPassword(req.Password)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "hash password failed"})
+		return
+	}
+	user.PasswordHash = hash
+	user.MustChangePassword = false
+	if err := database.DB.Save(&user).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "change password failed"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"updated": true})
 }

@@ -5,14 +5,18 @@ import type { MetricTemplateItem } from './metricTemplates'
 
 export interface PlatformVariableItem {
   id: number
+  definition_source?: string
+  definition_key?: string
   key: string
   name: string
   source_type: string
   value_type: string
   scope_type: string
   data_source_id?: number
+  data_source_key?: string
   data_source?: DataSourceItem
   metric_template_id?: number
+  metric_template_key?: string
   metric_template?: MetricTemplateItem
   unit: string
   managed_by: string
@@ -33,7 +37,15 @@ export interface PlatformVariableItem {
 
 export type PlatformVariablePayload = Omit<
   PlatformVariableItem,
-  'id' | 'data_source' | 'metric_template' | 'created_at' | 'updated_at'
+  | 'id'
+  | 'definition_source'
+  | 'definition_key'
+  | 'data_source_id'
+  | 'metric_template_id'
+  | 'data_source'
+  | 'metric_template'
+  | 'created_at'
+  | 'updated_at'
 >
 
 export interface PlatformVariablePreviewSample {
@@ -73,7 +85,7 @@ export interface PlatformVariableReferenceItem {
   source_type: string
   source_id: number
   source_name: string
-  usage_type: string
+  relation_type: string
   path: string
   description: string
 }
@@ -82,6 +94,13 @@ export async function getPlatformVariables(params: {
   page: number
   page_size: number
   source_type?: string
+  source_kind?: string
+  parameter_kind?: string
+  parameter_role?: string
+  runtime_type?: string
+  subject_type?: string
+  availability_scope?: string
+  availability_context?: string
   value_type?: string
   managed_by?: string
   category?: string

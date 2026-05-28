@@ -57,6 +57,16 @@ const form = reactive({
   password: '',
 })
 
+function loginErrorMessage(error: unknown) {
+  const value = error as { response?: { status?: number; data?: { error?: string } }; message?: string }
+  const code = value.response?.status
+  const backendMessage = value.response?.data?.error || value.message || ''
+  if (backendMessage) return backendMessage
+  if (code === 401) return '用户名或密码错误'
+  if (code === 403) return portal.value === 'admin' ? '当前账号不能登录管理员入口' : '当前账号不能登录用户入口'
+  return '登录失败'
+}
+
 async function handleLogin() {
   if (!form.username || !form.password) {
     ElMessage.warning('请输入用户名和密码')
@@ -66,11 +76,15 @@ async function handleLogin() {
   loading.value = true
 
   try {
-    await authStore.loginAction(form.username, form.password, portal.value)
+    const res: any = await authStore.loginAction(form.username, form.password, portal.value)
     ElMessage.success('登录成功')
+    if (res.user?.must_change_password) {
+      router.push('/change-password')
+      return
+    }
     router.push(portal.value === 'admin' ? '/dashboard' : '/user')
   } catch (error) {
-    ElMessage.error(portal.value === 'admin' ? '账号无管理员入口权限或密码错误' : '账号无用户入口权限或密码错误')
+    ElMessage.error(loginErrorMessage(error))
   } finally {
     loading.value = false
   }

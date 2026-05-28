@@ -72,26 +72,26 @@
             <el-segmented v-model="form.rule_type" :options="ruleTypeOptions" />
           </el-form-item>
           <el-form-item v-if="form.rule_type === 'promql'" label="数据源">
-            <el-select v-model="form.data_source_id" class="full-width">
-              <el-option v-for="item in dataSources" :key="item.id" :label="item.name" :value="item.id" />
+            <el-select v-model="form.data_source_key" class="full-width">
+              <el-option v-for="item in dataSources" :key="item.id" :label="item.name" :value="item.definition_key" />
             </el-select>
           </el-form-item>
           <el-form-item v-if="form.rule_type === 'variable'" label="平台变量">
-            <el-select v-model="form.variable_id" class="full-width" filterable>
-              <el-option v-for="item in variables" :key="item.id" :label="`${item.name}（${item.key}）`" :value="item.id" />
+            <el-select v-model="form.variable_key" class="full-width" filterable>
+              <el-option v-for="item in variables" :key="item.id" :label="`${item.name}（${item.key}）`" :value="item.key" />
             </el-select>
           </el-form-item>
           <el-form-item label="范围">
             <el-segmented v-model="form.scope_type" :options="scopeOptions" />
           </el-form-item>
           <el-form-item v-if="form.scope_type === 'cluster'" label="集群">
-            <el-select v-model="form.cluster_id" class="full-width" clearable>
-              <el-option v-for="cluster in clusters" :key="cluster.id" :label="cluster.name" :value="cluster.id" />
+            <el-select v-model="form.cluster_code" class="full-width" clearable>
+              <el-option v-for="cluster in clusters" :key="cluster.id" :label="cluster.name" :value="cluster.code" />
             </el-select>
           </el-form-item>
           <el-form-item v-if="form.scope_type === 'node'" label="节点">
-            <el-select v-model="form.node_id" class="full-width" filterable remote clearable :remote-method="searchNodes" :loading="nodesLoading">
-              <el-option v-for="node in nodes" :key="node.id" :label="nodeOptionLabel(node)" :value="node.id" />
+            <el-select v-model="form.node_hostname" class="full-width" filterable remote clearable :remote-method="searchNodes" :loading="nodesLoading">
+              <el-option v-for="node in nodes" :key="node.id" :label="nodeOptionLabel(node)" :value="node.hostname" />
             </el-select>
           </el-form-item>
           <el-form-item label="等级">
@@ -187,11 +187,11 @@ const form = reactive<AlertRulePayload>({
   name: '',
   key: '',
   rule_type: 'variable',
-  data_source_id: undefined,
-  variable_id: undefined,
+  data_source_key: undefined,
+  variable_key: undefined,
   scope_type: 'cluster',
-  cluster_id: undefined,
-  node_id: undefined,
+  cluster_code: undefined,
+  node_hostname: undefined,
   selector: {},
   query: '',
   operator: '>',
@@ -207,7 +207,7 @@ const form = reactive<AlertRulePayload>({
   description: '',
 })
 
-const selectedVariable = computed(() => variables.value.find((item) => item.id === form.variable_id))
+const selectedVariable = computed(() => variables.value.find((item) => item.key === form.variable_key))
 const selectedVariableValueType = computed(() => selectedVariable.value?.value_type || 'number')
 
 async function loadData() {
@@ -238,11 +238,11 @@ function openCreate() {
     name: '',
     key: '',
     rule_type: 'variable',
-    data_source_id: dataSources.value[0]?.id,
-    variable_id: variables.value[0]?.id,
+    data_source_key: dataSources.value[0]?.definition_key,
+    variable_key: variables.value[0]?.key,
     scope_type: 'cluster',
-    cluster_id: clusters.value[0]?.id,
-    node_id: undefined,
+    cluster_code: clusters.value[0]?.code,
+    node_hostname: undefined,
     selector: {},
     query: '',
     operator: '==',
@@ -268,11 +268,11 @@ function openEdit(item: AlertRuleItem) {
     name: item.name,
     key: item.key,
     rule_type: item.rule_type || 'promql',
-    data_source_id: item.data_source_id,
-    variable_id: item.variable_id,
+    data_source_key: item.data_source?.definition_key || item.data_source_key,
+    variable_key: item.variable?.key || item.variable_key,
     scope_type: item.scope_type,
-    cluster_id: item.cluster_id,
-    node_id: item.node_id,
+    cluster_code: item.cluster?.code || item.cluster_code,
+    node_hostname: item.node?.hostname || item.node_hostname,
     selector: item.selector || {},
     query: item.query,
     operator: item.operator || '>',
@@ -317,15 +317,15 @@ async function save() {
   }
 
   const payload = { ...form, selector, group_by: groupBy }
-  if (payload.scope_type !== 'cluster') payload.cluster_id = undefined
-  if (payload.scope_type !== 'node') payload.node_id = undefined
+  if (payload.scope_type !== 'cluster') payload.cluster_code = undefined
+  if (payload.scope_type !== 'node') payload.node_hostname = undefined
   if (payload.scope_type !== 'label') payload.selector = {}
   if (payload.rule_type === 'promql') {
-    payload.variable_id = undefined
+    payload.variable_key = undefined
     payload.value_string = ''
     payload.group_by = {}
   } else {
-    payload.data_source_id = undefined
+    payload.data_source_key = undefined
     payload.query = ''
     if (selectedVariableValueType.value === 'number') payload.value_string = ''
   }

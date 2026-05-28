@@ -5,17 +5,23 @@ import type { PlatformVariableItem } from './platformVariables'
 
 export interface AlertRuleItem {
   id: number
+  definition_source?: string
+  definition_key?: string
   name: string
   key: string
   rule_type: 'promql' | 'variable'
   data_source_id?: number
+  data_source_key?: string
   data_source?: DataSourceItem
   variable_id?: number
+  variable_key?: string
   variable?: PlatformVariableItem
   scope_type: 'global' | 'cluster' | 'node' | 'label'
   cluster_id?: number
+  cluster_code?: string
   cluster?: ClusterItem
   node_id?: number
+  node_hostname?: string
   node?: NodeItem
   selector: Record<string, unknown>
   query: string
@@ -34,7 +40,22 @@ export interface AlertRuleItem {
   updated_at: string
 }
 
-export type AlertRulePayload = Omit<AlertRuleItem, 'id' | 'data_source' | 'cluster' | 'node' | 'created_at' | 'updated_at'>
+export type AlertRulePayload = Omit<
+  AlertRuleItem,
+  | 'id'
+  | 'definition_source'
+  | 'definition_key'
+  | 'data_source_id'
+  | 'variable_id'
+  | 'cluster_id'
+  | 'node_id'
+  | 'data_source'
+  | 'variable'
+  | 'cluster'
+  | 'node'
+  | 'created_at'
+  | 'updated_at'
+>
 
 export interface AlertEventItem {
   id: number

@@ -1,0 +1,32 @@
+{
+  "key": "monitoring_cache_warmup",
+  "name": "监控缓存预热",
+  "type": "monitoring_cache_warmup",
+  "enabled": true,
+  "interval_seconds": 60,
+  "config": {
+    "source": {
+      "kind": "prometheus",
+      "data_source_keys": [],
+      "cluster_codes": []
+    },
+    "query": {
+      "mode": "monitoring_summary",
+      "template": ""
+    },
+    "transform": {
+      "mode": "none"
+    },
+    "sink": {
+      "kind": "cache",
+      "target": "monitoring_cache",
+      "ttl_seconds": 120
+    },
+    "policy": {
+      "warm_cluster_monitoring": true,
+      "warm_node_table_metrics": false,
+      "use_template_cache_ttl": true,
+      "fallback_cache_ttl_seconds": 120
+    }
+  }
+}

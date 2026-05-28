@@ -24,14 +24,14 @@ type MetricTemplateRequest struct {
 }
 
 type MetricTemplateBindingRequest struct {
-	TemplateID uint         `json:"template_id" binding:"required"`
-	TargetType string       `json:"target_type"`
-	ClusterID  *uint        `json:"cluster_id"`
-	NodeID     *uint        `json:"node_id"`
-	Role       string       `json:"role"`
-	Selector   models.JSONB `json:"selector"`
-	Priority   int          `json:"priority"`
-	Enabled    bool         `json:"enabled"`
+	TemplateKey  string       `json:"template_key" binding:"required"`
+	TargetType   string       `json:"target_type"`
+	ClusterCode  string       `json:"cluster_code"`
+	NodeHostname string       `json:"node_hostname"`
+	Role         string       `json:"role"`
+	Selector     models.JSONB `json:"selector"`
+	Priority     int          `json:"priority"`
+	Enabled      bool         `json:"enabled"`
 }
 
 type ImportMonitoringTemplatesRequest struct {
@@ -100,8 +100,12 @@ type DiagnoseMetricTemplateResponse struct {
 }
 
 func ListMetricTemplates(c *gin.Context) {
+	if err := syncMetricTemplateConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load metric template config failed"})
+		return
+	}
 	page, pageSize := pagination(c)
-	query := database.DB.Model(&models.MetricTemplate{})
+	query := database.DB.Model(&models.MetricTemplate{}).Where("definition_source = ?", metricTemplateDefinitionSource)
 	if templateType := strings.TrimSpace(c.Query("type")); templateType != "" {
 		query = query.Where("type = ?", templateType)
 	}
@@ -125,6 +129,10 @@ func ListMetricTemplates(c *gin.Context) {
 }
 
 func DiagnoseMetricTemplate(c *gin.Context) {
+	if err := syncMetricTemplateConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load metric template config failed"})
+		return
+	}
 	var req DiagnoseMetricTemplateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
@@ -132,7 +140,7 @@ func DiagnoseMetricTemplate(c *gin.Context) {
 	}
 
 	var template models.MetricTemplate
-	if err := database.DB.Where("id = ?", req.TemplateID).First(&template).Error; err != nil {
+	if err := database.DB.Where("definition_source = ? AND id = ?", metricTemplateDefinitionSource, req.TemplateID).First(&template).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "metric template not found"})
 		return
 	}
@@ -264,6 +272,10 @@ func DiagnoseMetricTemplate(c *gin.Context) {
 }
 
 func ListMonitoringPanelGroups(c *gin.Context) {
+	if err := syncMetricTemplateBindingConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load metric template config failed"})
+		return
+	}
 	rawClusterID := strings.TrimSpace(c.Query("cluster_id"))
 	if rawClusterID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "cluster_id is required"})
@@ -293,6 +305,10 @@ func ListMonitoringPanelGroups(c *gin.Context) {
 }
 
 func ImportMonitoringTemplates(c *gin.Context) {
+	if err := syncMetricTemplateBindingConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load metric template config failed"})
+		return
+	}
 	var req ImportMonitoringTemplatesRequest
 	if err := c.ShouldBindJSON(&req); err != nil || req.ClusterID == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
@@ -331,8 +347,8 @@ func ImportMonitoringTemplates(c *gin.Context) {
 	tx := database.DB.Begin()
 	if req.ReplaceBindings {
 		result := tx.Model(&models.MetricTemplateBinding{}).
-			Where("target_type = ? AND cluster_id = ?", "cluster", cluster.ID).
-			Where("template_id IN (?)", tx.Model(&models.MetricTemplate{}).Select("id").Where("type IN ?", monitoringAllTemplateTypes())).
+			Where("definition_source = ? AND target_type = ? AND cluster_id = ?", metricTemplateBindingDefinitionSource, "cluster", cluster.ID).
+			Where("template_id IN (?)", tx.Model(&models.MetricTemplate{}).Select("id").Where("definition_source = ? AND type IN ?", metricTemplateDefinitionSource, monitoringAllTemplateTypes())).
 			Update("enabled", false)
 		if result.Error != nil {
 			tx.Rollback()
@@ -350,14 +366,16 @@ func ImportMonitoringTemplates(c *gin.Context) {
 			item.Config = monitoringConfigPreferBlocks(item.Config)
 		}
 		var template models.MetricTemplate
-		err := tx.Where("name = ? AND type = ?", item.Name, item.Type).First(&template).Error
+		err := tx.Where("definition_source = ? AND name = ? AND type = ?", metricTemplateDefinitionSource, item.Name, item.Type).First(&template).Error
 		if err != nil {
 			template = models.MetricTemplate{
-				Name:        item.Name,
-				Type:        item.Type,
-				Enabled:     true,
-				Config:      item.Config,
-				Description: item.Description,
+				DefinitionSource: metricTemplateDefinitionSource,
+				DefinitionKey:    metricTemplateConfigKey(item.Name, 0),
+				Name:             item.Name,
+				Type:             item.Type,
+				Enabled:          true,
+				Config:           item.Config,
+				Description:      item.Description,
 			}
 			if err := tx.Create(&template).Error; err != nil {
 				tx.Rollback()
@@ -366,6 +384,8 @@ func ImportMonitoringTemplates(c *gin.Context) {
 			}
 			response.CreatedTemplates += 1
 		} else {
+			template.DefinitionSource = metricTemplateDefinitionSource
+			template.DefinitionKey = defaultString(template.DefinitionKey, metricTemplateConfigKey(item.Name, template.ID))
 			template.Enabled = true
 			template.Config = item.Config
 			template.Description = item.Description
@@ -376,22 +396,46 @@ func ImportMonitoringTemplates(c *gin.Context) {
 			}
 			response.SkippedTemplates += 1
 		}
+		if template.DefinitionKey == "" || template.DefinitionKey == "metric-template-0" {
+			template.DefinitionKey = metricTemplateConfigKey(template.Name, template.ID)
+			_ = tx.Model(&template).Updates(map[string]any{"definition_source": metricTemplateDefinitionSource, "definition_key": template.DefinitionKey}).Error
+		}
+		if err := writeMetricTemplateConfigFile(template); err != nil {
+			tx.Rollback()
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "write monitoring template config failed"})
+			return
+		}
 		response.TemplateIDs = append(response.TemplateIDs, template.ID)
 
 		var count int64
 		if err := tx.Model(&models.MetricTemplateBinding{}).
-			Where("template_id = ? AND target_type = ? AND cluster_id = ?", template.ID, "cluster", cluster.ID).
+			Where("definition_source = ? AND template_id = ? AND target_type = ? AND cluster_id = ?", metricTemplateBindingDefinitionSource, template.ID, "cluster", cluster.ID).
 			Count(&count).Error; err != nil {
 			tx.Rollback()
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "count monitoring template bindings failed"})
 			return
 		}
 		if count > 0 {
-			if err := tx.Model(&models.MetricTemplateBinding{}).
-				Where("template_id = ? AND target_type = ? AND cluster_id = ?", template.ID, "cluster", cluster.ID).
+			var binding models.MetricTemplateBinding
+			if err := tx.Where("definition_source = ? AND template_id = ? AND target_type = ? AND cluster_id = ?", metricTemplateBindingDefinitionSource, template.ID, "cluster", cluster.ID).First(&binding).Error; err != nil {
+				tx.Rollback()
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "load monitoring template binding failed"})
+				return
+			}
+			binding.Enabled = true
+			binding.Priority = item.Priority
+			if binding.DefinitionKey == "" {
+				binding.DefinitionKey = metricTemplateBindingConfigKey(binding)
+			}
+			if err := tx.Model(&binding).
 				Updates(map[string]any{"enabled": true, "priority": item.Priority}).Error; err != nil {
 				tx.Rollback()
 				c.JSON(http.StatusInternalServerError, gin.H{"error": "update monitoring template binding failed"})
+				return
+			}
+			if err := writeMetricTemplateBindingConfigFile(binding); err != nil {
+				tx.Rollback()
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "write monitoring template binding config failed"})
 				return
 			}
 			response.UpdatedBindings += 1
@@ -400,16 +444,23 @@ func ImportMonitoringTemplates(c *gin.Context) {
 
 		clusterID := cluster.ID
 		binding := models.MetricTemplateBinding{
-			TemplateID: template.ID,
-			TargetType: "cluster",
-			ClusterID:  &clusterID,
-			Selector:   models.JSONB{},
-			Priority:   item.Priority,
-			Enabled:    true,
+			DefinitionSource: metricTemplateBindingDefinitionSource,
+			TemplateID:       template.ID,
+			TargetType:       "cluster",
+			ClusterID:        &clusterID,
+			Selector:         models.JSONB{},
+			Priority:         item.Priority,
+			Enabled:          true,
 		}
+		binding.DefinitionKey = metricTemplateBindingConfigKey(binding)
 		if err := tx.Create(&binding).Error; err != nil {
 			tx.Rollback()
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "create monitoring template binding failed"})
+			return
+		}
+		if err := writeMetricTemplateBindingConfigFile(binding); err != nil {
+			tx.Rollback()
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "write monitoring template binding config failed"})
 			return
 		}
 		response.CreatedBindings += 1
@@ -423,6 +474,10 @@ func ImportMonitoringTemplates(c *gin.Context) {
 }
 
 func CreateMetricTemplate(c *gin.Context) {
+	if err := syncMetricTemplateConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load metric template config failed"})
+		return
+	}
 	var req MetricTemplateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
@@ -434,16 +489,43 @@ func CreateMetricTemplate(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "template type is required"})
 		return
 	}
+	if err := validateMetricTemplateConfig(item); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	item.DefinitionSource = metricTemplateDefinitionSource
+	item.DefinitionKey = metricTemplateConfigKey(item.Name, 0)
+	var existingCount int64
+	if err := database.DB.Model(&models.MetricTemplate{}).Where("definition_source = ? AND definition_key = ?", metricTemplateDefinitionSource, item.DefinitionKey).Count(&existingCount).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "check metric template config failed"})
+		return
+	}
+	if existingCount > 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "metric template config key already exists"})
+		return
+	}
 	if err := database.DB.Create(&item).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "create metric template failed"})
+		return
+	}
+	if item.DefinitionKey == "" || item.DefinitionKey == "metric-template-0" {
+		item.DefinitionKey = metricTemplateConfigKey(item.Name, item.ID)
+		_ = database.DB.Model(&item).Updates(map[string]any{"definition_source": metricTemplateDefinitionSource, "definition_key": item.DefinitionKey}).Error
+	}
+	if err := writeMetricTemplateConfigFile(item); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "write metric template config failed"})
 		return
 	}
 	c.JSON(http.StatusCreated, item)
 }
 
 func UpdateMetricTemplate(c *gin.Context) {
+	if err := syncMetricTemplateConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load metric template config failed"})
+		return
+	}
 	var existing models.MetricTemplate
-	if err := database.DB.Where("id = ?", c.Param("id")).First(&existing).Error; err != nil {
+	if err := database.DB.Where("definition_source = ? AND id = ?", metricTemplateDefinitionSource, c.Param("id")).First(&existing).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "metric template not found"})
 		return
 	}
@@ -456,21 +538,39 @@ func UpdateMetricTemplate(c *gin.Context) {
 	item := metricTemplateFromRequest(req)
 	item.ID = existing.ID
 	item.CreatedAt = existing.CreatedAt
+	item.DefinitionSource = metricTemplateDefinitionSource
+	item.DefinitionKey = defaultString(existing.DefinitionKey, metricTemplateConfigKey(item.Name, item.ID))
 	if item.Type == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "template type is required"})
+		return
+	}
+	if err := validateMetricTemplateConfig(item); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	if err := database.DB.Save(&item).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "update metric template failed"})
 		return
 	}
+	if err := writeMetricTemplateConfigFile(item); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "write metric template config failed"})
+		return
+	}
 	c.JSON(http.StatusOK, item)
 }
 
 func DeleteMetricTemplate(c *gin.Context) {
+	if err := syncMetricTemplateConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load metric template config failed"})
+		return
+	}
 	var item models.MetricTemplate
-	if err := database.DB.Where("id = ?", c.Param("id")).First(&item).Error; err != nil {
+	if err := database.DB.Where("definition_source = ? AND id = ?", metricTemplateDefinitionSource, c.Param("id")).First(&item).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "metric template not found"})
+		return
+	}
+	if err := deleteMetricTemplateConfigFile(item.DefinitionKey); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "delete metric template config failed"})
 		return
 	}
 	tx := database.DB.Begin()
@@ -489,10 +589,16 @@ func DeleteMetricTemplate(c *gin.Context) {
 }
 
 func ListMetricTemplateBindings(c *gin.Context) {
+	if err := syncMetricTemplateBindingConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load metric template config failed"})
+		return
+	}
 	page, pageSize := pagination(c)
-	query := database.DB.Model(&models.MetricTemplateBinding{}).Preload("Template").Preload("Cluster").Preload("Node")
+	query := database.DB.Model(&models.MetricTemplateBinding{}).Preload("Template").Preload("Cluster").Preload("Node").
+		Joins("JOIN metric_templates ON metric_templates.id = metric_template_bindings.template_id").
+		Where("metric_template_bindings.definition_source = ? AND metric_templates.definition_source = ?", metricTemplateBindingDefinitionSource, metricTemplateDefinitionSource)
 	if templateType := strings.TrimSpace(c.Query("type")); templateType != "" {
-		query = query.Joins("JOIN metric_templates ON metric_templates.id = metric_template_bindings.template_id").Where("metric_templates.type = ?", templateType)
+		query = query.Where("metric_templates.type = ?", templateType)
 	}
 	if targetType := strings.TrimSpace(c.Query("target_type")); targetType != "" {
 		query = query.Where("target_type = ?", targetType)
@@ -513,6 +619,10 @@ func ListMetricTemplateBindings(c *gin.Context) {
 }
 
 func CreateMetricTemplateBinding(c *gin.Context) {
+	if err := syncMetricTemplateBindingConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load metric template config failed"})
+		return
+	}
 	var req MetricTemplateBindingRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
@@ -523,16 +633,30 @@ func CreateMetricTemplateBinding(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	item.DefinitionSource = metricTemplateBindingDefinitionSource
+	item.DefinitionKey = metricTemplateBindingConfigKey(item)
 	if err := database.DB.Create(&item).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "create metric template binding failed"})
+		return
+	}
+	if item.DefinitionKey == "" {
+		item.DefinitionKey = metricTemplateBindingConfigKey(item)
+		_ = database.DB.Model(&item).Updates(map[string]any{"definition_source": metricTemplateBindingDefinitionSource, "definition_key": item.DefinitionKey}).Error
+	}
+	if err := writeMetricTemplateBindingConfigFile(item); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "write metric template binding config failed"})
 		return
 	}
 	c.JSON(http.StatusCreated, item)
 }
 
 func UpdateMetricTemplateBinding(c *gin.Context) {
+	if err := syncMetricTemplateBindingConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load metric template config failed"})
+		return
+	}
 	var existing models.MetricTemplateBinding
-	if err := database.DB.Where("id = ?", c.Param("id")).First(&existing).Error; err != nil {
+	if err := database.DB.Where("definition_source = ? AND id = ?", metricTemplateBindingDefinitionSource, c.Param("id")).First(&existing).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "metric template binding not found"})
 		return
 	}
@@ -549,17 +673,31 @@ func UpdateMetricTemplateBinding(c *gin.Context) {
 	}
 	item.ID = existing.ID
 	item.CreatedAt = existing.CreatedAt
+	item.DefinitionSource = metricTemplateBindingDefinitionSource
+	item.DefinitionKey = defaultString(existing.DefinitionKey, metricTemplateBindingConfigKey(item))
 	if err := database.DB.Save(&item).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "update metric template binding failed"})
+		return
+	}
+	if err := writeMetricTemplateBindingConfigFile(item); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "write metric template binding config failed"})
 		return
 	}
 	c.JSON(http.StatusOK, item)
 }
 
 func DeleteMetricTemplateBinding(c *gin.Context) {
+	if err := syncMetricTemplateBindingConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load metric template config failed"})
+		return
+	}
 	var item models.MetricTemplateBinding
-	if err := database.DB.Where("id = ?", c.Param("id")).First(&item).Error; err != nil {
+	if err := database.DB.Where("definition_source = ? AND id = ?", metricTemplateBindingDefinitionSource, c.Param("id")).First(&item).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "metric template binding not found"})
+		return
+	}
+	if err := deleteMetricTemplateBindingConfigFile(item.DefinitionKey); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "delete metric template binding config failed"})
 		return
 	}
 	if err := database.DB.Delete(&item).Error; err != nil {
@@ -677,11 +815,14 @@ func renderMonitoringTemplateString(value string, prefix string) string {
 }
 
 func monitoringPanelGroupsFromBindings(cluster models.Cluster, nodes []models.Node) []MonitoringPanelGroup {
+	if err := syncMetricTemplateBindingConfigProjection(); err != nil {
+		return []MonitoringPanelGroup{}
+	}
 	var bindings []models.MetricTemplateBinding
 	if err := database.DB.Preload("Template").
 		Where("metric_template_bindings.enabled = ?", true).
 		Joins("JOIN metric_templates ON metric_templates.id = metric_template_bindings.template_id").
-		Where("metric_templates.enabled = ? AND metric_templates.type IN ?", true, monitoringPanelTemplateTypes()).
+		Where("metric_template_bindings.definition_source = ? AND metric_templates.definition_source = ? AND metric_templates.enabled = ? AND metric_templates.type IN ?", metricTemplateBindingDefinitionSource, metricTemplateDefinitionSource, true, monitoringPanelTemplateTypes()).
 		Order("metric_template_bindings.priority ASC, metric_template_bindings.id ASC").
 		Find(&bindings).Error; err != nil {
 		return []MonitoringPanelGroup{}
@@ -892,8 +1033,14 @@ func monitoringBlockVariableLookup() monitoringBlockVariableIndex {
 		byBlockKey: map[string]models.PlatformVariable{},
 		byQuery:    map[string]models.PlatformVariable{},
 	}
+	if err := syncPlatformVariableConfigProjection(); err != nil {
+		return index
+	}
 	var variables []models.PlatformVariable
-	if err := database.DB.Where("enabled = ? AND source_type = ?", true, "promql").Find(&variables).Error; err != nil {
+	if err := database.DB.
+		Where("definition_source = ? AND enabled = ?", platformVariableDefinitionSource, true).
+		Where("config->>'source_kind' = ? OR source_type = ?", "prometheus", "prometheus").
+		Find(&variables).Error; err != nil {
 		return index
 	}
 	for _, variable := range variables {
@@ -1126,10 +1273,32 @@ func metricTemplateFromRequest(req MetricTemplateRequest) models.MetricTemplate 
 	}
 }
 
+func validateMetricTemplateConfig(item models.MetricTemplate) error {
+	if item.Type == "job_panel" {
+		return validateJobMonitoringTemplateConfig(item.Config)
+	}
+	return nil
+}
+
 func metricTemplateBindingFromRequest(req MetricTemplateBindingRequest) (models.MetricTemplateBinding, error) {
+	templateID, err := metricTemplateIDByKey(req.TemplateKey)
+	if err != nil {
+		return models.MetricTemplateBinding{}, errInvalidQuery(err.Error())
+	}
+	if templateID == nil {
+		return models.MetricTemplateBinding{}, errInvalidQuery("template_key is required")
+	}
 	var template models.MetricTemplate
-	if err := database.DB.Where("id = ?", req.TemplateID).First(&template).Error; err != nil {
+	if err := database.DB.Where("definition_source = ? AND id = ?", metricTemplateDefinitionSource, *templateID).First(&template).Error; err != nil {
 		return models.MetricTemplateBinding{}, errInvalidQuery("metric template not found")
+	}
+	clusterID, err := clusterIDByCode(req.ClusterCode)
+	if err != nil {
+		return models.MetricTemplateBinding{}, errInvalidQuery(err.Error())
+	}
+	nodeID, err := nodeIDByHostname(req.NodeHostname)
+	if err != nil {
+		return models.MetricTemplateBinding{}, errInvalidQuery(err.Error())
 	}
 
 	targetType := strings.TrimSpace(req.TargetType)
@@ -1144,7 +1313,7 @@ func metricTemplateBindingFromRequest(req MetricTemplateBindingRequest) (models.
 	}
 
 	item := models.MetricTemplateBinding{
-		TemplateID: req.TemplateID,
+		TemplateID: *templateID,
 		TargetType: targetType,
 		Role:       strings.TrimSpace(req.Role),
 		Selector:   ensureJSONB(req.Selector),
@@ -1152,10 +1321,16 @@ func metricTemplateBindingFromRequest(req MetricTemplateBindingRequest) (models.
 		Enabled:    req.Enabled,
 	}
 	if targetType == "cluster" || targetType == "label" {
-		item.ClusterID = req.ClusterID
+		if clusterID == nil {
+			return models.MetricTemplateBinding{}, errInvalidQuery("cluster_code is required")
+		}
+		item.ClusterID = clusterID
 	}
 	if targetType == "node" {
-		item.NodeID = req.NodeID
+		if nodeID == nil {
+			return models.MetricTemplateBinding{}, errInvalidQuery("node_hostname is required")
+		}
+		item.NodeID = nodeID
 	}
 	return item, nil
 }

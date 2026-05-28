@@ -10,9 +10,19 @@ Always prefer configuration-driven behavior over hardcoded business logic:
 - Put reusable business semantics into platform variables.
 - Put page layout, block order, table pagination, display mode, and binding scope into monitoring templates and bindings.
 - Put deploy-specific defaults into files under `configs/`.
+- When default variables, templates, rules, mappings, labels, or scheduler behavior need to change, update the relevant configuration file first. Do not add one-off API endpoints, command-line migrations, startup rewrites, or hardcoded compatibility code just to patch existing data.
 - Code should load, validate, normalize, cache, execute, and render configured content. It should not silently invent business content.
 - If a new feature needs business-specific data, first ask which configuration object should own it. Add a new configurable mechanism only when the existing ones cannot express the requirement.
 - When migrating old logic, do not keep parallel hardcoded fallback behavior once the config-driven path works.
+
+## Configuration Change Policy
+
+Normal platform operation should require only the frontend, backend, and database. Avoid introducing extra operational steps for ordinary deployments.
+
+- Prefer changing versioned files under `configs/` over adding migration-only code.
+- Do not create a backend API, CLI command, scheduled task, or startup hook whose only purpose is to repair a one-time local data shape.
+- If existing default content is wrong, correct the default content file. The code may validate and reject invalid content, but it should not secretly rewrite business content on startup.
+- If a schema change is unavoidable, it should be a durable product mechanism with clear ownership and documentation, not a temporary path tailored to one environment.
 
 ## Platform Variable Direction
 
@@ -24,6 +34,7 @@ Platform variables must be managed as a full lifecycle, not as raw JSON snippets
 - Avoid designing screens where users must understand internal fields like `display_section`, `field`, or `formatter` before they can safely create a variable.
 - Prefer guided flows based on sample data: run a query, show returned labels/value/timestamp, let the user map them into variable identity, dimensions, value, and usage.
 - Existing fields such as `source_type` and `config` are implementation storage details until the lifecycle model is fully normalized. New work should move toward lifecycle concepts: `identity`, `source`, `extract`, `transform`, `dimensions`, `relations`, `usage`, `display`, and `cache`.
+- Job monitoring is a key migration target. See `docs/platform-variable-job-monitoring-redesign.md` before changing job monitoring variables, query variables, aggregation rules, derived fields, or job monitoring template configuration.
 
 ## Current Ownership Split
 

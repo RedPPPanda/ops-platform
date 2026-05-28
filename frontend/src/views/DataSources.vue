@@ -81,8 +81,8 @@
           <el-input v-model="form.url" placeholder="例如：http://127.0.0.1:9090" />
         </el-form-item>
         <el-form-item label="绑定集群">
-          <el-select v-model="form.cluster_ids" class="full-width" multiple clearable>
-            <el-option v-for="cluster in clusters" :key="cluster.id" :label="cluster.name" :value="cluster.id" />
+          <el-select v-model="form.cluster_codes" class="full-width" multiple clearable>
+            <el-option v-for="cluster in clusters" :key="cluster.id" :label="cluster.name" :value="cluster.code" />
           </el-select>
         </el-form-item>
         <el-form-item label="认证方式">
@@ -184,7 +184,7 @@ const form = reactive<DataSourcePayload>({
   status: 'unknown',
   description: '',
   config: {},
-  cluster_ids: [],
+  cluster_codes: [],
 })
 
 async function loadData() {
@@ -218,7 +218,7 @@ function openCreate() {
     status: 'unknown',
     description: '',
     config: {},
-    cluster_ids: [],
+    cluster_codes: [],
   })
   autoRefreshSeconds.value = 0
   configText.value = '{}'
@@ -240,7 +240,7 @@ function openEdit(item: DataSourceItem) {
     status: item.status,
     description: item.description,
     config,
-    cluster_ids: item.cluster_ids || [],
+    cluster_codes: item.cluster_codes || item.clusters?.map((cluster) => cluster.code).filter(Boolean) || [],
   })
   autoRefreshSeconds.value = configAutoRefreshSeconds(config)
   configText.value = JSON.stringify(config, null, 2)

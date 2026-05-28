@@ -14,6 +14,10 @@ const routes = [
     component: () => import('../views/UserHome.vue'),
   },
   {
+    path: '/change-password',
+    component: () => import('../views/ChangePassword.vue'),
+  },
+  {
     path: '/',
     redirect: '/user',
   },
@@ -100,7 +104,9 @@ const adminPathPrefixes = ['/admin', '/dashboard', '/assets', '/monitoring', '/j
 router.beforeEach((to) => {
   const token = localStorage.getItem('token')
   const portal = localStorage.getItem('portal') === 'admin' ? 'admin' : 'user'
+  const mustChangePassword = localStorage.getItem('must_change_password') === 'true'
   const isLoginPage = to.path === '/login' || to.path === '/admin/login'
+  const isChangePasswordPage = to.path === '/change-password'
   const isAdminPage = adminPathPrefixes.some((path) => to.path === path || to.path.startsWith(`${path}/`))
   const isUserPage = to.path === '/user'
 
@@ -109,7 +115,14 @@ router.beforeEach((to) => {
   }
 
   if (isLoginPage && token) {
+    if (mustChangePassword && !isChangePasswordPage) {
+      return '/change-password'
+    }
     return portal === 'admin' ? '/dashboard' : '/user'
+  }
+
+  if (token && mustChangePassword && !isChangePasswordPage) {
+    return '/change-password'
   }
 
   if (token && portal === 'user' && isAdminPage) {
@@ -118,6 +131,10 @@ router.beforeEach((to) => {
 
   if (token && portal === 'admin' && isUserPage) {
     return '/dashboard'
+  }
+
+  if (token && isChangePasswordPage && !mustChangePassword) {
+    return portal === 'admin' ? '/dashboard' : '/user'
   }
 
   return true

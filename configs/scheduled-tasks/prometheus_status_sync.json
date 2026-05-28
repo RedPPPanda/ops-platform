@@ -1,0 +1,29 @@
+{
+  "key": "prometheus_status_sync",
+  "name": "Prometheus 状态同步",
+  "type": "prometheus_status_sync",
+  "enabled": true,
+  "interval_seconds": 60,
+  "config": {
+    "source": {
+      "kind": "prometheus",
+      "data_source_keys": [],
+      "cluster_codes": []
+    },
+    "query": {
+      "mode": "status_sync",
+      "template": "up{${cluster_label}=\"$cluster\"}"
+    },
+    "transform": {
+      "mode": "none"
+    },
+    "sink": {
+      "kind": "cache",
+      "target": "cluster_summary",
+      "ttl_seconds": 120
+    },
+    "policy": {
+      "sync_cluster_status": true
+    }
+  }
+}

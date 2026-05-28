@@ -1,11 +1,16 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,30 +20,29 @@ import (
 	"ops-platform/backend/internal/models"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 )
 
 type PlatformVariableRequest struct {
-	Key              string       `json:"key" binding:"required"`
-	Name             string       `json:"name" binding:"required"`
-	SourceType       string       `json:"source_type" binding:"required"`
-	ValueType        string       `json:"value_type" binding:"required"`
-	ScopeType        string       `json:"scope_type"`
-	DataSourceID     *uint        `json:"data_source_id"`
-	MetricTemplateID *uint        `json:"metric_template_id"`
-	Unit             string       `json:"unit"`
-	ManagedBy        string       `json:"managed_by"`
-	Category         string       `json:"category"`
-	Visibility       string       `json:"visibility"`
-	Editable         *bool        `json:"editable"`
-	LockFields       models.JSONB `json:"lock_fields"`
-	Dimensions       models.JSONB `json:"dimensions"`
-	Config           models.JSONB `json:"config"`
-	RefreshSeconds   int          `json:"refresh_seconds"`
-	RetentionSeconds int          `json:"retention_seconds"`
-	Priority         int          `json:"priority"`
-	Enabled          bool         `json:"enabled"`
-	Description      string       `json:"description"`
+	Key               string       `json:"key" binding:"required"`
+	Name              string       `json:"name" binding:"required"`
+	SourceType        string       `json:"source_type" binding:"required"`
+	ValueType         string       `json:"value_type" binding:"required"`
+	ScopeType         string       `json:"scope_type"`
+	DataSourceKey     string       `json:"data_source_key"`
+	MetricTemplateKey string       `json:"metric_template_key"`
+	Unit              string       `json:"unit"`
+	ManagedBy         string       `json:"managed_by"`
+	Category          string       `json:"category"`
+	Visibility        string       `json:"visibility"`
+	Editable          *bool        `json:"editable"`
+	LockFields        models.JSONB `json:"lock_fields"`
+	Dimensions        models.JSONB `json:"dimensions"`
+	Config            models.JSONB `json:"config"`
+	RefreshSeconds    int          `json:"refresh_seconds"`
+	RetentionSeconds  int          `json:"retention_seconds"`
+	Priority          int          `json:"priority"`
+	Enabled           bool         `json:"enabled"`
+	Description       string       `json:"description"`
 }
 
 type PlatformVariablePreviewRequest struct {
@@ -86,18 +90,37 @@ type PlatformVariableLineageItem struct {
 }
 
 type PlatformVariableReference struct {
-	SourceType  string `json:"source_type"`
-	SourceID    uint   `json:"source_id"`
-	SourceName  string `json:"source_name"`
-	UsageType   string `json:"usage_type"`
-	Path        string `json:"path"`
-	Description string `json:"description"`
+	SourceType   string `json:"source_type"`
+	SourceID     uint   `json:"source_id"`
+	SourceName   string `json:"source_name"`
+	RelationType string `json:"relation_type"`
+	Path         string `json:"path"`
+	Description  string `json:"description"`
+}
+
+type scheduledTaskReferenceConfig struct {
+	Key    string       `json:"key"`
+	Name   string       `json:"name"`
+	Config models.JSONB `json:"config"`
+}
+
+type scheduledTaskReferencePackage struct {
+	Items []scheduledTaskReferenceConfig `json:"items"`
 }
 
 type platformVariablePreviewOptions struct {
 	ClusterID *uint
 	NodeID    *uint
 	Limit     int
+}
+
+type platformVariableSchema struct {
+	SourceKind     string
+	RuntimeType    string
+	SubjectType    string
+	LegacyType     string
+	LegacySection  string
+	PrometheusBack bool
 }
 
 type platformVariableSource interface {
@@ -114,11 +137,208 @@ var platformVariableSources = map[string]platformVariableSource{
 	"scheduler":        configRuleVariableSource{},
 }
 
+func platformVariableSchemaFor(variable models.PlatformVariable) platformVariableSchema {
+	config := ensureJSONB(variable.Config)
+	sourceType := strings.TrimSpace(variable.SourceType)
+	sourceKind := strings.TrimSpace(configString(config, "source_kind", ""))
+	runtimeType := strings.TrimSpace(configString(config, "runtime_type", ""))
+	subjectType := strings.TrimSpace(configString(config, "subject_type", ""))
+	if subjectType == "" {
+		if rule, ok := configMap(config, "extract_rule"); ok {
+			subjectType = configString(rule, "subject_type", "")
+		}
+	}
+	if subjectType == "" {
+		subjectType = strings.TrimSpace(variable.ScopeType)
+	}
+	return platformVariableSchema{
+		SourceKind:     sourceKind,
+		RuntimeType:    runtimeType,
+		SubjectType:    subjectType,
+		LegacyType:     sourceType,
+		LegacySection:  "",
+		PrometheusBack: runtimeType == "promql",
+	}
+}
+
+func normalizePlatformVariableConfig(req PlatformVariableRequest) models.JSONB {
+	config := ensureJSONB(req.Config)
+	delete(config, "display_section")
+	return config
+}
+
+func validatePlatformParameterSchema(config models.JSONB) error {
+	parameterKind := strings.TrimSpace(configString(config, "parameter_kind", ""))
+	if !validPlatformParameterKind(parameterKind) {
+		return fmt.Errorf("unsupported parameter_kind")
+	}
+	parameterRole := strings.TrimSpace(configString(config, "parameter_role", ""))
+	if !validPlatformParameterRole(parameterRole) {
+		return fmt.Errorf("unsupported parameter_role")
+	}
+	sourceKind := strings.TrimSpace(configString(config, "source_kind", ""))
+	if sourceKind != "prometheus" && sourceKind != "variable" {
+		return fmt.Errorf("unsupported source_kind")
+	}
+	runtimeType := strings.TrimSpace(configString(config, "runtime_type", ""))
+	if !validPlatformParameterRuntimeType(runtimeType) {
+		return fmt.Errorf("unsupported runtime_type")
+	}
+	if sourceKind == "prometheus" && runtimeType != "promql" {
+		return fmt.Errorf("runtime_type must be promql when source_kind is prometheus")
+	}
+	if sourceKind == "variable" && runtimeType == "promql" {
+		return fmt.Errorf("runtime_type promql requires source_kind prometheus")
+	}
+	if strings.TrimSpace(configString(config, "subject_type", "")) == "" {
+		return fmt.Errorf("subject_type is required")
+	}
+	availability, ok := configMap(config, "availability")
+	if !ok {
+		return fmt.Errorf("availability is required")
+	}
+	scope := strings.TrimSpace(configString(availability, "scope", ""))
+	if !validPlatformParameterAvailabilityScope(scope) {
+		return fmt.Errorf("unsupported availability.scope")
+	}
+	visibility := strings.TrimSpace(configString(availability, "visibility", ""))
+	if !validPlatformParameterAvailabilityVisibility(visibility) {
+		return fmt.Errorf("unsupported availability.visibility")
+	}
+	callableRaw, ok := availability["callable"]
+	if !ok {
+		return fmt.Errorf("availability.callable is required")
+	}
+	callable, ok := callableRaw.(bool)
+	if !ok {
+		return fmt.Errorf("availability.callable must be boolean")
+	}
+	contexts, ok := availability["contexts"].([]any)
+	if !ok {
+		return fmt.Errorf("availability.contexts is required")
+	}
+	if callable && len(contexts) == 0 {
+		return fmt.Errorf("availability.contexts is required when callable is true")
+	}
+	for _, context := range contexts {
+		if strings.TrimSpace(fmt.Sprint(context)) == "" {
+			return fmt.Errorf("availability.contexts contains empty value")
+		}
+	}
+	return nil
+}
+
+func validPlatformParameterKind(value string) bool {
+	switch value {
+	case "metric_query", "object_identity", "object_field", "derived", "aggregation_rule", "display", "top", "summary", "scheduler_rule", "discovery_rule", "constant":
+		return true
+	default:
+		return false
+	}
+}
+
+func validPlatformParameterRole(value string) bool {
+	switch value {
+	case "identity", "source", "field", "rule", "summary", "top", "support", "config":
+		return true
+	default:
+		return false
+	}
+}
+
+func validPlatformParameterRuntimeType(value string) bool {
+	switch value {
+	case "promql", "transform", "job_monitoring", "node_health", "datasource", "scheduler":
+		return true
+	default:
+		return false
+	}
+}
+
+func validPlatformParameterAvailabilityScope(value string) bool {
+	switch value {
+	case "global", "subject", "cluster", "internal":
+		return true
+	default:
+		return false
+	}
+}
+
+func validPlatformParameterAvailabilityVisibility(value string) bool {
+	switch value {
+	case "normal", "advanced", "internal":
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizePlatformVariableSourceType(sourceType string, config models.JSONB) (string, error) {
+	sourceType = strings.TrimSpace(sourceType)
+	switch sourceType {
+	case "prometheus", "variable":
+		return sourceType, nil
+	default:
+		return "", fmt.Errorf("unsupported source_type")
+	}
+}
+
 func ListPlatformVariables(c *gin.Context) {
+	if err := syncPlatformVariableConfigProjection(); err != nil {
+		log.Printf("load platform variable config failed: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load platform variable config failed"})
+		return
+	}
 	page, pageSize := pagination(c)
-	query := database.DB.Model(&models.PlatformVariable{}).Preload("DataSource").Preload("MetricTemplate")
+	query := database.DB.Model(&models.PlatformVariable{}).Preload("DataSource").Preload("MetricTemplate").
+		Where("definition_source = ?", platformVariableDefinitionSource)
 	if sourceType := strings.TrimSpace(c.Query("source_type")); sourceType != "" {
 		query = query.Where("source_type = ?", sourceType)
+	}
+	if sourceKind := strings.TrimSpace(c.Query("source_kind")); sourceKind != "" {
+		switch sourceKind {
+		case "prometheus":
+			query = query.Where("config->>'source_kind' = ? OR source_type = ?", "prometheus", "prometheus")
+		case "variable":
+			query = query.Where("config->>'source_kind' = ? OR source_type = ?", "variable", "variable")
+		default:
+			c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported source_kind"})
+			return
+		}
+	}
+	if parameterKind := strings.TrimSpace(c.Query("parameter_kind")); parameterKind != "" {
+		if !validPlatformParameterKind(parameterKind) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported parameter_kind"})
+			return
+		}
+		query = query.Where("config->>'parameter_kind' = ?", parameterKind)
+	}
+	if parameterRole := strings.TrimSpace(c.Query("parameter_role")); parameterRole != "" {
+		if !validPlatformParameterRole(parameterRole) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported parameter_role"})
+			return
+		}
+		query = query.Where("config->>'parameter_role' = ?", parameterRole)
+	}
+	if runtimeType := strings.TrimSpace(c.Query("runtime_type")); runtimeType != "" {
+		if !validPlatformParameterRuntimeType(runtimeType) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported runtime_type"})
+			return
+		}
+		query = query.Where("config->>'runtime_type' = ?", runtimeType)
+	}
+	if subjectType := strings.TrimSpace(c.Query("subject_type")); subjectType != "" {
+		query = query.Where("config->>'subject_type' = ? OR scope_type = ?", subjectType, subjectType)
+	}
+	if availabilityScope := strings.TrimSpace(c.Query("availability_scope")); availabilityScope != "" {
+		if !validPlatformParameterAvailabilityScope(availabilityScope) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported availability_scope"})
+			return
+		}
+		query = query.Where("config->'availability'->>'scope' = ?", availabilityScope)
+	}
+	if availabilityContext := strings.TrimSpace(c.Query("availability_context")); availabilityContext != "" {
+		query = query.Where("config->'availability'->'contexts' ? ?", availabilityContext)
 	}
 	if valueType := strings.TrimSpace(c.Query("value_type")); valueType != "" {
 		query = query.Where("value_type = ?", valueType)
@@ -157,6 +377,10 @@ func ListPlatformVariables(c *gin.Context) {
 }
 
 func CreatePlatformVariable(c *gin.Context) {
+	if err := syncPlatformVariableConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load platform variable config failed"})
+		return
+	}
 	var req PlatformVariableRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
@@ -167,16 +391,31 @@ func CreatePlatformVariable(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if err := database.DB.Create(&item).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "create platform variable failed"})
+	item.DefinitionSource = platformVariableDefinitionSource
+	item.DefinitionKey = item.Key
+	_, err = mutatePlatformVariableConfigPackage(func(items []PlatformVariableRequest) ([]PlatformVariableRequest, error) {
+		for _, existing := range items {
+			if strings.TrimSpace(existing.Key) == item.Key {
+				return nil, fmt.Errorf("platform variable config key already exists")
+			}
+		}
+		return append(items, platformVariableRequestFromModel(item)), nil
+	})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "write platform variable config failed"})
 		return
 	}
+	_ = database.DB.Where("definition_source = ? AND definition_key = ?", platformVariableDefinitionSource, item.Key).First(&item).Error
 	c.JSON(http.StatusCreated, item)
 }
 
 func UpdatePlatformVariable(c *gin.Context) {
+	if err := syncPlatformVariableConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load platform variable config failed"})
+		return
+	}
 	var existing models.PlatformVariable
-	if err := database.DB.Where("id = ?", c.Param("id")).First(&existing).Error; err != nil {
+	if err := database.DB.Where("definition_source = ? AND id = ?", platformVariableDefinitionSource, c.Param("id")).First(&existing).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "platform variable not found"})
 		return
 	}
@@ -196,16 +435,42 @@ func UpdatePlatformVariable(c *gin.Context) {
 	}
 	item.ID = existing.ID
 	item.CreatedAt = existing.CreatedAt
-	if err := database.DB.Session(&gorm.Session{FullSaveAssociations: false}).Save(&item).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "update platform variable failed"})
+	item.DefinitionSource = platformVariableDefinitionSource
+	item.DefinitionKey = existing.DefinitionKey
+	if item.DefinitionKey == "" {
+		item.DefinitionKey = item.Key
+	}
+	_, err = mutatePlatformVariableConfigPackage(func(items []PlatformVariableRequest) ([]PlatformVariableRequest, error) {
+		replaced := false
+		next := make([]PlatformVariableRequest, 0, len(items))
+		for _, existingItem := range items {
+			if strings.TrimSpace(existingItem.Key) == existing.DefinitionKey || strings.TrimSpace(existingItem.Key) == existing.Key {
+				next = append(next, platformVariableRequestFromModel(item))
+				replaced = true
+				continue
+			}
+			next = append(next, existingItem)
+		}
+		if !replaced {
+			next = append(next, platformVariableRequestFromModel(item))
+		}
+		return next, nil
+	})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "write platform variable config failed"})
 		return
 	}
+	_ = database.DB.Where("definition_source = ? AND definition_key = ?", platformVariableDefinitionSource, item.DefinitionKey).First(&item).Error
 	c.JSON(http.StatusOK, item)
 }
 
 func DeletePlatformVariable(c *gin.Context) {
+	if err := syncPlatformVariableConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load platform variable config failed"})
+		return
+	}
 	var item models.PlatformVariable
-	if err := database.DB.Where("id = ?", c.Param("id")).First(&item).Error; err != nil {
+	if err := database.DB.Where("definition_source = ? AND id = ?", platformVariableDefinitionSource, c.Param("id")).First(&item).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "platform variable not found"})
 		return
 	}
@@ -213,16 +478,30 @@ func DeletePlatformVariable(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "platform variable is read-only"})
 		return
 	}
-	if err := database.DB.Delete(&item).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "delete platform variable failed"})
+	_, err := mutatePlatformVariableConfigPackage(func(items []PlatformVariableRequest) ([]PlatformVariableRequest, error) {
+		next := make([]PlatformVariableRequest, 0, len(items))
+		for _, existingItem := range items {
+			if strings.TrimSpace(existingItem.Key) == item.DefinitionKey || strings.TrimSpace(existingItem.Key) == item.Key {
+				continue
+			}
+			next = append(next, existingItem)
+		}
+		return next, nil
+	})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "write platform variable config failed"})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"deleted": true})
 }
 
 func ListPlatformVariableReferences(c *gin.Context) {
+	if err := syncPlatformVariableConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load platform variable config failed"})
+		return
+	}
 	var variable models.PlatformVariable
-	if err := database.DB.Where("id = ?", c.Param("id")).First(&variable).Error; err != nil {
+	if err := database.DB.Where("definition_source = ? AND id = ?", platformVariableDefinitionSource, c.Param("id")).First(&variable).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "platform variable not found"})
 		return
 	}
@@ -252,8 +531,12 @@ func PreviewPlatformVariable(c *gin.Context) {
 }
 
 func ListPlatformVariableSamples(c *gin.Context) {
+	if err := syncPlatformVariableConfigProjection(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load platform variable config failed"})
+		return
+	}
 	var variable models.PlatformVariable
-	if err := database.DB.Where("id = ?", c.Param("id")).First(&variable).Error; err != nil {
+	if err := database.DB.Where("definition_source = ? AND id = ?", platformVariableDefinitionSource, c.Param("id")).First(&variable).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "platform variable not found"})
 		return
 	}
@@ -334,96 +617,95 @@ func platformVariableReferences(variable models.PlatformVariable) ([]PlatformVar
 	index := platformVariableReferenceIndex{seen: map[string]struct{}{}}
 
 	var templates []models.MetricTemplate
-	if err := database.DB.Find(&templates).Error; err != nil {
+	if err := syncMetricTemplateConfigProjection(); err != nil {
+		return nil, err
+	}
+	if err := database.DB.Where("definition_source = ?", metricTemplateDefinitionSource).Find(&templates).Error; err != nil {
 		return nil, err
 	}
 	for _, item := range templates {
 		index.addJSON(item.Config, variable.Key, PlatformVariableReference{
-			SourceType:  "metric_template",
-			SourceID:    item.ID,
-			SourceName:  item.Name,
-			UsageType:   "template_config",
-			Description: "监控模板配置引用该变量。",
+			SourceType:   "metric_template",
+			SourceID:     item.ID,
+			SourceName:   item.Name,
+			RelationType: "template_config",
+			Description:  "监控模板配置引用该变量。",
 		})
 	}
 
 	var variables []models.PlatformVariable
-	if err := database.DB.Where("id <> ?", variable.ID).Find(&variables).Error; err != nil {
+	if err := database.DB.Where("definition_source = ? AND id <> ?", platformVariableDefinitionSource, variable.ID).Find(&variables).Error; err != nil {
 		return nil, err
 	}
 	for _, item := range variables {
 		index.addJSON(item.Config, variable.Key, PlatformVariableReference{
-			SourceType:  "platform_variable",
-			SourceID:    item.ID,
-			SourceName:  item.Name,
-			UsageType:   "variable_dependency",
-			Description: "其他平台变量的来源、转换或展示配置引用该变量。",
+			SourceType:   "platform_variable",
+			SourceID:     item.ID,
+			SourceName:   item.Name,
+			RelationType: "variable_dependency",
+			Description:  "其他平台变量的来源、转换或展示配置引用该变量。",
 		})
 		index.addJSON(item.Dimensions, variable.Key, PlatformVariableReference{
-			SourceType:  "platform_variable",
-			SourceID:    item.ID,
-			SourceName:  item.Name,
-			UsageType:   "variable_dimension",
-			Description: "其他平台变量的维度配置引用该变量。",
+			SourceType:   "platform_variable",
+			SourceID:     item.ID,
+			SourceName:   item.Name,
+			RelationType: "variable_dimension",
+			Description:  "其他平台变量的维度配置引用该变量。",
 		})
 	}
 
 	var alertRules []models.AlertRule
-	if err := database.DB.Find(&alertRules).Error; err != nil {
+	if err := syncAlertRuleConfigProjection(); err != nil {
+		return nil, err
+	}
+	if err := database.DB.Where("definition_source = ?", alertRuleDefinitionSource).Find(&alertRules).Error; err != nil {
 		return nil, err
 	}
 	for _, item := range alertRules {
 		if item.VariableID != nil && *item.VariableID == variable.ID {
 			index.add(PlatformVariableReference{
-				SourceType:  "alert_rule",
-				SourceID:    item.ID,
-				SourceName:  item.Name,
-				UsageType:   "rule_variable",
-				Path:        "variable_id",
-				Description: "告警规则直接绑定该变量。",
+				SourceType:   "alert_rule",
+				SourceID:     item.ID,
+				SourceName:   item.Name,
+				RelationType: "rule_variable",
+				Path:         "variable_id",
+				Description:  "告警规则直接绑定该变量。",
 			})
 		}
 		index.addJSON(item.Selector, variable.Key, PlatformVariableReference{
-			SourceType:  "alert_rule",
-			SourceID:    item.ID,
-			SourceName:  item.Name,
-			UsageType:   "rule_selector",
-			Description: "告警规则选择器引用该变量。",
+			SourceType:   "alert_rule",
+			SourceID:     item.ID,
+			SourceName:   item.Name,
+			RelationType: "rule_selector",
+			Description:  "告警规则选择器引用该变量。",
 		})
 		index.addJSON(item.GroupBy, variable.Key, PlatformVariableReference{
-			SourceType:  "alert_rule",
-			SourceID:    item.ID,
-			SourceName:  item.Name,
-			UsageType:   "rule_group_by",
-			Description: "告警规则分组配置引用该变量。",
+			SourceType:   "alert_rule",
+			SourceID:     item.ID,
+			SourceName:   item.Name,
+			RelationType: "rule_group_by",
+			Description:  "告警规则分组配置引用该变量。",
 		})
 	}
 
-	var tasks []models.ScheduledTask
-	if err := database.DB.Find(&tasks).Error; err != nil {
+	if err := addScheduledTaskConfigReferences(&index, variable); err != nil {
 		return nil, err
-	}
-	for _, item := range tasks {
-		index.addJSON(item.Config, variable.Key, PlatformVariableReference{
-			SourceType:  "scheduled_task",
-			SourceID:    item.ID,
-			SourceName:  item.Name,
-			UsageType:   "task_config",
-			Description: "调度任务配置引用该变量。",
-		})
 	}
 
 	var dataSources []models.DataSource
-	if err := database.DB.Find(&dataSources).Error; err != nil {
+	if err := syncDataSourceConfigProjection(); err != nil {
+		return nil, err
+	}
+	if err := database.DB.Where("definition_source = ?", dataSourceDefinitionSource).Find(&dataSources).Error; err != nil {
 		return nil, err
 	}
 	for _, item := range dataSources {
 		index.addJSON(item.Config, variable.Key, PlatformVariableReference{
-			SourceType:  "data_source",
-			SourceID:    item.ID,
-			SourceName:  item.Name,
-			UsageType:   "data_source_config",
-			Description: "数据源配置引用该变量。",
+			SourceType:   "data_source",
+			SourceID:     item.ID,
+			SourceName:   item.Name,
+			RelationType: "data_source_config",
+			Description:  "数据源配置引用该变量。",
 		})
 	}
 
@@ -445,7 +727,7 @@ type platformVariableReferenceIndex struct {
 }
 
 func (index *platformVariableReferenceIndex) add(item PlatformVariableReference) {
-	key := fmt.Sprintf("%s:%d:%s:%s", item.SourceType, item.SourceID, item.UsageType, item.Path)
+	key := fmt.Sprintf("%s:%d:%s:%s:%s", item.SourceType, item.SourceID, item.SourceName, item.RelationType, item.Path)
 	if _, exists := index.seen[key]; exists {
 		return
 	}
@@ -454,17 +736,102 @@ func (index *platformVariableReferenceIndex) add(item PlatformVariableReference)
 }
 
 func (index *platformVariableReferenceIndex) addJSON(value any, variableKey string, base PlatformVariableReference) {
-	walkPlatformVariableReferences(value, variableKey, "", "", func(path string, usageType string) {
+	walkPlatformVariableReferences(value, variableKey, "", "", func(path string, relationType string) {
 		item := base
-		if usageType != "" {
-			item.UsageType = usageType
+		if relationType != "" {
+			item.RelationType = relationType
 		}
 		item.Path = path
 		index.add(item)
 	})
 }
 
-func walkPlatformVariableReferences(value any, variableKey string, path string, parentKey string, add func(path string, usageType string)) {
+func addScheduledTaskConfigReferences(index *platformVariableReferenceIndex, variable models.PlatformVariable) error {
+	items, err := loadScheduledTaskReferenceConfigs()
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		name := strings.TrimSpace(item.Name)
+		if name == "" {
+			name = strings.TrimSpace(item.Key)
+		}
+		index.addJSON(item.Config, variable.Key, PlatformVariableReference{
+			SourceType:   "scheduled_task",
+			SourceName:   name,
+			RelationType: "task_config",
+			Description:  "调度任务配置文件引用该变量。",
+		})
+	}
+	return nil
+}
+
+func loadScheduledTaskReferenceConfigs() ([]scheduledTaskReferenceConfig, error) {
+	dir, err := scheduledTaskReferenceConfigDir()
+	if err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return []scheduledTaskReferenceConfig{}, nil
+		}
+		return nil, err
+	}
+	items := []scheduledTaskReferenceConfig{}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			return nil, err
+		}
+		parsed, err := parseScheduledTaskReferenceConfig(data)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", entry.Name(), err)
+		}
+		items = append(items, parsed...)
+	}
+	return items, nil
+}
+
+func scheduledTaskReferenceConfigDir() (string, error) {
+	_, currentFile, _, ok := runtime.Caller(0)
+	if !ok {
+		return "", fmt.Errorf("resolve scheduled task config dir failed")
+	}
+	dir := filepath.Dir(currentFile)
+	for i := 0; i < 5; i++ {
+		candidate := filepath.Join(dir, "configs", "scheduled-tasks")
+		if _, err := os.Stat(candidate); err == nil {
+			return candidate, nil
+		}
+		dir = filepath.Dir(dir)
+	}
+	return filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(currentFile)))), "configs", "scheduled-tasks"), nil
+}
+
+func parseScheduledTaskReferenceConfig(data []byte) ([]scheduledTaskReferenceConfig, error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return []scheduledTaskReferenceConfig{}, nil
+	}
+	var single scheduledTaskReferenceConfig
+	if err := json.Unmarshal(data, &single); err == nil && strings.TrimSpace(single.Key) != "" {
+		return []scheduledTaskReferenceConfig{single}, nil
+	}
+	var items []scheduledTaskReferenceConfig
+	if err := json.Unmarshal(data, &items); err == nil {
+		return items, nil
+	}
+	var payload scheduledTaskReferencePackage
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return nil, err
+	}
+	return payload.Items, nil
+}
+
+func walkPlatformVariableReferences(value any, variableKey string, path string, parentKey string, add func(path string, relationType string)) {
 	switch typed := value.(type) {
 	case models.JSONB:
 		walkPlatformVariableReferences(map[string]any(typed), variableKey, path, parentKey, add)
@@ -486,7 +853,7 @@ func walkPlatformVariableReferences(value any, variableKey string, path string, 
 		}
 	case string:
 		if platformVariableStringReferences(typed, variableKey, path, parentKey) {
-			add(path, platformVariableReferenceUsage(parentKey, path))
+			add(path, platformVariableReferenceRelation(parentKey, path))
 		}
 	}
 }
@@ -508,16 +875,16 @@ func platformVariableStringReferences(value string, variableKey string, path str
 func platformVariableReferenceField(parentKey string, path string) bool {
 	key := strings.ToLower(parentKey)
 	switch key {
-	case "variable_key", "variablekey", "variable", "source_variable_key", "sourcevariablekey", "input_variable_key", "inputvariablekey":
+	case "variable_key", "variablekey", "variable", "target_variable", "targetvariable", "source_variable_key", "sourcevariablekey", "input_variable_key", "inputvariablekey":
 		return true
 	case "key":
 		return strings.Contains(path, "inputs[") || strings.Contains(path, "dependencies[") || strings.Contains(path, "variables[")
 	default:
-		return strings.HasSuffix(key, "_variable_key") || strings.HasSuffix(key, "variablekey")
+		return strings.HasSuffix(key, "_variable_key") || strings.HasSuffix(key, "variablekey") || strings.HasSuffix(key, "_variable")
 	}
 }
 
-func platformVariableReferenceUsage(parentKey string, path string) string {
+func platformVariableReferenceRelation(parentKey string, path string) string {
 	key := strings.ToLower(parentKey)
 	switch {
 	case strings.Contains(path, "inputs["):
@@ -526,7 +893,7 @@ func platformVariableReferenceUsage(parentKey string, path string) string {
 		return "tooltip_template"
 	case strings.Contains(path, "blocks[") || strings.Contains(path, "panels[") || strings.Contains(path, "tables["):
 		return "display_block"
-	case key == "variable_key" || strings.HasSuffix(key, "_variable_key") || strings.HasSuffix(key, "variablekey"):
+	case key == "variable_key" || key == "target_variable" || strings.HasSuffix(key, "_variable_key") || strings.HasSuffix(key, "variablekey") || strings.HasSuffix(key, "_variable"):
 		return "variable_key"
 	default:
 		return "template_reference"
@@ -538,18 +905,30 @@ func platformVariableFromRequest(req PlatformVariableRequest, existing *models.P
 	if key == "" {
 		return models.PlatformVariable{}, fmt.Errorf("key is required")
 	}
-	sourceType := strings.TrimSpace(req.SourceType)
-	if _, ok := platformVariableSources[sourceType]; !ok {
-		return models.PlatformVariable{}, fmt.Errorf("unsupported source_type")
+	config := normalizePlatformVariableConfig(req)
+	if err := validatePlatformParameterSchema(config); err != nil {
+		return models.PlatformVariable{}, err
+	}
+	sourceType, err := normalizePlatformVariableSourceType(req.SourceType, config)
+	if err != nil {
+		return models.PlatformVariable{}, err
 	}
 	valueType := strings.TrimSpace(req.ValueType)
 	if !validPlatformVariableValueType(valueType) {
 		return models.PlatformVariable{}, fmt.Errorf("unsupported value_type")
 	}
-	if req.DataSourceID != nil && !dataSourceExists(*req.DataSourceID) {
+	dataSourceID, err := dataSourceIDByKey(req.DataSourceKey)
+	if err != nil {
+		return models.PlatformVariable{}, err
+	}
+	metricTemplateID, err := metricTemplateIDByKey(req.MetricTemplateKey)
+	if err != nil {
+		return models.PlatformVariable{}, err
+	}
+	if dataSourceID != nil && !dataSourceExists(*dataSourceID) {
 		return models.PlatformVariable{}, fmt.Errorf("data source not found")
 	}
-	if req.MetricTemplateID != nil && !metricTemplateExists(*req.MetricTemplateID) {
+	if metricTemplateID != nil && !metricTemplateExists(*metricTemplateID) {
 		return models.PlatformVariable{}, fmt.Errorf("metric template not found")
 	}
 
@@ -562,11 +941,11 @@ func platformVariableFromRequest(req PlatformVariableRequest, existing *models.P
 	item.SourceType = sourceType
 	item.ValueType = valueType
 	item.ScopeType = defaultString(strings.TrimSpace(req.ScopeType), "global")
-	item.DataSourceID = req.DataSourceID
-	item.MetricTemplateID = req.MetricTemplateID
+	item.DataSourceID = dataSourceID
+	item.MetricTemplateID = metricTemplateID
 	item.Unit = strings.TrimSpace(req.Unit)
 	item.ManagedBy = defaultString(strings.TrimSpace(req.ManagedBy), "user")
-	item.Category = defaultString(strings.TrimSpace(req.Category), defaultPlatformVariableCategory(sourceType, req.Config))
+	item.Category = defaultString(strings.TrimSpace(req.Category), defaultPlatformVariableCategory(sourceType, config))
 	item.Visibility = defaultString(strings.TrimSpace(req.Visibility), "normal")
 	if req.Editable != nil {
 		item.Editable = *req.Editable
@@ -575,7 +954,7 @@ func platformVariableFromRequest(req PlatformVariableRequest, existing *models.P
 	}
 	item.LockFields = ensureJSONB(req.LockFields)
 	item.Dimensions = ensureJSONB(req.Dimensions)
-	item.Config = ensureJSONB(req.Config)
+	item.Config = config
 	item.RefreshSeconds = req.RefreshSeconds
 	if item.RefreshSeconds <= 0 {
 		item.RefreshSeconds = 60
@@ -609,9 +988,9 @@ func applyPlatformVariableFieldLocks(item *models.PlatformVariable, existing mod
 			item.ValueType = existing.ValueType
 		case "scope_type":
 			item.ScopeType = existing.ScopeType
-		case "data_source_id":
+		case "data_source_key":
 			item.DataSourceID = existing.DataSourceID
-		case "metric_template_id":
+		case "metric_template_key":
 			item.MetricTemplateID = existing.MetricTemplateID
 		case "unit":
 			item.Unit = existing.Unit
@@ -663,38 +1042,42 @@ func jsonStringSlice(value models.JSONB) []string {
 }
 
 func defaultPlatformVariableCategory(sourceType string, config models.JSONB) string {
-	switch sourceType {
-	case "job_monitoring":
+	switch strings.TrimSpace(configString(config, "subject_type", "")) {
+	case "job":
 		return "job"
-	case "node_health":
+	case "node":
 		return "node"
+	case "cluster":
+		return "cluster"
+	}
+	switch strings.TrimSpace(configString(config, "runtime_type", "")) {
 	case "datasource":
 		return "datasource"
 	case "scheduler":
 		return "scheduler"
-	case "transform":
-		return "derived"
-	case "promql":
-		section := strings.TrimSpace(fmt.Sprint(config["display_section"]))
-		if strings.Contains(section, "storage") || strings.Contains(section, "gpfs") {
-			return "storage"
-		}
-		return "monitoring"
-	default:
-		return "custom"
 	}
+	if configString(config, "source_kind", "") == "prometheus" || sourceType == "prometheus" {
+		return "monitoring"
+	}
+	if configString(config, "source_kind", "") == "variable" || sourceType == "variable" {
+		return "derived"
+	}
+	return "custom"
 }
 
 func previewVariableFromRequest(c *gin.Context, req PlatformVariablePreviewRequest) (models.PlatformVariable, error) {
 	if req.Variable != nil {
 		return platformVariableFromRequest(*req.Variable, nil)
 	}
+	if err := syncPlatformVariableConfigProjection(); err != nil {
+		return models.PlatformVariable{}, err
+	}
 	id := strings.TrimSpace(c.Param("id"))
 	if id == "" {
 		return models.PlatformVariable{}, fmt.Errorf("variable is required")
 	}
 	var variable models.PlatformVariable
-	if err := database.DB.Where("id = ?", id).First(&variable).Error; err != nil {
+	if err := database.DB.Where("definition_source = ? AND id = ?", platformVariableDefinitionSource, id).First(&variable).Error; err != nil {
 		return models.PlatformVariable{}, fmt.Errorf("platform variable not found")
 	}
 	return variable, nil
@@ -722,7 +1105,8 @@ func CollectPlatformVariablesSamples(ctx context.Context, variables []models.Pla
 	}
 	grouped := map[string][]models.PlatformVariable{}
 	for _, variable := range variables {
-		grouped[variable.SourceType] = append(grouped[variable.SourceType], variable)
+		schema := platformVariableSchemaFor(variable)
+		grouped[schema.RuntimeType] = append(grouped[schema.RuntimeType], variable)
 	}
 	samples := []models.PlatformVariableSample{}
 	var firstErr error
@@ -746,9 +1130,10 @@ func CollectPlatformVariablesSamples(ctx context.Context, variables []models.Pla
 }
 
 func collectPlatformVariablePreviewSamples(ctx context.Context, variable models.PlatformVariable, clusterID *uint, nodeID *uint, requestedLimit int, maxLimit int) ([]PlatformVariablePreviewSample, []PlatformVariablePreviewColumn, error) {
-	source, ok := platformVariableSources[variable.SourceType]
+	schema := platformVariableSchemaFor(variable)
+	source, ok := platformVariableSources[schema.RuntimeType]
 	if !ok {
-		return nil, nil, fmt.Errorf("unsupported source_type")
+		return nil, nil, fmt.Errorf("unsupported variable runtime type")
 	}
 	limit := requestedLimit
 	if limit <= 0 {
@@ -855,12 +1240,15 @@ func transformAliasFromKey(key string) string {
 }
 
 func loadTransformInputVariables(inputs []transformInputConfig) (map[string]models.PlatformVariable, error) {
+	if err := syncPlatformVariableConfigProjection(); err != nil {
+		return nil, err
+	}
 	keys := make([]string, 0, len(inputs))
 	for _, input := range inputs {
 		keys = append(keys, input.Key)
 	}
 	var variables []models.PlatformVariable
-	if err := database.DB.Where("enabled = ? AND key IN ?", true, keys).Find(&variables).Error; err != nil {
+	if err := database.DB.Where("definition_source = ? AND enabled = ? AND key IN ?", platformVariableDefinitionSource, true, keys).Find(&variables).Error; err != nil {
 		return nil, err
 	}
 	byKey := map[string]models.PlatformVariable{}
@@ -1530,7 +1918,7 @@ func collectJobMonitoringVariablesSamples(ctx context.Context, variables []model
 	}
 	templateConfig := jobMonitoringTemplateConfig(cluster)
 	jobConfig := parseJobMetricConfig(config, templateConfig)
-	response := JobMonitoringResponse{Items: []JobMonitoringItem{}}
+	response := JobMonitoringResponse{Records: []JobMonitoringRecord{}}
 	ginCtx := &gin.Context{Request: &http.Request{}}
 	if err := fillJobMonitoringResponse(ginCtx, dataSource, cluster, jobConfig, "", "", "cpu", "desc", 1, limit, &response); err != nil {
 		return nil, err
@@ -1542,26 +1930,18 @@ func collectJobMonitoringVariablesSamples(ctx context.Context, variables []model
 		if field == "" {
 			continue
 		}
-		previewSamples := make([]PlatformVariablePreviewSample, 0, len(response.Items))
-		for _, item := range response.Items {
-			number, text, boolValue, ok := jobVariableValue(item, field)
+		previewSamples := make([]PlatformVariablePreviewSample, 0, len(response.Records))
+		for _, item := range response.Records {
+			number, text, boolValue, ok := jobRecordVariableValue(item, field)
 			if !ok {
 				continue
 			}
-			labels := models.JSONB{
-				"job_id":      item.JobID,
-				"user":        item.User,
-				"state":       item.State,
-				"partition":   item.Partition,
-				"nodes":       item.Nodes,
-				"roles":       item.Roles,
-				"gpu_indexes": item.GPUIndexes,
-			}
+			labels := jobRecordLabels(item)
 			observedAt := time.Now()
 			if item.ObservedAt != nil {
 				observedAt = *item.ObservedAt
 			}
-			previewSamples = append(previewSamples, platformVariableSample(variable, &clusterIDValue, nil, "job", item.JobID, labels, number, text, boolValue, observedAt))
+			previewSamples = append(previewSamples, platformVariableSample(variable, &clusterIDValue, nil, "job", item.ID, labels, number, text, boolValue, observedAt))
 		}
 		samples = append(samples, platformVariablePreviewSamplesToModels(variable, previewSamples)...)
 	}
@@ -1652,16 +2032,22 @@ func validPlatformVariableValueType(value string) bool {
 }
 
 func metricTemplateExists(id uint) bool {
+	if err := syncMetricTemplateConfigProjection(); err != nil {
+		return false
+	}
 	var count int64
-	if err := database.DB.Model(&models.MetricTemplate{}).Where("id = ?", id).Count(&count).Error; err != nil {
+	if err := database.DB.Model(&models.MetricTemplate{}).Where("definition_source = ? AND id = ?", metricTemplateDefinitionSource, id).Count(&count).Error; err != nil {
 		return false
 	}
 	return count > 0
 }
 
 func platformVariableExists(id uint) bool {
+	if err := syncPlatformVariableConfigProjection(); err != nil {
+		return false
+	}
 	var count int64
-	if err := database.DB.Model(&models.PlatformVariable{}).Where("id = ?", id).Count(&count).Error; err != nil {
+	if err := database.DB.Model(&models.PlatformVariable{}).Where("definition_source = ? AND id = ?", platformVariableDefinitionSource, id).Count(&count).Error; err != nil {
 		return false
 	}
 	return count > 0
@@ -1979,7 +2365,7 @@ func (jobMonitoringVariableSource) Preview(ctx context.Context, variable models.
 	jobConfig := parseJobMetricConfig(config, templateConfig)
 	sortBy := configString(variable.Config, "sort", "cpu")
 	sortOrder := configString(variable.Config, "sort_order", "desc")
-	response := JobMonitoringResponse{Items: []JobMonitoringItem{}}
+	response := JobMonitoringResponse{Records: []JobMonitoringRecord{}}
 	ginCtx := &gin.Context{Request: &http.Request{}}
 	if err := fillJobMonitoringResponse(ginCtx, dataSource, cluster, jobConfig, configString(variable.Config, "user", ""), configString(variable.Config, "node", ""), sortBy, sortOrder, 1, opts.Limit, &response); err != nil {
 		return nil, nil, err
@@ -1988,26 +2374,19 @@ func (jobMonitoringVariableSource) Preview(ctx context.Context, variable models.
 	if field == "" {
 		return nil, nil, fmt.Errorf("config.field is required")
 	}
-	samples := make([]PlatformVariablePreviewSample, 0, len(response.Items))
+	samples := make([]PlatformVariablePreviewSample, 0, len(response.Records))
 	clusterID := cluster.ID
-	for _, item := range response.Items {
-		number, text, boolValue, ok := jobVariableValue(item, field)
+	for _, item := range response.Records {
+		number, text, boolValue, ok := jobRecordVariableValue(item, field)
 		if !ok {
 			continue
 		}
-		labels := models.JSONB{
-			"job_id":    item.JobID,
-			"user":      item.User,
-			"state":     item.State,
-			"partition": item.Partition,
-			"nodes":     item.Nodes,
-			"roles":     item.Roles,
-		}
+		labels := jobRecordLabels(item)
 		observedAt := time.Now()
 		if item.ObservedAt != nil {
 			observedAt = *item.ObservedAt
 		}
-		samples = append(samples, platformVariableSample(variable, &clusterID, nil, "job", item.JobID, labels, number, text, boolValue, observedAt))
+		samples = append(samples, platformVariableSample(variable, &clusterID, nil, "job", item.ID, labels, number, text, boolValue, observedAt))
 	}
 	return samples, defaultPlatformVariablePreviewColumns(), nil
 }
@@ -2068,13 +2447,19 @@ type configRuleVariableSource struct{}
 
 func (configRuleVariableSource) Preview(ctx context.Context, variable models.PlatformVariable, opts platformVariablePreviewOptions) ([]PlatformVariablePreviewSample, []PlatformVariablePreviewColumn, error) {
 	observedAt := time.Now()
+	schema := platformVariableSchemaFor(variable)
 	sample := PlatformVariablePreviewSample{
-		SubjectType: defaultString(variable.ScopeType, "global"),
+		SubjectType: schema.SubjectType,
 		SubjectKey:  variable.Key,
 		ValueString: configRulePreviewValue(variable),
-		Labels:      models.JSONB{"source_type": variable.SourceType, "display_section": configString(variable.Config, "display_section", "")},
-		Status:      "normal",
-		ObservedAt:  observedAt,
+		Labels: models.JSONB{
+			"source_kind":    schema.SourceKind,
+			"runtime_type":   schema.RuntimeType,
+			"parameter_kind": platformVariableParameterKind(variable.Config),
+			"parameter_role": platformVariableParameterRole(variable.Config),
+		},
+		Status:     "normal",
+		ObservedAt: observedAt,
 	}
 	return []PlatformVariablePreviewSample{sample}, defaultPlatformVariablePreviewColumns(), nil
 }
@@ -2085,9 +2470,6 @@ func configRulePreviewValue(variable models.PlatformVariable) string {
 	}
 	if values := configStringList(variable.Config, "values"); len(values) > 0 {
 		return strings.Join(values, ", ")
-	}
-	if section := configString(variable.Config, "display_section", ""); section != "" {
-		return section
 	}
 	return variable.Key
 }
@@ -2111,7 +2493,8 @@ func variableClusterMonitoringContext(clusterID *uint) (models.Cluster, models.D
 }
 
 func platformVariableLineage(variable models.PlatformVariable) []PlatformVariableLineageItem {
-	switch variable.SourceType {
+	schema := platformVariableSchemaFor(variable)
+	switch schema.RuntimeType {
 	case "job_monitoring":
 		return jobMonitoringVariableLineage(variable)
 	case "node_health":
@@ -2195,10 +2578,22 @@ func platformVariableRuleSummary(rule models.JSONB) string {
 }
 
 func jobMonitoringVariableLineage(variable models.PlatformVariable) []PlatformVariableLineageItem {
-	section := configString(variable.Config, "display_section", "")
 	field := configString(variable.Config, "field", "")
+	parameterKind := platformVariableParameterKind(variable.Config)
 	lineage := []PlatformVariableLineageItem{}
-	if section == "job_query" {
+	if platformVariableParameterRole(variable.Config) == "identity" {
+		lineage = append(lineage, PlatformVariableLineageItem{
+			Stage:       "object_identity",
+			Title:       defaultString(variable.Name, variable.Key),
+			VariableKey: variable.Key,
+			Field:       field,
+			Query:       platformVariableRuleSummary(mapConfigValue(variable.Config["generated_by"])),
+			Description: "这是对象身份参数。它不直接执行单条 PromQL，而是由匹配 selector 的查询参数从 Prometheus labels 中提取对象主键。",
+		})
+		lineage = append(lineage, jobIdentityInputLineage(variable)...)
+		return lineage
+	}
+	if parameterKind == "metric_query" {
 		lineage = append(lineage, PlatformVariableLineageItem{
 			Stage:       "job_query",
 			Title:       defaultString(variable.Name, variable.Key),
@@ -2212,70 +2607,147 @@ func jobMonitoringVariableLineage(variable models.PlatformVariable) []PlatformVa
 		}
 		return lineage
 	}
-	if section == "job_aggregation" {
+	if parameterKind == "aggregation_rule" {
 		lineage = append(lineage, PlatformVariableLineageItem{
 			Stage:       "job_aggregation_rule",
 			Title:       defaultString(variable.Name, variable.Key),
 			VariableKey: variable.Key,
 			Kind:        configString(variable.Config, "kind", ""),
 			Query:       jobAggregationRuleSummary(variable.Config["actions"]),
-			Description: "这是作业聚合规则变量。作业监控模板通过 variable_key 引用它，用 actions 声明查询样本如何写入 Job 字段、标签集合或观测时间。",
+			Description: "这是作业聚合规则变量。作业监控模板通过 variable_key 引用它，用 actions 声明查询样本如何生成作业平台变量；target 仍作为当前内部聚合对象的执行落点。",
 		})
 		return lineage
 	}
-	if section == "job_table" || field != "" {
+	if parameterKind == "object_field" || field != "" {
 		lineage = append(lineage, PlatformVariableLineageItem{
 			Stage:       "job_table_field",
 			Title:       "读取作业明细字段",
 			Field:       field,
-			Description: "该变量不单独查询 Prometheus，而是从作业监控已经聚合好的 Job 对象读取 field 字段。",
+			Query:       platformVariableRuleSummary(mapConfigValue(variable.Config["generated_by"])),
+			Description: "该参数不单独查询 Prometheus，而是按 generated_by 声明的查询或聚合动作生成作业对象字段。",
 		})
-		for _, item := range jobMonitoringQueryVariables() {
-			lineage = append(lineage, PlatformVariableLineageItem{
-				Stage:       "job_query",
-				Title:       item.Title,
-				VariableKey: item.VariableKey,
-				Kind:        item.Kind,
-				Query:       item.Query,
-				Description: item.Description,
-			})
-		}
-		if derived := jobDerivedFieldLineage(field); derived != nil {
-			lineage = append(lineage, *derived)
-		}
-		for _, rule := range defaultJobMonitoringAggregationRules() {
-			lineage = append(lineage, PlatformVariableLineageItem{
-				Stage:       "job_aggregation_rule",
-				Title:       defaultString(rule.Title, rule.Kind),
-				VariableKey: rule.VariableKey,
-				Kind:        rule.Kind,
-				Query:       jobAggregationActionsSummary(rule.Actions),
-				Description: defaultString(rule.Description, "作业监控模板通过该规则把同 kind 的查询样本合并到 Job 对象。"),
-			})
-		}
+		lineage = append(lineage, generatedByActionLineage(variable)...)
 		return lineage
 	}
 	return lineage
+}
+
+func mapConfigValue(value any) models.JSONB {
+	switch typed := value.(type) {
+	case models.JSONB:
+		return typed
+	case map[string]any:
+		return models.JSONB(typed)
+	default:
+		return models.JSONB{}
+	}
+}
+
+func platformVariableParameterRole(config models.JSONB) string {
+	return strings.TrimSpace(configString(config, "parameter_role", ""))
+}
+
+func platformVariableParameterKind(config models.JSONB) string {
+	return strings.TrimSpace(configString(config, "parameter_kind", ""))
+}
+
+func jobIdentityInputLineage(variable models.PlatformVariable) []PlatformVariableLineageItem {
+	generatedBy, ok := configMap(variable.Config, "generated_by")
+	if !ok {
+		return nil
+	}
+	selector, _ := configMap(generatedBy, "input_selector")
+	target := configString(selector, "identity_target_variable", "")
+	if target == "" {
+		return nil
+	}
+	query := database.DB.Where("definition_source = ? AND enabled = ?", platformVariableDefinitionSource, true)
+	if parameterKind := configString(selector, "parameter_kind", ""); parameterKind != "" {
+		query = query.Where("config->>'parameter_kind' = ?", parameterKind)
+	}
+	if runtimeType := configString(selector, "runtime_type", ""); runtimeType != "" {
+		query = query.Where("config->>'runtime_type' = ?", runtimeType)
+	}
+	if sourceKind := configString(selector, "source_kind", ""); sourceKind != "" {
+		query = query.Where("config->>'source_kind' = ?", sourceKind)
+	}
+	if subjectType := configString(selector, "subject_type", ""); subjectType != "" {
+		query = query.Where("config->>'subject_type' = ? OR scope_type = ?", subjectType, subjectType)
+	}
+	var inputs []models.PlatformVariable
+	if err := query.
+		Where("config->'identity'->>'target_variable' = ?", target).
+		Order("priority ASC, id ASC").
+		Find(&inputs).Error; err != nil {
+		return nil
+	}
+	items := make([]PlatformVariableLineageItem, 0, len(inputs))
+	for _, input := range inputs {
+		items = append(items, PlatformVariableLineageItem{
+			Stage:       "identity_input_query",
+			Title:       defaultString(input.Name, input.Key),
+			VariableKey: input.Key,
+			Kind:        configString(input.Config, "kind", ""),
+			Query:       configString(input.Config, "query", ""),
+			Description: "该查询参数匹配 identity selector，并从 Prometheus 样本 labels 中提取 " + target + "。",
+		})
+	}
+	return items
+}
+
+func generatedByActionLineage(variable models.PlatformVariable) []PlatformVariableLineageItem {
+	generatedBy, ok := configMap(variable.Config, "generated_by")
+	if !ok {
+		return nil
+	}
+	actions, ok := generatedBy["actions"].([]any)
+	if !ok || len(actions) == 0 {
+		return nil
+	}
+	items := make([]PlatformVariableLineageItem, 0, len(actions))
+	for _, raw := range actions {
+		action, ok := jsonMap(raw)
+		if !ok {
+			continue
+		}
+		variableKey := configText(action, "variable_key")
+		if variableKey == "" {
+			continue
+		}
+		items = append(items, PlatformVariableLineageItem{
+			Stage:       "generated_by_action",
+			Title:       configText(action, "op"),
+			VariableKey: variableKey,
+			Field:       configText(action, "target"),
+			Query:       platformVariableRuleSummary(models.JSONB(action)),
+			Description: "该来源由参数配置里的 generated_by.actions 显式声明。",
+		})
+	}
+	return items
 }
 
 func jobAggregationRuleLineage(kind string) *PlatformVariableLineageItem {
 	if kind == "" {
 		return nil
 	}
-	for _, rule := range defaultJobMonitoringAggregationRules() {
-		if rule.Kind != kind {
-			continue
-		}
-		return &PlatformVariableLineageItem{
-			Stage:       "job_aggregation_rule",
-			Title:       defaultString(rule.Title, rule.Kind),
-			VariableKey: rule.VariableKey,
-			Kind:        rule.Kind,
-			Query:       jobAggregationActionsSummary(rule.Actions),
-			Description: defaultString(rule.Description, "作业监控模板通过该规则把同 kind 的查询样本合并到 Job 对象。"),
-		}
+	var variable models.PlatformVariable
+	if err := database.DB.
+		Where("definition_source = ? AND enabled = ?", platformVariableDefinitionSource, true).
+		Where("config->>'parameter_kind' = ?", "aggregation_rule").
+		Where("config->>'runtime_type' = ?", "job_monitoring").
+		Where("config->>'kind' = ?", kind).
+		Order("priority ASC, id ASC").
+		First(&variable).Error; err != nil {
+		return nil
 	}
-	return nil
+	return &PlatformVariableLineageItem{
+		Stage:       "job_aggregation_rule",
+		Title:       defaultString(variable.Name, kind),
+		VariableKey: variable.Key,
+		Kind:        kind,
+		Query:       jobAggregationRuleSummary(variable.Config["actions"]),
+		Description: defaultString(variable.Description, "作业监控模板通过该配置规则把同 kind 的查询样本合并到作业对象。"),
+	}
 }
 
 func jobAggregationRuleSummary(raw any) string {
@@ -2292,57 +2764,26 @@ func jobAggregationActionsSummary(actions []JobMonitoringAggregationAction) stri
 	return ""
 }
 
-func jobDerivedFieldLineage(field string) *PlatformVariableLineageItem {
-	if field == "" {
-		return nil
-	}
-	var variable models.PlatformVariable
-	if err := database.DB.
-		Where("enabled = ? AND source_type = ? AND config->>'derived_field' = ? AND config->>'field' = ?", true, "job_monitoring", "true", field).
-		First(&variable).Error; err != nil {
-		return nil
-	}
-	return &PlatformVariableLineageItem{
-		Stage:       "derived_field",
-		Title:       defaultString(variable.Name, variable.Key),
-		VariableKey: variable.Key,
-		Field:       field,
-		Query:       jobDerivedFieldRuleSummary(variable.Config),
-		Description: "该字段由平台变量中的派生规则生成，规则保存在变量 config.rules / config.template 中。",
-	}
-}
-
-func jobDerivedFieldRuleSummary(config models.JSONB) string {
-	parts := []string{}
-	if template := configString(config, "template", ""); template != "" {
-		parts = append(parts, "template="+template)
-	}
-	if defaultValue := configString(config, "default_value", ""); defaultValue != "" {
-		parts = append(parts, "default="+defaultValue)
-	}
-	if rules, ok := config["rules"]; ok && rules != nil {
-		if bytes, err := json.Marshal(rules); err == nil {
-			parts = append(parts, "rules="+string(bytes))
-		}
-	}
-	return strings.Join(parts, "; ")
-}
-
 func platformVariablePreviewMessage(variable models.PlatformVariable, samples []PlatformVariablePreviewSample) string {
 	if len(samples) == 0 {
 		return "预览成功，但当前条件没有返回样本。请检查集群、节点筛选、变量字段或底层查询是否有数据。"
 	}
-	switch variable.SourceType {
+	schema := platformVariableSchemaFor(variable)
+	switch schema.RuntimeType {
 	case "job_monitoring":
-		if configString(variable.Config, "display_section", "") == "job_table" {
-			return "该变量从作业监控聚合后的 Job 明细字段读取，不直接执行单独的 PromQL。"
+		switch platformVariableParameterKind(variable.Config) {
+		case "object_identity", "object_field":
+			return "该参数从作业监控按配置聚合出的作业对象读取字段，不直接执行单独的 PromQL。"
+		case "metric_query":
+			return "该参数作为作业监控查询源参与作业聚合，具体合并方式由同 kind 的聚合规则参数声明。"
+		case "aggregation_rule":
+			return "该参数定义作业监控聚合动作，不直接查询 Prometheus；预览展示应用聚合后的作业样本。"
+		case "top":
+			return "该参数定义作业监控 Top 视图配置，不直接查询 Prometheus。"
+		case "summary":
+			return "该参数定义作业监控汇总视图配置，不直接查询 Prometheus。"
 		}
-		if configString(variable.Config, "display_section", "") == "job_query" {
-			return "该变量作为作业监控查询源参与 Job 聚合，预览展示聚合后的字段样本；具体如何合并由同 kind 的聚合规则变量控制。"
-		}
-		if configString(variable.Config, "display_section", "") == "job_aggregation" {
-			return "该变量定义作业监控聚合动作，不直接查询 Prometheus；预览展示应用聚合后的作业样本。"
-		}
+		return "该参数由作业监控运行时按 schema 配置处理。"
 	case "node_health":
 		return "该变量从节点健康表格列读取，查询逻辑由节点健康模板列和平台变量共同决定。"
 	case "promql":
@@ -2370,8 +2811,11 @@ func variableDataSourceAndCluster(variable models.PlatformVariable, clusterID *u
 		cluster = &item
 	}
 	if variable.DataSourceID != nil {
+		if err := syncDataSourceConfigProjection(); err != nil {
+			return models.DataSource{}, nil, err
+		}
 		var dataSource models.DataSource
-		if err := database.DB.Where("id = ?", *variable.DataSourceID).First(&dataSource).Error; err != nil {
+		if err := database.DB.Where("definition_source = ? AND id = ?", dataSourceDefinitionSource, *variable.DataSourceID).First(&dataSource).Error; err != nil {
 			return models.DataSource{}, nil, fmt.Errorf("data source not found")
 		}
 		return dataSource, cluster, nil
@@ -2416,15 +2860,39 @@ func platformVariableSample(variable models.PlatformVariable, clusterID *uint, n
 	return sample
 }
 
-func jobVariableValue(item JobMonitoringItem, field string) (*float64, string, *bool, bool) {
-	bytes, _ := json.Marshal(item)
-	values := map[string]any{}
-	_ = json.Unmarshal(bytes, &values)
-	value, ok := values[field]
+func jobRecordVariableValue(item JobMonitoringRecord, field string) (*float64, string, *bool, bool) {
+	value, ok := item.Values[field]
+	if !ok {
+		value, ok = item.Labels[field]
+	}
+	if !ok && field == "job_id" {
+		value = item.ID
+		ok = true
+	}
+	if !ok && field == "health" {
+		value = item.Status
+		ok = true
+	}
 	if !ok {
 		return nil, "", nil, false
 	}
 	return variableScalarValue(value)
+}
+
+func jobRecordLabels(item JobMonitoringRecord) models.JSONB {
+	labels := models.JSONB{}
+	for key, value := range item.Labels {
+		labels[key] = value
+	}
+	for _, key := range []string{"gpu_indexes", "gpu_uuids"} {
+		if value, ok := item.Values[key]; ok {
+			labels[key] = value
+		}
+	}
+	if _, ok := labels["job_id"]; !ok {
+		labels["job_id"] = item.ID
+	}
+	return labels
 }
 
 func variableScalarValue(value any) (*float64, string, *bool, bool) {
@@ -2444,6 +2912,8 @@ func variableScalarValue(value any) (*float64, string, *bool, bool) {
 			parts = append(parts, fmt.Sprint(item))
 		}
 		return nil, strings.Join(parts, ", "), nil, true
+	case []string:
+		return nil, strings.Join(typed, ", "), nil, true
 	case nil:
 		return nil, "", nil, false
 	default:

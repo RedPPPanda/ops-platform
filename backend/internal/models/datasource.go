@@ -4,6 +4,8 @@ import "time"
 
 type DataSource struct {
 	ID               uint                `gorm:"primaryKey" json:"id"`
+	DefinitionSource string              `gorm:"size:32;default:config_file;index" json:"definition_source"`
+	DefinitionKey    string              `gorm:"size:160;index" json:"definition_key"`
 	Name             string              `gorm:"size:128;not null" json:"name"`
 	Type             string              `gorm:"size:32;not null;index" json:"type"`
 	URL              string              `gorm:"size:512;not null" json:"url"`
@@ -29,87 +31,90 @@ type DataSourceCluster struct {
 	CreatedAt    time.Time `json:"created_at"`
 }
 
-type ScheduledTask struct {
-	ID              uint       `gorm:"primaryKey" json:"id"`
-	Key             string     `gorm:"size:128;not null;uniqueIndex" json:"key"`
-	Name            string     `gorm:"size:128;not null" json:"name"`
-	Type            string     `gorm:"size:64;not null;index" json:"type"`
-	Enabled         bool       `gorm:"default:true;index" json:"enabled"`
-	IntervalSeconds int        `gorm:"default:60" json:"interval_seconds"`
-	Config          JSONB      `gorm:"type:jsonb;default:'{}'" json:"config"`
-	Status          string     `gorm:"size:32;default:idle;index" json:"status"`
-	LastStartedAt   *time.Time `json:"last_started_at"`
-	LastFinishedAt  *time.Time `json:"last_finished_at"`
-	LastDurationMS  int64      `json:"last_duration_ms"`
-	LastMessage     string     `gorm:"size:1024" json:"last_message"`
-	LastError       string     `gorm:"size:1024" json:"last_error"`
-	RunCount        int64      `json:"run_count"`
-	FailCount       int64      `json:"fail_count"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+type ScheduledTaskState struct {
+	ID             uint       `gorm:"primaryKey" json:"id"`
+	Key            string     `gorm:"size:128;not null;uniqueIndex" json:"key"`
+	Status         string     `gorm:"size:32;default:idle;index" json:"status"`
+	LastStartedAt  *time.Time `json:"last_started_at"`
+	LastFinishedAt *time.Time `json:"last_finished_at"`
+	LastDurationMS int64      `json:"last_duration_ms"`
+	LastMessage    string     `gorm:"size:1024" json:"last_message"`
+	LastError      string     `gorm:"size:1024" json:"last_error"`
+	RunCount       int64      `json:"run_count"`
+	FailCount      int64      `json:"fail_count"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
 type MetricTemplate struct {
-	ID          uint      `gorm:"primaryKey" json:"id"`
-	Name        string    `gorm:"size:128;not null" json:"name"`
-	Type        string    `gorm:"size:64;not null;index" json:"type"`
-	Enabled     bool      `gorm:"default:true;index" json:"enabled"`
-	Config      JSONB     `gorm:"type:jsonb;default:'{}'" json:"config"`
-	Description string    `gorm:"size:255" json:"description"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID               uint      `gorm:"primaryKey" json:"id"`
+	DefinitionSource string    `gorm:"size:32;default:config_file;index" json:"definition_source"`
+	DefinitionKey    string    `gorm:"size:160;index" json:"definition_key"`
+	Name             string    `gorm:"size:128;not null" json:"name"`
+	Type             string    `gorm:"size:64;not null;index" json:"type"`
+	Enabled          bool      `gorm:"default:true;index" json:"enabled"`
+	Config           JSONB     `gorm:"type:jsonb;default:'{}'" json:"config"`
+	Description      string    `gorm:"size:255" json:"description"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 type MetricTemplateBinding struct {
-	ID         uint           `gorm:"primaryKey" json:"id"`
-	TemplateID uint           `gorm:"index;not null" json:"template_id"`
-	Template   MetricTemplate `json:"template,omitempty"`
-	TargetType string         `gorm:"size:32;default:global;index" json:"target_type"`
-	ClusterID  *uint          `gorm:"index" json:"cluster_id"`
-	Cluster    *Cluster       `json:"cluster,omitempty"`
-	NodeID     *uint          `gorm:"index" json:"node_id"`
-	Node       *Node          `json:"node,omitempty"`
-	Role       string         `gorm:"size:64;index" json:"role"`
-	Selector   JSONB          `gorm:"type:jsonb;default:'{}'" json:"selector"`
-	Priority   int            `gorm:"default:100;index" json:"priority"`
-	Enabled    bool           `gorm:"default:true;index" json:"enabled"`
-	CreatedAt  time.Time      `json:"created_at"`
-	UpdatedAt  time.Time      `json:"updated_at"`
+	ID               uint           `gorm:"primaryKey" json:"id"`
+	DefinitionSource string         `gorm:"size:32;default:config_file;index" json:"definition_source"`
+	DefinitionKey    string         `gorm:"size:160;index" json:"definition_key"`
+	TemplateID       uint           `gorm:"index;not null" json:"template_id"`
+	Template         MetricTemplate `json:"template,omitempty"`
+	TargetType       string         `gorm:"size:32;default:global;index" json:"target_type"`
+	ClusterID        *uint          `gorm:"index" json:"cluster_id"`
+	Cluster          *Cluster       `json:"cluster,omitempty"`
+	NodeID           *uint          `gorm:"index" json:"node_id"`
+	Node             *Node          `json:"node,omitempty"`
+	Role             string         `gorm:"size:64;index" json:"role"`
+	Selector         JSONB          `gorm:"type:jsonb;default:'{}'" json:"selector"`
+	Priority         int            `gorm:"default:100;index" json:"priority"`
+	Enabled          bool           `gorm:"default:true;index" json:"enabled"`
+	CreatedAt        time.Time      `json:"created_at"`
+	UpdatedAt        time.Time      `json:"updated_at"`
 }
 
 type AlertRule struct {
-	ID           uint              `gorm:"primaryKey" json:"id"`
-	Name         string            `gorm:"size:128;not null" json:"name"`
-	Key          string            `gorm:"size:128;not null;index" json:"key"`
-	RuleType     string            `gorm:"size:32;default:promql;index" json:"rule_type"`
-	DataSourceID *uint             `gorm:"index" json:"data_source_id"`
-	DataSource   *DataSource       `json:"data_source,omitempty"`
-	VariableID   *uint             `gorm:"index" json:"variable_id"`
-	Variable     *PlatformVariable `json:"variable,omitempty"`
-	ScopeType    string            `gorm:"size:32;default:global;index" json:"scope_type"`
-	ClusterID    *uint             `gorm:"index" json:"cluster_id"`
-	Cluster      *Cluster          `json:"cluster,omitempty"`
-	NodeID       *uint             `gorm:"index" json:"node_id"`
-	Node         *Node             `json:"node,omitempty"`
-	Selector     JSONB             `gorm:"type:jsonb;default:'{}'" json:"selector"`
-	Query        string            `gorm:"type:text" json:"query"`
-	Operator     string            `gorm:"size:16;default:>" json:"operator"`
-	Threshold    float64           `json:"threshold"`
-	ValueString  string            `gorm:"size:512" json:"value_string"`
-	ForSeconds   int               `gorm:"default:0" json:"for_seconds"`
-	GroupBy      JSONB             `gorm:"type:jsonb;default:'{}'" json:"group_by"`
-	Severity     string            `gorm:"size:32;default:warning" json:"severity"`
-	Unit         string            `gorm:"size:32" json:"unit"`
-	Limit        int               `gorm:"default:10" json:"limit"`
-	Priority     int               `gorm:"default:100" json:"priority"`
-	Enabled      bool              `gorm:"default:true" json:"enabled"`
-	Description  string            `gorm:"size:255" json:"description"`
-	CreatedAt    time.Time         `json:"created_at"`
-	UpdatedAt    time.Time         `json:"updated_at"`
+	ID               uint              `gorm:"primaryKey" json:"id"`
+	DefinitionSource string            `gorm:"size:32;default:config_file;index" json:"definition_source"`
+	DefinitionKey    string            `gorm:"size:160;index" json:"definition_key"`
+	Name             string            `gorm:"size:128;not null" json:"name"`
+	Key              string            `gorm:"size:128;not null;index" json:"key"`
+	RuleType         string            `gorm:"size:32;default:promql;index" json:"rule_type"`
+	DataSourceID     *uint             `gorm:"index" json:"data_source_id"`
+	DataSource       *DataSource       `json:"data_source,omitempty"`
+	VariableID       *uint             `gorm:"index" json:"variable_id"`
+	Variable         *PlatformVariable `json:"variable,omitempty"`
+	ScopeType        string            `gorm:"size:32;default:global;index" json:"scope_type"`
+	ClusterID        *uint             `gorm:"index" json:"cluster_id"`
+	Cluster          *Cluster          `json:"cluster,omitempty"`
+	NodeID           *uint             `gorm:"index" json:"node_id"`
+	Node             *Node             `json:"node,omitempty"`
+	Selector         JSONB             `gorm:"type:jsonb;default:'{}'" json:"selector"`
+	Query            string            `gorm:"type:text" json:"query"`
+	Operator         string            `gorm:"size:16;default:>" json:"operator"`
+	Threshold        float64           `json:"threshold"`
+	ValueString      string            `gorm:"size:512" json:"value_string"`
+	ForSeconds       int               `gorm:"default:0" json:"for_seconds"`
+	GroupBy          JSONB             `gorm:"type:jsonb;default:'{}'" json:"group_by"`
+	Severity         string            `gorm:"size:32;default:warning" json:"severity"`
+	Unit             string            `gorm:"size:32" json:"unit"`
+	Limit            int               `gorm:"default:10" json:"limit"`
+	Priority         int               `gorm:"default:100" json:"priority"`
+	Enabled          bool              `gorm:"default:true" json:"enabled"`
+	Description      string            `gorm:"size:255" json:"description"`
+	CreatedAt        time.Time         `json:"created_at"`
+	UpdatedAt        time.Time         `json:"updated_at"`
 }
 
 type PlatformVariable struct {
 	ID               uint            `gorm:"primaryKey" json:"id"`
+	DefinitionSource string          `gorm:"size:32;default:config_file;index" json:"definition_source"`
+	DefinitionKey    string          `gorm:"size:160;index" json:"definition_key"`
 	Key              string          `gorm:"size:160;not null;uniqueIndex" json:"key"`
 	Name             string          `gorm:"size:128;not null" json:"name"`
 	SourceType       string          `gorm:"size:64;not null;index" json:"source_type"`
