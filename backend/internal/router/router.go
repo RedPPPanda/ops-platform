@@ -174,6 +174,12 @@ func SetupRouter() *gin.Engine {
 				middleware.Audit("system.tasks.read", "system"),
 				jobs.ListTasks,
 			)
+			systemRoutes.GET(
+				"/config/diagnostics",
+				middleware.RequirePermission("system_read_overview"),
+				middleware.Audit("system.config.diagnostics", "system"),
+				api.GetConfigDiagnostics,
+			)
 			systemRoutes.POST(
 				"/tasks",
 				middleware.RequirePermission("datasource_write_sync"),
