@@ -1908,7 +1908,7 @@ func collectJobMonitoringVariablesSamples(ctx context.Context, variables []model
 	if err != nil {
 		return nil, err
 	}
-	templateConfig := jobMonitoringTemplateConfig(cluster)
+	templateConfig, _ := jobMonitoringTemplateConfig(cluster)
 	jobConfig := parseJobMetricConfig(config, templateConfig)
 	response := JobMonitoringResponse{Records: []JobMonitoringRecord{}}
 	ginCtx := &gin.Context{Request: &http.Request{}}
@@ -2353,7 +2353,7 @@ func (jobMonitoringVariableSource) Preview(ctx context.Context, variable models.
 	if err != nil {
 		return nil, nil, err
 	}
-	templateConfig := jobMonitoringTemplateConfig(cluster)
+	templateConfig, _ := jobMonitoringTemplateConfig(cluster)
 	jobConfig := parseJobMetricConfig(config, templateConfig)
 	sortBy := configString(variable.Config, "sort", "cpu")
 	sortOrder := configString(variable.Config, "sort_order", "desc")

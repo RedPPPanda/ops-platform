@@ -250,6 +250,7 @@ type JobMonitoringResponse struct {
 	Summary       JobMonitoringSummary             `json:"summary"`
 	SummaryValues models.JSONB                     `json:"summary_values"`
 	Config        JobMonitoringViewConfig          `json:"config"`
+	ConfigStatus  configStatusResponse             `json:"config_status"`
 	Records       []JobMonitoringRecord            `json:"records"`
 	TopResults    map[string][]JobMonitoringRecord `json:"top_results"`
 	Items         []JobMonitoringItem              `json:"-"`

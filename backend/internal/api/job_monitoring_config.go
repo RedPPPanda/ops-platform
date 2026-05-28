@@ -1231,10 +1231,14 @@ func defaultJobMonitoringQueryTitle(kind string) string {
 	return kind
 }
 
-func jobMonitoringTemplateConfig(cluster models.Cluster) models.JSONB {
+func jobMonitoringTemplateConfig(cluster models.Cluster) (models.JSONB, configStatusResponse) {
+	status := configStatusForDir("job monitoring template binding", metricTemplateBindingConfigDir)
 	if err := syncMetricTemplateBindingConfigProjection(); err != nil {
-		return models.JSONB{}
+		status.Configured = false
+		status.Message = fmt.Sprintf("sync job monitoring template binding failed: %v", err)
+		return models.JSONB{}, status
 	}
+
 	var nodes []models.Node
 	_ = database.DB.Where("cluster_id = ?", cluster.ID).Find(&nodes).Error
 	var bindings []models.MetricTemplateBinding
@@ -1244,12 +1248,29 @@ func jobMonitoringTemplateConfig(cluster models.Cluster) models.JSONB {
 		Where("metric_template_bindings.definition_source = ? AND metric_templates.definition_source = ? AND metric_templates.enabled = ? AND metric_templates.type = ?", metricTemplateBindingDefinitionSource, metricTemplateDefinitionSource, true, "job_panel").
 		Order("metric_template_bindings.priority ASC, metric_template_bindings.id ASC").
 		Find(&bindings).Error; err != nil {
-		return models.JSONB{}
+		status.Configured = false
+		status.Message = fmt.Sprintf("load job monitoring template binding failed: %v", err)
+		return models.JSONB{}, status
 	}
+
 	for _, binding := range bindings {
-		if metricTemplateBindingMatches(binding, cluster, nodes) {
-			return binding.Template.Config
+		if !metricTemplateBindingMatches(binding, cluster, nodes) {
+			continue
 		}
+		templateConfig := ensureJSONB(binding.Template.Config)
+		if len(templateConfig) == 0 {
+			status.Configured = false
+			status.Message = fmt.Sprintf("job monitoring template %s has empty config", binding.Template.DefinitionKey)
+			return models.JSONB{}, status
+		}
+		status.Configured = true
+		status.Message = ""
+		return templateConfig, status
 	}
-	return models.JSONB{}
+
+	status.Configured = false
+	if status.Message == "" {
+		status.Message = fmt.Sprintf("no job monitoring template binding matched cluster %s", cluster.Code)
+	}
+	return models.JSONB{}, status
 }

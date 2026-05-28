@@ -32,7 +32,7 @@ func GetJobMonitoring(c *gin.Context) {
 		return
 	}
 
-	templateConfig := jobMonitoringTemplateConfig(cluster)
+	templateConfig, templateStatus := jobMonitoringTemplateConfig(cluster)
 	jobConfig := parseJobMetricConfig(config, templateConfig)
 	req, err := parseJobMonitoringRequest(c, jobConfig)
 	if err != nil {
@@ -58,6 +58,7 @@ func GetJobMonitoring(c *gin.Context) {
 		CacheKey:      cacheKey,
 		RateWindow:    jobConfig.RateWindow,
 		Config:        jobConfig.View,
+		ConfigStatus:  templateStatus,
 		Page:          req.Page,
 		PageSize:      req.PageSize,
 		SummaryValues: models.JSONB{},
@@ -65,6 +66,12 @@ func GetJobMonitoring(c *gin.Context) {
 		TopResults:    map[string][]JobMonitoringRecord{},
 		Items:         []JobMonitoringItem{},
 	}
+	if !templateStatus.Configured {
+		response.Message = defaultString(templateStatus.Message, "job monitoring template is not configured")
+		c.JSON(http.StatusOK, response)
+		return
+	}
+
 	if err := fillJobMonitoringResponse(c, dataSource, cluster, jobConfig, req.User, req.Node, req.SortBy, req.SortOrder, req.Page, req.PageSize, &response); err != nil {
 		response.Message = err.Error()
 		c.JSON(http.StatusOK, response)
