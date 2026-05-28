@@ -15,12 +15,12 @@ func TestRenderMetricQueryWithBareVariableInBraces(t *testing.T) {
 }
 
 func TestRenderMetricQueryWithBracedVariable(t *testing.T) {
-	query := `sum by (${label}) (hpc_job_processes{${selector}})`
+	query := `sum by (${label}) (node_ext_slurm_job_processes{${selector}})`
 	rendered := renderMetricQueryWithVariables(query, map[string]string{
-		"label":    "jobid",
+		"label":    "job_id",
 		"selector": `cluster="hanhai22"`,
 	})
-	expected := `sum by (jobid) (hpc_job_processes{cluster="hanhai22"})`
+	expected := `sum by (job_id) (node_ext_slurm_job_processes{cluster="hanhai22"})`
 	if rendered != expected {
 		t.Fatalf("rendered query mismatch\nwant: %s\n got: %s", expected, rendered)
 	}

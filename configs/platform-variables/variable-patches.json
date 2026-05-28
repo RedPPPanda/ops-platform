@@ -163,18 +163,6 @@
             "target_variable": "job.name"
           },
           {
-            "variable_key": "job.aggregation.hpc_info",
-            "op": "set_job_name_if_empty",
-            "target": null,
-            "target_variable": "job.name"
-          },
-          {
-            "variable_key": "job.aggregation.legacy_slurm_info",
-            "op": "set_job_name_if_empty",
-            "target": null,
-            "target_variable": "job.name"
-          },
-          {
             "variable_key": "job.aggregation.program_info",
             "op": "set_job_name_if_empty",
             "target": null,
@@ -242,18 +230,6 @@
           },
           {
             "variable_key": "job.aggregation.cluster_state",
-            "op": "set_from_label",
-            "target": "state",
-            "target_variable": "job.state"
-          },
-          {
-            "variable_key": "job.aggregation.hpc_info",
-            "op": "set_from_label",
-            "target": "state",
-            "target_variable": "job.state"
-          },
-          {
-            "variable_key": "job.aggregation.legacy_slurm_info",
             "op": "set_from_label",
             "target": "state",
             "target_variable": "job.state"
@@ -337,30 +313,6 @@
           {
             "variable_key": "job.aggregation.cluster_state",
             "op": "collect_from_label",
-            "target": "nodes",
-            "target_variable": "job.nodes"
-          },
-          {
-            "variable_key": "job.aggregation.hpc_info",
-            "op": "collect_from_label",
-            "target": "nodes",
-            "target_variable": "job.nodes"
-          },
-          {
-            "variable_key": "job.aggregation.hpc_info",
-            "op": "collect_instance_hostname",
-            "target": "nodes",
-            "target_variable": "job.nodes"
-          },
-          {
-            "variable_key": "job.aggregation.legacy_slurm_info",
-            "op": "collect_from_label",
-            "target": "nodes",
-            "target_variable": "job.nodes"
-          },
-          {
-            "variable_key": "job.aggregation.legacy_slurm_info",
-            "op": "collect_instance_hostname",
             "target": "nodes",
             "target_variable": "job.nodes"
           },
@@ -459,18 +411,6 @@
             "target_variable": "job.programs"
           },
           {
-            "variable_key": "job.aggregation.hpc_info",
-            "op": "collect_from_label",
-            "target": "programs",
-            "target_variable": "job.programs"
-          },
-          {
-            "variable_key": "job.aggregation.legacy_slurm_info",
-            "op": "collect_from_label",
-            "target": "programs",
-            "target_variable": "job.programs"
-          },
-          {
             "variable_key": "job.aggregation.program_info",
             "op": "collect_from_label",
             "target": "programs",
@@ -546,18 +486,6 @@
           },
           {
             "variable_key": "job.aggregation.cluster_state",
-            "op": "set_from_label_if_empty",
-            "target": "partition",
-            "target_variable": "job.partition"
-          },
-          {
-            "variable_key": "job.aggregation.hpc_info",
-            "op": "set_from_label_if_empty",
-            "target": "partition",
-            "target_variable": "job.partition"
-          },
-          {
-            "variable_key": "job.aggregation.legacy_slurm_info",
             "op": "set_from_label_if_empty",
             "target": "partition",
             "target_variable": "job.partition"
@@ -640,18 +568,6 @@
           },
           {
             "variable_key": "job.aggregation.cluster_state",
-            "op": "collect_from_label",
-            "target": "roles",
-            "target_variable": "job.roles"
-          },
-          {
-            "variable_key": "job.aggregation.hpc_info",
-            "op": "collect_from_label",
-            "target": "roles",
-            "target_variable": "job.roles"
-          },
-          {
-            "variable_key": "job.aggregation.legacy_slurm_info",
             "op": "collect_from_label",
             "target": "roles",
             "target_variable": "job.roles"
@@ -1816,16 +1732,6 @@
             "target_variable": "job.gpu_usage_percent"
           },
           {
-            "variable_key": "job.aggregation.hpc_info",
-            "op": "collect_gpu_device",
-            "target_variable": "job.gpu_usage_percent"
-          },
-          {
-            "variable_key": "job.aggregation.legacy_slurm_info",
-            "op": "collect_gpu_device",
-            "target_variable": "job.gpu_usage_percent"
-          },
-          {
             "variable_key": "job.aggregation.program_info",
             "op": "collect_gpu_device",
             "target_variable": "job.gpu_usage_percent"
@@ -2074,30 +1980,6 @@
             "target_variable": "job.gpu_identity"
           },
           {
-            "variable_key": "job.aggregation.hpc_info",
-            "op": "collect_gpu_device",
-            "target": null,
-            "target_variable": "job.gpu_identity"
-          },
-          {
-            "variable_key": "job.aggregation.hpc_info",
-            "op": "collect_gpu_indexes",
-            "target": null,
-            "target_variable": "job.gpu_identity"
-          },
-          {
-            "variable_key": "job.aggregation.legacy_slurm_info",
-            "op": "collect_gpu_device",
-            "target": null,
-            "target_variable": "job.gpu_identity"
-          },
-          {
-            "variable_key": "job.aggregation.legacy_slurm_info",
-            "op": "collect_gpu_indexes",
-            "target": null,
-            "target_variable": "job.gpu_identity"
-          },
-          {
             "variable_key": "job.aggregation.program_info",
             "op": "collect_gpu_device",
             "target": null,
@@ -2314,18 +2196,6 @@
           },
           {
             "variable_key": "job.aggregation.cluster_state",
-            "op": "update_observed_at",
-            "target": null,
-            "target_variable": "job.observed_at"
-          },
-          {
-            "variable_key": "job.aggregation.hpc_info",
-            "op": "update_observed_at",
-            "target": null,
-            "target_variable": "job.observed_at"
-          },
-          {
-            "variable_key": "job.aggregation.legacy_slurm_info",
             "op": "update_observed_at",
             "target": null,
             "target_variable": "job.observed_at"
@@ -4766,76 +4636,6 @@
     }
   },
   {
-    "key": "job.query.hpc_cpu",
-    "enabled": false,
-    "name": "HPC CPU 兼容",
-    "config": {
-      "kind": "cpu",
-      "query": "sum by ($job_id_label) (rate(hpc_job_cpu_seconds_total{$hpc_selector}[$rate_window]))",
-      "display_order": 200,
-      "preview_field": "cpu",
-      "display_enabled": true,
-      "source_kind": "variable",
-      "subject_type": "job",
-      "identity": {
-        "target_variable": "job.id",
-        "subject_type": "job",
-        "value_from": "labels",
-        "labels": [
-          "$job_id_label",
-          "job_id",
-          "jobid"
-        ]
-      },
-      "parameter_kind": "metric_query",
-      "parameter_role": "source",
-      "availability": {
-        "scope": "subject",
-        "callable": true,
-        "contexts": [
-          "job_monitoring"
-        ],
-        "visibility": "advanced"
-      },
-      "runtime_type": "job_monitoring"
-    },
-    "priority": 200,
-    "scope_type": "job",
-    "value_type": "query",
-    "description": "兼容 hpc_job_cpu_seconds_total。",
-    "source_type": "variable",
-    "refresh_seconds": 60,
-    "retention_seconds": 604800,
-    "managed_by": "config",
-    "category": "job",
-    "visibility": "advanced",
-    "editable": false,
-    "lock_fields": {
-      "fields": [
-        "key",
-        "name",
-        "source_type",
-        "value_type",
-        "scope_type",
-        "data_source_key",
-        "metric_template_key",
-        "unit",
-        "managed_by",
-        "category",
-        "visibility",
-        "editable",
-        "lock_fields",
-        "dimensions",
-        "config",
-        "refresh_seconds",
-        "retention_seconds",
-        "priority",
-        "enabled",
-        "description"
-      ]
-    }
-  },
-  {
     "key": "node_ext.health.status",
     "name": "在线",
     "config": {
@@ -4946,76 +4746,6 @@
     }
   },
   {
-    "key": "job.query.hpc_memory_rss",
-    "enabled": false,
-    "name": "HPC RSS 内存兼容",
-    "config": {
-      "kind": "memory_rss",
-      "query": "sum by ($job_id_label) (hpc_job_memory_rss_bytes{$hpc_selector})",
-      "display_order": 201,
-      "preview_field": "memory",
-      "display_enabled": true,
-      "source_kind": "variable",
-      "subject_type": "job",
-      "identity": {
-        "target_variable": "job.id",
-        "subject_type": "job",
-        "value_from": "labels",
-        "labels": [
-          "$job_id_label",
-          "job_id",
-          "jobid"
-        ]
-      },
-      "parameter_kind": "metric_query",
-      "parameter_role": "source",
-      "availability": {
-        "scope": "subject",
-        "callable": true,
-        "contexts": [
-          "job_monitoring"
-        ],
-        "visibility": "advanced"
-      },
-      "runtime_type": "job_monitoring"
-    },
-    "priority": 201,
-    "scope_type": "job",
-    "value_type": "query",
-    "description": "兼容 hpc_job_memory_rss_bytes。",
-    "source_type": "variable",
-    "refresh_seconds": 60,
-    "retention_seconds": 604800,
-    "managed_by": "config",
-    "category": "job",
-    "visibility": "advanced",
-    "editable": false,
-    "lock_fields": {
-      "fields": [
-        "key",
-        "name",
-        "source_type",
-        "value_type",
-        "scope_type",
-        "data_source_key",
-        "metric_template_key",
-        "unit",
-        "managed_by",
-        "category",
-        "visibility",
-        "editable",
-        "lock_fields",
-        "dimensions",
-        "config",
-        "refresh_seconds",
-        "retention_seconds",
-        "priority",
-        "enabled",
-        "description"
-      ]
-    }
-  },
-  {
     "key": "node_ext.cpu_usage_percent",
     "name": "CPU",
     "unit": "%",
@@ -5058,76 +4788,6 @@
         "value_type",
         "scope_type",
         "managed_by"
-      ]
-    }
-  },
-  {
-    "key": "job.query.hpc_read",
-    "enabled": false,
-    "name": "HPC 读取兼容",
-    "config": {
-      "kind": "read",
-      "query": "sum by ($job_id_label) (rate(hpc_job_io_read_bytes_total{$hpc_selector}[$rate_window]))",
-      "display_order": 202,
-      "preview_field": "read_bps",
-      "display_enabled": true,
-      "source_kind": "variable",
-      "subject_type": "job",
-      "identity": {
-        "target_variable": "job.id",
-        "subject_type": "job",
-        "value_from": "labels",
-        "labels": [
-          "$job_id_label",
-          "job_id",
-          "jobid"
-        ]
-      },
-      "parameter_kind": "metric_query",
-      "parameter_role": "source",
-      "availability": {
-        "scope": "subject",
-        "callable": true,
-        "contexts": [
-          "job_monitoring"
-        ],
-        "visibility": "advanced"
-      },
-      "runtime_type": "job_monitoring"
-    },
-    "priority": 202,
-    "scope_type": "job",
-    "value_type": "query",
-    "description": "兼容 hpc_job_io_read_bytes_total。",
-    "source_type": "variable",
-    "refresh_seconds": 60,
-    "retention_seconds": 604800,
-    "managed_by": "config",
-    "category": "job",
-    "visibility": "advanced",
-    "editable": false,
-    "lock_fields": {
-      "fields": [
-        "key",
-        "name",
-        "source_type",
-        "value_type",
-        "scope_type",
-        "data_source_key",
-        "metric_template_key",
-        "unit",
-        "managed_by",
-        "category",
-        "visibility",
-        "editable",
-        "lock_fields",
-        "dimensions",
-        "config",
-        "refresh_seconds",
-        "retention_seconds",
-        "priority",
-        "enabled",
-        "description"
       ]
     }
   },
@@ -5178,76 +4838,6 @@
     }
   },
   {
-    "key": "job.query.hpc_write",
-    "enabled": false,
-    "name": "HPC 写入兼容",
-    "config": {
-      "kind": "write",
-      "query": "sum by ($job_id_label) (rate(hpc_job_io_write_bytes_total{$hpc_selector}[$rate_window]))",
-      "display_order": 203,
-      "preview_field": "write_bps",
-      "display_enabled": true,
-      "source_kind": "variable",
-      "subject_type": "job",
-      "identity": {
-        "target_variable": "job.id",
-        "subject_type": "job",
-        "value_from": "labels",
-        "labels": [
-          "$job_id_label",
-          "job_id",
-          "jobid"
-        ]
-      },
-      "parameter_kind": "metric_query",
-      "parameter_role": "source",
-      "availability": {
-        "scope": "subject",
-        "callable": true,
-        "contexts": [
-          "job_monitoring"
-        ],
-        "visibility": "advanced"
-      },
-      "runtime_type": "job_monitoring"
-    },
-    "priority": 203,
-    "scope_type": "job",
-    "value_type": "query",
-    "description": "兼容 hpc_job_io_write_bytes_total。",
-    "source_type": "variable",
-    "refresh_seconds": 60,
-    "retention_seconds": 604800,
-    "managed_by": "config",
-    "category": "job",
-    "visibility": "advanced",
-    "editable": false,
-    "lock_fields": {
-      "fields": [
-        "key",
-        "name",
-        "source_type",
-        "value_type",
-        "scope_type",
-        "data_source_key",
-        "metric_template_key",
-        "unit",
-        "managed_by",
-        "category",
-        "visibility",
-        "editable",
-        "lock_fields",
-        "dimensions",
-        "config",
-        "refresh_seconds",
-        "retention_seconds",
-        "priority",
-        "enabled",
-        "description"
-      ]
-    }
-  },
-  {
     "key": "node_ext.load1",
     "name": "Load1",
     "config": {
@@ -5289,76 +4879,6 @@
         "value_type",
         "scope_type",
         "managed_by"
-      ]
-    }
-  },
-  {
-    "key": "job.query.hpc_processes",
-    "enabled": false,
-    "name": "HPC 进程数兼容",
-    "config": {
-      "kind": "processes",
-      "query": "sum by ($job_id_label) (hpc_job_processes{$hpc_selector})",
-      "display_order": 204,
-      "preview_field": "processes",
-      "display_enabled": true,
-      "source_kind": "variable",
-      "subject_type": "job",
-      "identity": {
-        "target_variable": "job.id",
-        "subject_type": "job",
-        "value_from": "labels",
-        "labels": [
-          "$job_id_label",
-          "job_id",
-          "jobid"
-        ]
-      },
-      "parameter_kind": "metric_query",
-      "parameter_role": "source",
-      "availability": {
-        "scope": "subject",
-        "callable": true,
-        "contexts": [
-          "job_monitoring"
-        ],
-        "visibility": "advanced"
-      },
-      "runtime_type": "job_monitoring"
-    },
-    "priority": 204,
-    "scope_type": "job",
-    "value_type": "query",
-    "description": "兼容 hpc_job_processes。",
-    "source_type": "variable",
-    "refresh_seconds": 60,
-    "retention_seconds": 604800,
-    "managed_by": "config",
-    "category": "job",
-    "visibility": "advanced",
-    "editable": false,
-    "lock_fields": {
-      "fields": [
-        "key",
-        "name",
-        "source_type",
-        "value_type",
-        "scope_type",
-        "data_source_key",
-        "metric_template_key",
-        "unit",
-        "managed_by",
-        "category",
-        "visibility",
-        "editable",
-        "lock_fields",
-        "dimensions",
-        "config",
-        "refresh_seconds",
-        "retention_seconds",
-        "priority",
-        "enabled",
-        "description"
       ]
     }
   },
@@ -5409,76 +4929,6 @@
     }
   },
   {
-    "key": "job.query.hpc_info",
-    "enabled": false,
-    "name": "HPC 标签信息兼容",
-    "config": {
-      "kind": "hpc_info",
-      "query": "max by ($job_id_label,$user_label,$node_label,$role_label) (hpc_job_processes{$hpc_selector})",
-      "display_order": 205,
-      "preview_field": "job_name",
-      "display_enabled": true,
-      "source_kind": "variable",
-      "subject_type": "job",
-      "identity": {
-        "target_variable": "job.id",
-        "subject_type": "job",
-        "value_from": "labels",
-        "labels": [
-          "$job_id_label",
-          "job_id",
-          "jobid"
-        ]
-      },
-      "parameter_kind": "metric_query",
-      "parameter_role": "source",
-      "availability": {
-        "scope": "subject",
-        "callable": true,
-        "contexts": [
-          "job_monitoring"
-        ],
-        "visibility": "advanced"
-      },
-      "runtime_type": "job_monitoring"
-    },
-    "priority": 205,
-    "scope_type": "job",
-    "value_type": "query",
-    "description": "兼容 HPC 标签信息。",
-    "source_type": "variable",
-    "refresh_seconds": 60,
-    "retention_seconds": 604800,
-    "managed_by": "config",
-    "category": "job",
-    "visibility": "advanced",
-    "editable": false,
-    "lock_fields": {
-      "fields": [
-        "key",
-        "name",
-        "source_type",
-        "value_type",
-        "scope_type",
-        "data_source_key",
-        "metric_template_key",
-        "unit",
-        "managed_by",
-        "category",
-        "visibility",
-        "editable",
-        "lock_fields",
-        "dimensions",
-        "config",
-        "refresh_seconds",
-        "retention_seconds",
-        "priority",
-        "enabled",
-        "description"
-      ]
-    }
-  },
-  {
     "key": "node_ext.network_transmit_bps",
     "name": "发送带宽",
     "unit": "B/s",
@@ -5521,76 +4971,6 @@
         "value_type",
         "scope_type",
         "managed_by"
-      ]
-    }
-  },
-  {
-    "key": "job.query.legacy_slurm_info",
-    "enabled": false,
-    "name": "旧 Slurm 程序信息兼容",
-    "config": {
-      "kind": "slurm_info",
-      "query": "max by ($job_id_label,$user_label,$node_label,$role_label,jobname,state,program,source) (slurm_real_program_local_job_info{$hpc_selector})",
-      "display_order": 206,
-      "preview_field": "job_name",
-      "display_enabled": true,
-      "source_kind": "variable",
-      "subject_type": "job",
-      "identity": {
-        "target_variable": "job.id",
-        "subject_type": "job",
-        "value_from": "labels",
-        "labels": [
-          "$job_id_label",
-          "job_id",
-          "jobid"
-        ]
-      },
-      "parameter_kind": "metric_query",
-      "parameter_role": "source",
-      "availability": {
-        "scope": "subject",
-        "callable": true,
-        "contexts": [
-          "job_monitoring"
-        ],
-        "visibility": "advanced"
-      },
-      "runtime_type": "job_monitoring"
-    },
-    "priority": 206,
-    "scope_type": "job",
-    "value_type": "query",
-    "description": "兼容旧 Slurm 程序信息。",
-    "source_type": "variable",
-    "refresh_seconds": 60,
-    "retention_seconds": 604800,
-    "managed_by": "config",
-    "category": "job",
-    "visibility": "advanced",
-    "editable": false,
-    "lock_fields": {
-      "fields": [
-        "key",
-        "name",
-        "source_type",
-        "value_type",
-        "scope_type",
-        "data_source_key",
-        "metric_template_key",
-        "unit",
-        "managed_by",
-        "category",
-        "visibility",
-        "editable",
-        "lock_fields",
-        "dimensions",
-        "config",
-        "refresh_seconds",
-        "retention_seconds",
-        "priority",
-        "enabled",
-        "description"
       ]
     }
   },
@@ -7995,260 +7375,6 @@
     "scope_type": "job",
     "value_type": "table",
     "description": "从 Slurm 状态标签补充作业状态。",
-    "source_type": "variable",
-    "refresh_seconds": 60,
-    "retention_seconds": 604800,
-    "managed_by": "config",
-    "category": "job",
-    "visibility": "advanced",
-    "editable": false,
-    "lock_fields": {
-      "fields": [
-        "key",
-        "name",
-        "source_type",
-        "value_type",
-        "scope_type",
-        "data_source_key",
-        "metric_template_key",
-        "unit",
-        "managed_by",
-        "category",
-        "visibility",
-        "editable",
-        "lock_fields",
-        "dimensions",
-        "config",
-        "refresh_seconds",
-        "retention_seconds",
-        "priority",
-        "enabled",
-        "description"
-      ]
-    }
-  },
-  {
-    "key": "job.aggregation.hpc_info",
-    "enabled": false,
-    "name": "聚合 HPC 标签信息",
-    "config": {
-      "kind": "hpc_info",
-      "actions": [
-        {
-          "op": "collect_from_label",
-          "label": "$node_label",
-          "target": "nodes",
-          "target_variable": "job.nodes"
-        },
-        {
-          "op": "collect_from_label",
-          "label": "$role_label",
-          "target": "roles",
-          "target_variable": "job.roles"
-        },
-        {
-          "op": "set_from_label_if_empty",
-          "label": "partition",
-          "target": "partition",
-          "target_variable": "job.partition"
-        },
-        {
-          "op": "set_job_name_if_empty",
-          "target_variable": "job.name"
-        },
-        {
-          "op": "set_from_label",
-          "label": "state",
-          "target": "state",
-          "target_variable": "job.state"
-        },
-        {
-          "op": "collect_from_label",
-          "label": "program",
-          "target": "programs",
-          "target_variable": "job.programs"
-        },
-        {
-          "op": "collect_gpu_device",
-          "target_variable": "job.gpu_identity"
-        },
-        {
-          "op": "collect_gpu_indexes",
-          "target_variable": "job.gpu_identity"
-        },
-        {
-          "op": "collect_from_label",
-          "label": "process",
-          "target": "gpu_process_names",
-          "target_variable": "job.gpu_process_names"
-        },
-        {
-          "op": "collect_from_label",
-          "label": "source",
-          "target": "sources",
-          "target_variable": "job.sources"
-        },
-        {
-          "op": "touch"
-        },
-        {
-          "op": "update_observed_at",
-          "target_variable": "job.observed_at"
-        },
-        {
-          "op": "collect_instance_hostname",
-          "target": "nodes",
-          "target_variable": "job.nodes"
-        }
-      ],
-      "display_order": 322,
-      "preview_field": "job_name",
-      "display_enabled": true,
-      "source_kind": "variable",
-      "subject_type": "job",
-      "parameter_kind": "aggregation_rule",
-      "parameter_role": "rule",
-      "availability": {
-        "scope": "subject",
-        "callable": true,
-        "contexts": [
-          "job_monitoring"
-        ],
-        "visibility": "advanced"
-      },
-      "runtime_type": "job_monitoring"
-    },
-    "priority": 322,
-    "scope_type": "job",
-    "value_type": "table",
-    "description": "从 hpc_job 兼容标签补充节点、用户、角色等字段。",
-    "source_type": "variable",
-    "refresh_seconds": 60,
-    "retention_seconds": 604800,
-    "managed_by": "config",
-    "category": "job",
-    "visibility": "advanced",
-    "editable": false,
-    "lock_fields": {
-      "fields": [
-        "key",
-        "name",
-        "source_type",
-        "value_type",
-        "scope_type",
-        "data_source_key",
-        "metric_template_key",
-        "unit",
-        "managed_by",
-        "category",
-        "visibility",
-        "editable",
-        "lock_fields",
-        "dimensions",
-        "config",
-        "refresh_seconds",
-        "retention_seconds",
-        "priority",
-        "enabled",
-        "description"
-      ]
-    }
-  },
-  {
-    "key": "job.aggregation.legacy_slurm_info",
-    "enabled": false,
-    "name": "聚合旧 Slurm 程序信息",
-    "config": {
-      "kind": "slurm_info",
-      "actions": [
-        {
-          "op": "collect_from_label",
-          "label": "$node_label",
-          "target": "nodes",
-          "target_variable": "job.nodes"
-        },
-        {
-          "op": "collect_from_label",
-          "label": "$role_label",
-          "target": "roles",
-          "target_variable": "job.roles"
-        },
-        {
-          "op": "set_from_label_if_empty",
-          "label": "partition",
-          "target": "partition",
-          "target_variable": "job.partition"
-        },
-        {
-          "op": "set_job_name_if_empty",
-          "target_variable": "job.name"
-        },
-        {
-          "op": "set_from_label",
-          "label": "state",
-          "target": "state",
-          "target_variable": "job.state"
-        },
-        {
-          "op": "collect_from_label",
-          "label": "program",
-          "target": "programs",
-          "target_variable": "job.programs"
-        },
-        {
-          "op": "collect_gpu_device",
-          "target_variable": "job.gpu_identity"
-        },
-        {
-          "op": "collect_gpu_indexes",
-          "target_variable": "job.gpu_identity"
-        },
-        {
-          "op": "collect_from_label",
-          "label": "process",
-          "target": "gpu_process_names",
-          "target_variable": "job.gpu_process_names"
-        },
-        {
-          "op": "collect_from_label",
-          "label": "source",
-          "target": "sources",
-          "target_variable": "job.sources"
-        },
-        {
-          "op": "touch"
-        },
-        {
-          "op": "update_observed_at",
-          "target_variable": "job.observed_at"
-        },
-        {
-          "op": "collect_instance_hostname",
-          "target": "nodes",
-          "target_variable": "job.nodes"
-        }
-      ],
-      "display_order": 323,
-      "preview_field": "job_name",
-      "display_enabled": true,
-      "source_kind": "variable",
-      "subject_type": "job",
-      "parameter_kind": "aggregation_rule",
-      "parameter_role": "rule",
-      "availability": {
-        "scope": "subject",
-        "callable": true,
-        "contexts": [
-          "job_monitoring"
-        ],
-        "visibility": "advanced"
-      },
-      "runtime_type": "job_monitoring"
-    },
-    "priority": 323,
-    "scope_type": "job",
-    "value_type": "table",
-    "description": "从旧 Slurm 程序信息标签补充程序、状态和来源。",
     "source_type": "variable",
     "refresh_seconds": 60,
     "retention_seconds": 604800,
@@ -14163,16 +13289,6 @@
           },
           {
             "variable_key": "job.aggregation.cluster_state",
-            "op": "collect_from_label",
-            "target_variable": "job.gpu_process_names"
-          },
-          {
-            "variable_key": "job.aggregation.hpc_info",
-            "op": "collect_from_label",
-            "target_variable": "job.gpu_process_names"
-          },
-          {
-            "variable_key": "job.aggregation.legacy_slurm_info",
             "op": "collect_from_label",
             "target_variable": "job.gpu_process_names"
           },
