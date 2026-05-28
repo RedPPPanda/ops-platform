@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"time"
 
@@ -33,28 +34,16 @@ func InitPostgres(cfg *config.Config) error {
 
 	DB = db
 
-	if err := autoMigrate(); err != nil {
-		return err
+	if err := migrateSchema(); err != nil {
+		return fmt.Errorf("migrate database schema: %w", err)
 	}
 
-	if err := ensurePlatformVariableSampleIndexes(); err != nil {
-		return err
+	if err := cleanupLegacyDatabaseArtifacts(); err != nil {
+		return fmt.Errorf("cleanup legacy database artifacts: %w", err)
 	}
 
-	if err := dropLegacyScheduledTasksTable(); err != nil {
-		return err
-	}
-
-	if err := normalizeAlertRuleSchema(); err != nil {
-		return err
-	}
-
-	if err := seedDefaultRoles(); err != nil {
-		return err
-	}
-
-	if err := seedAdminUser(); err != nil {
-		return err
+	if err := bootstrapBuiltinIdentityData(); err != nil {
+		return fmt.Errorf("bootstrap built-in identity data: %w", err)
 	}
 
 	return nil
@@ -70,8 +59,8 @@ func InitRedis(cfg *config.Config) error {
 	return RDB.Ping(context.Background()).Err()
 }
 
-func autoMigrate() error {
-	return DB.AutoMigrate(
+func migrateSchema() error {
+	if err := DB.AutoMigrate(
 		&models.User{},
 		&models.Role{},
 		&models.RolePermission{},
@@ -88,7 +77,11 @@ func autoMigrate() error {
 		&models.PlatformVariableSample{},
 		&models.AlertRuleState{},
 		&models.AlertEvent{},
-	)
+	); err != nil {
+		return err
+	}
+
+	return ensurePlatformVariableSampleIndexes()
 }
 
 func ensurePlatformVariableSampleIndexes() error {
@@ -102,6 +95,14 @@ func ensurePlatformVariableSampleIndexes() error {
 		}
 	}
 	return nil
+}
+
+func cleanupLegacyDatabaseArtifacts() error {
+	if err := dropLegacyScheduledTasksTable(); err != nil {
+		return err
+	}
+
+	return normalizeAlertRuleSchema()
 }
 
 func dropLegacyScheduledTasksTable() error {
@@ -120,6 +121,14 @@ func normalizeAlertRuleSchema() error {
 		}
 	}
 	return nil
+}
+
+func bootstrapBuiltinIdentityData() error {
+	if err := seedDefaultRoles(); err != nil {
+		return err
+	}
+
+	return seedAdminUser()
 }
 
 func seedAdminUser() error {
