@@ -34,6 +34,18 @@
             </el-select>
           </div>
           <div class="panel-body">
+            <el-alert
+              v-if="templateConfigStatus && !templateConfigStatus.configured"
+              class="config-alert"
+              type="warning"
+              title="未配置监控模板"
+              :closable="false"
+              show-icon
+            >
+              <template #default>
+                当前监控模板定义源为配置文件，但 <code>{{ templateConfigStatus.directory }}</code> 下没有 JSON 配置文件。请添加模板配置后刷新页面。
+              </template>
+            </el-alert>
             <el-table :data="templates" v-loading="loading" border>
               <el-table-column type="expand" width="42">
                 <template #default="{ row }">
@@ -83,6 +95,18 @@
       <el-tab-pane label="绑定" name="bindings">
         <section class="panel">
           <div class="panel-body">
+            <el-alert
+              v-if="bindingConfigStatus && !bindingConfigStatus.configured"
+              class="config-alert"
+              type="warning"
+              title="未配置模板绑定"
+              :closable="false"
+              show-icon
+            >
+              <template #default>
+                当前模板绑定定义源为配置文件，但 <code>{{ bindingConfigStatus.directory }}</code> 下没有 JSON 配置文件。请添加绑定配置后刷新页面。
+              </template>
+            </el-alert>
             <el-table :data="bindings" v-loading="loading" border>
               <el-table-column label="模板" min-width="170" sortable :sort-method="bindingTemplateSortMethod">
                 <template #default="{ row }">{{ row.template?.name || row.template_id }}</template>
@@ -344,7 +368,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
-import { getClusters, getNodes, type ClusterItem, type NodeItem } from '../api/assets'
+import { getClusters, getNodes, type ClusterItem, type ConfigStatus, type NodeItem } from '../api/assets'
 import NodeHealthTemplates from './NodeHealthTemplates.vue'
 import JobMonitoringTemplates from './JobMonitoringTemplates.vue'
 import { formatNumber } from '../utils/format'
@@ -375,7 +399,9 @@ const keyword = ref('')
 const templateType = ref('')
 const importClusterID = ref<number>()
 const templates = ref<MetricTemplateItem[]>([])
+const templateConfigStatus = ref<ConfigStatus | null>(null)
 const bindings = ref<MetricTemplateBindingItem[]>([])
+const bindingConfigStatus = ref<ConfigStatus | null>(null)
 const clusters = ref<ClusterItem[]>([])
 const nodes = ref<NodeItem[]>([])
 const platformVariables = ref<PlatformVariableItem[]>([])
@@ -495,7 +521,9 @@ async function loadData() {
       getPlatformVariables({ page: 1, page_size: 1000, enabled: true }),
     ])
     templates.value = templateRes.items.filter((item) => item.type !== 'node_health_table')
+    templateConfigStatus.value = templateRes.config_status || null
     bindings.value = bindingRes.items.filter((item) => item.template?.type !== 'node_health_table')
+    bindingConfigStatus.value = bindingRes.config_status || null
     clusters.value = clusterRes.items
     nodes.value = nodeRes.items
     platformVariables.value = variableRes.items
@@ -1042,6 +1070,14 @@ onMounted(loadData)
 
 .header-cluster-select {
   width: 180px;
+}
+
+.config-alert {
+  margin-bottom: 12px;
+}
+
+.config-alert code {
+  font-family: var(--ops-font-mono, monospace);
 }
 
 .form-grid {

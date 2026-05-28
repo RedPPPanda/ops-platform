@@ -22,6 +22,18 @@
         </el-select>
       </div>
       <div class="panel-body">
+        <el-alert
+          v-if="configStatus && !configStatus.configured"
+          class="config-alert"
+          type="warning"
+          title="未配置数据源"
+          :closable="false"
+          show-icon
+        >
+          <template #default>
+            当前数据源定义源为配置文件，但 <code>{{ configStatus.directory }}</code> 下没有 JSON 配置文件。请添加数据源配置后刷新页面。
+          </template>
+        </el-alert>
         <el-table :data="items" v-loading="loading" border>
           <el-table-column prop="name" label="名称" min-width="160" />
           <el-table-column prop="type" label="类型" width="120" />
@@ -142,7 +154,7 @@
 import { onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
-import { getClusters, type ClusterItem } from '../api/assets'
+import { getClusters, type ClusterItem, type ConfigStatus } from '../api/assets'
 import {
   checkDataSource,
   createDataSource,
@@ -162,6 +174,7 @@ const checkingID = ref<number | null>(null)
 const syncingID = ref<number | null>(null)
 const discoveringID = ref<number | null>(null)
 const items = ref<DataSourceItem[]>([])
+const configStatus = ref<ConfigStatus | null>(null)
 const clusters = ref<ClusterItem[]>([])
 const total = ref(0)
 const page = ref(1)
@@ -196,6 +209,7 @@ async function loadData() {
     ])
     items.value = sourceRes.items
     total.value = sourceRes.total
+    configStatus.value = sourceRes.config_status || null
     clusters.value = clusterRes.items
   } catch (error) {
     ElMessage.error('加载数据源失败')
@@ -376,6 +390,14 @@ onMounted(loadData)
 
 .filter-select {
   width: 160px;
+}
+
+.config-alert {
+  margin-bottom: 12px;
+}
+
+.config-alert code {
+  font-family: var(--ops-font-mono, monospace);
 }
 
 .pagination {

@@ -22,6 +22,18 @@
         </el-select>
       </div>
       <div class="panel-body">
+        <el-alert
+          v-if="ruleConfigStatus && !ruleConfigStatus.configured"
+          class="config-alert"
+          type="warning"
+          title="未配置告警规则"
+          :closable="false"
+          show-icon
+        >
+          <template #default>
+            当前告警规则定义源为配置文件，但 <code>{{ ruleConfigStatus.directory }}</code> 下没有 JSON 配置文件。请添加告警规则配置后刷新页面。
+          </template>
+        </el-alert>
         <el-table :data="items" v-loading="loading" border>
           <el-table-column prop="name" label="名称" min-width="160" />
           <el-table-column prop="key" label="标识" min-width="130" />
@@ -145,7 +157,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
-import { getClusters, getNodes, type ClusterItem, type NodeItem } from '../api/assets'
+import { getClusters, getNodes, type ClusterItem, type ConfigStatus, type NodeItem } from '../api/assets'
 import { getDataSources, type DataSourceItem } from '../api/datasources'
 import { getPlatformVariables, type PlatformVariableItem } from '../api/platformVariables'
 import {
@@ -166,6 +178,7 @@ const editing = ref<AlertRuleItem | null>(null)
 const keyword = ref('')
 const scopeType = ref('')
 const items = ref<AlertRuleItem[]>([])
+const ruleConfigStatus = ref<ConfigStatus | null>(null)
 const dataSources = ref<DataSourceItem[]>([])
 const clusters = ref<ClusterItem[]>([])
 const nodes = ref<NodeItem[]>([])
@@ -221,6 +234,7 @@ async function loadData() {
       getPlatformVariables({ page: 1, page_size: 500, enabled: true }),
     ])
     items.value = rulesRes.items
+    ruleConfigStatus.value = rulesRes.config_status || null
     dataSources.value = sourcesRes.items
     clusters.value = clustersRes.items
     nodes.value = nodesRes.items
@@ -413,6 +427,14 @@ onMounted(loadData)
 
 .filter-select {
   width: 160px;
+}
+
+.config-alert {
+  margin-bottom: 12px;
+}
+
+.config-alert code {
+  font-family: var(--ops-font-mono, monospace);
 }
 
 .rule-form {

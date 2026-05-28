@@ -39,11 +39,20 @@ export interface NodeItem {
   updated_at: string
 }
 
+export interface ConfigStatus {
+  source: string
+  configured: boolean
+  directory: string
+  file_count: number
+  message: string
+}
+
 export interface PageResponse<T> {
   items: T[]
   total: number
   page: number
   page_size: number
+  config_status?: ConfigStatus
 }
 
 export interface ClusterCapacity {
