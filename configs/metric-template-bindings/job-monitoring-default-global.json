@@ -1,0 +1,8 @@
+{
+  "key": "job-monitoring-default-global",
+  "template_key": "job-monitoring-default",
+  "target_type": "global",
+  "selector": {},
+  "priority": 100,
+  "enabled": true
+}

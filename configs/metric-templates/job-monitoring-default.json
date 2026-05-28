@@ -1,0 +1,17 @@
+{
+  "key": "job-monitoring-default",
+  "name": "作业监控默认面板",
+  "type": "job_panel",
+  "enabled": true,
+  "config": {
+    "job_monitoring": {
+      "columns": [],
+      "queries": [],
+      "derived_fields": [],
+      "aggregation_rules": [],
+      "top_configs": [],
+      "summary_configs": []
+    }
+  },
+  "description": "作业监控默认面板模板。字段、查询、派生字段和聚合规则当前由平台变量配置投影生成；后续应逐步显式写入本配置文件。"
+}
