@@ -14,7 +14,7 @@
 
 - Go + Gin 后端，Vue 3 + TypeScript + Vite 前端
 - PostgreSQL / Redis 初始化和 GORM 自动迁移
-- 默认管理员账号：`admin / admin123`
+- 初始化管理员账号：`admin`；密码优先读取 `BOOTSTRAP_ADMIN_PASSWORD`，未配置时后端会在首次初始化时生成一次性强密码并打印到启动日志，首次登录后必须修改。
 - JWT 登录认证和入口隔离：
   - 用户入口：`/login`
   - 管理入口：`/admin/login`

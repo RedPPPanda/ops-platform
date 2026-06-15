@@ -2,7 +2,7 @@
   "key": "ops-webhook",
   "name": "运维 Webhook",
   "type": "webhook",
-  "enabled": true,
+  "enabled": false,
   "config": {
     "content_type": "application/json",
     "headers": {},
@@ -16,7 +16,7 @@
       "subject": "event.labels.subject_key"
     },
     "timeout_seconds": 5,
-    "url": "https://open.feishu.cn/open-apis/bot/v2/hook/6f615f45-38c6-42e5-81c7-95cd8cb72f8c"
+    "url": ""
   },
   "description": "通用告警 webhook 通道。填写 url 并启用后可由通知策略引用。"
 }

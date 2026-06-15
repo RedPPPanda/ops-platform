@@ -8,7 +8,7 @@
         <el-form-item>
           <el-input
             v-model="form.password"
-            placeholder="新密码"
+            :placeholder="passwordPolicyText"
             type="password"
             size="large"
             show-password
@@ -46,6 +46,7 @@ import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { changePassword } from '../api/auth'
+import { passwordPolicyText, validatePasswordPolicy } from '../utils/passwordPolicy'
 
 const router = useRouter()
 const loading = ref(false)
@@ -61,6 +62,11 @@ async function handleSubmit() {
   }
   if (form.password !== form.confirmPassword) {
     ElMessage.warning('两次密码不一致')
+    return
+  }
+  const passwordError = validatePasswordPolicy(form.password)
+  if (passwordError) {
+    ElMessage.warning(passwordError)
     return
   }
   loading.value = true

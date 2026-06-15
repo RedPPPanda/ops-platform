@@ -45,7 +45,7 @@
           <el-input v-model="userForm.username" :disabled="Boolean(editingUser)" />
         </el-form-item>
         <el-form-item v-if="!editingUser" label="密码">
-          <el-input v-model="userForm.password" type="password" show-password />
+          <el-input v-model="userForm.password" type="password" show-password :placeholder="passwordPolicyText" />
         </el-form-item>
         <el-form-item label="昵称">
           <el-input v-model="userForm.nickname" />
@@ -71,7 +71,7 @@
     <el-dialog v-model="passwordDialogVisible" title="重置密码" width="420px">
       <el-form label-width="90px">
         <el-form-item label="新密码">
-          <el-input v-model="newPassword" type="password" show-password />
+          <el-input v-model="newPassword" type="password" show-password :placeholder="passwordPolicyText" />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -95,6 +95,7 @@ import {
   updateUser,
   type UserItem,
 } from '../api/users'
+import { passwordPolicyText, validatePasswordPolicy } from '../utils/passwordPolicy'
 
 const loading = ref(false)
 const saving = ref(false)
@@ -152,6 +153,14 @@ function openEdit(user: UserItem) {
 }
 
 async function saveUser() {
+  if (!editingUser.value) {
+    const passwordError = validatePasswordPolicy(userForm.password)
+    if (passwordError) {
+      ElMessage.warning(passwordError)
+      return
+    }
+  }
+
   saving.value = true
   try {
     if (editingUser.value) {
@@ -181,6 +190,12 @@ function openReset(user: UserItem) {
 
 async function savePassword() {
   if (!passwordUser.value) return
+
+  const passwordError = validatePasswordPolicy(newPassword.value)
+  if (passwordError) {
+    ElMessage.warning(passwordError)
+    return
+  }
 
   saving.value = true
   try {

@@ -2,8 +2,10 @@ package database
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"log"
+	"math/big"
 	"os"
 	"time"
 
@@ -244,16 +246,38 @@ func bootstrapBuiltinIdentityData() error {
 }
 
 func seedAdminUser() error {
-	var count int64
-	if err := DB.Model(&models.User{}).Where("username = ?", "admin").Count(&count).Error; err != nil {
+	password, generated, err := bootstrapAdminPassword()
+	if err != nil {
 		return err
 	}
 
-	if count > 0 {
+	var existing models.User
+	err = DB.Where("username = ?", "admin").First(&existing).Error
+	if err == nil {
+		if !services.CheckPassword("admin123", existing.PasswordHash) {
+			return nil
+		}
+		hash, err := services.HashPassword(password)
+		if err != nil {
+			return err
+		}
+		existing.PasswordHash = hash
+		existing.MustChangePassword = true
+		existing.TokenVersion++
+		if existing.TokenVersion <= 0 {
+			existing.TokenVersion = 1
+		}
+		if err := DB.Save(&existing).Error; err != nil {
+			return err
+		}
+		logBootstrapAdminPassword("default admin password was rotated during initialization", password, generated)
 		return nil
 	}
+	if err != gorm.ErrRecordNotFound {
+		return err
+	}
 
-	hash, err := services.HashPassword("admin123")
+	hash, err := services.HashPassword(password)
 	if err != nil {
 		return err
 	}
@@ -271,8 +295,57 @@ func seedAdminUser() error {
 		return err
 	}
 
-	log.Println("default admin user created during initialization import: admin / admin123")
+	logBootstrapAdminPassword("default admin user created during initialization import", password, generated)
 	return nil
+}
+
+func logBootstrapAdminPassword(prefix string, password string, generated bool) {
+	if generated {
+		log.Printf("%s: admin / %s", prefix, password)
+		log.Println("admin password was generated for this initialization; change it immediately after first login")
+	} else {
+		log.Printf("%s: admin / <BOOTSTRAP_ADMIN_PASSWORD>", prefix)
+	}
+}
+
+func bootstrapAdminPassword() (string, bool, error) {
+	password := os.Getenv("BOOTSTRAP_ADMIN_PASSWORD")
+	if password != "" {
+		if err := services.ValidatePasswordPolicy(password); err != nil {
+			return "", false, fmt.Errorf("BOOTSTRAP_ADMIN_PASSWORD invalid: %w", err)
+		}
+		return password, false, nil
+	}
+
+	generated, err := generateBootstrapPassword(24)
+	if err != nil {
+		return "", true, err
+	}
+	return generated, true, nil
+}
+
+func generateBootstrapPassword(length int) (string, error) {
+	const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%_+-="
+	if length < services.MinPasswordLength {
+		length = services.MinPasswordLength
+	}
+
+	for attempt := 0; attempt < 20; attempt++ {
+		bytes := make([]byte, length)
+		for index := range bytes {
+			n, err := rand.Int(rand.Reader, big.NewInt(int64(len(alphabet))))
+			if err != nil {
+				return "", fmt.Errorf("generate bootstrap password failed: %w", err)
+			}
+			bytes[index] = alphabet[n.Int64()]
+		}
+		password := string(bytes)
+		if err := services.ValidatePasswordPolicy(password); err == nil {
+			return password, nil
+		}
+	}
+
+	return "", fmt.Errorf("generate bootstrap password failed")
 }
 
 func seedDefaultRoles() error {

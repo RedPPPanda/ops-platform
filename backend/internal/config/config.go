@@ -5,8 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/joho/godotenv"
+	"ops-platform/backend/internal/services"
 )
 
 type Config struct {
@@ -33,9 +35,19 @@ func Load() *Config {
 		RedisAddr:     getEnv("REDIS_ADDR", "127.0.0.1:6379"),
 		RedisPassword: getEnv("REDIS_PASSWORD", ""),
 		RedisDB:       getEnvInt("REDIS_DB", 0),
-		JWTSecret:     getEnv("JWT_SECRET", "change-me"),
+		JWTSecret:     getEnv("JWT_SECRET", ""),
 		ConfigRoot:    configRoot,
 	}
+}
+
+func (config *Config) Validate() error {
+	if strings.TrimSpace(config.PostgresDSN) == "" {
+		return fmt.Errorf("POSTGRES_DSN is required")
+	}
+	if services.IsWeakSecret(config.JWTSecret) {
+		return fmt.Errorf("JWT_SECRET is required and must be at least 32 characters, not a default value")
+	}
+	return nil
 }
 
 func getEnv(key, fallback string) string {

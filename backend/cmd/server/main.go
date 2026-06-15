@@ -12,6 +12,9 @@ import (
 
 func main() {
 	cfg := config.Load()
+	if err := cfg.Validate(); err != nil {
+		log.Fatalf("invalid configuration: %v", err)
+	}
 
 	if err := database.InitPostgres(cfg); err != nil {
 		log.Fatalf("init postgres failed: %v", err)
