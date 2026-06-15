@@ -1,0 +1,17 @@
+{
+  "key": "job-cpu-usage-extreme",
+  "name": "作业 CPU 利用率异常偏高",
+  "rule_type": "variable",
+  "variable_key": "job.cpu_usage_percent",
+  "scope_type": "cluster",
+  "cluster_code": "hanhai22",
+  "operator": ">=",
+  "threshold": 200,
+  "for_seconds": 600,
+  "severity": "warning",
+  "unit": "%",
+  "limit": 50,
+  "priority": 120,
+  "enabled": true,
+  "description": "作业 CPU 利用率持续超过 200% 时触发，用于捕获归一化或采集异常以及真实超额场景。"
+}

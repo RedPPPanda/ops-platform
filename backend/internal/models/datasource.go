@@ -161,6 +161,29 @@ type PlatformVariableSample struct {
 	CreatedAt   time.Time        `json:"created_at"`
 }
 
+type PlatformVariableLatestSample struct {
+	ID          uint             `gorm:"primaryKey" json:"id"`
+	SampleID    uint             `gorm:"index" json:"sample_id"`
+	VariableID  uint             `gorm:"not null;uniqueIndex:idx_platform_variable_latest_samples_identity,priority:1;index" json:"variable_id"`
+	Variable    PlatformVariable `json:"variable,omitempty"`
+	IdentityKey string           `gorm:"size:255;not null;uniqueIndex:idx_platform_variable_latest_samples_identity,priority:2" json:"identity_key"`
+	ClusterID   *uint            `gorm:"index" json:"cluster_id"`
+	Cluster     *Cluster         `json:"cluster,omitempty"`
+	NodeID      *uint            `gorm:"index" json:"node_id"`
+	Node        *Node            `json:"node,omitempty"`
+	SubjectType string           `gorm:"size:64;index" json:"subject_type"`
+	SubjectKey  string           `gorm:"size:160;index" json:"subject_key"`
+	Labels      JSONB            `gorm:"type:jsonb;default:'{}'" json:"labels"`
+	ValueNumber *float64         `json:"value_number"`
+	ValueString string           `gorm:"size:512" json:"value_string"`
+	ValueBool   *bool            `json:"value_bool"`
+	Status      string           `gorm:"size:32;default:normal;index" json:"status"`
+	ObservedAt  time.Time        `gorm:"index" json:"observed_at"`
+	ExpiresAt   *time.Time       `gorm:"index" json:"expires_at"`
+	CreatedAt   time.Time        `json:"created_at"`
+	UpdatedAt   time.Time        `json:"updated_at"`
+}
+
 type AlertRuleState struct {
 	ID              uint              `gorm:"primaryKey" json:"id"`
 	AlertRuleID     uint              `gorm:"index;not null" json:"alert_rule_id"`
@@ -198,6 +221,7 @@ type AlertEvent struct {
 	Title          string     `gorm:"size:128;not null" json:"title"`
 	Severity       string     `gorm:"size:32;index" json:"severity"`
 	Status         string     `gorm:"size:32;index" json:"status"`
+	Labels         JSONB      `gorm:"type:jsonb;default:'{}'" json:"labels"`
 	Value          float64    `json:"value"`
 	ValueText      string     `gorm:"size:512" json:"value_text"`
 	Unit           string     `gorm:"size:32" json:"unit"`
@@ -209,4 +233,88 @@ type AlertEvent struct {
 	AcknowledgedAt *time.Time `json:"acknowledged_at"`
 	CreatedAt      time.Time  `json:"created_at"`
 	UpdatedAt      time.Time  `json:"updated_at"`
+}
+
+type AlertEventHistory struct {
+	ID           uint       `gorm:"primaryKey" json:"id"`
+	AlertEventID *uint      `gorm:"index" json:"alert_event_id"`
+	AlertEvent   AlertEvent `json:"alert_event,omitempty"`
+	AlertRuleID  uint       `gorm:"index;not null" json:"alert_rule_id"`
+	AlertRule    AlertRule  `json:"alert_rule,omitempty"`
+	ClusterID    uint       `gorm:"index;not null" json:"cluster_id"`
+	Cluster      Cluster    `json:"cluster,omitempty"`
+	NodeID       *uint      `gorm:"index" json:"node_id"`
+	Node         *Node      `json:"node,omitempty"`
+	Fingerprint  string     `gorm:"size:255;index" json:"fingerprint"`
+	Hostname     string     `gorm:"size:128;index" json:"hostname"`
+	MetricKey    string     `gorm:"size:128;index" json:"metric_key"`
+	Title        string     `gorm:"size:128;not null" json:"title"`
+	Severity     string     `gorm:"size:32;index" json:"severity"`
+	Action       string     `gorm:"size:32;index" json:"action"`
+	StatusBefore string     `gorm:"size:32" json:"status_before"`
+	StatusAfter  string     `gorm:"size:32;index" json:"status_after"`
+	Labels       JSONB      `gorm:"type:jsonb;default:'{}'" json:"labels"`
+	Value        float64    `json:"value"`
+	ValueText    string     `gorm:"size:512" json:"value_text"`
+	Unit         string     `gorm:"size:32" json:"unit"`
+	Message      string     `gorm:"size:512" json:"message"`
+	Actor        string     `gorm:"size:128;index" json:"actor"`
+	OccurredAt   time.Time  `gorm:"index" json:"occurred_at"`
+	CreatedAt    time.Time  `json:"created_at"`
+}
+
+type AlertNotificationChannel struct {
+	ID               uint      `gorm:"primaryKey" json:"id"`
+	DefinitionSource string    `gorm:"size:32;default:config_file;index" json:"definition_source"`
+	DefinitionKey    string    `gorm:"size:160;index" json:"definition_key"`
+	Key              string    `gorm:"size:128;not null;index" json:"key"`
+	Name             string    `gorm:"size:128;not null" json:"name"`
+	Type             string    `gorm:"size:32;not null;index" json:"type"`
+	Enabled          bool      `gorm:"default:true;index" json:"enabled"`
+	Config           JSONB     `gorm:"type:jsonb;default:'{}'" json:"config"`
+	Description      string    `gorm:"size:512" json:"description"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+type AlertNotificationPolicy struct {
+	ID                    uint      `gorm:"primaryKey" json:"id"`
+	DefinitionSource      string    `gorm:"size:32;default:config_file;index" json:"definition_source"`
+	DefinitionKey         string    `gorm:"size:160;index" json:"definition_key"`
+	Key                   string    `gorm:"size:128;not null;index" json:"key"`
+	Name                  string    `gorm:"size:128;not null" json:"name"`
+	Enabled               bool      `gorm:"default:true;index" json:"enabled"`
+	Match                 JSONB     `gorm:"type:jsonb;default:'{}'" json:"match"`
+	Routes                JSONB     `gorm:"type:jsonb;default:'{}'" json:"routes"`
+	Priority              int       `gorm:"default:100;index" json:"priority"`
+	RepeatIntervalSeconds int       `gorm:"default:1800" json:"repeat_interval_seconds"`
+	Description           string    `gorm:"size:512" json:"description"`
+	CreatedAt             time.Time `json:"created_at"`
+	UpdatedAt             time.Time `json:"updated_at"`
+}
+
+type AlertNotificationDelivery struct {
+	ID             uint                     `gorm:"primaryKey" json:"id"`
+	AlertEventID   *uint                    `gorm:"index" json:"alert_event_id"`
+	AlertEvent     AlertEvent               `json:"alert_event,omitempty"`
+	AlertRuleID    *uint                    `gorm:"index" json:"alert_rule_id"`
+	AlertRule      AlertRule                `json:"alert_rule,omitempty"`
+	PolicyID       *uint                    `gorm:"index" json:"policy_id"`
+	Policy         AlertNotificationPolicy  `json:"policy,omitempty"`
+	PolicyKey      string                   `gorm:"size:128;index" json:"policy_key"`
+	ChannelID      uint                     `gorm:"index;not null" json:"channel_id"`
+	Channel        AlertNotificationChannel `json:"channel,omitempty"`
+	ChannelKey     string                   `gorm:"size:128;index" json:"channel_key"`
+	Fingerprint    string                   `gorm:"size:255;index" json:"fingerprint"`
+	EventStatus    string                   `gorm:"size:32;index" json:"event_status"`
+	NotifyAction   string                   `gorm:"size:32;index" json:"notify_action"`
+	Status         string                   `gorm:"size:32;index" json:"status"`
+	RequestPayload string                   `gorm:"type:text" json:"request_payload"`
+	ResponseStatus int                      `json:"response_status"`
+	ResponseBody   string                   `gorm:"type:text" json:"response_body"`
+	Error          string                   `gorm:"type:text" json:"error"`
+	Attempt        int                      `gorm:"default:1" json:"attempt"`
+	SentAt         *time.Time               `gorm:"index" json:"sent_at"`
+	CreatedAt      time.Time                `json:"created_at"`
+	UpdatedAt      time.Time                `json:"updated_at"`
 }

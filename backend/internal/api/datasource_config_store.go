@@ -3,11 +3,10 @@ package api
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
-	"sort"
+	"reflect"
 	"strings"
 	"sync"
+	"time"
 
 	"ops-platform/backend/internal/config"
 	"ops-platform/backend/internal/database"
@@ -19,6 +18,7 @@ import (
 const dataSourceDefinitionSource = "config_file"
 
 var dataSourceConfigMu sync.Mutex
+var dataSourceConfigLastSyncedAt time.Time
 
 type dataSourceConfigItem struct {
 	Key            string       `json:"key"`
@@ -40,9 +40,22 @@ type dataSourceConfigPackage struct {
 }
 
 func syncDataSourceConfigProjection() error {
+	return syncDataSourceConfigProjectionWithForce(false)
+}
+
+func forceSyncDataSourceConfigProjection() error {
+	return syncDataSourceConfigProjectionWithForce(true)
+}
+
+func syncDataSourceConfigProjectionWithForce(force bool) error {
 	dataSourceConfigMu.Lock()
 	defer dataSourceConfigMu.Unlock()
-	return syncDataSourceConfigProjectionLocked()
+	if !force && time.Since(dataSourceConfigLastSyncedAt) < configProjectionSyncInterval {
+		return nil
+	}
+	err := syncDataSourceConfigProjectionLocked()
+	recordConfigProjectionSync("datasources", err)
+	return err
 }
 
 func SyncDataSourceConfigProjection() error {
@@ -88,6 +101,7 @@ func syncDataSourceConfigProjectionLocked() error {
 			return err
 		}
 	}
+	dataSourceConfigLastSyncedAt = time.Now()
 	return nil
 }
 
@@ -96,35 +110,12 @@ func loadDataSourceConfigFiles() ([]dataSourceConfigItem, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return []dataSourceConfigItem{}, nil
-		}
-		return nil, err
-	}
-	items := []dataSourceConfigItem{}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
-		if err != nil {
-			return nil, err
-		}
-		parsed, err := parseDataSourceConfigFile(data)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", entry.Name(), err)
-		}
-		for _, item := range parsed {
-			item.Key = defaultString(strings.TrimSpace(item.Key), strings.TrimSuffix(entry.Name(), ".json"))
-			items = append(items, item)
-		}
-	}
-	sort.SliceStable(items, func(i, j int) bool {
-		return items[i].Key < items[j].Key
+	return loadConfigItemsFromDir(dir, parseDataSourceConfigFile, func(item dataSourceConfigItem) string {
+		return item.Key
+	}, func(item dataSourceConfigItem, defaultKey string) dataSourceConfigItem {
+		item.Key = defaultString(strings.TrimSpace(item.Key), defaultKey)
+		return item
 	})
-	return items, nil
 }
 
 func parseDataSourceConfigFile(data []byte) ([]dataSourceConfigItem, error) {
@@ -187,6 +178,15 @@ func upsertDataSourceConfigProjection(item dataSourceConfigItem) error {
 			if item.Token == "" {
 				dataSource.Token = existing.Token
 			}
+			if dataSourceConfigProjectionEqual(existing, dataSource) {
+				sameClusters, err := dataSourceClusterProjectionEqual(tx, existing.ID, clusterIDs)
+				if err != nil {
+					return err
+				}
+				if sameClusters {
+					return nil
+				}
+			}
 			if err := tx.Save(&dataSource).Error; err != nil {
 				return err
 			}
@@ -195,6 +195,42 @@ func upsertDataSourceConfigProjection(item dataSourceConfigItem) error {
 		}
 		return replaceDataSourceClusters(tx, dataSource.ID, clusterIDs)
 	})
+}
+
+func dataSourceConfigProjectionEqual(existing models.DataSource, next models.DataSource) bool {
+	return strings.TrimSpace(existing.DefinitionSource) == strings.TrimSpace(next.DefinitionSource) &&
+		strings.TrimSpace(existing.DefinitionKey) == strings.TrimSpace(next.DefinitionKey) &&
+		strings.TrimSpace(existing.Name) == strings.TrimSpace(next.Name) &&
+		strings.TrimSpace(existing.Type) == strings.TrimSpace(next.Type) &&
+		strings.TrimSpace(existing.URL) == strings.TrimSpace(next.URL) &&
+		strings.TrimSpace(existing.AuthType) == strings.TrimSpace(next.AuthType) &&
+		strings.TrimSpace(existing.Username) == strings.TrimSpace(next.Username) &&
+		strings.TrimSpace(existing.Password) == strings.TrimSpace(next.Password) &&
+		strings.TrimSpace(existing.Token) == strings.TrimSpace(next.Token) &&
+		existing.TimeoutSeconds == next.TimeoutSeconds &&
+		strings.TrimSpace(existing.Status) == strings.TrimSpace(next.Status) &&
+		strings.TrimSpace(existing.Description) == strings.TrimSpace(next.Description) &&
+		reflect.DeepEqual(ensureJSONB(existing.Config), ensureJSONB(next.Config))
+}
+
+func dataSourceClusterProjectionEqual(tx *gorm.DB, dataSourceID uint, expected []uint) (bool, error) {
+	var rows []models.DataSourceCluster
+	if err := tx.Where("data_source_id = ?", dataSourceID).Find(&rows).Error; err != nil {
+		return false, err
+	}
+	if len(rows) != len(expected) {
+		return false, nil
+	}
+	seen := map[uint]struct{}{}
+	for _, row := range rows {
+		seen[row.ClusterID] = struct{}{}
+	}
+	for _, id := range expected {
+		if _, ok := seen[id]; !ok {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func writeDataSourceConfigFile(dataSource models.DataSource, clusterCodes []string) error {
@@ -239,15 +275,7 @@ func deleteDataSourceConfigFile(key string) error {
 	if err != nil {
 		return err
 	}
-	filename := dataSourceConfigFileName(key)
-	if filename == "" {
-		return fmt.Errorf("invalid data source key")
-	}
-	err = os.Remove(filepath.Join(dir, filename))
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return nil
+	return removeConfigFile(dir, dataSourceConfigFileName(key), "invalid data source key")
 }
 
 func saveDataSourceConfigItem(item dataSourceConfigItem) error {
@@ -255,15 +283,7 @@ func saveDataSourceConfigItem(item dataSourceConfigItem) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(item, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	return os.WriteFile(filepath.Join(dir, dataSourceConfigFileName(item.Key)), data, 0o644)
+	return writeConfigJSONFile(dir, dataSourceConfigFileName(item.Key), item)
 }
 
 func dataSourceConfigDir() (string, error) {
@@ -275,21 +295,9 @@ func dataSourceConfigDir() (string, error) {
 }
 
 func dataSourceConfigKey(name string, id uint) string {
-	key := strings.ToLower(strings.TrimSpace(name))
-	replacer := strings.NewReplacer(" ", "-", "_", "-", "/", "-", "\\", "-", ":", "-", ".", "-")
-	key = replacer.Replace(key)
-	key = strings.Trim(key, "-")
-	if key == "" {
-		key = fmt.Sprintf("datasource-%d", id)
-	}
-	return key
+	return configKeyFromName(name, id, "datasource")
 }
 
 func dataSourceConfigFileName(key string) string {
-	key = strings.TrimSpace(key)
-	if key == "" {
-		return ""
-	}
-	key = strings.ReplaceAll(key, string(filepath.Separator), "-")
-	return key + ".json"
+	return configFileNameForKey(key)
 }

@@ -1,0 +1,17 @@
+{
+  "key": "job-health-idle-sustained",
+  "name": "作业持续疑似闲置",
+  "rule_type": "variable",
+  "variable_key": "job.health",
+  "scope_type": "cluster",
+  "cluster_code": "hanhai22",
+  "operator": "==",
+  "value_string": "idle",
+  "for_seconds": 1800,
+  "severity": "warning",
+  "unit": "",
+  "limit": 100,
+  "priority": 100,
+  "enabled": true,
+  "description": "作业健康状态持续为 idle 超过 30 分钟时触发。"
+}

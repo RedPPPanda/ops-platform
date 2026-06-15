@@ -56,7 +56,7 @@
           <div class="metric-value" :class="{ muted: item.status !== 'normal' }">
             {{ metricValue(item) }}
           </div>
-          <div v-if="item.status !== 'normal'" class="metric-message">{{ item.message || item.status }}</div>
+          <div v-if="item.status !== 'normal'" class="metric-message">{{ safeMetricMessage(item.message) || item.status }}</div>
         </div>
       </div>
     </section>
@@ -76,6 +76,7 @@ import {
   type NodeItem,
 } from '../api/assets'
 import { formatBytes, formatNumber, formatPercent, formatRate } from '../utils/format'
+import { safeMetricMessage } from '../utils/displayErrors'
 
 const route = useRoute()
 const router = useRouter()
@@ -191,6 +192,11 @@ onMounted(loadData)
 }
 
 .metric-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  text-align: left;
   border: 1px solid var(--ops-border);
   border-radius: 8px;
   padding: 12px;
@@ -199,11 +205,16 @@ onMounted(loadData)
 }
 
 .metric-label {
+  max-width: 100%;
   color: var(--ops-text-muted);
   font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .metric-value {
+  max-width: 100%;
   margin-top: 10px;
   color: var(--ops-text);
   font-size: 20px;

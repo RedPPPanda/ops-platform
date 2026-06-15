@@ -2,14 +2,95 @@ package api
 
 import (
 	"fmt"
-	"reflect"
 	"strings"
-	"time"
 
 	"ops-platform/backend/internal/models"
 )
 
-func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricConfig, kind string, sample PrometheusQueryResult, gpuDevices map[string]gpuDeviceSnapshot, rule JobMonitoringAggregationRule) {
+type jobAggregationActionContext struct {
+	group           *jobAggregation
+	config          jobMetricConfig
+	kind            string
+	sample          PrometheusQueryResult
+	value           float64
+	deviceSnapshots map[string]map[string]deviceSnapshot
+	action          JobMonitoringAggregationAction
+}
+
+type jobAggregationActionHandler func(jobAggregationActionContext)
+
+type jobAggregationActionSpec struct {
+	handler  jobAggregationActionHandler
+	required []string
+	optional []string
+}
+
+var jobAggregationActionRegistry = map[string]jobAggregationActionSpec{
+	"set_field": {
+		handler:  applyJobAggregationSetField,
+		required: []string{"target", "target_variable"},
+	},
+	"set_field_if_zero": {
+		handler:  applyJobAggregationSetFieldIfZero,
+		required: []string{"target", "target_variable"},
+	},
+	"set_static_field": {
+		handler:  applyJobAggregationSetStaticField,
+		required: []string{"target", "value"},
+		optional: []string{"target_variable"},
+	},
+	"set_bool_from_number": {
+		handler:  applyJobAggregationSetBoolFromNumber,
+		required: []string{"target", "operator", "value"},
+		optional: []string{"target_variable"},
+	},
+	"set_time_field": {
+		handler:  applyJobAggregationSetTimeField,
+		required: []string{"target", "target_variable"},
+	},
+	"collect_from_label": {
+		handler:  applyJobAggregationCollectFromLabel,
+		required: []string{"target", "target_variable", "label"},
+		optional: []string{"labels"},
+	},
+	"collect_instance_hostname": {
+		handler:  applyJobAggregationCollectInstanceHostname,
+		required: []string{"target", "target_variable"},
+	},
+	"set_from_label": {
+		handler:  applyJobAggregationSetFromLabel,
+		required: []string{"target", "target_variable", "label"},
+		optional: []string{"require_valid_state"},
+	},
+	"set_from_label_if_empty": {
+		handler:  applyJobAggregationSetFromLabelIfEmpty,
+		required: []string{"target", "target_variable", "label"},
+		optional: []string{"require_valid_state"},
+	},
+	"set_from_label_candidates_if_empty": {
+		handler:  applyJobAggregationSetFromLabelCandidatesIfEmpty,
+		required: []string{"target", "target_variable", "labels"},
+		optional: []string{"ignore_values", "require_valid_state"},
+	},
+	"collect_device_identity": {
+		handler:  applyJobAggregationCollectDeviceIdentity,
+		required: []string{"device_mapping", "target_variable"},
+		optional: []string{"label", "labels"},
+	},
+	"add_source": {
+		handler:  applyJobAggregationAddSource,
+		required: []string{"target_variable", "value"},
+	},
+	"touch": {
+		handler: applyJobAggregationTouch,
+	},
+	"update_observed_at": {
+		handler:  applyJobAggregationUpdateObservedAt,
+		required: []string{"target_variable"},
+	},
+}
+
+func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricConfig, kind string, sample PrometheusQueryResult, deviceSnapshots map[string]map[string]deviceSnapshot, rule JobMonitoringAggregationRule) {
 	jobID := jobMonitoringSampleIdentity(config, kind, sample)
 	if jobID == "" {
 		return
@@ -40,309 +121,241 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 		return
 	}
 	for _, action := range rule.Actions {
-		applyJobAggregationAction(group, config, kind, sample, prometheusSampleValue(sample), gpuDevices, action)
+		applyJobAggregationAction(group, config, kind, sample, prometheusSampleValue(sample), deviceSnapshots, action)
 	}
 }
 
-func applyJobAggregationAction(group *jobAggregation, config jobMetricConfig, kind string, sample PrometheusQueryResult, value float64, gpuDevices map[string]gpuDeviceSnapshot, action JobMonitoringAggregationAction) {
-	switch strings.TrimSpace(action.Op) {
-	case "set_field":
-		setJobNumericField(&group.item, config, action.Target, value, false)
-		setJobAggregationVariableNumber(group, action.TargetVariable, value, false)
-	case "set_field_if_zero":
-		setJobNumericField(&group.item, config, action.Target, value, true)
-		setJobAggregationVariableNumber(group, action.TargetVariable, value, true)
-	case "set_allocated_cpu":
-		allocatedCPU := value
-		setJobNumericField(&group.item, config, "allocated_cpu", allocatedCPU, false)
-		setJobAggregationVariableNumber(group, action.TargetVariable, allocatedCPU, false)
-		group.item.AllocationSource = action.Source
-		group.item.AllocationAccuracy = defaultString(action.Accuracy, "job")
-	case "set_allocated_memory":
-		allocatedMemory := value
-		setJobNumericField(&group.item, config, "allocated_memory", allocatedMemory, false)
-		setJobAggregationVariableNumber(group, action.TargetVariable, allocatedMemory, false)
-		group.item.MemoryLimitSet = allocatedMemory > 0
-	case "set_time_field":
-		setJobTimeField(&group.item, config, action.Target, value)
-		setJobAggregationVariableTime(group, action.TargetVariable, value)
-	case "collect_from_label":
-		collectJobLabel(group, action.Target, resolveJobAggregationLabel(action.Label, config), sample)
-		collectJobVariableLabel(group, action.TargetVariable, resolveJobAggregationLabel(action.Label, config), sample)
-	case "collect_instance_hostname":
-		if node := hostnameFromInstance(sample.Metric["instance"]); node != "" {
-			collectJobSet(group, action.Target, node)
-			collectJobVariableSet(group, action.TargetVariable, node)
-		}
-	case "set_from_label":
-		if jobAggregationSchedulerLabelUsable(config, kind, action.Target, sample) {
-			text := strings.TrimSpace(sample.Metric[resolveJobAggregationLabel(action.Label, config)])
-			setJobStringField(&group.item, config, action.Target, text, false)
-			setJobAggregationVariableString(group, action.TargetVariable, text, false)
-		}
-	case "set_from_label_if_empty":
-		if jobAggregationSchedulerLabelUsable(config, kind, action.Target, sample) {
-			text := strings.TrimSpace(sample.Metric[resolveJobAggregationLabel(action.Label, config)])
-			setJobStringField(&group.item, config, action.Target, text, true)
-			setJobAggregationVariableString(group, action.TargetVariable, text, true)
-		}
-	case "set_job_name_if_empty":
-		if !jobAggregationSchedulerLabelUsable(config, kind, "job_name", sample) {
-			return
-		}
-		jobName := strings.TrimSpace(sample.Metric["job_name"])
-		if jobName == "" {
-			jobName = strings.TrimSpace(sample.Metric["jobname"])
-		}
-		if !strings.EqualFold(jobName, "job_name") && jobName != "" && group.item.JobName == "" {
-			group.item.JobName = jobName
-			setJobAggregationVariableString(group, action.TargetVariable, jobName, true)
-		}
-	case "collect_gpu_device":
-		hasDeviceIndex := false
-		uuidLabel := defaultString(resolveJobAggregationLabel(action.Label, config), "uuid")
-		if uuid := strings.TrimSpace(sample.Metric[uuidLabel]); uuid != "" {
-			group.gpus[uuid] = struct{}{}
-			if device := gpuDevices[uuid]; strings.TrimSpace(device.index) != "" {
-				index := strings.TrimSpace(device.index)
-				group.gpuIdx[index] = struct{}{}
-				hasDeviceIndex = true
-				group.gpuUtil[uuid] = device.utilization
-			}
-		}
-		if !hasDeviceIndex {
-			collectGPUIndexesFromLabels(group.gpuIdx, sample, action.Labels)
-		}
-	case "collect_gpu_indexes":
-		collectGPUIndexesFromLabels(group.gpuIdx, sample, action.Labels)
-	case "add_source":
-		if value := strings.TrimSpace(action.Value); value != "" {
-			group.sources[value] = struct{}{}
-			collectJobVariableSet(group, action.TargetVariable, value)
-		}
-	case "touch":
-		group.touched = true
-	case "update_observed_at":
-		if observedAt := prometheusSampleTimestamp(sample); observedAt != nil {
-			if group.item.ObservedAt == nil || observedAt.After(*group.item.ObservedAt) {
-				group.item.ObservedAt = observedAt
-				setJobAggregationVariableValue(group, action.TargetVariable, observedAt)
-			}
-		}
-	}
-}
-
-func setJobAggregationVariableNumber(group *jobAggregation, variableKey string, value float64, onlyIfZero bool) {
-	if !isFiniteFloat(value) {
+func applyJobAggregationAction(group *jobAggregation, config jobMetricConfig, kind string, sample PrometheusQueryResult, value float64, deviceSnapshots map[string]map[string]deviceSnapshot, action JobMonitoringAggregationAction) {
+	spec, ok := jobAggregationActionRegistry[strings.TrimSpace(action.Op)]
+	if !ok {
 		return
 	}
-	if onlyIfZero {
-		if current, ok := jobAggregationVariableNumber(group, variableKey); ok && current > 0 {
-			return
+	spec.handler(jobAggregationActionContext{
+		group:           group,
+		config:          config,
+		kind:            kind,
+		sample:          sample,
+		value:           value,
+		deviceSnapshots: deviceSnapshots,
+		action:          action,
+	})
+}
+
+func validateJobAggregationActionOp(op string) error {
+	op = strings.TrimSpace(op)
+	if op == "" {
+		return fmt.Errorf("op is required")
+	}
+	if _, ok := jobAggregationActionRegistry[op]; !ok {
+		return fmt.Errorf("unsupported op: %s", op)
+	}
+	return nil
+}
+
+func validateJobAggregationActionConfig(action map[string]any) error {
+	op := strings.TrimSpace(configText(action, "op"))
+	if err := validateJobAggregationActionOp(op); err != nil {
+		return err
+	}
+	spec := jobAggregationActionRegistry[op]
+	allowed := map[string]struct{}{"op": {}}
+	for _, field := range spec.required {
+		allowed[field] = struct{}{}
+		if !jobAggregationActionFieldConfigured(action, field) {
+			return fmt.Errorf("%s is required", field)
 		}
 	}
-	setJobAggregationVariableValue(group, variableKey, value)
-}
-
-func setJobAggregationVariableTime(group *jobAggregation, variableKey string, value float64) {
-	if ts := unixSecondsTime(value); ts != nil {
-		setJobAggregationVariableValue(group, variableKey, ts)
+	for _, field := range spec.optional {
+		allowed[field] = struct{}{}
 	}
-}
-
-func setJobAggregationVariableString(group *jobAggregation, variableKey string, value string, onlyIfEmpty bool) {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return
-	}
-	variableKey = strings.TrimSpace(variableKey)
-	if onlyIfEmpty && variableKey != "" {
-		if current, ok := group.variableValues[variableKey]; ok && strings.TrimSpace(fmt.Sprint(current)) != "" {
-			return
+	for field := range action {
+		if _, ok := allowed[field]; !ok {
+			return fmt.Errorf("%s is not supported for op %s", field, op)
 		}
 	}
-	setJobAggregationVariableValue(group, variableKey, value)
+	if op == "set_bool_from_number" {
+		if !jobAggregationNumberConditionOperatorSupported(configText(action, "operator")) {
+			return fmt.Errorf("operator is unsupported: %s", configText(action, "operator"))
+		}
+	}
+	return nil
 }
 
-func setJobAggregationVariableValue(group *jobAggregation, variableKey string, value any) {
-	variableKey = strings.TrimSpace(variableKey)
-	if variableKey == "" {
-		return
-	}
-	if group.variableValues == nil {
-		group.variableValues = models.JSONB{}
-	}
-	group.variableValues[variableKey] = value
-}
-
-func jobAggregationVariableNumber(group *jobAggregation, variableKey string) (float64, bool) {
-	variableKey = strings.TrimSpace(variableKey)
-	if variableKey == "" || group.variableValues == nil {
-		return 0, false
-	}
-	switch value := group.variableValues[variableKey].(type) {
-	case float64:
-		return value, true
-	case float32:
-		return float64(value), true
-	case int:
-		return float64(value), true
-	case int64:
-		return float64(value), true
+func jobAggregationActionFieldConfigured(action map[string]any, field string) bool {
+	switch field {
+	case "labels":
+		return len(configTextList(action, field)) > 0
+	case "ignore_values":
+		return len(configTextList(action, field)) > 0
 	default:
-		return 0, false
+		return strings.TrimSpace(configText(action, field)) != ""
 	}
 }
 
-func jobAggregationSchedulerLabelUsable(config jobMetricConfig, kind string, target string, sample PrometheusQueryResult) bool {
-	if kind != "cluster_info" && kind != "cluster_state" {
+func jobAggregationNumberConditionOperatorSupported(operator string) bool {
+	switch strings.TrimSpace(operator) {
+	case ">", "gt", ">=", "gte", "<", "lt", "<=", "lte", "=", "==", "eq", "!=", "ne":
 		return true
+	default:
+		return false
 	}
-	switch target {
-	case "partition", "job_name", "state":
-		return jobSchedulerInfoUsable(config, kind, sample)
+}
+
+func applyJobAggregationSetField(ctx jobAggregationActionContext) {
+	setJobNumericField(&ctx.group.item, ctx.config, ctx.action.Target, ctx.value, false)
+	setJobAggregationVariableNumber(ctx.group, ctx.action.TargetVariable, ctx.value, false)
+}
+
+func applyJobAggregationSetFieldIfZero(ctx jobAggregationActionContext) {
+	setJobNumericField(&ctx.group.item, ctx.config, ctx.action.Target, ctx.value, true)
+	setJobAggregationVariableNumber(ctx.group, ctx.action.TargetVariable, ctx.value, true)
+}
+
+func applyJobAggregationSetStaticField(ctx jobAggregationActionContext) {
+	setJobStaticField(&ctx.group.item, ctx.config, ctx.action.Target, ctx.action.Value)
+	setJobAggregationVariableString(ctx.group, ctx.action.TargetVariable, ctx.action.Value, false)
+}
+
+func applyJobAggregationSetBoolFromNumber(ctx jobAggregationActionContext) {
+	matched, ok := jobAggregationNumberConditionMatched(ctx.value, ctx.action.Operator, ctx.action.Value)
+	if !ok {
+		return
+	}
+	setJobBoolField(&ctx.group.item, ctx.config, ctx.action.Target, matched)
+	setJobAggregationVariableValue(ctx.group, ctx.action.TargetVariable, matched)
+}
+
+func applyJobAggregationSetTimeField(ctx jobAggregationActionContext) {
+	setJobTimeField(&ctx.group.item, ctx.config, ctx.action.Target, ctx.value)
+	setJobAggregationVariableTime(ctx.group, ctx.action.TargetVariable, ctx.value)
+}
+
+func applyJobAggregationCollectFromLabel(ctx jobAggregationActionContext) {
+	labels := ctx.action.Labels
+	if len(labels) == 0 {
+		labels = []string{ctx.action.Label}
+	}
+	for _, label := range labels {
+		resolved := resolveJobAggregationLabel(label, ctx.config)
+		collectJobLabel(ctx.group, ctx.action.Target, resolved, ctx.sample)
+		collectJobVariableLabel(ctx.group, ctx.action.TargetVariable, resolved, ctx.sample)
+	}
+}
+
+func applyJobAggregationCollectInstanceHostname(ctx jobAggregationActionContext) {
+	if node := hostnameFromInstance(ctx.sample.Metric["instance"]); node != "" {
+		collectJobSet(ctx.group, ctx.action.Target, node)
+		collectJobVariableSet(ctx.group, ctx.action.TargetVariable, node)
+	}
+}
+
+func applyJobAggregationSetFromLabel(ctx jobAggregationActionContext) {
+	if jobAggregationActionSampleUsable(ctx) {
+		text := strings.TrimSpace(ctx.sample.Metric[resolveJobAggregationLabel(ctx.action.Label, ctx.config)])
+		if jobAggregationShouldPreserveExistingState(ctx, text) {
+			return
+		}
+		setJobStringField(&ctx.group.item, ctx.config, ctx.action.Target, text, false)
+		setJobAggregationVariableString(ctx.group, ctx.action.TargetVariable, text, false)
+	}
+}
+
+func jobAggregationShouldPreserveExistingState(ctx jobAggregationActionContext, nextState string) bool {
+	if strings.TrimSpace(ctx.action.Target) != "state" && strings.TrimSpace(ctx.action.TargetVariable) != "job.state" {
+		return false
+	}
+	if strings.TrimSpace(ctx.group.item.State) == "" || strings.TrimSpace(nextState) == "" {
+		return false
+	}
+	switch strings.TrimSpace(ctx.kind) {
+	case "cluster_info", "cluster_state":
+		return false
 	default:
 		return true
 	}
 }
 
-func setJobNumericField(item *JobMonitoringItem, config jobMetricConfig, target string, value float64, onlyIfZero bool) {
-	field := jobMonitoringStorageField(config, target)
-	structField := jobMonitoringItemField(item, field)
-	if !structField.IsValid() || !structField.CanSet() {
+func applyJobAggregationSetFromLabelIfEmpty(ctx jobAggregationActionContext) {
+	if jobAggregationActionSampleUsable(ctx) {
+		text := strings.TrimSpace(ctx.sample.Metric[resolveJobAggregationLabel(ctx.action.Label, ctx.config)])
+		setJobStringField(&ctx.group.item, ctx.config, ctx.action.Target, text, true)
+		setJobAggregationVariableString(ctx.group, ctx.action.TargetVariable, text, true)
+	}
+}
+
+func applyJobAggregationSetFromLabelCandidatesIfEmpty(ctx jobAggregationActionContext) {
+	if !jobAggregationActionSampleUsable(ctx) {
 		return
 	}
-	switch structField.Kind() {
-	case reflect.Float64:
-		if !onlyIfZero || structField.Float() <= 0 {
-			structField.SetFloat(value)
-		}
-	case reflect.Pointer:
-		if structField.Type().Elem().Kind() != reflect.Float64 {
-			return
-		}
-		if onlyIfZero && !structField.IsNil() && structField.Elem().Float() > 0 {
-			return
-		}
-		if pointer := finitePointer(value); pointer != nil {
-			structField.Set(reflect.ValueOf(pointer))
+	ignored := map[string]struct{}{}
+	for _, value := range ctx.action.IgnoreValues {
+		value = strings.TrimSpace(value)
+		if value != "" {
+			ignored[strings.ToLower(value)] = struct{}{}
 		}
 	}
-}
-
-func setJobTimeField(item *JobMonitoringItem, config jobMetricConfig, target string, value float64) {
-	field := jobMonitoringStorageField(config, target)
-	structField := jobMonitoringItemField(item, field)
-	if !structField.IsValid() || !structField.CanSet() || structField.Kind() != reflect.Pointer || structField.Type() != reflect.TypeOf((*time.Time)(nil)) {
-		return
-	}
-	if ts := unixSecondsTime(value); ts != nil {
-		structField.Set(reflect.ValueOf(ts))
-	}
-}
-
-func setJobStringField(item *JobMonitoringItem, config jobMetricConfig, target string, value string, onlyIfEmpty bool) {
-	if value == "" {
-		return
-	}
-	field := jobMonitoringStorageField(config, target)
-	structField := jobMonitoringItemField(item, field)
-	if !structField.IsValid() || !structField.CanSet() || structField.Kind() != reflect.String {
-		return
-	}
-	if !onlyIfEmpty || strings.TrimSpace(structField.String()) == "" {
-		structField.SetString(value)
-	}
-}
-
-func collectJobLabel(group *jobAggregation, target string, label string, sample PrometheusQueryResult) {
-	if label == "" {
-		return
-	}
-	collectJobSet(group, target, strings.TrimSpace(sample.Metric[label]))
-}
-
-func collectJobVariableLabel(group *jobAggregation, variableKey string, label string, sample PrometheusQueryResult) {
-	if label == "" {
-		return
-	}
-	collectJobVariableSet(group, variableKey, strings.TrimSpace(sample.Metric[label]))
-}
-
-func collectJobSet(group *jobAggregation, target string, value string) {
-	if value == "" {
-		return
-	}
-	if group.sets == nil {
-		group.sets = map[string]map[string]struct{}{}
-	}
-	if group.sets[target] == nil {
-		group.sets[target] = map[string]struct{}{}
-	}
-	group.sets[target][value] = struct{}{}
-	switch target {
-	case "users":
-		group.users[value] = struct{}{}
-	case "nodes":
-		group.nodes[value] = struct{}{}
-	case "roles":
-		group.roles[value] = struct{}{}
-	case "programs":
-		group.programs[value] = struct{}{}
-	case "sources":
-		group.sources[value] = struct{}{}
-	case "gpu_uuids":
-		group.gpus[value] = struct{}{}
-	case "gpu_process_names":
-		group.gpuProcs[value] = struct{}{}
-	}
-}
-
-func collectJobVariableSet(group *jobAggregation, variableKey string, value string) {
-	variableKey = strings.TrimSpace(variableKey)
-	value = strings.TrimSpace(value)
-	if variableKey == "" || value == "" {
-		return
-	}
-	if group.variableSets == nil {
-		group.variableSets = map[string]map[string]struct{}{}
-	}
-	if group.variableSets[variableKey] == nil {
-		group.variableSets[variableKey] = map[string]struct{}{}
-	}
-	group.variableSets[variableKey][value] = struct{}{}
-	setJobAggregationVariableValue(group, variableKey, sortedSet(group.variableSets[variableKey]))
-}
-
-func setJobAggregationFinalVariableValues(group *jobAggregation) {
-	setJobAggregationVariableValue(group, "job.users", group.item.Users)
-	setJobAggregationVariableValue(group, "job.nodes", group.item.Nodes)
-	setJobAggregationVariableValue(group, "job.roles", group.item.Roles)
-	setJobAggregationVariableValue(group, "job.programs", group.item.Programs)
-	setJobAggregationVariableValue(group, "job.sources", group.item.Sources)
-	setJobAggregationVariableValue(group, "job.gpu_process_names", group.item.GPUProcessNames)
-	if len(group.item.GPUIndexes) > 0 {
-		setJobAggregationVariableValue(group, "job.gpu_identity", group.item.GPUIndexes)
-	} else {
-		setJobAggregationVariableValue(group, "job.gpu_identity", group.item.GPUUUIDs)
-	}
-	if group.item.GPUUsagePercent != nil {
-		setJobAggregationVariableValue(group, "job.gpu_usage_percent", *group.item.GPUUsagePercent)
-	}
-}
-
-func mergeJobMonitoringValues(values models.JSONB, generated models.JSONB) models.JSONB {
-	if values == nil {
-		values = models.JSONB{}
-	}
-	for key, value := range generated {
-		if strings.TrimSpace(key) == "" {
+	for _, label := range ctx.action.Labels {
+		text := strings.TrimSpace(ctx.sample.Metric[resolveJobAggregationLabel(label, ctx.config)])
+		if text == "" {
 			continue
 		}
-		if _, exists := values[key]; exists {
+		if _, ok := ignored[strings.ToLower(text)]; ok {
 			continue
 		}
-		values[key] = value
+		setJobStringField(&ctx.group.item, ctx.config, ctx.action.Target, text, true)
+		setJobAggregationVariableString(ctx.group, ctx.action.TargetVariable, text, true)
+		return
 	}
-	return values
+}
+
+func jobAggregationActionSampleUsable(ctx jobAggregationActionContext) bool {
+	if !ctx.action.RequireValidState {
+		return true
+	}
+	return validJobState(ctx.config, ctx.sample.Metric["state"])
+}
+
+func applyJobAggregationCollectDeviceIdentity(ctx jobAggregationActionContext) {
+	mapping, ok := ctx.config.DeviceMappings[ctx.action.DeviceMapping]
+	if !ok {
+		return
+	}
+	hasDeviceIndex := false
+	uuidLabel := defaultString(resolveJobAggregationLabel(ctx.action.Label, ctx.config), mapping.IdentityLabel)
+	if uuid := strings.TrimSpace(ctx.sample.Metric[uuidLabel]); uuid != "" {
+		ctx.group.gpus[uuid] = struct{}{}
+		if device := ctx.deviceSnapshots[ctx.action.DeviceMapping][uuid]; strings.TrimSpace(device.index) != "" {
+			index := strings.TrimSpace(device.index)
+			ctx.group.gpuIdx[index] = struct{}{}
+			hasDeviceIndex = true
+			ctx.group.gpuUtil[uuid] = device.utilization
+		}
+	}
+	if !hasDeviceIndex {
+		labels := ctx.action.Labels
+		if len(labels) == 0 {
+			labels = mapping.FallbackIndexLabels
+		}
+		collectDeviceIndexesFromLabels(ctx.group.gpuIdx, ctx.sample, labels)
+	}
+}
+
+func applyJobAggregationAddSource(ctx jobAggregationActionContext) {
+	if value := strings.TrimSpace(ctx.action.Value); value != "" {
+		ctx.group.sources[value] = struct{}{}
+		collectJobVariableSet(ctx.group, ctx.action.TargetVariable, value)
+	}
+}
+
+func applyJobAggregationTouch(ctx jobAggregationActionContext) {
+	ctx.group.touched = true
+}
+
+func applyJobAggregationUpdateObservedAt(ctx jobAggregationActionContext) {
+	if observedAt := prometheusSampleTimestamp(ctx.sample); observedAt != nil {
+		if ctx.group.item.ObservedAt == nil || observedAt.After(*ctx.group.item.ObservedAt) {
+			ctx.group.item.ObservedAt = observedAt
+			setJobAggregationVariableValue(ctx.group, ctx.action.TargetVariable, observedAt)
+		}
+	}
 }

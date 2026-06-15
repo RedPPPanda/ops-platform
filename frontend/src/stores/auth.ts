@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { login, getMe } from '../api/auth'
+import { getMyPermissions } from '../api/access'
 
 interface UserInfo {
   id: number
@@ -14,6 +15,7 @@ export const useAuthStore = defineStore('auth', {
   state: () => ({
     token: localStorage.getItem('token') || '',
     user: null as UserInfo | null,
+    permissions: [] as string[],
   }),
 
   actions: {
@@ -34,9 +36,24 @@ export const useAuthStore = defineStore('auth', {
       return res
     },
 
+    async fetchPermissions() {
+      const res = await getMyPermissions()
+      this.permissions = res.permissions || []
+      return res
+    },
+
+    hasPermission(permission: string) {
+      return this.permissions.some((grant) => permissionMatches(grant, permission))
+    },
+
+    hasAnyPermission(permissions: string[]) {
+      return permissions.some((permission) => this.hasPermission(permission))
+    },
+
     logout() {
       this.token = ''
       this.user = null
+      this.permissions = []
       localStorage.removeItem('token')
       localStorage.removeItem('must_change_password')
       const portal = localStorage.getItem('portal') === 'admin' ? 'admin' : 'user'
@@ -45,3 +62,15 @@ export const useAuthStore = defineStore('auth', {
     },
   },
 })
+
+function permissionMatches(grant: string, permission: string) {
+  const normalizedGrant = grant.trim()
+  const normalizedPermission = permission.trim()
+  if (!normalizedGrant || !normalizedPermission) return false
+  if (normalizedGrant === '*' || normalizedGrant.toLowerCase() === 'all') return true
+  if (normalizedGrant === normalizedPermission) return true
+  if (normalizedGrant.endsWith('*')) {
+    return normalizedPermission.startsWith(normalizedGrant.slice(0, -1))
+  }
+  return false
+}

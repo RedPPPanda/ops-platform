@@ -3,11 +3,11 @@ package api
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"ops-platform/backend/internal/config"
 	"ops-platform/backend/internal/database"
@@ -19,15 +19,29 @@ import (
 const platformVariableDefinitionSource = "config_file"
 
 var platformVariableConfigMu sync.Mutex
+var platformVariableConfigLastSyncedAt time.Time
 
 type platformVariableConfigPackage struct {
 	Items []PlatformVariableRequest `json:"items"`
 }
 
 func syncPlatformVariableConfigProjection() error {
+	return syncPlatformVariableConfigProjectionWithForce(false)
+}
+
+func forceSyncPlatformVariableConfigProjection() error {
+	return syncPlatformVariableConfigProjectionWithForce(true)
+}
+
+func syncPlatformVariableConfigProjectionWithForce(force bool) error {
 	platformVariableConfigMu.Lock()
 	defer platformVariableConfigMu.Unlock()
-	return syncPlatformVariableConfigProjectionLocked()
+	if !force && time.Since(platformVariableConfigLastSyncedAt) < configProjectionSyncInterval {
+		return nil
+	}
+	err := syncPlatformVariableConfigProjectionLocked()
+	recordConfigProjectionSync("platform_variables", err)
+	return err
 }
 
 func SyncPlatformVariableConfigProjection() error {
@@ -84,11 +98,15 @@ func syncPlatformVariableConfigProjectionLocked() error {
 			if err := tx.Where("variable_id = ?", item.ID).Delete(&models.PlatformVariableSample{}).Error; err != nil {
 				return err
 			}
+			if err := tx.Where("variable_id = ?", item.ID).Delete(&models.PlatformVariableLatestSample{}).Error; err != nil {
+				return err
+			}
 			return tx.Delete(&item).Error
 		}); err != nil {
 			return err
 		}
 	}
+	platformVariableConfigLastSyncedAt = time.Now()
 	return nil
 }
 
@@ -97,32 +115,9 @@ func loadPlatformVariableConfigFiles() ([]PlatformVariableRequest, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return []PlatformVariableRequest{}, nil
-		}
-		return nil, err
-	}
-	items := []PlatformVariableRequest{}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
-		if err != nil {
-			return nil, err
-		}
-		parsed, err := parsePlatformVariableConfigFile(data)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", entry.Name(), err)
-		}
-		items = append(items, parsed...)
-	}
-	sort.SliceStable(items, func(i, j int) bool {
-		return items[i].Key < items[j].Key
-	})
-	return items, nil
+	return loadConfigItemsFromDir(dir, parsePlatformVariableConfigFile, func(item PlatformVariableRequest) string {
+		return item.Key
+	}, nil)
 }
 
 func parsePlatformVariableConfigFile(data []byte) ([]PlatformVariableRequest, error) {
@@ -163,9 +158,44 @@ func upsertPlatformVariableConfigProjection(req PlatformVariableRequest) error {
 	if err == nil {
 		item.ID = existing.ID
 		item.CreatedAt = existing.CreatedAt
+		if platformVariableConfigProjectionEqual(existing, item) {
+			return nil
+		}
 		return database.DB.Save(&item).Error
 	}
 	return database.DB.Create(&item).Error
+}
+
+func platformVariableConfigProjectionEqual(existing models.PlatformVariable, next models.PlatformVariable) bool {
+	return strings.TrimSpace(existing.DefinitionSource) == strings.TrimSpace(next.DefinitionSource) &&
+		strings.TrimSpace(existing.DefinitionKey) == strings.TrimSpace(next.DefinitionKey) &&
+		strings.TrimSpace(existing.Key) == strings.TrimSpace(next.Key) &&
+		strings.TrimSpace(existing.Name) == strings.TrimSpace(next.Name) &&
+		strings.TrimSpace(existing.SourceType) == strings.TrimSpace(next.SourceType) &&
+		strings.TrimSpace(existing.ValueType) == strings.TrimSpace(next.ValueType) &&
+		strings.TrimSpace(existing.ScopeType) == strings.TrimSpace(next.ScopeType) &&
+		uintPointersEqual(existing.DataSourceID, next.DataSourceID) &&
+		uintPointersEqual(existing.MetricTemplateID, next.MetricTemplateID) &&
+		strings.TrimSpace(existing.Unit) == strings.TrimSpace(next.Unit) &&
+		strings.TrimSpace(existing.ManagedBy) == strings.TrimSpace(next.ManagedBy) &&
+		strings.TrimSpace(existing.Category) == strings.TrimSpace(next.Category) &&
+		strings.TrimSpace(existing.Visibility) == strings.TrimSpace(next.Visibility) &&
+		existing.Editable == next.Editable &&
+		reflect.DeepEqual(ensureJSONB(existing.LockFields), ensureJSONB(next.LockFields)) &&
+		reflect.DeepEqual(ensureJSONB(existing.Dimensions), ensureJSONB(next.Dimensions)) &&
+		reflect.DeepEqual(ensureJSONB(existing.Config), ensureJSONB(next.Config)) &&
+		existing.RefreshSeconds == next.RefreshSeconds &&
+		existing.RetentionSeconds == next.RetentionSeconds &&
+		existing.Priority == next.Priority &&
+		existing.Enabled == next.Enabled &&
+		strings.TrimSpace(existing.Description) == strings.TrimSpace(next.Description)
+}
+
+func uintPointersEqual(left *uint, right *uint) bool {
+	if left == nil || right == nil {
+		return left == nil && right == nil
+	}
+	return *left == *right
 }
 
 func mutatePlatformVariableConfigPackage(mutator func([]PlatformVariableRequest) ([]PlatformVariableRequest, error)) ([]PlatformVariableRequest, error) {
@@ -191,22 +221,14 @@ func savePlatformVariableConfigPackage(items []PlatformVariableRequest) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
 	sort.SliceStable(items, func(i, j int) bool {
 		return items[i].Key < items[j].Key
 	})
-	data, err := json.MarshalIndent(items, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	return os.WriteFile(filepath.Join(dir, "variable-patches.json"), data, 0o644)
+	return writeConfigJSONFile(dir, "variable-patches.json", items)
 }
 
 func platformVariableRequestFromModel(variable models.PlatformVariable) PlatformVariableRequest {
-	editable := variable.Editable
+	editable := true
 	return PlatformVariableRequest{
 		Key:               variable.Key,
 		Name:              variable.Name,

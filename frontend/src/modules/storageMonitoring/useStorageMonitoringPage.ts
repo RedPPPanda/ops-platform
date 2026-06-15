@@ -1,0 +1,364 @@
+import { computed, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { getClusters, type ClusterItem } from '../../api/assets'
+import { queryMonitoringInstant, queryMonitoringRange } from '../../api/monitoring'
+import { getMonitoringPanelGroups, type MonitoringPanelGroup, type MonitoringTemplateBlock } from '../../api/metricTemplates'
+import { shortTrendMessage } from './display'
+import {
+  buildTableBlockRows,
+  normalizedTableBlockPageSize,
+  pagedTableBlockRows as getPagedTableBlockRows,
+  tableBlockEmptyText as getTableBlockEmptyText,
+  tableBlockPageSizesOptions as getTableBlockPageSizesOptions,
+  tableBlockTabLabel as getTableBlockTabLabel,
+} from './tableBlocks'
+import {
+  runWithConcurrency,
+  storedNumber,
+  storedString,
+  storeNumber,
+  trendWindow,
+} from './runtime'
+import type {
+  StorageTableBlockRow,
+  StorageTableBlockSort,
+  StorageTrendCard,
+  StorageTrendDefinition,
+  StorageTrendGroup,
+} from './types'
+
+const pageSize = 100
+const storageClusterStorageKey = 'ops.storage_monitoring.cluster_id'
+const storageTrendRangeStorageKey = 'ops.storage_monitoring.trend_range'
+
+export function useStorageMonitoringPage() {
+  const clustersLoading = ref(false)
+  const loading = ref(false)
+  const trendsLoading = ref(false)
+  const selectedClusterID = ref<number>()
+  const trendRange = ref(storedString(storageTrendRangeStorageKey, '1h'))
+  const clusters = ref<ClusterItem[]>([])
+  const storageGroups = ref<StorageTrendGroup[]>([])
+  const trendCards = ref<StorageTrendCard[]>([])
+  const tableBlockRows = ref<Record<string, StorageTableBlockRow[]>>({})
+  const tableBlockLoading = ref<Record<string, boolean>>({})
+  const tableBlockPages = ref<Record<string, number>>({})
+  const tableBlockPageSizes = ref<Record<string, number>>({})
+  const tableBlockSorts = ref<Record<string, StorageTableBlockSort>>({})
+  const activeTableBlockKey = ref('')
+  let requestSeq = 0
+
+  const selectedCluster = computed(() => clusters.value.find((item) => item.id === selectedClusterID.value))
+  const activeGroup = computed(() => storageGroups.value[0])
+  const activeLineBlocks = computed(() => (activeGroup.value?.blocks || []).filter((block) => (block.display_type || block.type) === 'line_chart'))
+  const activeTableBlocks = computed(() => (activeGroup.value?.blocks || []).filter((block) => (block.display_type || block.type) === 'table'))
+  const activeTableBlock = computed(() => activeTableBlocks.value.find((block) => block.key === activeTableBlockKey.value) || activeTableBlocks.value[0])
+  const activeTrendDefinitions = computed<StorageTrendDefinition[]>(() =>
+    activeLineBlocks.value
+      .filter((block) => block.key && block.query)
+      .map((block) => ({
+        key: block.key,
+        title: block.title || block.key,
+        unit: block.unit || '',
+        query: block.query || '',
+        cache_enabled: block.cache_enabled,
+        cache_mode: block.cache_mode,
+        cache_ttl_seconds: block.cache_ttl_seconds,
+        stale_ttl_seconds: block.stale_ttl_seconds,
+      })),
+  )
+  const trendLegend = computed(() => selectedCluster.value?.name || '集群')
+  const storageStatus = computed(() => {
+    if (!selectedClusterID.value) return { text: '未选择', type: 'info' as const }
+    if (!activeGroup.value) return { text: '未启用', type: 'info' as const }
+    const hasError = trendCards.value.some((item) => item.status === 'error') || Object.values(tableBlockLoading.value).some(Boolean)
+    return hasError ? { text: '查询中', type: 'warning' as const } : { text: '已启用', type: 'success' as const }
+  })
+
+  async function loadClusters() {
+    clustersLoading.value = true
+    try {
+      const response = await getClusters({ page: 1, page_size: pageSize })
+      clusters.value = response.items
+      if (!selectedClusterID.value && clusters.value.length) {
+        const storedClusterID = storedNumber(storageClusterStorageKey)
+        selectedClusterID.value = clusters.value.find((item) => item.id === storedClusterID)?.id || clusters.value[0].id
+        storeNumber(storageClusterStorageKey, selectedClusterID.value)
+        await loadStorageData()
+      }
+    } catch {
+      ElMessage.error('加载集群失败')
+    } finally {
+      clustersLoading.value = false
+    }
+  }
+
+  async function loadStorageData() {
+    if (!selectedClusterID.value) {
+      requestSeq += 1
+      storageGroups.value = []
+      trendCards.value = []
+      tableBlockRows.value = {}
+      resetTableBlockPagination()
+      return
+    }
+    const currentSeq = ++requestSeq
+    const clusterID = selectedClusterID.value
+    loading.value = true
+    try {
+      const response = await getMonitoringPanelGroups(clusterID)
+      if (currentSeq !== requestSeq || selectedClusterID.value !== clusterID) return
+      storageGroups.value = normalizeStorageGroups(response.groups || [])
+      trendCards.value = defaultTrendCards('loading')
+      await Promise.all([loadTrends(currentSeq, clusterID), loadTableBlocks(currentSeq, clusterID)])
+    } catch {
+      if (currentSeq === requestSeq) ElMessage.error('加载存储监控失败')
+    } finally {
+      if (currentSeq === requestSeq) loading.value = false
+    }
+  }
+
+  async function loadTrends(currentSeq = requestSeq, clusterID = selectedClusterID.value) {
+    if (!clusterID || !activeGroup.value) {
+      trendCards.value = []
+      return
+    }
+    trendsLoading.value = true
+    const range = trendRange.value
+    const { start, end, step } = trendWindow(range)
+    const definitions = [...activeTrendDefinitions.value]
+    trendCards.value = definitions.map((definition) => ({ ...definition, points: [], status: 'loading', message: '' }))
+    try {
+      const results = await Promise.all(
+        definitions.map(async (definition) => {
+          try {
+            const response = await queryMonitoringRange({
+              cluster_id: clusterID,
+              query: definition.query,
+              start,
+              end,
+              step,
+              unit: definition.unit,
+              cache_enabled: definition.cache_enabled,
+              cache_mode: definition.cache_mode,
+              cache_ttl_seconds: definition.cache_ttl_seconds,
+              stale_ttl_seconds: definition.stale_ttl_seconds,
+            })
+            return {
+              ...definition,
+              points: response.series[0]?.points || [],
+              status: response.status,
+              message: shortTrendMessage(response.message),
+            }
+          } catch {
+            return { ...definition, points: [], status: 'error', message: '趋势查询失败' }
+          }
+        }),
+      )
+      if (currentSeq !== requestSeq || selectedClusterID.value !== clusterID || trendRange.value !== range) return
+      trendCards.value = results
+    } finally {
+      if (currentSeq === requestSeq) trendsLoading.value = false
+    }
+  }
+
+  async function loadTableBlocks(currentSeq = requestSeq, clusterID = selectedClusterID.value) {
+    if (!clusterID || !activeGroup.value) {
+      tableBlockRows.value = {}
+      resetTableBlockPagination()
+      return
+    }
+    const blocks = [...activeTableBlocks.value]
+    if (!blocks.length) return
+    await runWithConcurrency(blocks, 1, (block) => loadTableBlock(block, { silent: block.key !== activeTableBlockKey.value }, currentSeq, clusterID))
+    if (currentSeq !== requestSeq || selectedClusterID.value !== clusterID) return
+    const currentRows = activeTableBlockKey.value ? tableBlockRows.value[activeTableBlockKey.value] : undefined
+    if (currentRows?.length) return
+    const firstBlockWithRows = blocks.find((block) => (tableBlockRows.value[block.key] || []).length > 0)
+    if (firstBlockWithRows) activeTableBlockKey.value = firstBlockWithRows.key
+  }
+
+  async function loadTableBlock(block: MonitoringTemplateBlock, options: { silent?: boolean } = {}, currentSeq = requestSeq, clusterID = selectedClusterID.value) {
+    if (!clusterID || !block.key || (block.display_type || block.type) !== 'table') return []
+    if (!options.silent) tableBlockLoading.value = { ...tableBlockLoading.value, [block.key]: true }
+    try {
+      const entries = await runWithConcurrency(Object.entries(block.queries || {}), 4, async ([key, queryConfig]) => {
+        const query = typeof queryConfig === 'string' ? queryConfig : String(queryConfig?.query || '')
+        if (!query) return [key, []] as const
+        const response = await queryMonitoringInstant({
+          cluster_id: clusterID,
+          query,
+          cache_enabled: block.cache_enabled,
+          cache_mode: block.cache_mode,
+          cache_ttl_seconds: block.cache_ttl_seconds,
+          stale_ttl_seconds: block.stale_ttl_seconds,
+        })
+        return [key, response.samples || []] as const
+      })
+      if (currentSeq !== requestSeq || selectedClusterID.value !== clusterID) return []
+      const rows = buildTableBlockRows(block, Object.fromEntries(entries))
+      tableBlockRows.value = { ...tableBlockRows.value, [block.key]: rows }
+      if (!tableBlockPages.value[block.key]) tableBlockPages.value = { ...tableBlockPages.value, [block.key]: 1 }
+      return rows
+    } catch {
+      if (selectedClusterID.value === clusterID) {
+        tableBlockRows.value = { ...tableBlockRows.value, [block.key]: [] }
+        ElMessage.error(`加载${block.title || block.key}失败`)
+      }
+      return []
+    } finally {
+      if (selectedClusterID.value === clusterID && !options.silent) {
+        tableBlockLoading.value = { ...tableBlockLoading.value, [block.key]: false }
+      }
+    }
+  }
+
+  function handleClusterChange() {
+    if (selectedClusterID.value) storeNumber(storageClusterStorageKey, selectedClusterID.value)
+    resetTableBlockPagination()
+    loadStorageData()
+  }
+
+  function normalizeStorageGroups(groups: MonitoringPanelGroup[]): StorageTrendGroup[] {
+    return groups
+      .filter((group) => group.type === 'storage_panel')
+      .map((group) => ({
+        type: group.type,
+        title: group.title,
+        description: group.description,
+        blocks: normalizeTemplateBlocks(group.blocks || []),
+      }))
+      .filter((group) => group.blocks.length)
+  }
+
+  function normalizeTemplateBlocks(blocks: MonitoringTemplateBlock[]) {
+    return blocks
+      .filter((block) => block.key && (block.type || block.display_type))
+      .map((block) => ({
+        ...block,
+        type: block.type || block.display_type || '',
+        display_type: block.display_type || block.type || '',
+        row_key: Array.isArray(block.row_key) ? block.row_key.map(String) : [],
+        queries: block.queries || {},
+        page_size: Number.isFinite(Number(block.page_size)) && Number(block.page_size) > 0 ? Number(block.page_size) : undefined,
+        page_sizes: Array.isArray(block.page_sizes) ? block.page_sizes.map((item) => Number(item)).filter((item) => Number.isFinite(item) && item > 0) : undefined,
+        columns: (block.columns || [])
+          .map((column) => ({
+            ...column,
+            key: String(column.key || ''),
+            title: String(column.title || column.key || ''),
+            fields: Array.isArray(column.fields) ? column.fields.map(String) : [],
+            numerator: typeof column.numerator === 'string' ? column.numerator : undefined,
+            denominator: typeof column.denominator === 'string' ? column.denominator : undefined,
+            value_map: column.value_map && typeof column.value_map === 'object' ? column.value_map : undefined,
+          }))
+          .filter((column) => column.key),
+      }))
+  }
+
+  function defaultTrendCards(status = 'normal', message = ''): StorageTrendCard[] {
+    return activeTrendDefinitions.value.map((definition) => ({ ...definition, points: [], status, message }))
+  }
+
+  function resetTableBlockPagination() {
+    tableBlockPages.value = {}
+    tableBlockPageSizes.value = {}
+    tableBlockSorts.value = {}
+  }
+
+  function tableBlockPage(block: MonitoringTemplateBlock) {
+    return tableBlockPages.value[block.key] || 1
+  }
+
+  function tableBlockTabLabel(block: MonitoringTemplateBlock) {
+    return getTableBlockTabLabel(block, tableBlockRows.value)
+  }
+
+  function tableBlockEmptyText(block: MonitoringTemplateBlock) {
+    return getTableBlockEmptyText(block, tableBlockLoading.value)
+  }
+
+  function tableBlockPageSize(block: MonitoringTemplateBlock) {
+    return tableBlockPageSizes.value[block.key] || normalizedTableBlockPageSize(block)
+  }
+
+  function tableBlockPageSizesOptions(block: MonitoringTemplateBlock) {
+    return getTableBlockPageSizesOptions(block)
+  }
+
+  function setTableBlockPage(block: MonitoringTemplateBlock, page: number) {
+    tableBlockPages.value = { ...tableBlockPages.value, [block.key]: page }
+  }
+
+  function setTableBlockPageSize(block: MonitoringTemplateBlock, size: number) {
+    tableBlockPageSizes.value = { ...tableBlockPageSizes.value, [block.key]: size }
+    setTableBlockPage(block, 1)
+  }
+
+  function handleTableBlockSort(block: MonitoringTemplateBlock, event: { prop?: string; order?: 'ascending' | 'descending' | null }) {
+    if (!event.prop || !event.order) {
+      const next = { ...tableBlockSorts.value }
+      delete next[block.key]
+      tableBlockSorts.value = next
+    } else {
+      tableBlockSorts.value = { ...tableBlockSorts.value, [block.key]: { prop: event.prop, order: event.order } }
+    }
+    setTableBlockPage(block, 1)
+  }
+
+  function pagedTableBlockRows(block: MonitoringTemplateBlock) {
+    return getPagedTableBlockRows(block, tableBlockRows.value, tableBlockSorts.value, tableBlockPage(block), tableBlockPageSize(block))
+  }
+
+  watch(trendRange, (value) => {
+    if (typeof window !== 'undefined') window.localStorage.setItem(storageTrendRangeStorageKey, value)
+  })
+
+  watch(activeTableBlocks, (blocks) => {
+    if (!blocks.length) {
+      activeTableBlockKey.value = ''
+      return
+    }
+    if (!blocks.some((block) => block.key === activeTableBlockKey.value)) {
+      activeTableBlockKey.value = blocks[0].key
+    }
+  })
+
+  watch(activeTableBlockKey, (key) => {
+    const block = activeTableBlocks.value.find((item) => item.key === key)
+    if (!block || !selectedClusterID.value || tableBlockRows.value[key] !== undefined || tableBlockLoading.value[key]) return
+    loadTableBlock(block)
+  })
+
+  return {
+    activeGroup,
+    activeTableBlock,
+    activeTableBlockKey,
+    activeTableBlocks,
+    clusters,
+    clustersLoading,
+    handleClusterChange,
+    handleTableBlockSort,
+    loadClusters,
+    loadStorageData,
+    loadTableBlock,
+    loading,
+    pagedTableBlockRows,
+    selectedCluster,
+    selectedClusterID,
+    setTableBlockPage,
+    setTableBlockPageSize,
+    storageStatus,
+    tableBlockEmptyText,
+    tableBlockLoading,
+    tableBlockPage,
+    tableBlockPageSize,
+    tableBlockPageSizesOptions,
+    tableBlockRows,
+    tableBlockTabLabel,
+    trendCards,
+    trendLegend,
+    trendRange,
+    trendsLoading,
+  }
+}

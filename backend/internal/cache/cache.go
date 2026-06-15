@@ -110,6 +110,18 @@ func ClusterNodeTableMetricValueKey(clusterID uint, nodeID uint, columnKey strin
 	return fmt.Sprintf("ops:cluster:node-table-metric-value:%d:%d:%s", clusterID, nodeID, columnKey)
 }
 
+func AnalysisDashboardKey(templateKey string, clusterID uint, analysisRange string, signature string) string {
+	return fmt.Sprintf("ops:analysis:dashboard:%s:%d:%s:%s", templateKey, clusterID, analysisRange, signature)
+}
+
+func UserStorageQuotaKey(username string, clusterID uint) string {
+	return fmt.Sprintf("ops:user:storage-quota:%s:%d", username, clusterID)
+}
+
+func UserLoginAuditKey(clusterID uint) string {
+	return fmt.Sprintf("ops:user-login-audit:%d", clusterID)
+}
+
 func MonitoringRangeKey(dataSourceID uint, scope string, queryHash string, start string, end string, step string, unit string) string {
 	return fmt.Sprintf("ops:monitoring:range:%d:%s:%s:%s:%s:%s:%s", dataSourceID, scope, queryHash, start, end, step, unit)
 }

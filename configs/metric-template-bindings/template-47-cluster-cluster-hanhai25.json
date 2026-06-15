@@ -1,0 +1,10 @@
+{
+  "key": "template-47-cluster-cluster-hanhai25",
+  "template_key": "hanhai25-新-exporter-gpfs-监控",
+  "target_type": "cluster",
+  "cluster_code": "hanhai25",
+  "role": "",
+  "selector": {},
+  "priority": 140,
+  "enabled": true
+}

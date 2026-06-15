@@ -7,75 +7,57 @@
       </div>
 
       <el-menu
+        ref="menuRef"
         :default-active="route.path"
+        :default-openeds="defaultOpeneds"
         router
         background-color="#111827"
         text-color="#cbd5e1"
         active-text-color="#ffffff"
       >
-        <el-menu-item index="/dashboard">
-          <el-icon><Monitor /></el-icon>
-          <span>仪表盘</span>
-        </el-menu-item>
-        <el-menu-item index="/assets">
-          <el-icon><Monitor /></el-icon>
-          <span>资产管理</span>
-        </el-menu-item>
-        <el-menu-item index="/monitoring">
-          <el-icon><DataAnalysis /></el-icon>
-          <span>监控</span>
-        </el-menu-item>
-        <el-menu-item index="/jobs">
-          <el-icon><List /></el-icon>
-          <span>作业监控</span>
-        </el-menu-item>
-        <el-menu-item index="/datasources">
-          <el-icon><Connection /></el-icon>
-          <span>数据源</span>
-        </el-menu-item>
-        <el-menu-item index="/metric-templates">
-          <el-icon><Operation /></el-icon>
-          <span>监控模板</span>
-        </el-menu-item>
-        <el-menu-item index="/platform-variables">
-          <el-icon><Share /></el-icon>
-          <span>平台变量</span>
-        </el-menu-item>
-        <el-menu-item index="/alert-rules">
-          <el-icon><Bell /></el-icon>
-          <span>告警规则</span>
-        </el-menu-item>
-        <el-menu-item index="/alert-events">
-          <el-icon><Warning /></el-icon>
-          <span>告警事件</span>
-        </el-menu-item>
-        <el-menu-item index="/security">
-          <el-icon><Lock /></el-icon>
-          <span>权限与安全</span>
-        </el-menu-item>
-        <el-menu-item index="/users">
-          <el-icon><User /></el-icon>
-          <span>用户</span>
-        </el-menu-item>
-        <el-menu-item index="/audit">
-          <el-icon><Tickets /></el-icon>
-          <span>审计日志</span>
-        </el-menu-item>
-        <el-menu-item index="/cache">
-          <el-icon><Coin /></el-icon>
-          <span>缓存观测</span>
-        </el-menu-item>
-        <el-menu-item index="/scheduled-tasks">
-          <el-icon><Timer /></el-icon>
-          <span>调度任务</span>
-        </el-menu-item>
+        <template v-for="item in navigationItems" :key="item.key">
+          <el-sub-menu v-if="item.children?.length" :index="item.key">
+            <template #title>
+              <el-icon><component :is="navigationIcon(item.icon)" /></el-icon>
+              <span>{{ item.title }}</span>
+            </template>
+            <template v-for="child in item.children" :key="child.key">
+              <el-sub-menu v-if="child.children?.length" :index="child.key">
+                <template #title>
+                  <el-icon><component :is="navigationIcon(child.icon)" /></el-icon>
+                  <span>{{ child.title }}</span>
+                </template>
+                <el-menu-item
+                  v-for="grandchild in child.children"
+                  :key="grandchild.key"
+                  :index="grandchild.path || grandchild.key"
+                  :disabled="!grandchild.path"
+                >
+                  <el-icon><component :is="navigationIcon(grandchild.icon)" /></el-icon>
+                  <span>{{ grandchild.title }}</span>
+                </el-menu-item>
+              </el-sub-menu>
+              <el-menu-item v-else :index="child.path || child.key" :disabled="!child.path">
+                <el-icon><component :is="navigationIcon(child.icon)" /></el-icon>
+                <span>{{ child.title }}</span>
+              </el-menu-item>
+            </template>
+          </el-sub-menu>
+          <el-menu-item v-else :index="item.path || item.key" :disabled="!item.path">
+            <el-icon><component :is="navigationIcon(item.icon)" /></el-icon>
+            <span>{{ item.title }}</span>
+          </el-menu-item>
+        </template>
       </el-menu>
     </el-aside>
 
-    <el-container>
+    <el-container class="content-shell">
       <el-header class="header">
         <div class="header-title">运维管理平台</div>
         <div class="user-area">
+          <el-badge :value="unreadMessages" :hidden="unreadMessages <= 0" class="message-badge">
+            <el-button :icon="Message" size="small" @click="router.push('/messages')">消息</el-button>
+          </el-badge>
           <span>{{ authStore.user?.username || 'admin' }}</span>
           <el-button :icon="SwitchButton" size="small" @click="authStore.logout()">退出</el-button>
         </div>
@@ -89,29 +71,115 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted } from 'vue'
-import { useRoute } from 'vue-router'
-import { Bell, Coin, Connection, DataAnalysis, List, Lock, Monitor, Operation, Share, SwitchButton, Tickets, Timer, User, Warning } from '@element-plus/icons-vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { Bell, Coin, Connection, DataAnalysis, FolderOpened, List, Lock, Message, Monitor, Operation, Share, SwitchButton, Tickets, Timer, TrendCharts, User, Warning } from '@element-plus/icons-vue'
+import { getNavigation, type NavigationItem } from '../api/navigation'
 import { useAuthStore } from '../stores/auth'
+import { getMyMessageSummary } from '../api/messages'
 
 const route = useRoute()
+const router = useRouter()
 const authStore = useAuthStore()
+const navigationItems = ref<NavigationItem[]>([])
+const unreadMessages = ref(0)
+const menuRef = ref()
+
+const navigationIconMap = {
+  Bell,
+  Coin,
+  Connection,
+  DataAnalysis,
+  FolderOpened,
+  List,
+  Lock,
+  Message,
+  Monitor,
+  Operation,
+  Share,
+  Tickets,
+  Timer,
+  TrendCharts,
+  User,
+  Warning,
+}
 
 onMounted(() => {
-  authStore.fetchMe().catch(() => {
+  Promise.all([authStore.fetchMe(), authStore.fetchPermissions()]).then(() => {
+    loadNavigation()
+    loadMessageSummary()
+  }).catch(() => {
     authStore.logout()
   })
 })
+
+async function loadNavigation() {
+  try {
+    const response = await getNavigation('admin')
+    navigationItems.value = response.items || []
+    await nextTick()
+    openActiveMenu()
+  } catch {
+    navigationItems.value = []
+  }
+}
+
+async function loadMessageSummary() {
+  if (!authStore.hasPermission('message_read_self')) return
+  try {
+    const response = await getMyMessageSummary()
+    unreadMessages.value = Number(response.unread || 0)
+  } catch {
+    unreadMessages.value = 0
+  }
+}
+
+function navigationIcon(icon?: string) {
+  return navigationIconMap[icon as keyof typeof navigationIconMap] || Operation
+}
+
+const defaultOpeneds = computed(() => activeMenuParents(route.path, navigationItems.value))
+
+watch(() => route.path, () => {
+  nextTick(openActiveMenu)
+})
+
+function openActiveMenu() {
+  for (const key of defaultOpeneds.value) {
+    menuRef.value?.open?.(key)
+  }
+}
+
+function activeMenuParents(path: string, items: NavigationItem[], parents: string[] = []): string[] {
+  for (const item of items) {
+    const currentParents = item.children?.length ? [...parents, item.key] : parents
+    if (item.path === path) return parents
+    const matched = item.children?.length ? activeMenuParents(path, item.children, currentParents) : []
+    if (matched.length) return matched
+  }
+  return []
+}
 </script>
 
 <style scoped>
 .layout {
-  min-height: 100vh;
+  height: 100vh;
+  width: 100%;
+  overflow: hidden;
 }
 
 .aside {
+  height: 100vh;
+  flex: 0 0 220px;
   background: var(--ops-sidebar);
   border-right: 1px solid #1f2937;
+  overflow: hidden;
+}
+
+.content-shell {
+  min-width: 0;
+  height: 100vh;
+  overflow: hidden;
 }
 
 .logo {
@@ -139,6 +207,7 @@ onMounted(() => {
 }
 
 .header {
+  flex: 0 0 60px;
   background: var(--ops-surface);
   border-bottom: 1px solid var(--ops-border);
   display: flex;
@@ -149,33 +218,96 @@ onMounted(() => {
 }
 
 .header-title {
+  min-width: 0;
   color: var(--ops-text);
   font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .user-area {
   display: flex;
   align-items: center;
+  flex: 0 0 auto;
   gap: 12px;
 }
 
+.message-badge {
+  line-height: 1;
+}
+
 .main {
+  height: calc(100vh - 60px);
+  min-width: 0;
+  overflow: auto;
   background: var(--ops-bg);
   padding: 22px;
 }
 
 :deep(.el-menu) {
+  height: calc(100vh - 60px);
+  box-sizing: border-box;
+  overflow-y: auto;
+  overflow-x: hidden;
   border-right: 0;
   padding: 10px;
+  scrollbar-width: none;
+}
+
+:deep(.el-menu::-webkit-scrollbar) {
+  width: 0;
+  height: 0;
 }
 
 :deep(.el-menu-item) {
   height: 42px;
+  line-height: 42px;
   margin: 4px 0;
   border-radius: 7px;
 }
 
+:deep(.el-sub-menu__title) {
+  height: 42px;
+  line-height: 42px;
+  margin: 4px 0;
+  border-radius: 7px;
+}
+
+:deep(.el-sub-menu .el-menu) {
+  height: auto;
+  padding: 0;
+  overflow: visible;
+}
+
+:deep(.el-menu-item span),
+:deep(.el-sub-menu__title span) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 :deep(.el-menu-item.is-active) {
   background: var(--ops-sidebar-active);
+}
+
+@media (max-width: 760px) {
+  .aside {
+    flex-basis: 190px;
+    width: 190px !important;
+  }
+
+  .header {
+    padding: 0 14px;
+  }
+
+  .main {
+    padding: 14px;
+  }
+
+  .user-area > span {
+    display: none;
+  }
 }
 </style>

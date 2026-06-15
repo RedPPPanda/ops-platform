@@ -90,6 +90,86 @@ export interface PlatformVariableReferenceItem {
   description: string
 }
 
+export interface PlatformVariableValueOption {
+  value: string
+  label: string
+  source: string
+  count: number
+  description: string
+}
+
+export interface PlatformVariableDerivedRule {
+  field: string
+  operator: string
+  value: string
+  result: string
+  source: string
+  conditions?: Array<{ field: string; operator: string; value: string }>
+}
+
+export interface PlatformVariableMetadata {
+  variable: PlatformVariableItem
+  value_options: PlatformVariableValueOption[]
+  derived_rules: PlatformVariableDerivedRule[]
+}
+
+export interface PlatformVariableSchemaOption {
+  label: string
+  value: string
+  description?: string
+}
+
+export interface PlatformVariableSchemaDefaults {
+  source_type: string
+  value_type: string
+  managed_by: string
+  visibility: string
+  refresh_seconds: number
+  retention_seconds: number
+  priority: number
+  availability_scope: string
+  availability_visibility: string
+  cache_ttl_seconds: number
+  on_error: string
+}
+
+export interface PlatformVariableFieldSchema {
+  key: string
+  label: string
+  section: string
+  required: boolean
+  validation_level?: string
+  value_type?: string
+  description?: string
+  applies_to?: string[]
+}
+
+export interface PlatformVariableKindSchema {
+  kind: string
+  label: string
+  description?: string
+  source_types?: string[]
+  runtime_types?: string[]
+  required?: string[]
+  fields: PlatformVariableFieldSchema[]
+}
+
+export interface PlatformVariableSchema {
+  source_types: PlatformVariableSchemaOption[]
+  value_types: PlatformVariableSchemaOption[]
+  categories: PlatformVariableSchemaOption[]
+  parameter_kinds: PlatformVariableSchemaOption[]
+  parameter_kind_schemas: PlatformVariableKindSchema[]
+  runtime_types: PlatformVariableSchemaOption[]
+  parameter_roles: PlatformVariableSchemaOption[]
+  availability_scopes: PlatformVariableSchemaOption[]
+  availability_contexts: PlatformVariableSchemaOption[]
+  availability_visibilities: PlatformVariableSchemaOption[]
+  formatters: PlatformVariableSchemaOption[]
+  on_error_strategies: PlatformVariableSchemaOption[]
+  defaults: PlatformVariableSchemaDefaults
+}
+
 export async function getPlatformVariables(params: {
   page: number
   page_size: number
@@ -128,6 +208,14 @@ export async function getPlatformVariableReferences(
   id: number,
 ): Promise<{ items: PlatformVariableReferenceItem[]; total: number }> {
   return request.get(`/api/v1/platform-variables/${id}/references`)
+}
+
+export async function getPlatformVariableMetadata(id: number): Promise<PlatformVariableMetadata> {
+  return request.get(`/api/v1/platform-variables/${id}/metadata`)
+}
+
+export async function getPlatformVariableSchema(): Promise<PlatformVariableSchema> {
+  return request.get('/api/v1/platform-variables/schema')
 }
 
 export async function previewPlatformVariable(

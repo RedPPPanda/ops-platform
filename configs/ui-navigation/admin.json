@@ -1,0 +1,246 @@
+{
+  "portal": "admin",
+  "version": 1,
+  "items": [
+    {
+      "key": "operations",
+      "title": "运维监控",
+      "icon": "DataAnalysis",
+      "order": 20,
+      "enabled": true,
+      "children": [
+        {
+          "key": "assets",
+          "title": "资产管理",
+          "path": "/assets",
+          "icon": "Monitor",
+          "component_key": "Assets",
+          "permissions": ["asset_read_cluster", "asset_read_node"],
+          "order": 10,
+          "enabled": true
+        },
+        {
+          "key": "monitoring",
+          "title": "监控",
+          "path": "/monitoring",
+          "icon": "DataAnalysis",
+          "component_key": "Monitoring",
+          "permissions": ["asset_read_cluster", "monitoring_read_query"],
+          "order": 20,
+          "enabled": true
+        },
+        {
+          "key": "storage_monitoring",
+          "title": "存储监控",
+          "path": "/storage-monitoring",
+          "icon": "FolderOpened",
+          "component_key": "StorageMonitoring",
+          "permissions": ["asset_read_cluster", "monitoring_read_query"],
+          "order": 25,
+          "enabled": true
+        },
+        {
+          "key": "analysis",
+          "title": "数据分析",
+          "path": "/analysis",
+          "icon": "TrendCharts",
+          "component_key": "Analysis",
+          "permissions": ["analysis_read_dashboard", "analysis_read_template"],
+          "order": 30,
+          "enabled": true
+        },
+        {
+          "key": "jobs",
+          "title": "作业监控",
+          "path": "/jobs",
+          "icon": "List",
+          "component_key": "Jobs",
+          "permissions": ["job_read_metrics"],
+          "order": 40,
+          "enabled": true
+        },
+        {
+          "key": "job_history",
+          "title": "作业历史",
+          "path": "/jobs/history",
+          "icon": "Tickets",
+          "component_key": "JobHistory",
+          "permissions": ["job_read_archive_current", "job_read_archive_history"],
+          "order": 50,
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "key": "config",
+      "title": "平台配置",
+      "icon": "Operation",
+      "order": 30,
+      "enabled": true,
+      "children": [
+        {
+          "key": "datasources",
+          "title": "数据源",
+          "path": "/datasources",
+          "icon": "Connection",
+          "component_key": "DataSources",
+          "permissions": ["datasource_read_list"],
+          "order": 10,
+          "enabled": true
+        },
+        {
+          "key": "metric_templates",
+          "title": "监控模板",
+          "path": "/metric-templates",
+          "icon": "Operation",
+          "component_key": "MetricTemplates",
+          "permissions": ["metric_profile_read_list"],
+          "order": 20,
+          "enabled": true
+        },
+        {
+          "key": "platform_variables",
+          "title": "平台变量",
+          "path": "/platform-variables",
+          "icon": "Share",
+          "component_key": "PlatformVariables",
+          "permissions": ["platform_variable_read_list"],
+          "order": 30,
+          "enabled": true
+        },
+        {
+          "key": "scheduled_tasks",
+          "title": "调度任务",
+          "path": "/scheduled-tasks",
+          "icon": "Timer",
+          "component_key": "ScheduledTasks",
+          "permissions": ["system_task_read"],
+          "order": 40,
+          "enabled": true
+        },
+        {
+          "key": "config_projections",
+          "title": "配置投影",
+          "path": "/config-projections",
+          "icon": "Operation",
+          "component_key": "ConfigProjections",
+          "permissions": ["system_config_read_diagnostics"],
+          "order": 45,
+          "enabled": true
+        },
+        {
+          "key": "cache",
+          "title": "缓存观测",
+          "path": "/cache",
+          "icon": "Coin",
+          "component_key": "CacheMonitor",
+          "permissions": ["system_read_cache"],
+          "order": 50,
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "key": "alerts",
+      "title": "告警中心",
+      "icon": "Bell",
+      "order": 40,
+      "enabled": true,
+      "children": [
+        {
+          "key": "alert_rules",
+          "title": "告警规则",
+          "path": "/alert-rules",
+          "icon": "Bell",
+          "component_key": "AlertRules",
+          "permissions": ["alert_rule_read_list"],
+          "order": 10,
+          "enabled": true
+        },
+        {
+          "key": "alert_events",
+          "title": "告警事件",
+          "path": "/alert-events",
+          "icon": "Warning",
+          "component_key": "AlertEvents",
+          "permissions": ["alert_event_read_list"],
+          "order": 20,
+          "enabled": true
+        },
+        {
+          "key": "alert_notifications",
+          "title": "告警通知",
+          "path": "/alert-notifications",
+          "icon": "Message",
+          "component_key": "AlertNotifications",
+          "permissions": [
+            "alert_notification_read_channel",
+            "alert_notification_read_policy",
+            "alert_notification_read_delivery"
+          ],
+          "order": 30,
+          "enabled": true
+        },
+        {
+          "key": "messages",
+          "title": "消息中心",
+          "path": "/messages",
+          "icon": "Message",
+          "component_key": "MessageCenter",
+          "permissions": ["message_read_self"],
+          "order": 40,
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "key": "security",
+      "title": "安全审计",
+      "icon": "Lock",
+      "order": 50,
+      "enabled": true,
+      "children": [
+        {
+          "key": "permissions",
+          "title": "权限与安全",
+          "path": "/security",
+          "icon": "Lock",
+          "component_key": "Security",
+          "permissions": ["role_read_list"],
+          "order": 10,
+          "enabled": true
+        },
+        {
+          "key": "users",
+          "title": "用户",
+          "path": "/users",
+          "icon": "User",
+          "component_key": "Users",
+          "permissions": ["user_read_list"],
+          "order": 20,
+          "enabled": true
+        },
+        {
+          "key": "user_login_audit",
+          "title": "用户登录审计",
+          "path": "/user-login-audit",
+          "icon": "User",
+          "component_key": "UserLoginAudit",
+          "permissions": ["user_login_audit_read"],
+          "order": 25,
+          "enabled": true
+        },
+        {
+          "key": "audit",
+          "title": "审计日志",
+          "path": "/audit",
+          "icon": "Tickets",
+          "component_key": "AuditLogs",
+          "permissions": ["audit_read_log"],
+          "order": 30,
+          "enabled": true
+        }
+      ]
+    }
+  ]
+}

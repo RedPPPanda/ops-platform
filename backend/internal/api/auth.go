@@ -67,7 +67,11 @@ func Login(c *gin.Context) {
 
 	cfg := config.Load()
 
-	token, err := services.GenerateToken(cfg.JWTSecret, user.ID, user.Username, user.Role)
+	tokenVersion := user.TokenVersion
+	if tokenVersion <= 0 {
+		tokenVersion = 1
+	}
+	token, err := services.GenerateToken(cfg.JWTSecret, user.ID, user.Username, user.Role, tokenVersion)
 	if err != nil {
 		writeLoginAudit(c, user.Username, http.StatusInternalServerError, "generate token failed")
 		c.JSON(http.StatusInternalServerError, gin.H{
@@ -157,6 +161,10 @@ func ChangePassword(c *gin.Context) {
 	}
 	user.PasswordHash = hash
 	user.MustChangePassword = false
+	user.TokenVersion++
+	if user.TokenVersion <= 0 {
+		user.TokenVersion = 1
+	}
 	if err := database.DB.Save(&user).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "change password failed"})
 		return

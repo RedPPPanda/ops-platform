@@ -1,0 +1,329 @@
+package router
+
+import (
+	"ops-platform/backend/internal/api"
+	"ops-platform/backend/internal/middleware"
+
+	"github.com/gin-gonic/gin"
+)
+
+func registerDataSourceRoutes(apiV1 *gin.RouterGroup) {
+	dataSourceRoutes := apiV1.Group("/datasources")
+	dataSourceRoutes.Use(middleware.AuthRequired())
+	{
+		dataSourceRoutes.GET(
+			"",
+			middleware.RequirePermission("datasource_read_list"),
+			middleware.Audit("datasource.read", "datasource"),
+			api.ListDataSources,
+		)
+		dataSourceRoutes.GET(
+			"/:id",
+			middleware.RequirePermission("datasource_read_detail"),
+			middleware.Audit("datasource.detail", "datasource"),
+			api.GetDataSource,
+		)
+		dataSourceRoutes.POST(
+			"",
+			middleware.RequirePermission("datasource_write_create"),
+			middleware.Audit("datasource.create", "datasource"),
+			api.CreateDataSource,
+		)
+		dataSourceRoutes.PUT(
+			"/:id",
+			middleware.RequirePermission("datasource_write_update"),
+			middleware.Audit("datasource.update", "datasource"),
+			api.UpdateDataSource,
+		)
+		dataSourceRoutes.DELETE(
+			"/:id",
+			middleware.RequirePermission("datasource_write_delete"),
+			middleware.Audit("datasource.delete", "datasource"),
+			api.DeleteDataSource,
+		)
+		dataSourceRoutes.POST(
+			"/:id/check",
+			middleware.RequirePermission("datasource_write_check"),
+			middleware.Audit("datasource.check", "datasource"),
+			api.CheckDataSource,
+		)
+		dataSourceRoutes.POST(
+			"/:id/sync-status",
+			middleware.RequirePermission("datasource_write_sync"),
+			middleware.Audit("datasource.sync", "datasource"),
+			api.SyncDataSourceStatus,
+		)
+		dataSourceRoutes.POST(
+			"/:id/discover-nodes",
+			middleware.RequirePermission("datasource_write_discover"),
+			middleware.Audit("datasource.discover", "datasource"),
+			api.DiscoverDataSourceNodes,
+		)
+	}
+}
+
+func registerMetricTemplateRoutes(apiV1 *gin.RouterGroup) {
+	metricTemplateRoutes := apiV1.Group("/metric-templates")
+	metricTemplateRoutes.Use(middleware.AuthRequired())
+	{
+		metricTemplateRoutes.GET(
+			"",
+			middleware.RequirePermission("metric_profile_read_list"),
+			middleware.Audit("metric_template.read", "metric_template"),
+			api.ListMetricTemplates,
+		)
+		metricTemplateRoutes.GET(
+			"/monitoring-panels",
+			middleware.RequirePermission("metric_profile_read_list"),
+			middleware.Audit("metric_template.monitoring_panels", "metric_template"),
+			api.ListMonitoringPanelGroups,
+		)
+		metricTemplateRoutes.POST(
+			"/import-monitoring-panels",
+			middleware.RequirePermission("metric_profile_write_create"),
+			middleware.Audit("metric_template.import_monitoring_panels", "metric_template"),
+			api.ImportMonitoringTemplates,
+		)
+		metricTemplateRoutes.POST(
+			"/diagnose",
+			middleware.RequirePermission("metric_profile_read_list"),
+			middleware.Audit("metric_template.diagnose", "metric_template"),
+			api.DiagnoseMetricTemplate,
+		)
+		metricTemplateRoutes.POST(
+			"",
+			middleware.RequirePermission("metric_profile_write_create"),
+			middleware.Audit("metric_template.create", "metric_template"),
+			api.CreateMetricTemplate,
+		)
+		metricTemplateRoutes.PUT(
+			"/:id",
+			middleware.RequirePermission("metric_profile_write_update"),
+			middleware.Audit("metric_template.update", "metric_template"),
+			api.UpdateMetricTemplate,
+		)
+		metricTemplateRoutes.DELETE(
+			"/:id",
+			middleware.RequirePermission("metric_profile_write_delete"),
+			middleware.Audit("metric_template.delete", "metric_template"),
+			api.DeleteMetricTemplate,
+		)
+		metricTemplateRoutes.GET(
+			"/bindings",
+			middleware.RequirePermission("metric_profile_read_list"),
+			middleware.Audit("metric_template_binding.read", "metric_template_binding"),
+			api.ListMetricTemplateBindings,
+		)
+		metricTemplateRoutes.POST(
+			"/bindings",
+			middleware.RequirePermission("metric_profile_write_create"),
+			middleware.Audit("metric_template_binding.create", "metric_template_binding"),
+			api.CreateMetricTemplateBinding,
+		)
+		metricTemplateRoutes.PUT(
+			"/bindings/:id",
+			middleware.RequirePermission("metric_profile_write_update"),
+			middleware.Audit("metric_template_binding.update", "metric_template_binding"),
+			api.UpdateMetricTemplateBinding,
+		)
+		metricTemplateRoutes.DELETE(
+			"/bindings/:id",
+			middleware.RequirePermission("metric_profile_write_delete"),
+			middleware.Audit("metric_template_binding.delete", "metric_template_binding"),
+			api.DeleteMetricTemplateBinding,
+		)
+	}
+}
+
+func registerAlertRuleRoutes(apiV1 *gin.RouterGroup) {
+	alertRuleRoutes := apiV1.Group("/alert-rules")
+	alertRuleRoutes.Use(middleware.AuthRequired())
+	{
+		alertRuleRoutes.GET(
+			"",
+			middleware.RequirePermission("alert_rule_read_list"),
+			middleware.Audit("alert_rule.read", "alert_rule"),
+			api.ListAlertRules,
+		)
+		alertRuleRoutes.POST(
+			"",
+			middleware.RequirePermission("alert_rule_write_create"),
+			middleware.Audit("alert_rule.create", "alert_rule"),
+			api.CreateAlertRule,
+		)
+		alertRuleRoutes.PUT(
+			"/:id",
+			middleware.RequirePermission("alert_rule_write_update"),
+			middleware.Audit("alert_rule.update", "alert_rule"),
+			api.UpdateAlertRule,
+		)
+		alertRuleRoutes.DELETE(
+			"/:id",
+			middleware.RequirePermission("alert_rule_write_delete"),
+			middleware.Audit("alert_rule.delete", "alert_rule"),
+			api.DeleteAlertRule,
+		)
+		alertRuleRoutes.POST(
+			"/evaluate",
+			middleware.RequirePermission("alert_rule_write_evaluate"),
+			middleware.Audit("alert_rule.evaluate", "alert_rule"),
+			api.EvaluateAlertRules,
+		)
+		alertRuleRoutes.GET(
+			"/events",
+			middleware.RequirePermission("alert_event_read_list"),
+			middleware.Audit("alert_event.read", "alert_event"),
+			api.ListAlertEvents,
+		)
+		alertRuleRoutes.GET(
+			"/events/history",
+			middleware.RequirePermission("alert_event_read_history"),
+			middleware.Audit("alert_event_history.read", "alert_event_history"),
+			api.ListAlertEventHistory,
+		)
+		alertRuleRoutes.POST(
+			"/events/:id/ack",
+			middleware.RequirePermission("alert_event_write_ack"),
+			middleware.Audit("alert_event.ack", "alert_event"),
+			api.AcknowledgeAlertEvent,
+		)
+	}
+
+	alertNotificationRoutes := apiV1.Group("/alert-notifications")
+	alertNotificationRoutes.Use(middleware.AuthRequired())
+	{
+		alertNotificationRoutes.GET(
+			"/channels",
+			middleware.RequirePermission("alert_notification_read_channel"),
+			middleware.Audit("alert_notification_channel.read", "alert_notification_channel"),
+			api.ListAlertNotificationChannels,
+		)
+		alertNotificationRoutes.POST(
+			"/channels",
+			middleware.RequirePermission("alert_notification_write_channel"),
+			middleware.Audit("alert_notification_channel.create", "alert_notification_channel"),
+			api.CreateAlertNotificationChannel,
+		)
+		alertNotificationRoutes.PUT(
+			"/channels/:id",
+			middleware.RequirePermission("alert_notification_write_channel"),
+			middleware.Audit("alert_notification_channel.update", "alert_notification_channel"),
+			api.UpdateAlertNotificationChannel,
+		)
+		alertNotificationRoutes.POST(
+			"/channels/:id/test",
+			middleware.RequirePermission("alert_notification_write_channel"),
+			middleware.Audit("alert_notification_channel.test", "alert_notification_channel"),
+			api.TestAlertNotificationChannel,
+		)
+		alertNotificationRoutes.DELETE(
+			"/channels/:id",
+			middleware.RequirePermission("alert_notification_write_channel"),
+			middleware.Audit("alert_notification_channel.delete", "alert_notification_channel"),
+			api.DeleteAlertNotificationChannel,
+		)
+		alertNotificationRoutes.GET(
+			"/policies",
+			middleware.RequirePermission("alert_notification_read_policy"),
+			middleware.Audit("alert_notification_policy.read", "alert_notification_policy"),
+			api.ListAlertNotificationPolicies,
+		)
+		alertNotificationRoutes.POST(
+			"/policies",
+			middleware.RequirePermission("alert_notification_write_policy"),
+			middleware.Audit("alert_notification_policy.create", "alert_notification_policy"),
+			api.CreateAlertNotificationPolicy,
+		)
+		alertNotificationRoutes.PUT(
+			"/policies/:id",
+			middleware.RequirePermission("alert_notification_write_policy"),
+			middleware.Audit("alert_notification_policy.update", "alert_notification_policy"),
+			api.UpdateAlertNotificationPolicy,
+		)
+		alertNotificationRoutes.DELETE(
+			"/policies/:id",
+			middleware.RequirePermission("alert_notification_write_policy"),
+			middleware.Audit("alert_notification_policy.delete", "alert_notification_policy"),
+			api.DeleteAlertNotificationPolicy,
+		)
+		alertNotificationRoutes.GET(
+			"/deliveries",
+			middleware.RequirePermission("alert_notification_read_delivery"),
+			middleware.Audit("alert_notification_delivery.read", "alert_notification_delivery"),
+			api.ListAlertNotificationDeliveries,
+		)
+		alertNotificationRoutes.POST(
+			"/dispatch",
+			middleware.RequirePermission("alert_notification_write_dispatch"),
+			middleware.Audit("alert_notification.dispatch", "alert_notification"),
+			api.DispatchAlertNotifications,
+		)
+	}
+}
+
+func registerPlatformVariableRoutes(apiV1 *gin.RouterGroup) {
+	platformVariableRoutes := apiV1.Group("/platform-variables")
+	platformVariableRoutes.Use(middleware.AuthRequired())
+	{
+		platformVariableRoutes.GET(
+			"",
+			middleware.RequirePermission("platform_variable_read_list"),
+			middleware.Audit("platform_variable.read", "platform_variable"),
+			api.ListPlatformVariables,
+		)
+		platformVariableRoutes.GET(
+			"/schema",
+			middleware.RequirePermission("platform_variable_read_list"),
+			middleware.Audit("platform_variable.schema", "platform_variable"),
+			api.GetPlatformVariableSchema,
+		)
+		platformVariableRoutes.POST(
+			"/preview",
+			middleware.RequirePermission("platform_variable_read_preview"),
+			middleware.Audit("platform_variable.preview", "platform_variable"),
+			api.PreviewPlatformVariable,
+		)
+		platformVariableRoutes.POST(
+			"",
+			middleware.RequirePermission("platform_variable_write_create"),
+			middleware.Audit("platform_variable.create", "platform_variable"),
+			api.CreatePlatformVariable,
+		)
+		platformVariableRoutes.PUT(
+			"/:id",
+			middleware.RequirePermission("platform_variable_write_update"),
+			middleware.Audit("platform_variable.update", "platform_variable"),
+			api.UpdatePlatformVariable,
+		)
+		platformVariableRoutes.DELETE(
+			"/:id",
+			middleware.RequirePermission("platform_variable_write_delete"),
+			middleware.Audit("platform_variable.delete", "platform_variable"),
+			api.DeletePlatformVariable,
+		)
+		platformVariableRoutes.GET(
+			"/:id/references",
+			middleware.RequirePermission("platform_variable_read_reference"),
+			middleware.Audit("platform_variable.references", "platform_variable"),
+			api.ListPlatformVariableReferences,
+		)
+		platformVariableRoutes.GET(
+			"/:id/metadata",
+			middleware.RequirePermission("platform_variable_read_metadata"),
+			middleware.Audit("platform_variable.metadata", "platform_variable"),
+			api.GetPlatformVariableMetadata,
+		)
+		platformVariableRoutes.POST(
+			"/:id/preview",
+			middleware.RequirePermission("platform_variable_read_preview"),
+			middleware.Audit("platform_variable.preview", "platform_variable"),
+			api.PreviewPlatformVariable,
+		)
+		platformVariableRoutes.GET(
+			"/:id/samples",
+			middleware.RequirePermission("platform_variable_read_sample"),
+			middleware.Audit("platform_variable.samples", "platform_variable"),
+			api.ListPlatformVariableSamples,
+		)
+	}
+}

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
@@ -101,10 +102,19 @@ func UpdateUser(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "role not found"})
 		return
 	}
+	nextRole := strings.TrimSpace(req.Role)
+	nextStatus := normalizeUserStatus(req.Status)
+	if err := ensureAdminContinuity(user, nextRole, nextStatus); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 
 	user.Nickname = strings.TrimSpace(req.Nickname)
-	user.Role = strings.TrimSpace(req.Role)
-	user.Status = normalizeUserStatus(req.Status)
+	if user.Role != nextRole || user.Status != nextStatus {
+		user.TokenVersion++
+	}
+	user.Role = nextRole
+	user.Status = nextStatus
 
 	if err := database.DB.Save(&user).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "update user failed"})
@@ -139,6 +149,10 @@ func ResetUserPassword(c *gin.Context) {
 	}
 
 	user.PasswordHash = hash
+	user.TokenVersion++
+	if user.TokenVersion <= 0 {
+		user.TokenVersion = 1
+	}
 	if err := database.DB.Save(&user).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "reset password failed"})
 		return
@@ -156,6 +170,10 @@ func DeleteUser(c *gin.Context) {
 
 	if currentUserID, exists := c.Get("user_id"); exists && currentUserID == user.ID {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "cannot delete current user"})
+		return
+	}
+	if err := ensureAdminContinuity(user, "", "disabled"); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -182,4 +200,23 @@ func normalizeUserStatus(status string) string {
 	default:
 		return "active"
 	}
+}
+
+func ensureAdminContinuity(user models.User, nextRole string, nextStatus string) error {
+	if user.Role != "admin" || user.Status != "active" {
+		return nil
+	}
+	if nextRole == "admin" && nextStatus == "active" {
+		return nil
+	}
+	var count int64
+	if err := database.DB.Model(&models.User{}).
+		Where("id <> ? AND role = ? AND status = ?", user.ID, "admin", "active").
+		Count(&count).Error; err != nil {
+		return err
+	}
+	if count == 0 {
+		return errors.New("at least one active admin user is required")
+	}
+	return nil
 }

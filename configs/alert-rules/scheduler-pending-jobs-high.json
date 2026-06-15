@@ -1,0 +1,17 @@
+{
+  "key": "scheduler-pending-jobs-high",
+  "name": "排队作业数持续偏高",
+  "rule_type": "variable",
+  "variable_key": "scheduler.pending_jobs",
+  "scope_type": "cluster",
+  "cluster_code": "hanhai22",
+  "operator": ">=",
+  "threshold": 100,
+  "for_seconds": 1800,
+  "severity": "warning",
+  "unit": "count",
+  "limit": 10,
+  "priority": 130,
+  "enabled": true,
+  "description": "调度器排队作业数持续大于等于 100 时触发。"
+}

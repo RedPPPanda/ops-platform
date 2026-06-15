@@ -1,0 +1,49 @@
+{
+  "id": 52,
+  "key": "hanhai22-新-exporter-加速卡监控",
+  "name": "hanhai22 新 Exporter 加速卡监控",
+  "type": "gpu_panel",
+  "enabled": true,
+  "config": {
+    "blocks": [
+      {
+        "display_type": "line_chart",
+        "key": "gpu_utilization",
+        "type": "line_chart",
+        "variable_key": "gpu.cluster.usage_percent"
+      },
+      {
+        "display_type": "line_chart",
+        "key": "gpu_memory_usage",
+        "type": "line_chart",
+        "variable_key": "gpu.cluster.memory_usage_percent"
+      },
+      {
+        "display_type": "line_chart",
+        "key": "gpu_temperature",
+        "type": "line_chart",
+        "variable_key": "gpu.cluster.temperature_celsius"
+      },
+      {
+        "display_type": "line_chart",
+        "key": "gpu_power",
+        "type": "line_chart",
+        "variable_key": "gpu.cluster.power_watts"
+      },
+      {
+        "display_type": "line_chart",
+        "key": "gpu_memory_clock",
+        "type": "line_chart",
+        "variable_key": "gpu.cluster.memory_clock_mhz"
+      },
+      {
+        "display_type": "line_chart",
+        "key": "gpu_process_memory",
+        "type": "line_chart",
+        "variable_key": "gpu.cluster.process_memory_bytes"
+      }
+    ],
+    "title": "加速卡监控"
+  },
+  "description": "基于 node_ext GPU 指标展示利用率、显存、温度和功率趋势"
+}

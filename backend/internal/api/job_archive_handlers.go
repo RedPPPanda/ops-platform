@@ -1,0 +1,565 @@
+package api
+
+import (
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/models"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
+const maxJobArchivePageSize = 500
+
+func ListJobArchiveCurrent(c *gin.Context) {
+	page, pageSize, offset := jobArchivePagination(c)
+	scope, ok := resolveJobAccessScope(c, "job_read_archive_current")
+	if !ok {
+		return
+	}
+
+	query := database.DB.Model(&models.JobCurrent{}).Preload("Cluster")
+	query = applyJobArchiveCommonFilters(query, c, scope)
+	query = applyExactFilter(query, "state", c.Query("state"))
+	if raw := strings.TrimSpace(c.Query("active")); raw != "" {
+		query = query.Where("active = ?", raw == "true" || raw == "1")
+	}
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "count job archive current: " + err.Error()})
+		return
+	}
+
+	var items []models.JobCurrent
+	query = applyJobArchiveSort(query, c, "last_seen_at DESC", jobArchiveCurrentSortFields())
+	if err := query.Limit(pageSize).Offset(offset).Find(&items).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "list job archive current: " + err.Error()})
+		return
+	}
+	sanitizeJobArchiveCurrentReasons(items)
+	enrichJobArchiveCurrentRecordTypes(items)
+
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": total, "page": page, "page_size": pageSize})
+}
+
+func ListJobArchiveHistory(c *gin.Context) {
+	page, pageSize, offset := jobArchivePagination(c)
+	scope, ok := resolveJobAccessScope(c, "job_read_archive_history")
+	if !ok {
+		return
+	}
+
+	query := database.DB.Model(&models.JobHistory{}).Preload("Cluster")
+	query = applyJobArchiveCommonFilters(query, c, scope)
+	query = applyExactFilter(query, "final_state", c.Query("final_state"))
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "count job archive history: " + err.Error()})
+		return
+	}
+
+	var items []models.JobHistory
+	query = applyJobArchiveSort(query, c, "last_seen_at DESC", jobArchiveHistorySortFields())
+	if err := query.Limit(pageSize).Offset(offset).Find(&items).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "list job archive history: " + err.Error()})
+		return
+	}
+	sanitizeJobArchiveHistoryReasons(items)
+	normalizeJobArchiveHistoryHealth(items)
+	enrichJobArchiveHistoryRecordTypes(items)
+
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": total, "page": page, "page_size": pageSize})
+}
+
+func ListJobArchiveEvents(c *gin.Context) {
+	page, pageSize, offset := jobArchivePagination(c)
+	scope, ok := resolveJobAccessScope(c, "job_read_archive_event")
+	if !ok {
+		return
+	}
+
+	query := database.DB.Model(&models.JobEvent{}).Preload("Cluster")
+	query = applyJobArchiveEventFilters(query, c, scope)
+	query = applyExactFilter(query, "event_type", c.Query("event_type"))
+	query = applyExactFilter(query, "to_state", c.Query("to_state"))
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "count job archive events: " + err.Error()})
+		return
+	}
+
+	var items []models.JobEvent
+	query = applyJobArchiveSort(query, c, "observed_at DESC", jobArchiveEventSortFields())
+	if err := query.Limit(pageSize).Offset(offset).Find(&items).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "list job archive events: " + err.Error()})
+		return
+	}
+	sanitizeJobArchiveEventReasons(items)
+
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": total, "page": page, "page_size": pageSize})
+}
+
+func ListJobArchiveSamples(c *gin.Context) {
+	scope, ok := resolveJobAccessScope(c, "job_read_archive_sample")
+	if !ok {
+		return
+	}
+	query := database.DB.Model(&models.JobHistorySample{})
+	query = applyJobArchiveCommonFilters(query, c, scope)
+	query = applyJobArchiveTimeRange(query, c, "observed_at")
+	query = applyJobArchiveTerminalSampleBoundary(query, c, scope, "observed_at")
+
+	limit := queryInt(c, "limit", 2000)
+	if limit < 1 {
+		limit = 2000
+	}
+	if limit > 10000 {
+		limit = 10000
+	}
+
+	var items []models.JobHistorySample
+	if err := query.Order("observed_at ASC").Limit(limit).Find(&items).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "list job archive samples: " + err.Error()})
+		return
+	}
+	enrichJobArchiveSampleGPUUsage(items)
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items), "limit": limit})
+}
+
+func ListJobArchiveNodeSamples(c *gin.Context) {
+	scope, ok := resolveJobAccessScope(c, "job_read_archive_node_sample")
+	if !ok {
+		return
+	}
+	query := database.DB.Model(&models.JobNodeHistorySample{})
+	query = applyJobArchiveCommonFilters(query, c, scope)
+	query = applyLikeFilter(query, "node", c.Query("node"))
+	query = applyJobArchiveTimeRange(query, c, "observed_at")
+
+	limit := queryInt(c, "limit", 5000)
+	if limit < 1 {
+		limit = 5000
+	}
+	if limit > 20000 {
+		limit = 20000
+	}
+
+	var items []models.JobNodeHistorySample
+	if err := query.Order("observed_at ASC, node ASC").Limit(limit).Find(&items).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "list job archive node samples: " + err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items), "limit": limit})
+}
+
+type JobArchiveNodeUtilizationResponse struct {
+	ClusterID uint                              `json:"cluster_id"`
+	JobID     string                            `json:"job_id"`
+	Nodes     []string                          `json:"nodes"`
+	From      string                            `json:"from"`
+	To        string                            `json:"to"`
+	Step      string                            `json:"step"`
+	Metrics   []JobArchiveNodeUtilizationMetric `json:"metrics"`
+	Message   string                            `json:"message"`
+}
+
+type JobArchiveNodeUtilizationMetric struct {
+	Key           string                  `json:"key"`
+	Title         string                  `json:"title"`
+	Unit          string                  `json:"unit"`
+	RenderedQuery string                  `json:"rendered_query"`
+	Status        string                  `json:"status"`
+	Message       string                  `json:"message,omitempty"`
+	Series        []MonitoringRangeSeries `json:"series"`
+}
+
+func GetJobArchiveNodeUtilization(c *gin.Context) {
+	clusterID := queryInt(c, "cluster_id", 0)
+	jobID := strings.TrimSpace(c.Query("job_id"))
+	if clusterID <= 0 || jobID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "cluster_id and job_id are required"})
+		return
+	}
+	scope, ok := resolveJobAccessScope(c, "job_read_archive_node_utilization")
+	if !ok {
+		return
+	}
+	if !requireJobOwnershipForScope(c, scope, uint(clusterID), jobID) {
+		return
+	}
+
+	var cluster models.Cluster
+	if err := database.DB.First(&cluster, clusterID).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "cluster not found"})
+		return
+	}
+	dataSource, dataSourceConfig, ok, err := clusterMonitoringDataSource(cluster)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster data source failed"})
+		return
+	}
+	if !ok || dataSource.Type != "prometheus" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "cluster prometheus data source not found"})
+		return
+	}
+
+	from, fromOK := parseArchiveTime(c.Query("from"))
+	to, toOK := parseArchiveTime(c.Query("to"))
+	if !toOK {
+		to = time.Now()
+	}
+	if !fromOK {
+		from = to.Add(-time.Hour)
+	}
+	step := strings.TrimSpace(c.Query("step"))
+	if step == "" {
+		step = archiveNodeUtilizationStep(from, to)
+	}
+
+	nodes := jobArchiveNodesInRange(uint(clusterID), jobID, from, to)
+	nodes = uniqueJobNodeStringsByRelation(nodes, defaultJobMonitoringNodeRelationConfig())
+	response := JobArchiveNodeUtilizationResponse{
+		ClusterID: uint(clusterID),
+		JobID:     jobID,
+		Nodes:     nodes,
+		From:      from.Format(time.RFC3339),
+		To:        to.Format(time.RFC3339),
+		Step:      step,
+		Metrics:   []JobArchiveNodeUtilizationMetric{},
+	}
+	if len(nodes) == 0 {
+		response.Message = "no job nodes found in current range"
+		c.JSON(http.StatusOK, response)
+		return
+	}
+
+	templateConfig, _ := jobMonitoringTemplateConfig(cluster)
+	config := parseJobMetricConfig(dataSourceConfig, templateConfig)
+	rows := make([]JobNodeDetailRow, 0, len(nodes))
+	for _, node := range nodes {
+		rows = append(rows, JobNodeDetailRow{Name: node, Node: models.Node{Hostname: node}})
+	}
+	for _, query := range config.View.NodeDetail.Queries {
+		if !archiveNodeUtilizationQuery(query) {
+			continue
+		}
+		rendered := renderJobNodeDetailQuery(query.Query, cluster.Code, config, jobID, rows)
+		metric := JobArchiveNodeUtilizationMetric{
+			Key:           query.Key,
+			Title:         defaultString(query.Title, query.Key),
+			Unit:          query.Unit,
+			RenderedQuery: rendered,
+			Status:        "normal",
+			Series:        []MonitoringRangeSeries{},
+		}
+		result := MonitoringRangeResponse{Series: []MonitoringRangeSeries{}, Status: "normal"}
+		if err := fillMonitoringRangeResponse(c.Request.Context(), dataSource, rendered, from.Format(time.RFC3339), to.Format(time.RFC3339), step, query.Unit, &result); err != nil {
+			metric.Status = "error"
+			metric.Message = safeMetricErrorMessage(err.Error())
+		} else {
+			metric.Series = result.Series
+			if len(metric.Series) == 0 {
+				metric.Status = "no_data"
+				metric.Message = "暂无节点指标数据"
+			}
+		}
+		response.Metrics = append(response.Metrics, metric)
+	}
+	c.JSON(http.StatusOK, response)
+}
+
+func jobArchivePagination(c *gin.Context) (int, int, int) {
+	page := queryInt(c, "page", 1)
+	if page < 1 {
+		page = 1
+	}
+	pageSize := queryInt(c, "page_size", 50)
+	if pageSize < 1 {
+		pageSize = 50
+	}
+	if pageSize > maxJobArchivePageSize {
+		pageSize = maxJobArchivePageSize
+	}
+	return page, pageSize, (page - 1) * pageSize
+}
+
+func applyJobArchiveCommonFilters(query *gorm.DB, c *gin.Context, scope jobAccessScope) *gorm.DB {
+	if clusterID := queryInt(c, "cluster_id", 0); clusterID > 0 {
+		query = query.Where("cluster_id = ?", clusterID)
+	}
+	query = applyJobIDFilter(query, "job_id", c.Query("job_id"))
+	if username, exact := jobArchiveUserFilter(c, scope); username != "" {
+		if exact {
+			query = query.Where("\"user\" = ?", username)
+		} else {
+			query = applyLikeFilter(query, "\"user\"", username)
+		}
+	}
+	query = applyLikeFilter(query, "partition", c.Query("partition"))
+	return query
+}
+
+func applyJobArchiveEventFilters(query *gorm.DB, c *gin.Context, scope jobAccessScope) *gorm.DB {
+	if clusterID := queryInt(c, "cluster_id", 0); clusterID > 0 {
+		query = query.Where("job_events.cluster_id = ?", clusterID)
+	}
+	query = applyJobIDFilter(query, "job_events.job_id", c.Query("job_id"))
+	username, _ := jobArchiveUserFilter(c, scope)
+	if username != "" {
+		query = query.Where(`(EXISTS (
+			SELECT 1 FROM job_currents
+			WHERE job_currents.cluster_id = job_events.cluster_id
+			  AND job_currents.job_id = job_events.job_id
+			  AND job_currents."user" = ?
+		) OR EXISTS (
+			SELECT 1 FROM job_histories
+			WHERE job_histories.cluster_id = job_events.cluster_id
+			  AND job_histories.job_id = job_events.job_id
+			  AND job_histories."user" = ?
+		) OR EXISTS (
+			SELECT 1 FROM job_history_samples
+			WHERE job_history_samples.cluster_id = job_events.cluster_id
+			  AND job_history_samples.job_id = job_events.job_id
+			  AND job_history_samples."user" = ?
+		) OR EXISTS (
+			SELECT 1 FROM job_node_history_samples
+			WHERE job_node_history_samples.cluster_id = job_events.cluster_id
+			  AND job_node_history_samples.job_id = job_events.job_id
+			  AND job_node_history_samples."user" = ?
+		))`, username, username, username, username)
+	}
+	return query
+}
+
+func jobArchiveUserFilter(c *gin.Context, scope jobAccessScope) (string, bool) {
+	if scope.SelfOnly {
+		return strings.TrimSpace(scope.Username), true
+	}
+	return strings.TrimSpace(c.Query("user")), false
+}
+
+func normalizeJobArchiveHistoryHealth(items []models.JobHistory) {
+	for i := range items {
+		items[i].Health = normalizeTerminalJobHealth(items[i].FinalState, items[i].Health)
+		items[i].Values = syncJobHistoryHealthValues(items[i].Values, items[i].Health)
+	}
+}
+
+func applyJobArchiveSort(query *gorm.DB, c *gin.Context, defaultOrder string, fields map[string]string) *gorm.DB {
+	sortBy := strings.TrimSpace(c.Query("sort_by"))
+	column := fields[sortBy]
+	if column == "" {
+		return query.Order(defaultOrder)
+	}
+	direction := "DESC"
+	switch strings.ToLower(strings.TrimSpace(c.Query("sort_order"))) {
+	case "asc", "ascending":
+		direction = "ASC"
+	case "desc", "descending":
+		direction = "DESC"
+	}
+	return query.Order(column + " " + direction).Order("id DESC")
+}
+
+func jobArchiveCurrentSortFields() map[string]string {
+	return map[string]string{
+		"job_id":            "job_id",
+		"user":              "\"user\"",
+		"job_name":          "job_name",
+		"partition":         "partition",
+		"state":             "state",
+		"health":            "health",
+		"reason":            "reason",
+		"submit_time":       "submit_time",
+		"start_time":        "start_time",
+		"first_observed_at": "first_observed_at",
+		"last_observed_at":  "last_observed_at",
+		"last_seen_at":      "last_seen_at",
+		"active":            "active",
+	}
+}
+
+func jobArchiveHistorySortFields() map[string]string {
+	return map[string]string{
+		"job_id":            "job_id",
+		"user":              "\"user\"",
+		"job_name":          "job_name",
+		"partition":         "partition",
+		"final_state":       "final_state",
+		"health":            "health",
+		"reason":            "reason",
+		"submit_time":       "submit_time",
+		"start_time":        "start_time",
+		"end_observed_at":   "end_observed_at",
+		"first_observed_at": "first_observed_at",
+		"last_seen_at":      "last_seen_at",
+	}
+}
+
+func jobArchiveEventSortFields() map[string]string {
+	return map[string]string{
+		"observed_at": "observed_at",
+		"job_id":      "job_id",
+		"event_type":  "event_type",
+		"from_state":  "from_state",
+		"to_state":    "to_state",
+		"health":      "health",
+		"reason":      "reason",
+		"message":     "message",
+	}
+}
+
+func jobArchiveNodesInRange(clusterID uint, jobID string, from time.Time, to time.Time) []string {
+	var rows []models.JobNodeHistorySample
+	if err := database.DB.
+		Where("cluster_id = ? AND job_id = ? AND observed_at >= ? AND observed_at <= ?", clusterID, jobID, from, to).
+		Order("observed_at ASC").
+		Find(&rows).Error; err != nil {
+		return nil
+	}
+	nodes := make([]string, 0, len(rows))
+	for _, row := range rows {
+		nodes = append(nodes, row.Node)
+	}
+	return uniqueJobNodeStrings(nodes)
+}
+
+func archiveNodeUtilizationQuery(query JobMonitoringNodeDetailQuery) bool {
+	key := strings.TrimSpace(query.Key)
+	if key == "" || strings.TrimSpace(query.Query) == "" {
+		return false
+	}
+	if strings.HasPrefix(key, "job_node_") {
+		return false
+	}
+	return strings.HasPrefix(key, "node_")
+}
+
+func archiveNodeUtilizationStep(from time.Time, to time.Time) string {
+	duration := to.Sub(from)
+	switch {
+	case duration <= 2*time.Hour:
+		return "1m"
+	case duration <= 12*time.Hour:
+		return "5m"
+	case duration <= 48*time.Hour:
+		return "15m"
+	default:
+		return "1h"
+	}
+}
+
+func applyJobArchiveTimeRange(query *gorm.DB, c *gin.Context, field string) *gorm.DB {
+	if from, ok := parseArchiveTime(c.Query("from")); ok {
+		query = query.Where(field+" >= ?", from)
+	}
+	if to, ok := parseArchiveTime(c.Query("to")); ok {
+		query = query.Where(field+" <= ?", to)
+	}
+	return query
+}
+
+func applyJobArchiveTerminalSampleBoundary(query *gorm.DB, c *gin.Context, scope jobAccessScope, field string) *gorm.DB {
+	clusterID := queryInt(c, "cluster_id", 0)
+	jobID := strings.TrimSpace(c.Query("job_id"))
+	if clusterID <= 0 || jobID == "" || strings.ContainsAny(jobID, "%*?") {
+		return query
+	}
+	historyQuery := database.DB.Model(&models.JobHistory{}).
+		Where("cluster_id = ? AND job_id = ?", clusterID, jobID)
+	if scope.SelfOnly {
+		historyQuery = historyQuery.Where("\"user\" = ?", scope.Username)
+	}
+	var history models.JobHistory
+	if err := historyQuery.Limit(1).Find(&history).Error; err != nil || history.ID == 0 || history.EndObservedAt.IsZero() {
+		return query
+	}
+	return query.Where(field+" <= ?", history.EndObservedAt)
+}
+
+func parseArchiveTime(value string) (time.Time, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return time.Time{}, false
+	}
+	if parsed, err := time.Parse(time.RFC3339, value); err == nil {
+		return parsed, true
+	}
+	if parsed, err := time.Parse("2006-01-02 15:04:05", value); err == nil {
+		return parsed, true
+	}
+	if parsed, err := time.Parse("2006-01-02", value); err == nil {
+		return parsed, true
+	}
+	return time.Time{}, false
+}
+
+func enrichJobArchiveSampleGPUUsage(items []models.JobHistorySample) {
+	for index := range items {
+		if items[index].GPUUsagePercent != nil {
+			continue
+		}
+		if value, ok := jsonFloatFromArchiveValues(items[index].Values, "job.gpu_usage_percent", "gpu_usage_percent"); ok {
+			items[index].GPUUsagePercent = &value
+		}
+	}
+}
+
+func jsonFloatFromArchiveValues(values models.JSONB, keys ...string) (float64, bool) {
+	for _, key := range keys {
+		raw, ok := values[key]
+		if !ok {
+			continue
+		}
+		switch value := raw.(type) {
+		case float64:
+			return value, true
+		case int:
+			return float64(value), true
+		case int64:
+			return float64(value), true
+		case string:
+			parsed, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+			if err == nil {
+				return parsed, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func applyExactFilter(query *gorm.DB, field string, value string) *gorm.DB {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return query
+	}
+	return query.Where(field+" = ?", value)
+}
+
+func applyJobIDFilter(query *gorm.DB, field string, value string) *gorm.DB {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return query
+	}
+	if strings.ContainsAny(value, "%*?") {
+		value = strings.ReplaceAll(value, "*", "%")
+		value = strings.ReplaceAll(value, "?", "_")
+		return query.Where(field+" ILIKE ?", value)
+	}
+	return applyExactFilter(query, field, value)
+}
+
+func applyLikeFilter(query *gorm.DB, field string, value string) *gorm.DB {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return query
+	}
+	return query.Where(field+" ILIKE ?", "%"+value+"%")
+}

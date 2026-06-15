@@ -492,7 +492,8 @@ onMounted(loadData)
 }
 
 .search-input {
-  max-width: 260px;
+  width: 260px;
+  max-width: 100%;
 }
 
 .filter-select {
@@ -506,7 +507,10 @@ onMounted(loadData)
 
 .pagination {
   display: flex;
+  align-items: center;
+  flex-wrap: wrap;
   justify-content: flex-end;
+  gap: 6px;
   margin-top: 16px;
 }
 

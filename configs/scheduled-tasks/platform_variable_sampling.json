@@ -27,14 +27,18 @@
       "kind": "sample_table",
       "target": "platform_variable_samples",
       "ttl_seconds": 604800,
-      "cleanup_expired_samples": true,
-      "cleanup_batch_size": 5000
+      "cleanup_expired_samples": false,
+      "cleanup_batch_size": 500,
+      "cleanup_max_batches": 1,
+      "cleanup_max_duration_ms": 2000
     },
     "policy": {
       "max_samples_per_variable": 1000,
       "respect_variable_refresh": true,
-      "cleanup_expired_samples": true,
-      "cleanup_batch_size": 5000
+      "cleanup_expired_samples": false,
+      "cleanup_batch_size": 500,
+      "cleanup_max_batches": 1,
+      "cleanup_max_duration_ms": 2000
     }
   }
 }

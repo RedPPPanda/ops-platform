@@ -82,7 +82,7 @@ async function handleLogin() {
       router.push('/change-password')
       return
     }
-    router.push(portal.value === 'admin' ? '/dashboard' : '/user')
+    router.push(portal.value === 'admin' ? '/monitoring' : '/user')
   } catch (error) {
     ElMessage.error(loginErrorMessage(error))
   } finally {

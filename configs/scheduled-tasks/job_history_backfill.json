@@ -1,0 +1,150 @@
+{
+  "key": "job_history_backfill",
+  "name": "作业历史补采",
+  "type": "job_history_backfill",
+  "enabled": true,
+  "interval_seconds": 300,
+  "config": {
+    "source": {
+      "kind": "prometheus",
+      "data_source_keys": [],
+      "cluster_codes": []
+    },
+    "query": {
+      "mode": "job_history_backfill",
+      "template": ""
+    },
+    "transform": {
+      "mode": "job_history_backfill"
+    },
+    "accounting": {
+      "enabled": false,
+      "selector_labels": [
+        "site",
+        "cluster"
+      ],
+      "info_metric": "cluster_ext_slurm_acct_job_info",
+      "submit_metric": "cluster_ext_slurm_acct_job_submit_timestamp_seconds",
+      "start_metric": "cluster_ext_slurm_acct_job_start_timestamp_seconds",
+      "end_metric": "cluster_ext_slurm_acct_job_end_timestamp_seconds",
+      "elapsed_metric": "cluster_ext_slurm_acct_job_elapsed_seconds",
+      "alloc_cpus_metric": "cluster_ext_slurm_acct_job_alloc_cpus"
+    },
+    "backfill": {
+      "enabled": true,
+      "max_jobs_per_run": 5,
+      "lookback_seconds": 604800,
+      "max_window_seconds": 86400,
+      "step_seconds": 300,
+      "rate_window": "5m",
+      "active_gap_enabled": true,
+      "max_active_gap_jobs_per_run": 10,
+      "active_gap_min_seconds": 900,
+      "active_gap_lookback_seconds": 21600,
+      "job_metrics": [
+        {
+          "key": "cpu",
+          "query": "sum by (job_id) (rate(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\",job_id=\"$job_id\"}[$rate_window]))"
+        },
+        {
+          "key": "memory",
+          "query": "sum by (job_id) (node_ext_slurm_job_memory_rss_bytes{site=\"$cluster\",job_id=\"$job_id\"})"
+        },
+        {
+          "key": "read_bps",
+          "query": "sum by (job_id) (rate(node_ext_slurm_job_read_bytes_total{site=\"$cluster\",job_id=\"$job_id\"}[$rate_window]))"
+        },
+        {
+          "key": "write_bps",
+          "query": "sum by (job_id) (rate(node_ext_slurm_job_write_bytes_total{site=\"$cluster\",job_id=\"$job_id\"}[$rate_window]))"
+        },
+        {
+          "key": "processes",
+          "query": "sum by (job_id) (node_ext_slurm_job_processes{site=\"$cluster\",job_id=\"$job_id\"})"
+        },
+        {
+          "key": "allocated_cpu",
+          "query": "sum by (job_id) (cluster_ext_slurm_job_node_cpus_allocated{site=\"$cluster\",job_id=\"$job_id\"})"
+        },
+        {
+          "key": "allocated_memory",
+          "query": "sum by (job_id) (cluster_ext_slurm_job_node_memory_allocated_bytes{site=\"$cluster\",job_id=\"$job_id\"})"
+        },
+        {
+          "key": "allocated_gpu",
+          "query": "sum by (job_id) (cluster_ext_slurm_job_node_gres_info{site=\"$cluster\",job_id=\"$job_id\",gres=~\"gpu.*\"})"
+        },
+        {
+          "key": "gpu_memory",
+          "query": "sum by (job_id) (node_ext_slurm_job_gpu_memory_used_bytes{site=\"$cluster\",job_id=\"$job_id\"})"
+        },
+        {
+          "key": "gpu_processes",
+          "query": "sum by (job_id) (node_ext_slurm_job_gpu_processes{site=\"$cluster\",job_id=\"$job_id\"})"
+        },
+        {
+          "key": "gpu_usage_percent",
+          "query": "avg by (job_id) (node_ext_slurm_job_gpu_utilization_ratio{site=\"$cluster\",job_id=\"$job_id\"} * 100)"
+        }
+      ],
+      "node_metrics": [
+        {
+          "key": "cpu",
+          "query": "sum by (node) (label_replace(rate(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\",job_id=\"$job_id\"}[$rate_window]), \"node\", \"$1\", \"instance\", \"([^:]+).*\"))"
+        },
+        {
+          "key": "memory",
+          "query": "sum by (node) (label_replace(node_ext_slurm_job_memory_rss_bytes{site=\"$cluster\",job_id=\"$job_id\"}, \"node\", \"$1\", \"instance\", \"([^:]+).*\"))"
+        },
+        {
+          "key": "gpu_memory",
+          "query": "sum by (node) (label_replace(node_ext_slurm_job_gpu_memory_used_bytes{site=\"$cluster\",job_id=\"$job_id\"}, \"node\", \"$1\", \"instance\", \"([^:]+).*\"))"
+        },
+        {
+          "key": "gpu_processes",
+          "query": "sum by (node) (label_replace(node_ext_slurm_job_gpu_processes{site=\"$cluster\",job_id=\"$job_id\"}, \"node\", \"$1\", \"instance\", \"([^:]+).*\"))"
+        },
+        {
+          "key": "allocated_cpu",
+          "query": "max by (node) (cluster_ext_slurm_job_node_cpus_allocated{site=\"$cluster\",job_id=\"$job_id\"})"
+        },
+        {
+          "key": "allocated_memory",
+          "query": "max by (node) (cluster_ext_slurm_job_node_memory_allocated_bytes{site=\"$cluster\",job_id=\"$job_id\"})"
+        },
+        {
+          "key": "allocated_gpu",
+          "query": "sum by (node) (cluster_ext_slurm_job_node_gres_info{site=\"$cluster\",job_id=\"$job_id\",gres=~\"gpu.*\"})"
+        },
+        {
+          "key": "gres",
+          "query": "max by (node,gres) (cluster_ext_slurm_job_node_gres_info{site=\"$cluster\",job_id=\"$job_id\"})"
+        }
+      ]
+    },
+    "sink": {
+      "kind": "database",
+      "target": "job_history_samples",
+      "ttl_seconds": 604800
+    },
+    "policy": {
+      "archive_current": false,
+      "archive_events": false,
+      "archive_history": false,
+      "archive_accounting": false,
+      "archive_missing_as_history": false,
+      "archive_samples": false,
+      "archive_node_samples": false,
+      "run_backfill_inline": false,
+      "missing_history_grace_seconds": 120,
+      "missing_final_state": "ENDED",
+      "cleanup_expired": false,
+      "retention_seconds": 604800,
+      "sample_retention_seconds": 604800,
+      "node_sample_retention_seconds": 604800,
+      "max_jobs_per_cluster": 5000,
+      "cleanup_batch_size": 5000,
+      "max_run_seconds": 900
+    }
+  }
+}

@@ -1,7 +1,7 @@
 <template>
   <div class="metric-chart">
     <div class="metric-chart__header">
-      <div>
+      <div class="metric-chart__title-wrap">
         <div class="metric-chart__title">{{ title }}</div>
         <div class="metric-chart__subtitle">{{ subtitleText }}</div>
       </div>
@@ -12,31 +12,24 @@
       <span>最小 {{ minText }}</span>
       <span>最大 {{ maxText }}</span>
     </div>
-    <div class="metric-chart__body" @mouseleave="hoverIndex = null">
-      <svg v-if="path" viewBox="0 0 360 150" preserveAspectRatio="none" role="img" @mousemove="handleMouseMove">
-        <line x1="34" y1="20" x2="34" y2="124" class="axis" />
-        <line x1="34" y1="124" x2="344" y2="124" class="axis" />
-        <line x1="34" y1="72" x2="344" y2="72" class="grid" />
-        <path :d="areaPath" class="area" />
-        <path :d="path" class="line" />
-        <g v-if="hoverPoint">
-          <line :x1="hoverPoint.x" y1="20" :x2="hoverPoint.x" y2="124" class="cursor-line" />
-          <circle :cx="hoverPoint.x" :cy="hoverPoint.y" r="4" class="cursor-dot" />
-        </g>
-      </svg>
-      <div v-if="hoverPoint && hoverValue" class="metric-chart__tooltip" :style="tooltipStyle">
-        <strong>{{ formatValueWithUnit(hoverValue.value, props.unit || '') }}</strong>
-        <span>{{ new Date(hoverValue.timestamp).toLocaleString() }}</span>
-      </div>
-      <div v-if="!path" class="metric-chart__empty">{{ emptyText }}</div>
+    <div class="metric-chart__body">
+      <div ref="chartRef" class="metric-chart__canvas"></div>
+      <div v-if="!values.length || loading || status === 'error'" class="metric-chart__empty">{{ emptyText }}</div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import * as echarts from 'echarts/core'
+import { LineChart } from 'echarts/charts'
+import { GridComponent, TooltipComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { MonitoringRangePoint } from '../api/monitoring'
 import { formatBytes, formatNumber, formatPercent, formatRate } from '../utils/format'
+import { safeMetricMessage } from '../utils/displayErrors'
+
+echarts.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer])
 
 const props = defineProps<{
   title: string
@@ -48,12 +41,15 @@ const props = defineProps<{
   legend?: string
 }>()
 
-const hoverIndex = ref<number | null>(null)
+const chartRef = ref<HTMLDivElement>()
+let chart: echarts.ECharts | undefined
+let resizeObserver: ResizeObserver | undefined
+let renderFrame = 0
 
 const values = computed(() =>
   props.points
     .map((point) => ({ ...point, value: Number(point.value) }))
-    .filter((point) => Number.isFinite(point.value)),
+    .filter((point) => Number.isFinite(point.value) && Number.isFinite(new Date(point.timestamp).getTime())),
 )
 
 const latest = computed(() => values.value[values.value.length - 1])
@@ -63,7 +59,7 @@ const legendLabel = computed(() => props.legend || props.title)
 const minText = computed(() => (typeof minValue.value === 'number' ? formatValueWithUnit(minValue.value, props.unit || '') : '-'))
 const maxText = computed(() => (typeof maxValue.value === 'number' ? formatValueWithUnit(maxValue.value, props.unit || '') : '-'))
 const subtitleText = computed(() => {
-  if (props.status === 'error') return props.message || '查询失败'
+  if (props.status === 'error') return safeMetricMessage(props.message, '查询失败') || '查询失败'
   if (!latest.value) return '暂无数据'
   return new Date(latest.value.timestamp).toLocaleString()
 })
@@ -74,72 +70,126 @@ const latestText = computed(() => {
 })
 const emptyText = computed(() => {
   if (props.loading) return '加载中'
-  if (props.status === 'error') return props.message || '查询失败'
+  if (props.status === 'error') return safeMetricMessage(props.message, '查询失败') || '查询失败'
   return '暂无数据'
 })
 
-const path = computed(() => {
-  const normalized = normalizedPoints.value
-  if (!normalized.length) return ''
-  return normalized.map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x.toFixed(2)} ${point.y.toFixed(2)}`).join(' ')
-})
+const chartOption = computed(() => ({
+  animation: true,
+  animationDuration: 260,
+  color: ['#2563eb'],
+  tooltip: {
+    trigger: 'axis',
+    confine: true,
+    backgroundColor: 'rgba(15, 23, 42, 0.92)',
+    borderWidth: 0,
+    padding: [8, 10],
+    textStyle: { color: '#f8fafc', fontSize: 12 },
+    axisPointer: {
+      type: 'line',
+      lineStyle: { color: '#94a3b8', width: 1, type: 'dashed' },
+    },
+    valueFormatter: (value: unknown) => formatValueWithUnit(chartValue(value), props.unit || ''),
+  },
+  grid: { left: 48, right: 18, top: 18, bottom: 34 },
+  xAxis: {
+    type: 'time',
+    boundaryGap: false,
+    axisLine: { lineStyle: { color: '#cbd5e1' } },
+    axisTick: { show: false },
+    axisLabel: {
+      color: '#64748b',
+      hideOverlap: true,
+      formatter: (value: number) => new Date(value).toLocaleTimeString(),
+    },
+    splitLine: { show: false },
+  },
+  yAxis: {
+    type: 'value',
+    scale: true,
+    axisLine: { show: false },
+    axisTick: { show: false },
+    axisLabel: {
+      color: '#64748b',
+      formatter: (value: number) => formatAxisValue(value, props.unit || ''),
+    },
+    splitLine: { lineStyle: { color: '#e5eaf2', type: 'dashed' } },
+  },
+  series: [
+    {
+      name: legendLabel.value,
+      type: 'line',
+      data: values.value.map((point) => [new Date(point.timestamp).getTime(), point.value]),
+      smooth: 0.25,
+      showSymbol: false,
+      symbol: 'circle',
+      symbolSize: 6,
+      lineStyle: { width: 2.2, color: '#2563eb' },
+      areaStyle: {
+        color: {
+          type: 'linear',
+          x: 0,
+          y: 0,
+          x2: 0,
+          y2: 1,
+          colorStops: [
+            { offset: 0, color: 'rgba(37, 99, 235, 0.22)' },
+            { offset: 1, color: 'rgba(37, 99, 235, 0.02)' },
+          ],
+        },
+      },
+      emphasis: {
+        focus: 'series',
+        showSymbol: true,
+      },
+    },
+  ],
+}))
 
-const areaPath = computed(() => {
-  const normalized = normalizedPoints.value
-  if (!normalized.length || !path.value) return ''
-  const first = normalized[0]
-  const last = normalized[normalized.length - 1]
-  return `${path.value} L ${last.x.toFixed(2)} 124 L ${first.x.toFixed(2)} 124 Z`
-})
+function renderChart() {
+  if (!chartRef.value) return
+  if (!chartHasSize()) {
+    return
+  }
+  if (!chart) chart = echarts.init(chartRef.value)
+  chart.setOption(chartOption.value, true)
+  if (props.loading) chart.showLoading('default', { text: '加载中' })
+  else chart.hideLoading()
+  nextTick(resizeChart)
+}
 
-const normalizedPoints = computed(() => {
-  const list = values.value
-  if (!list.length) return []
-  const min = Math.min(...list.map((point) => point.value))
-  const max = Math.max(...list.map((point) => point.value))
-  const range = max - min || 1
-  const width = 310
-  const height = 104
-  const left = 34
-  const top = 20
-  const denominator = Math.max(list.length - 1, 1)
+function resizeChart() {
+  if (!chartHasSize()) return
+  chart?.resize()
+}
 
-  return list.map((point, index) => ({
-    x: left + (index / denominator) * width,
-    y: top + (1 - (point.value - min) / range) * height,
-  }))
-})
-const hoverPoint = computed(() => {
-  if (hoverIndex.value === null) return null
-  return normalizedPoints.value[hoverIndex.value] || null
-})
-const hoverValue = computed(() => {
-  if (hoverIndex.value === null) return null
-  return values.value[hoverIndex.value] || null
-})
-const tooltipStyle = computed(() => {
-  if (!hoverPoint.value) return {}
-  const x = Math.min(Math.max((hoverPoint.value.x / 360) * 100, 18), 82)
-  return { left: `${x}%` }
-})
+function chartHasSize() {
+  const element = chartRef.value
+  return !!element && element.clientWidth > 0 && element.clientHeight > 0
+}
 
-function handleMouseMove(event: MouseEvent) {
-  const svg = event.currentTarget as SVGSVGElement
-  const rect = svg.getBoundingClientRect()
-  const ratio = (event.clientX - rect.left) / Math.max(rect.width, 1)
-  const x = ratio * 360
-  const points = normalizedPoints.value
-  if (!points.length) return
-  let nearestIndex = 0
-  let nearestDistance = Number.POSITIVE_INFINITY
-  points.forEach((point, index) => {
-    const distance = Math.abs(point.x - x)
-    if (distance < nearestDistance) {
-      nearestDistance = distance
-      nearestIndex = index
-    }
+function scheduleRender() {
+  if (renderFrame) return
+  renderFrame = window.requestAnimationFrame(() => {
+    renderFrame = 0
+    renderChart()
   })
-  hoverIndex.value = nearestIndex
+}
+
+function chartValue(value: unknown) {
+  if (Array.isArray(value)) {
+    const parsed = Number(value[1])
+    return Number.isFinite(parsed) ? parsed : 0
+  }
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+function formatAxisValue(value: number, unit: string) {
+  if (unit === 'B/s') return formatRate(value)
+  if (unit === 'B') return formatBytes(value)
+  if (unit === '%') return `${formatNumber(value, 0)}%`
+  return formatNumber(value, 1)
 }
 
 function formatValue(value: number) {
@@ -152,6 +202,29 @@ function formatValueWithUnit(value: number, unit: string) {
   if (unit === '%') return formatPercent(value)
   return unit ? `${formatValue(value)} ${unit}` : formatValue(value)
 }
+
+onMounted(() => {
+  nextTick(scheduleRender)
+  if (chartRef.value) {
+    resizeObserver = new ResizeObserver(() => {
+      if (!chart) scheduleRender()
+      else resizeChart()
+    })
+    resizeObserver.observe(chartRef.value)
+  }
+  window.addEventListener('resize', resizeChart)
+})
+
+onBeforeUnmount(() => {
+  if (renderFrame) window.cancelAnimationFrame(renderFrame)
+  resizeObserver?.disconnect()
+  window.removeEventListener('resize', resizeChart)
+  chart?.dispose()
+  chart = undefined
+})
+
+watch(chartOption, scheduleRender, { deep: true })
+watch(() => props.loading, scheduleRender)
 </script>
 
 <style scoped>
@@ -168,9 +241,13 @@ function formatValueWithUnit(value: number, unit: string) {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px;
+  padding: 14px 14px 12px;
   border-bottom: 1px solid var(--ops-border);
   background: var(--ops-surface-muted);
+}
+
+.metric-chart__title-wrap {
+  min-width: 0;
 }
 
 .metric-chart__title {
@@ -195,49 +272,13 @@ function formatValueWithUnit(value: number, unit: string) {
 
 .metric-chart__body {
   position: relative;
-  height: 170px;
-  padding: 10px 12px 12px;
+  height: 190px;
+  padding: 8px 10px 10px;
 }
 
-.metric-chart svg {
-  display: block;
+.metric-chart__canvas {
   width: 100%;
   height: 100%;
-}
-
-.axis {
-  stroke: #cbd5e1;
-  stroke-width: 1;
-}
-
-.grid {
-  stroke: #e5eaf2;
-  stroke-width: 1;
-  stroke-dasharray: 5 5;
-}
-
-.area {
-  fill: rgba(31, 111, 235, 0.12);
-}
-
-.line {
-  fill: none;
-  stroke: var(--ops-primary);
-  stroke-width: 2.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.cursor-line {
-  stroke: #94a3b8;
-  stroke-width: 1;
-  stroke-dasharray: 4 4;
-}
-
-.cursor-dot {
-  fill: var(--ops-surface);
-  stroke: var(--ops-primary);
-  stroke-width: 2;
 }
 
 .metric-chart__legend {
@@ -253,51 +294,24 @@ function formatValueWithUnit(value: number, unit: string) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-width: 0;
 }
 
 .metric-chart__legend i {
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   border-radius: 999px;
-  background: var(--ops-primary);
-}
-
-.metric-chart__tooltip {
-  position: absolute;
-  top: 12px;
-  z-index: 1;
-  min-width: 150px;
-  transform: translateX(-50%);
-  border: 1px solid var(--ops-border-strong);
-  border-radius: var(--ops-radius);
-  padding: 8px 10px;
-  background: rgba(255, 255, 255, 0.96);
-  box-shadow: var(--ops-shadow);
-  pointer-events: none;
-}
-
-.metric-chart__tooltip strong,
-.metric-chart__tooltip span {
-  display: block;
-}
-
-.metric-chart__tooltip strong {
-  color: var(--ops-text);
-  font-size: 13px;
-}
-
-.metric-chart__tooltip span {
-  margin-top: 4px;
-  color: var(--ops-text-muted);
-  font-size: 12px;
+  background: #2563eb;
 }
 
 .metric-chart__empty {
-  display: grid;
-  height: 100%;
-  place-items: center;
+  position: absolute;
+  inset: 8px 10px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   color: var(--ops-text-muted);
   font-size: 13px;
+  pointer-events: none;
+  background: rgba(255, 255, 255, 0.72);
 }
 </style>

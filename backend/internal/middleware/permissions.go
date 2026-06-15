@@ -30,6 +30,34 @@ func RequirePermission(permission string) gin.HandlerFunc {
 	}
 }
 
+func RequireAnyPermission(permissions ...string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		roleValue, exists := c.Get("role")
+		if !exists {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "missing user role"})
+			c.Abort()
+			return
+		}
+
+		role, ok := roleValue.(string)
+		if !ok {
+			c.JSON(http.StatusForbidden, gin.H{"error": "permission denied"})
+			c.Abort()
+			return
+		}
+
+		for _, permission := range permissions {
+			if roleHasPermission(role, permission) {
+				c.Next()
+				return
+			}
+		}
+
+		c.JSON(http.StatusForbidden, gin.H{"error": "permission denied"})
+		c.Abort()
+	}
+}
+
 func roleHasPermission(role string, permission string) bool {
 	if database.DB == nil {
 		return services.HasPermission(role, permission)
@@ -37,7 +65,7 @@ func roleHasPermission(role string, permission string) bool {
 
 	var roleModel models.Role
 	if err := database.DB.Where("name = ? AND status = ?", role, "active").First(&roleModel).Error; err != nil {
-		return services.HasPermission(role, permission)
+		return false
 	}
 
 	var permissions []models.RolePermission

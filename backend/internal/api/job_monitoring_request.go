@@ -9,12 +9,17 @@ import (
 
 func parseJobMonitoringRequest(c *gin.Context, config jobMetricConfig) (jobMonitoringRequest, error) {
 	req := jobMonitoringRequest{
+		JobID:     strings.TrimSpace(c.Query("job_id")),
 		User:      strings.TrimSpace(c.Query("user")),
 		Node:      strings.TrimSpace(c.Query("node")),
+		State:     strings.TrimSpace(c.Query("state")),
 		SortBy:    strings.TrimSpace(c.Query("sort")),
 		SortOrder: strings.ToLower(strings.TrimSpace(c.Query("sort_order"))),
 		Page:      queryInt(c, "page", 1),
 		PageSize:  queryInt(c, "page_size", queryInt(c, "limit", 50)),
+	}
+	if err := validateJobMonitoringFilterValue("job_id", req.JobID); err != nil {
+		return req, err
 	}
 	if err := validateJobMonitoringFilterValue("user", req.User); err != nil {
 		return req, err
@@ -22,8 +27,11 @@ func parseJobMonitoringRequest(c *gin.Context, config jobMetricConfig) (jobMonit
 	if err := validateJobMonitoringFilterValue("node", req.Node); err != nil {
 		return req, err
 	}
+	if err := validateJobMonitoringStateFilter(req.State, config); err != nil {
+		return req, err
+	}
 	if req.SortBy == "" {
-		req.SortBy = defaultJobMonitoringSort(config)
+		req.SortBy = configuredJobMonitoringDefaultSort(config)
 	}
 	if !jobMonitoringAllowedSorts(config)[req.SortBy] {
 		return req, fmt.Errorf("unsupported job monitoring sort: %s", req.SortBy)
@@ -43,6 +51,118 @@ func parseJobMonitoringRequest(c *gin.Context, config jobMetricConfig) (jobMonit
 	return req, nil
 }
 
+func validateJobMonitoringStateFilter(value string, config jobMetricConfig) error {
+	value = strings.ToUpper(strings.TrimSpace(value))
+	if value == "" {
+		return nil
+	}
+	if jobMonitoringAttentionFilterKey(config) == strings.ToLower(value) {
+		return nil
+	}
+	if _, ok := jobMonitoringStateFilterGroups()[value]; ok {
+		return nil
+	}
+	if len(config.ValidJobStates) == 0 {
+		return validateJobMonitoringFilterValue("state", value)
+	}
+	if _, ok := config.ValidJobStates[value]; !ok {
+		return fmt.Errorf("unsupported job monitoring state: %s", value)
+	}
+	return nil
+}
+
+func jobMonitoringStateFilterGroups() map[string]map[string]struct{} {
+	return map[string]map[string]struct{}{
+		"RUNNING": {
+			"RUNNING": {},
+		},
+		"PENDING": {
+			"PENDING": {},
+		},
+		"CONFIGURING": {
+			"CONFIGURING": {},
+			"RESIZING":    {},
+			"SIGNALING":   {},
+			"STAGE_OUT":   {},
+		},
+		"COMPLETING": {
+			"COMPLETING": {},
+		},
+		"SUSPENDED": {
+			"SUSPENDED": {},
+			"STOPPED":   {},
+		},
+		"FAILED": {
+			"BOOT_FAIL":     {},
+			"CANCELLED":     {},
+			"DEADLINE":      {},
+			"FAILED":        {},
+			"NODE_FAIL":     {},
+			"OUT_OF_MEMORY": {},
+			"PREEMPTED":     {},
+			"REVOKED":       {},
+			"SPECIAL_EXIT":  {},
+			"TIMEOUT":       {},
+		},
+	}
+}
+
+func jobMonitoringStateFilterMatches(state string, filter string) bool {
+	filter = strings.ToUpper(strings.TrimSpace(filter))
+	if filter == "" {
+		return true
+	}
+	state = strings.ToUpper(strings.TrimSpace(state))
+	if state == "" {
+		return false
+	}
+	if group, ok := jobMonitoringStateFilterGroups()[filter]; ok {
+		_, ok := group[state]
+		return ok
+	}
+	return state == filter
+}
+
+func jobMonitoringItemFilterMatches(item JobMonitoringItem, filter string, config jobMetricConfig) bool {
+	filter = strings.ToLower(strings.TrimSpace(filter))
+	if filter == "" {
+		return true
+	}
+	if filter == jobMonitoringAttentionFilterKey(config) {
+		return jobMonitoringAttentionFilterMatches(item, config.View.AttentionFilter)
+	}
+	return jobMonitoringStateFilterMatches(item.State, filter)
+}
+
+func jobMonitoringAttentionFilterKey(config jobMetricConfig) string {
+	key := strings.ToLower(strings.TrimSpace(config.View.AttentionFilter.Key))
+	if key == "" {
+		return "attention"
+	}
+	return key
+}
+
+func jobMonitoringAttentionFilterMatches(item JobMonitoringItem, filter JobMonitoringAttentionFilter) bool {
+	state := strings.ToUpper(strings.TrimSpace(item.State))
+	for _, group := range filter.StateGroups {
+		if jobMonitoringStateFilterMatches(state, group) {
+			return true
+		}
+	}
+	for _, candidate := range filter.States {
+		if strings.EqualFold(state, strings.TrimSpace(candidate)) {
+			return true
+		}
+	}
+	health := strings.ToLower(strings.TrimSpace(item.Health))
+	for _, candidate := range filter.HealthValues {
+		if strings.EqualFold(health, strings.TrimSpace(candidate)) {
+			return true
+		}
+	}
+	return false
+}
+
 func validateJobMonitoringFilterValue(name string, value string) error {
 	if len(value) > 128 {
 		return fmt.Errorf("%s filter is too long", name)
@@ -55,37 +175,17 @@ func validateJobMonitoringFilterValue(name string, value string) error {
 	return nil
 }
 
-func defaultJobMonitoringSort(config jobMetricConfig) string {
+func configuredJobMonitoringDefaultSort(config jobMetricConfig) string {
 	for _, item := range config.View.SortOptions {
 		if strings.TrimSpace(item.Value) != "" {
 			return item.Value
 		}
 	}
-	return "cpu"
+	return ""
 }
 
 func jobMonitoringAllowedSorts(config jobMetricConfig) map[string]bool {
-	allowed := map[string]bool{
-		"cpu":                true,
-		"cpu_usage":          true,
-		"allocated_cpu":      true,
-		"memory":             true,
-		"allocated_memory":   true,
-		"read":               true,
-		"write":              true,
-		"io":                 true,
-		"processes":          true,
-		"allocated_gpu":      true,
-		"gpu_memory":         true,
-		"gpu_processes":      true,
-		"gpu_usage":          true,
-		"submit_time":        true,
-		"start_time":         true,
-		"elapsed_seconds":    true,
-		"queue_seconds":      true,
-		"time_limit_seconds": true,
-		"time_left_seconds":  true,
-	}
+	allowed := map[string]bool{}
 	for key := range config.Fields {
 		allowed[key] = true
 	}

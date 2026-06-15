@@ -4,11 +4,13 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"os"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 	"ops-platform/backend/internal/config"
 	"ops-platform/backend/internal/models"
 	"ops-platform/backend/internal/services"
@@ -18,7 +20,9 @@ var DB *gorm.DB
 var RDB *redis.Client
 
 func InitPostgres(cfg *config.Config) error {
-	db, err := gorm.Open(postgres.Open(cfg.PostgresDSN), &gorm.Config{})
+	db, err := gorm.Open(postgres.Open(cfg.PostgresDSN), &gorm.Config{
+		Logger: buildGormLogger(),
+	})
 	if err != nil {
 		return err
 	}
@@ -49,6 +53,19 @@ func InitPostgres(cfg *config.Config) error {
 	return nil
 }
 
+func buildGormLogger() logger.Interface {
+	return logger.New(
+		log.New(os.Stdout, "\r\n", log.LstdFlags),
+		logger.Config{
+			SlowThreshold:             2 * time.Second,
+			LogLevel:                  logger.Warn,
+			IgnoreRecordNotFoundError: true,
+			ParameterizedQueries:      true,
+			Colorful:                  true,
+		},
+	)
+}
+
 func InitRedis(cfg *config.Config) error {
 	RDB = redis.NewClient(&redis.Options{
 		Addr:     cfg.RedisAddr,
@@ -62,6 +79,7 @@ func InitRedis(cfg *config.Config) error {
 func migrateSchema() error {
 	if err := DB.AutoMigrate(
 		&models.User{},
+		&models.UserMessage{},
 		&models.Role{},
 		&models.RolePermission{},
 		&models.AuditLog{},
@@ -70,23 +88,80 @@ func migrateSchema() error {
 		&models.DataSource{},
 		&models.DataSourceCluster{},
 		&models.ScheduledTaskState{},
+		&models.ConfigProjectionState{},
+		&models.ConfigProjectionSyncEvent{},
 		&models.MetricTemplate{},
 		&models.MetricTemplateBinding{},
 		&models.AlertRule{},
 		&models.PlatformVariable{},
 		&models.PlatformVariableSample{},
+		&models.PlatformVariableLatestSample{},
 		&models.AlertRuleState{},
 		&models.AlertEvent{},
+		&models.AlertEventHistory{},
+		&models.AlertNotificationChannel{},
+		&models.AlertNotificationPolicy{},
+		&models.AlertNotificationDelivery{},
+		&models.JobCurrent{},
+		&models.JobEvent{},
+		&models.JobHistory{},
+		&models.JobHistorySample{},
+		&models.JobNodeHistorySample{},
+		&models.StorageQuotaSample{},
+		&models.UserLoginSnapshot{},
+		&models.UserLoginSession{},
 	); err != nil {
 		return err
 	}
 
-	return ensurePlatformVariableSampleIndexes()
+	if err := ensurePlatformVariableSampleIndexes(); err != nil {
+		return err
+	}
+	if err := ensureUserTokenVersions(); err != nil {
+		return err
+	}
+	if err := ensureUserMessageIndexes(); err != nil {
+		return err
+	}
+	if err := ensureJobArchiveIndexes(); err != nil {
+		return err
+	}
+	if err := ensureConfigProjectionIndexes(); err != nil {
+		return err
+	}
+	return ensureAlertNotificationDeliveryTestSupport()
+}
+
+func ensureConfigProjectionIndexes() error {
+	statements := []string{
+		`CREATE INDEX IF NOT EXISTS idx_config_projection_sync_events_key_created ON config_projection_sync_events (key, created_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_config_projection_sync_events_status_created ON config_projection_sync_events (status, created_at DESC)`,
+	}
+	for _, statement := range statements {
+		if err := DB.Exec(statement).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func ensureUserMessageIndexes() error {
+	statements := []string{
+		`CREATE INDEX IF NOT EXISTS idx_user_messages_recipient_status_created ON user_messages (recipient_id, status, created_at DESC)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_user_messages_recipient_source_key ON user_messages (recipient_id, source_key) WHERE source_key <> ''`,
+	}
+	for _, statement := range statements {
+		if err := DB.Exec(statement).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func ensurePlatformVariableSampleIndexes() error {
 	statements := []string{
 		`CREATE INDEX IF NOT EXISTS idx_platform_variable_samples_variable_observed_at ON platform_variable_samples (variable_id, observed_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_platform_variable_samples_metric_window ON platform_variable_samples (variable_id, cluster_id, subject_type, observed_at DESC, subject_key) INCLUDE (value_number) WHERE value_number IS NOT NULL`,
 		`CREATE INDEX IF NOT EXISTS idx_platform_variable_samples_expires_at ON platform_variable_samples (expires_at) WHERE expires_at IS NOT NULL`,
 	}
 	for _, statement := range statements {
@@ -95,6 +170,43 @@ func ensurePlatformVariableSampleIndexes() error {
 		}
 	}
 	return nil
+}
+
+func ensureJobArchiveIndexes() error {
+	statements := []string{
+		`CREATE INDEX IF NOT EXISTS idx_job_history_samples_cluster_job_user_time ON job_history_samples (cluster_id, job_id, "user", observed_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_job_node_history_samples_cluster_job_user_time ON job_node_history_samples (cluster_id, job_id, "user", observed_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_job_events_cluster_job_time ON job_events (cluster_id, job_id, observed_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_job_currents_cluster_job_user ON job_currents (cluster_id, job_id, "user")`,
+		`CREATE INDEX IF NOT EXISTS idx_job_histories_cluster_job_user ON job_histories (cluster_id, job_id, "user")`,
+	}
+	for _, statement := range statements {
+		if err := DB.Exec(statement).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func ensureAlertNotificationDeliveryTestSupport() error {
+	statements := []string{
+		`ALTER TABLE alert_notification_deliveries DROP CONSTRAINT IF EXISTS fk_alert_notification_deliveries_alert_event`,
+		`ALTER TABLE alert_notification_deliveries DROP CONSTRAINT IF EXISTS fk_alert_notification_deliveries_alert_rule`,
+		`ALTER TABLE alert_notification_deliveries DROP CONSTRAINT IF EXISTS fk_alert_notification_deliveries_policy`,
+		`ALTER TABLE alert_notification_deliveries ALTER COLUMN alert_event_id DROP NOT NULL`,
+		`ALTER TABLE alert_notification_deliveries ALTER COLUMN alert_rule_id DROP NOT NULL`,
+		`ALTER TABLE alert_notification_deliveries ALTER COLUMN policy_id DROP NOT NULL`,
+	}
+	for _, statement := range statements {
+		if err := DB.Exec(statement).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func ensureUserTokenVersions() error {
+	return DB.Exec("UPDATE users SET token_version = 1 WHERE token_version IS NULL OR token_version <= 0").Error
 }
 
 func cleanupLegacyDatabaseArtifacts() error {

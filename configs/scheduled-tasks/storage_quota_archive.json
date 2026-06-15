@@ -1,0 +1,38 @@
+{
+  "key": "storage_quota_archive",
+  "name": "存储配额归档",
+  "type": "storage_quota_archive",
+  "enabled": true,
+  "interval_seconds": 300,
+  "config": {
+    "source": {
+      "kind": "prometheus",
+      "data_source_keys": [],
+      "cluster_codes": []
+    },
+    "query": {
+      "mode": "storage_quota_archive",
+      "info_metric": "cluster_ext_gpfs_api_quota_info",
+      "block_usage_metric": "cluster_ext_gpfs_api_quota_block_usage_bytes",
+      "block_quota_metric": "cluster_ext_gpfs_api_quota_block_quota_bytes",
+      "block_limit_metric": "cluster_ext_gpfs_api_quota_block_limit_bytes",
+      "files_usage_metric": "cluster_ext_gpfs_api_quota_files_usage",
+      "files_quota_metric": "cluster_ext_gpfs_api_quota_files_quota",
+      "files_limit_metric": "cluster_ext_gpfs_api_quota_files_limit"
+    },
+    "transform": {
+      "mode": "quota_table"
+    },
+    "sink": {
+      "kind": "database",
+      "target": "storage_quota_samples",
+      "ttl_seconds": 604800,
+      "cache_ttl_seconds": 600
+    },
+    "policy": {
+      "cleanup_expired": true,
+      "retention_seconds": 604800,
+      "cleanup_batch_size": 5000
+    }
+  }
+}

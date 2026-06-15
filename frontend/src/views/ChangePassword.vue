@@ -69,7 +69,7 @@ async function handleSubmit() {
     localStorage.setItem('must_change_password', 'false')
     ElMessage.success('密码已更新')
     const portal = localStorage.getItem('portal') === 'admin' ? 'admin' : 'user'
-    router.push(portal === 'admin' ? '/dashboard' : '/user')
+    router.push(portal === 'admin' ? '/monitoring' : '/user')
   } catch (error) {
     const value = error as { response?: { data?: { error?: string } } }
     ElMessage.error(value.response?.data?.error || '修改密码失败')

@@ -8,7 +8,11 @@
   "description": "Main Prometheus data source for HPC clusters.",
   "config": {
     "cluster_label": "cluster",
-    "instance_label": "instance"
+    "instance_label": "instance",
+    "job_monitoring": {
+      "cache_ttl_seconds": 180
+    },
+    "status_query": "node_ext_exporter_collector_up{site=\"$cluster\",collector=\"system\"}"
   },
   "cluster_codes": [
     "hanhai20",

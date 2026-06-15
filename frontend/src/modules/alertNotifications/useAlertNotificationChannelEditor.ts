@@ -1,0 +1,295 @@
+import type { Ref } from 'vue'
+import { reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import {
+  createAlertNotificationChannel,
+  deleteAlertNotificationChannel,
+  testAlertNotificationChannel,
+  updateAlertNotificationChannel,
+  type AlertNotificationChannelItem,
+  type AlertNotificationChannelPayload,
+} from '../../api/alertNotifications'
+import {
+  alertNotificationTemplateLooksLikeJSON,
+  configListText,
+  csvList,
+  defaultChannelContext,
+  errorMessage,
+  parseJSONObject,
+  platformTargetTypeText,
+  prettyJSON,
+} from './display'
+
+export interface AlertNotificationChannelConfigForm {
+  action_url: string
+  category: string
+  content_type: string
+  from: string
+  method: string
+  password: string
+  security: string
+  smtp_host: string
+  smtp_port: number
+  subject: string
+  target_type: string
+  template: string
+  timeout_seconds: number
+  url: string
+  username: string
+}
+
+interface AlertNotificationChannelEditorOptions {
+  deliveryPage: Ref<number>
+  loadAll: () => Promise<void>
+  loadDeliveries: () => Promise<void>
+}
+
+export function useAlertNotificationChannelEditor(options: AlertNotificationChannelEditorOptions) {
+  const savingChannel = ref(false)
+  const testingChannelId = ref<number | null>(null)
+  const channelDialogVisible = ref(false)
+  const editingChannel = ref<AlertNotificationChannelItem | null>(null)
+  const channelHeadersText = ref('{}')
+  const channelContextText = ref('{}')
+  const channelToText = ref('')
+  const channelCcText = ref('')
+  const channelUsernamesText = ref('')
+  const channelRolesText = ref('')
+  const channelUserLabelKeysText = ref('')
+
+  const channelForm = reactive<AlertNotificationChannelPayload>({
+    key: '',
+    name: '',
+    type: 'webhook',
+    enabled: false,
+    config: {},
+    description: '',
+  })
+
+  const channelConfig = reactive<AlertNotificationChannelConfigForm>({
+    url: '',
+    method: 'POST',
+    content_type: 'application/json',
+    timeout_seconds: 5,
+    template: '[{{severity}}] {{rule_name}} {{status}}：{{message}}',
+    smtp_host: '',
+    smtp_port: 25,
+    security: 'starttls',
+    username: '',
+    password: '',
+    from: '',
+    subject: '运维平台告警通知',
+    target_type: 'event_user',
+    category: 'alert',
+    action_url: '/alert-events',
+  })
+
+  function openCreateChannel() {
+    editingChannel.value = null
+    Object.assign(channelForm, { key: '', name: '', type: 'webhook', enabled: false, config: {}, description: '' })
+    resetChannelConfig({})
+    channelHeadersText.value = '{}'
+    channelContextText.value = prettyJSON(defaultChannelContext())
+    channelToText.value = ''
+    channelCcText.value = ''
+    channelUsernamesText.value = ''
+    channelRolesText.value = ''
+    channelUserLabelKeysText.value = 'user, job_user, owner, username, account'
+    channelDialogVisible.value = true
+  }
+
+  function openEditChannel(item: AlertNotificationChannelItem) {
+    editingChannel.value = item
+    Object.assign(channelForm, {
+      key: item.definition_key || item.key,
+      name: item.name,
+      type: item.type,
+      enabled: item.enabled,
+      config: item.config || {},
+      description: item.description || '',
+    })
+    const config = item.config || {}
+    resetChannelConfig(config)
+    channelHeadersText.value = prettyJSON(config.headers || {})
+    channelContextText.value = prettyJSON(config.context || defaultChannelContext())
+    channelToText.value = configListText(config.to)
+    channelCcText.value = configListText(config.cc)
+    channelUsernamesText.value = configListText(config.usernames)
+    channelRolesText.value = configListText(config.roles)
+    channelUserLabelKeysText.value = configListText(config.event_user_label_keys) || 'user, job_user, owner, username, account'
+    channelDialogVisible.value = true
+  }
+
+  async function saveChannel() {
+    let headers: Record<string, unknown>
+    let context: Record<string, unknown>
+    try {
+      headers = parseJSONObject(channelHeadersText.value)
+      context = parseJSONObject(channelContextText.value)
+    } catch (error) {
+      ElMessage.error(`通道 JSON 无效：${errorMessage(error)}`)
+      return
+    }
+    const payload: AlertNotificationChannelPayload = {
+      ...channelForm,
+      config: buildChannelConfig(headers, context),
+    }
+    savingChannel.value = true
+    try {
+      if (editingChannel.value) {
+        await updateAlertNotificationChannel(editingChannel.value.id, payload)
+      } else {
+        await createAlertNotificationChannel(payload)
+      }
+      ElMessage.success('通知通道已保存')
+      channelDialogVisible.value = false
+      await options.loadAll()
+    } finally {
+      savingChannel.value = false
+    }
+  }
+
+  async function removeChannel(item: AlertNotificationChannelItem) {
+    await ElMessageBox.confirm(`确认删除通知通道 ${item.name}？`, '删除确认', { type: 'warning' })
+    await deleteAlertNotificationChannel(item.id)
+    ElMessage.success('通知通道已删除')
+    await options.loadAll()
+  }
+
+  async function testChannel(item: AlertNotificationChannelItem) {
+    await ElMessageBox.confirm(`确认向通知通道 ${item.name} 发送测试消息？`, '测试通知通道', { type: 'info' })
+    testingChannelId.value = item.id
+    try {
+      const result = await testAlertNotificationChannel(item.id)
+      ElMessage.success(`测试发送成功，响应 ${result.response_status || '-'}`)
+    } catch (error) {
+      ElMessage.error(`测试发送失败：${errorMessage(error)}`)
+    } finally {
+      testingChannelId.value = null
+      options.deliveryPage.value = 1
+      await options.loadDeliveries()
+    }
+  }
+
+  function resetChannelConfig(config: Record<string, unknown>) {
+    Object.assign(channelConfig, {
+      url: String(config.url || ''),
+      method: String(config.method || 'POST'),
+      content_type: String(config.content_type || (channelForm.type === 'email' ? 'text/plain; charset=UTF-8' : 'application/json')),
+      timeout_seconds: Number(config.timeout_seconds || (channelForm.type === 'email' ? 10 : 5)),
+      template: String(config.template || '[{{severity}}] {{rule_name}} {{status}}：{{message}}'),
+      smtp_host: String(config.smtp_host || ''),
+      smtp_port: Number(config.smtp_port || 25),
+      security: String(config.security || 'starttls'),
+      username: String(config.username || ''),
+      password: String(config.password || ''),
+      from: String(config.from || ''),
+      subject: String(config.subject || '运维平台告警通知'),
+      target_type: String(config.target_type || 'event_user'),
+      category: String(config.category || 'alert'),
+      action_url: String(config.action_url || '/alert-events'),
+    })
+  }
+
+  function onChannelTypeChange() {
+    if (channelForm.type === 'platform') {
+      channelConfig.content_type = 'text/plain; charset=UTF-8'
+      channelConfig.template = '【{{severity}}】{{rule_name}}\n状态：{{status}}\n对象：{{subject}}\n说明：{{message}}'
+      channelConfig.target_type = 'event_user'
+      channelConfig.category = 'alert'
+      channelConfig.action_url = '/alert-events'
+      return
+    }
+    if (channelForm.type === 'email') {
+      channelConfig.content_type = 'text/plain; charset=UTF-8'
+      channelConfig.timeout_seconds = 10
+      if (!channelConfig.template || alertNotificationTemplateLooksLikeJSON(channelConfig.template)) {
+        channelConfig.template = '【{{severity}}】{{rule_name}}\n状态：{{status}}\n对象：{{subject}}\n说明：{{message}}'
+      }
+      return
+    }
+    channelConfig.content_type = 'application/json'
+    channelConfig.timeout_seconds = 5
+  }
+
+  function buildChannelConfig(headers: Record<string, unknown>, context: Record<string, unknown>) {
+    if (channelForm.type === 'platform') {
+      return {
+        target_type: channelConfig.target_type || 'event_user',
+        usernames: csvList(channelUsernamesText.value),
+        roles: csvList(channelRolesText.value),
+        event_user_label_keys: csvList(channelUserLabelKeysText.value),
+        category: channelConfig.category || 'alert',
+        action_url: channelConfig.action_url || '/alert-events',
+        template: channelConfig.template,
+        context,
+      }
+    }
+    if (channelForm.type === 'email') {
+      return {
+        smtp_host: channelConfig.smtp_host,
+        smtp_port: channelConfig.smtp_port,
+        security: channelConfig.security,
+        username: channelConfig.username,
+        password: channelConfig.password,
+        from: channelConfig.from,
+        to: csvList(channelToText.value),
+        cc: csvList(channelCcText.value),
+        subject: channelConfig.subject,
+        content_type: channelConfig.content_type || 'text/plain; charset=UTF-8',
+        timeout_seconds: channelConfig.timeout_seconds || 10,
+        template: channelConfig.template,
+        context,
+      }
+    }
+    return {
+      url: channelConfig.url,
+      method: channelConfig.method,
+      content_type: channelConfig.content_type || 'application/json',
+      timeout_seconds: channelConfig.timeout_seconds || 5,
+      template: channelConfig.template,
+      headers,
+      context,
+    }
+  }
+
+  function channelTargetText(item: AlertNotificationChannelItem) {
+    if (item.type === 'platform') {
+      const targetType = String(item.config?.target_type || 'event_user')
+      const users = configListText(item.config?.usernames)
+      const roles = configListText(item.config?.roles)
+      const parts = [platformTargetTypeText(targetType), users ? `用户 ${users}` : '', roles ? `角色 ${roles}` : ''].filter(Boolean)
+      return parts.join(' / ') || '站内消息'
+    }
+    if (item.type === 'email') {
+      const to = configListText(item.config?.to)
+      const host = String(item.config?.smtp_host || '')
+      return to ? `${to}${host ? ` / ${host}` : ''}` : host || '未配置'
+    }
+    const url = String(item.config?.url || '')
+    return url || '未配置'
+  }
+
+  return {
+    channelCcText,
+    channelConfig,
+    channelContextText,
+    channelDialogVisible,
+    channelForm,
+    channelHeadersText,
+    channelRolesText,
+    channelTargetText,
+    channelToText,
+    channelUserLabelKeysText,
+    channelUsernamesText,
+    editingChannel,
+    onChannelTypeChange,
+    openCreateChannel,
+    openEditChannel,
+    removeChannel,
+    saveChannel,
+    savingChannel,
+    testChannel,
+    testingChannelId,
+  }
+}

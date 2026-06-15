@@ -3,9 +3,6 @@ package api
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 
@@ -49,9 +46,20 @@ type alertRuleConfigPackage struct {
 }
 
 func syncAlertRuleConfigProjection() error {
+	return syncAlertRuleConfigProjectionWithForce(false)
+}
+
+func forceSyncAlertRuleConfigProjection() error {
+	return syncAlertRuleConfigProjectionWithForce(true)
+}
+
+func syncAlertRuleConfigProjectionWithForce(force bool) error {
+	_ = force
 	alertRuleConfigMu.Lock()
 	defer alertRuleConfigMu.Unlock()
-	return syncAlertRuleConfigProjectionLocked()
+	err := syncAlertRuleConfigProjectionLocked()
+	recordConfigProjectionSync("alert_rules", err)
+	return err
 }
 
 func syncAlertRuleConfigProjectionLocked() error {
@@ -93,35 +101,12 @@ func loadAlertRuleConfigFiles() ([]alertRuleConfigItem, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return []alertRuleConfigItem{}, nil
-		}
-		return nil, err
-	}
-	items := []alertRuleConfigItem{}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
-		if err != nil {
-			return nil, err
-		}
-		parsed, err := parseAlertRuleConfigFile(data)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", entry.Name(), err)
-		}
-		for _, item := range parsed {
-			item.Key = defaultString(strings.TrimSpace(item.Key), strings.TrimSuffix(entry.Name(), ".json"))
-			items = append(items, item)
-		}
-	}
-	sort.SliceStable(items, func(i, j int) bool {
-		return items[i].Key < items[j].Key
+	return loadConfigItemsFromDir(dir, parseAlertRuleConfigFile, func(item alertRuleConfigItem) string {
+		return item.Key
+	}, func(item alertRuleConfigItem, defaultKey string) alertRuleConfigItem {
+		item.Key = defaultString(strings.TrimSpace(item.Key), defaultKey)
+		return item
 	})
-	return items, nil
 }
 
 func parseAlertRuleConfigFile(data []byte) ([]alertRuleConfigItem, error) {
@@ -228,15 +213,7 @@ func deleteAlertRuleConfigFile(key string) error {
 	if err != nil {
 		return err
 	}
-	filename := alertRuleConfigFileName(key)
-	if filename == "" {
-		return fmt.Errorf("invalid alert rule key")
-	}
-	err = os.Remove(filepath.Join(dir, filename))
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return nil
+	return removeConfigFile(dir, alertRuleConfigFileName(key), "invalid alert rule key")
 }
 
 func saveAlertRuleConfigItem(item alertRuleConfigItem) error {
@@ -244,15 +221,7 @@ func saveAlertRuleConfigItem(item alertRuleConfigItem) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(item, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	return os.WriteFile(filepath.Join(dir, alertRuleConfigFileName(item.Key)), data, 0o644)
+	return writeConfigJSONFile(dir, alertRuleConfigFileName(item.Key), item)
 }
 
 func alertRuleConfigDir() (string, error) {
@@ -264,21 +233,9 @@ func alertRuleConfigDir() (string, error) {
 }
 
 func alertRuleConfigKey(name string, id uint) string {
-	key := strings.ToLower(strings.TrimSpace(name))
-	replacer := strings.NewReplacer(" ", "-", "_", "-", "/", "-", "\\", "-", ":", "-", ".", "-")
-	key = replacer.Replace(key)
-	key = strings.Trim(key, "-")
-	if key == "" {
-		key = fmt.Sprintf("alert-rule-%d", id)
-	}
-	return key
+	return configKeyFromName(name, id, "alert-rule")
 }
 
 func alertRuleConfigFileName(key string) string {
-	key = strings.TrimSpace(key)
-	if key == "" {
-		return ""
-	}
-	key = strings.ReplaceAll(key, string(filepath.Separator), "-")
-	return key + ".json"
+	return configFileNameForKey(key)
 }

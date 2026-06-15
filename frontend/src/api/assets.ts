@@ -53,6 +53,7 @@ export interface PageResponse<T> {
   page: number
   page_size: number
   config_status?: ConfigStatus
+  role_counts?: ClusterRoleCount[]
 }
 
 export interface ClusterCapacity {
@@ -112,6 +113,7 @@ export interface NodeMetricsResponse {
 
 export interface NodeTableMetricValue {
   value?: number
+  text?: string
   status: string
   message: string
   observed_at?: string
@@ -122,6 +124,8 @@ export interface NodeTableMetricColumn {
   title: string
   unit: string
   type: string
+  category?: string
+  display_order?: number
 }
 
 export interface NodeTableMetricRow {
@@ -238,6 +242,7 @@ export async function getClusterNodes(
     page_size: number
     status?: string
     role?: string
+    monitoring?: string
     keyword?: string
     sort_by?: string
     sort_order?: string

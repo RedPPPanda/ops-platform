@@ -1,0 +1,10 @@
+{
+  "key": "template-57-cluster-cluster-hanhai22",
+  "template_key": "hanhai22-新-exporter-节点详情监控",
+  "target_type": "cluster",
+  "cluster_code": "hanhai22",
+  "role": "",
+  "selector": {},
+  "priority": 170,
+  "enabled": true
+}

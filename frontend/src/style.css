@@ -34,23 +34,32 @@ body {
   margin: 0;
   min-width: 320px;
   background: var(--ops-bg);
+  overflow-x: hidden;
 }
 
 #app {
   min-height: 100vh;
+  min-width: 0;
 }
 
 .page {
   display: flex;
   flex-direction: column;
   gap: 18px;
+  min-width: 0;
 }
 
 .page-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 16px;
+  min-width: 0;
+}
+
+.page-header > * {
+  min-width: 0;
 }
 
 .page-title {
@@ -68,6 +77,7 @@ body {
 }
 
 .panel {
+  min-width: 0;
   background: var(--ops-surface);
   border: 1px solid var(--ops-border);
   border-radius: var(--ops-radius);
@@ -90,11 +100,17 @@ body {
 .table-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
+  flex-wrap: wrap;
   gap: 12px;
   padding: 14px 18px;
   border-bottom: 1px solid var(--ops-border);
   background: #fbfcfe;
+}
+
+.table-toolbar > * {
+  flex: 0 0 auto;
+  min-width: 0;
 }
 
 .stat-grid {
@@ -127,6 +143,35 @@ body {
   font-weight: 600;
 }
 
+.el-container,
+.el-main,
+.el-header,
+.el-aside {
+  min-width: 0;
+}
+
+.el-space {
+  flex-wrap: wrap;
+}
+
+.el-space__item {
+  min-width: 0;
+}
+
+.el-button,
+.el-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+}
+
+.el-button > span {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
 .el-button,
 .el-input__wrapper,
 .el-select__wrapper,
@@ -140,11 +185,52 @@ body {
   --el-table-header-bg-color: #f8fafc;
   --el-table-header-text-color: var(--ops-text);
   --el-table-row-hover-bg-color: #f4f8ff;
+  width: 100%;
   color: var(--ops-text);
 }
 
 .el-table th.el-table__cell {
   font-weight: 700;
+}
+
+.el-table th.el-table__cell > .cell {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  width: 100%;
+}
+
+.el-table .el-table__cell {
+  vertical-align: middle;
+}
+
+.el-table .cell {
+  min-width: 0;
+}
+
+.el-tabs {
+  min-width: 0;
+}
+
+.el-tabs__header {
+  margin-bottom: 14px;
+}
+
+.el-tabs__content,
+.el-tab-pane {
+  min-width: 0;
+}
+
+.el-pagination {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.el-pagination .el-select {
+  width: auto;
 }
 
 .el-dialog {
@@ -177,6 +263,13 @@ body {
   .table-toolbar {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .page-header .el-button,
+  .table-toolbar .el-button,
+  .table-toolbar .el-select,
+  .table-toolbar .el-input {
+    width: 100%;
   }
 
   .stat-grid {

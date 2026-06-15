@@ -1,0 +1,149 @@
+{
+  "id": 50,
+  "key": "hanhai25-新-exporter-节点详情监控",
+  "name": "hanhai25 新 Exporter 节点详情监控",
+  "type": "node_panel",
+  "enabled": true,
+  "config": {
+    "blocks": [
+      {
+        "display_type": "stat",
+        "key": "cpu_usage",
+        "type": "stat",
+        "variable_key": "cluster.cpu_usage_percent"
+      },
+      {
+        "display_type": "stat",
+        "key": "iowait",
+        "query": "node_ext_node_cpu_iowait_ratio{site=\"$cluster\",instance=~\"$hostname:.*\"} * 100",
+        "title": "IO Wait",
+        "type": "stat",
+        "unit": "%"
+      },
+      {
+        "display_type": "stat",
+        "key": "memory_usage",
+        "type": "stat",
+        "variable_key": "cluster.memory_usage_percent"
+      },
+      {
+        "display_type": "stat",
+        "key": "swap_used",
+        "type": "stat",
+        "variable_key": "node.detail.swap_used_bytes"
+      },
+      {
+        "display_type": "stat",
+        "key": "load1",
+        "type": "stat",
+        "variable_key": "cluster.load1"
+      },
+      {
+        "display_type": "stat",
+        "key": "processes",
+        "type": "stat",
+        "variable_key": "node.detail.processes_total"
+      },
+      {
+        "display_type": "stat",
+        "key": "zombies",
+        "type": "stat",
+        "variable_key": "node.detail.zombie_processes"
+      },
+      {
+        "display_type": "stat",
+        "key": "network_rx",
+        "type": "stat",
+        "variable_key": "cluster.network_receive_bps"
+      },
+      {
+        "display_type": "stat",
+        "key": "network_tx",
+        "type": "stat",
+        "variable_key": "cluster.network_transmit_bps"
+      },
+      {
+        "display_type": "stat",
+        "key": "disk_read",
+        "query": "sum (rate(node_ext_node_disk_read_bytes_total{site=\"$cluster\",instance=~\"$hostname:.*\",device!~\"loop.*|dm-.*|ram.*\"}[5m]))",
+        "title": "本地盘读取",
+        "type": "stat",
+        "unit": "B/s"
+      },
+      {
+        "display_type": "stat",
+        "key": "disk_write",
+        "query": "sum (rate(node_ext_node_disk_written_bytes_total{site=\"$cluster\",instance=~\"$hostname:.*\",device!~\"loop.*|dm-.*|ram.*\"}[5m]))",
+        "title": "本地盘写入",
+        "type": "stat",
+        "unit": "B/s"
+      },
+      {
+        "display_type": "status",
+        "key": "ib_up",
+        "query": "min (node_ext_ib_port_up{site=\"$cluster\",instance=~\"$hostname:.*\"})",
+        "title": "IB 端口在线",
+        "type": "status",
+        "unit": ""
+      },
+      {
+        "display_type": "stat",
+        "key": "gpu_utilization",
+        "type": "stat",
+        "variable_key": "gpu.cluster.usage_percent"
+      },
+      {
+        "display_type": "stat",
+        "key": "gpu_memory_usage",
+        "type": "stat",
+        "variable_key": "gpu.cluster.memory_usage_percent"
+      },
+      {
+        "display_type": "stat",
+        "key": "gpu_temperature",
+        "type": "stat",
+        "variable_key": "gpu.cluster.temperature_celsius"
+      },
+      {
+        "display_type": "stat",
+        "key": "node_power",
+        "ttl_seconds": 1800,
+        "type": "stat",
+        "variable_key": "hardware.node_power_watts"
+      },
+      {
+        "display_type": "stat",
+        "key": "psu_power",
+        "query": "avg (node_ext_ipmi_power_watts{site=\"$cluster\",instance=~\"$hostname:.*\",name=~\".*PSU.*Power.*|.*PwrSupply.*|Power[0-9]+\"})",
+        "title": "PSU 功耗",
+        "ttl_seconds": 1800,
+        "type": "stat",
+        "unit": "W"
+      },
+      {
+        "display_type": "stat",
+        "key": "inlet_temperature",
+        "ttl_seconds": 1800,
+        "type": "stat",
+        "variable_key": "hardware.inlet_temperature_celsius"
+      },
+      {
+        "display_type": "stat",
+        "key": "outlet_temperature",
+        "ttl_seconds": 1800,
+        "type": "stat",
+        "variable_key": "hardware.outlet_temperature_celsius"
+      },
+      {
+        "display_type": "stat",
+        "key": "collector_failures",
+        "query": "count (node_ext_exporter_collector_up{site=\"$cluster\",instance=~\"$hostname:.*\"} == 0) or vector(0)",
+        "title": "采集器失败数",
+        "type": "stat",
+        "unit": ""
+      }
+    ],
+    "title": "节点详情监控"
+  },
+  "description": "基于 node_ext 指标展示单节点系统、网络、磁盘、IB、GPU、IPMI 和硬件错误细节"
+}

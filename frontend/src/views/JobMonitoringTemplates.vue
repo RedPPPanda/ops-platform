@@ -22,66 +22,80 @@
         <el-tab-pane label="视图配置" name="config">
           <el-tabs v-model="editorMode" class="config-tabs" @tab-change="handleEditorTabChange">
             <el-tab-pane label="可视化配置" name="visual">
-          <div class="job-config">
-            <el-tabs v-model="activeConfigTab" class="config-subtabs" stretch @tab-click="rememberConfigScroll" @tab-change="restoreConfigScroll">
-              <el-tab-pane label="展示字段" name="columns">
-                <div class="section-header">
-                  <span>字段变量与显示设置</span>
-                  <div class="section-actions">
-                    <el-button size="small" type="primary" @click="addColumn">添加变量列</el-button>
-                    <el-button size="small" @click="restoreDefaultColumns">恢复默认字段</el-button>
-                  </div>
-                </div>
-                <el-alert
-                  title="此处只配置作业监控页面展示哪些平台变量。查询、聚合、派生和健康规则请在平台变量中维护。"
-                  type="info"
-                  show-icon
-                  :closable="false"
-                  class="section-alert"
+            <div class="job-config">
+              <div class="job-config-workspace">
+                <nav class="job-config-nav">
+                  <button
+                    v-for="item in configNavItems"
+                    :key="item.key"
+                    type="button"
+                    class="job-config-nav-item"
+                    :class="{ active: activeConfigTab === item.key }"
+                    @click="selectConfigTab(item.key)"
+                  >
+                    <strong>{{ item.title }}</strong>
+                    <span>{{ item.description }}</span>
+                  </button>
+                </nav>
+                <div class="job-config-editor">
+              <section v-if="activeConfigTab === 'columns'">
+                <JobDisplayColumnsEditor
+                  :config="config"
+                  :known-column-options="knownColumnOptions"
+                  :formatter-options="formatterOptions"
+                  @add-column="addColumn"
+                  @restore-default-columns="restoreDefaultColumns"
+                  @remove-column="removeColumn"
+                  @apply-column-variable="applyColumnVariable"
+                  @add-tooltip-variable="addTooltipVariable"
+                  @remove-tooltip-variable="removeTooltipVariable"
+                  @sync-tooltip-variables="syncTooltipVariables"
+                  @sync="syncVisualToJSON"
                 />
-                <div class="table-scroll">
-                  <el-table ref="columnTableRef" :data="config.columns" border size="small" class="config-table column-table">
-                  <el-table-column prop="enabled" label="显示" width="82" fixed="left">
-                    <template #default="{ row }"><el-switch v-model="row.enabled" @change="syncVisualToJSON" /></template>
-                  </el-table-column>
-                  <el-table-column prop="variable_key" label="平台变量" width="260" sortable>
-                    <template #default="{ row }">
-                      <el-select v-model="row.variable_key" filterable class="full-width" @change="applyColumnVariable(row)">
-                        <el-option v-for="item in knownColumnOptions" :key="item.variable.key" :label="`${item.variable.key} / ${item.title}`" :value="item.variable.key" />
-                      </el-select>
-                    </template>
-                  </el-table-column>
-                  <el-table-column prop="title" label="显示名称" width="180">
-                    <template #default="{ row }"><el-input v-model="row.title" @input="syncVisualToJSON" /></template>
-                  </el-table-column>
-                  <el-table-column prop="tooltip_template" label="悬浮提示模板" width="280">
-                    <template #default="{ row }"><el-input v-model="row.tooltip_template" placeholder="例如 {{items}}" @input="syncVisualToJSON" /></template>
-                  </el-table-column>
-                  <el-table-column label="悬浮变量" min-width="520">
-                    <template #default="{ row }">
-                      <div class="tooltip-variable-editor">
-                        <div v-for="(variable, variableIndex) in row.tooltip_variables" :key="variableIndex" class="tooltip-variable-row">
-                          <el-input v-model="variable.name" size="small" placeholder="占位名" @input="syncTooltipVariables(row)" />
-                          <el-select v-model="variable.source" size="small" filterable placeholder="字段" @change="syncTooltipVariables(row)">
-                            <el-option v-for="item in knownColumnOptions" :key="item.key" :label="`${item.title} / ${item.key}`" :value="item.key" />
-                          </el-select>
-                          <el-select v-model="variable.format" size="small" clearable placeholder="格式" @change="syncTooltipVariables(row)">
-                            <el-option v-for="item in formatterOptions" :key="item.key" :label="item.title" :value="item.key" />
-                          </el-select>
-                          <el-input v-model="variable.join" size="small" placeholder="分隔符" @input="syncTooltipVariables(row)" />
-                          <el-button size="small" type="danger" @click="removeTooltipVariable(row, variableIndex)">删除</el-button>
-                        </div>
-                        <el-button size="small" @click="addTooltipVariable(row)">新增悬浮变量</el-button>
-                      </div>
-                    </template>
-                  </el-table-column>
-                  <el-table-column label="操作" width="88" fixed="right">
-                    <template #default="{ $index }"><el-button size="small" type="danger" @click="removeColumn($index)">删除</el-button></template>
-                  </el-table-column>
-                  </el-table>
+              </section>
+              <section v-else-if="activeConfigTab === 'execution'">
+                <JobExecutionIdentityEditor
+                  :config="config"
+                  :job-variable-options="jobVariableOptions"
+                  :query-variable-options="queryVariableOptions"
+                  @sync="syncVisualToJSON"
+                  @sync-execution-plan="syncExecutionPlan"
+                  @add-execution-query="addExecutionQuery"
+                  @remove-execution-query="removeExecutionQuery"
+                  @sync-identity-rules="syncIdentityRules"
+                  @add-identity-rule="addIdentityRule"
+                  @remove-identity-rule="removeIdentityRule"
+                  @add-identity-input="addIdentityInput"
+                  @remove-identity-input="removeIdentityInput"
+                />
+              </section>
+              <section v-else-if="activeConfigTab === 'aggregation'">
+                <JobAggregationRulesEditor
+                  :config="config"
+                  :query-variable-options="queryVariableOptions"
+                  :job-variable-options="jobVariableOptions"
+                  :aggregation-action-ops="aggregationActionOps"
+                  @add-aggregation-rule="addAggregationRule"
+                  @remove-aggregation-rule="removeAggregationRule"
+                  @sync-aggregation-rules="syncAggregationRules"
+                  @add-aggregation-action="addAggregationAction"
+                  @remove-aggregation-action="removeAggregationAction"
+                />
+              </section>
+              <section v-else-if="activeConfigTab === 'finalize'">
+                <div class="section-header">
+                  <span>派生字段、最终写回和字段声明</span>
                 </div>
-              </el-tab-pane>
-            </el-tabs>
+                <JobJsonSectionsEditor :config="config" :sections="finalizeSections" @sync="syncVisualToJSON" />
+              </section>
+              <section v-else>
+                <div class="section-header">
+                  <span>辅助查询、设备映射、汇总和排序</span>
+                </div>
+                <JobJsonSectionsEditor :config="config" :sections="supportSections" @sync="syncVisualToJSON" />
+              </section>
+                </div>
+              </div>
           </div>
             </el-tab-pane>
             <el-tab-pane label="JSON" name="json">
@@ -182,7 +196,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox, type TableInstance } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { getClusters, getNodes, type ClusterItem, type NodeItem } from '../api/assets'
 import {
@@ -200,29 +214,28 @@ import {
   type MetricTemplatePayload,
 } from '../api/metricTemplates'
 import { getPlatformVariables, type PlatformVariableItem } from '../api/platformVariables'
-
-interface JobColumnConfig {
-  key: string
-  variable_key: string
-  title: string
-  enabled: boolean
-  tooltip_template?: string
-  tooltip_variables: TooltipVariableConfig[]
-  tooltip_variables_text: string
-}
-
-interface TooltipVariableConfig {
-  name: string
-  title?: string
-  source: string
-  format?: string
-  join?: string
-}
-
-interface JobConfig {
-  show_unbounded_memory: boolean
-  columns: JobColumnConfig[]
-}
+import JobAggregationRulesEditor from '../components/jobMonitoring/JobAggregationRulesEditor.vue'
+import JobDisplayColumnsEditor from '../components/jobMonitoring/JobDisplayColumnsEditor.vue'
+import JobExecutionIdentityEditor from '../components/jobMonitoring/JobExecutionIdentityEditor.vue'
+import JobJsonSectionsEditor from '../components/jobMonitoring/JobJsonSectionsEditor.vue'
+import {
+  cloneConfig,
+  defaultColumns,
+  emptyConfig,
+  normalizeConfig,
+  normalizeTooltipVariables,
+  numberValue,
+  objectConfig,
+  serializeConfig,
+  tooltipVariablesFromVariable,
+  variableDisplayOrder,
+} from '../modules/jobMonitoring/config'
+import type {
+  JobAggregationRuleConfig,
+  JobColumnConfig,
+  JobConfig,
+  JobIdentityRuleConfig,
+} from '../modules/jobMonitoring/types'
 
 const loading = ref(false)
 const saving = ref(false)
@@ -243,12 +256,41 @@ const formatterOptions = [
   { key: 'time', title: 'Unix 秒时间戳' },
   { key: 'duration', title: '秒数时长' },
 ]
+const aggregationActionOps = [
+  'collect_from_label',
+  'set_from_label',
+  'set_from_label_if_empty',
+  'set_from_label_candidates_if_empty',
+  'set_field',
+  'set_field_if_empty',
+  'set_number',
+  'touch',
+  'update_observed_at',
+  'add_source',
+  'collect_device_identity',
+]
+const finalizeSections: Array<{ field: keyof JobConfig; label: string; rows: number }> = [
+  { field: 'derived_fields_text', label: 'derived_fields', rows: 12 },
+  { field: 'finalize_rules_text', label: 'finalize_rules', rows: 12 },
+  { field: 'fields_text', label: 'fields', rows: 12 },
+]
+const supportSections: Array<{ field: keyof JobConfig; label: string; rows: number }> = [
+  { field: 'support_queries_text', label: 'support_queries', rows: 10 },
+  { field: 'device_mappings_text', label: 'device_mappings', rows: 10 },
+  { field: 'top_configs_text', label: 'top_configs', rows: 10 },
+  { field: 'summary_configs_text', label: 'summary_configs', rows: 10 },
+  { field: 'sort_options_text', label: 'sort_options', rows: 10 },
+  { field: 'record_text', label: 'record', rows: 10 },
+  { field: 'valid_job_states_text', label: 'valid_job_states', rows: 6 },
+  { field: 'health_labels_text', label: 'health_labels', rows: 6 },
+  { field: 'allocation_accuracy_labels_text', label: 'allocation_accuracy_labels', rows: 6 },
+]
 const configText = ref('')
 const pageTab = ref<'config' | 'bindings'>('config')
 const editorMode = ref<'visual' | 'json'>('visual')
-const activeConfigTab = ref<'columns'>('columns')
+const activeConfigTab = ref<'columns' | 'execution' | 'aggregation' | 'finalize' | 'support'>('columns')
 const configTabScrollTop = ref(0)
-const columnTableRef = ref<TableInstance>()
+const baseJobConfig = ref<Record<string, unknown>>({})
 const templateDialogVisible = ref(false)
 const bindingDialogVisible = ref(false)
 const editingTemplate = ref<MetricTemplateItem | null>(null)
@@ -281,12 +323,24 @@ const knownColumnOptions = computed(() =>
     .sort((left, right) => variableDisplayOrder(left) - variableDisplayOrder(right))
     .map((item) => ({ key: String(item.config?.field || item.key), title: item.name, variable: item })),
 )
+const queryVariableOptions = computed(() =>
+  platformVariables.value
+    .filter((item) => item.scope_type === 'job' && item.config?.parameter_kind === 'metric_query')
+    .sort((left, right) => variableDisplayOrder(left) - variableDisplayOrder(right)),
+)
+const jobVariableOptions = computed(() =>
+  platformVariables.value
+    .filter((item) => item.scope_type === 'job')
+    .sort((left, right) => variableDisplayOrder(left) - variableDisplayOrder(right)),
+)
 const config = reactive<JobConfig>(emptyConfig())
-
-function variableDisplayOrder(variable: PlatformVariableItem) {
-  const order = Number(variable.config?.display_order)
-  return Number.isFinite(order) ? order : variable.priority || 1000
-}
+const configNavItems: Array<{ key: typeof activeConfigTab.value; title: string; description: string }> = [
+  { key: 'execution', title: '数据输入', description: '查询变量、执行顺序、身份识别' },
+  { key: 'aggregation', title: '字段聚合', description: '样本如何写入 job.* 字段' },
+  { key: 'finalize', title: '派生与收尾', description: '表达式、最终写回、字段声明' },
+  { key: 'columns', title: '展示字段', description: '表格列、悬浮提示、显示顺序' },
+  { key: 'support', title: '辅助配置', description: '设备映射、汇总、Top 和排序' },
+]
 
 async function loadData() {
   loading.value = true
@@ -317,7 +371,9 @@ async function loadData() {
 
 function loadTemplateConfig() {
   const template = currentTemplate.value
-  Object.assign(config, normalizeConfig(template?.config?.job_monitoring))
+  const raw = objectConfig(template?.config?.job_monitoring)
+  baseJobConfig.value = cloneConfig(raw)
+  Object.assign(config, normalizeConfig(raw, knownColumnOptions.value))
   syncVisualToJSON()
   relayoutConfigTables()
 }
@@ -350,7 +406,7 @@ async function saveConfig() {
 
 function openTemplateCreate() {
   editingTemplate.value = null
-  const nextConfig = serializedConfig()
+  const nextConfig = serializedConfig(false) || {}
   Object.assign(templateForm, {
     name: `作业监控模板 ${templates.value.length + 1}`,
     type: 'job_panel',
@@ -376,12 +432,13 @@ function openTemplateEdit() {
 }
 
 async function saveTemplateMeta() {
+  const nextConfig = serializedConfig(false) || {}
   const payload: MetricTemplatePayload = {
     name: templateForm.name.trim(),
     type: 'job_panel',
     enabled: templateForm.enabled,
     description: templateForm.description,
-    config: editingTemplate.value?.config || templateForm.config || { job_monitoring: serializedConfig() },
+    config: editingTemplate.value?.config || templateForm.config || { job_monitoring: nextConfig },
   }
   if (!payload.name) {
     ElMessage.warning('请填写模板名称')
@@ -505,13 +562,15 @@ async function searchNodes(keyword: string) {
 }
 
 function syncVisualToJSON() {
-  configText.value = JSON.stringify(serializedConfig(), null, 2)
+  const next = serializedConfig(false)
+  if (next) configText.value = JSON.stringify(next, null, 2)
 }
 
 function syncJSONToVisual() {
   const parsed = parseJSONConfig()
   if (!parsed) return false
-  Object.assign(config, normalizeConfig(parsed))
+  baseJobConfig.value = cloneConfig(parsed)
+  Object.assign(config, normalizeConfig(parsed, knownColumnOptions.value))
   return true
 }
 
@@ -529,74 +588,88 @@ function parseJSONConfig() {
   }
 }
 
-function serializedConfig() {
-  return {
-    show_unbounded_memory: config.show_unbounded_memory,
-    columns: config.columns.map((item) => ({
-      variable_key: item.variable_key,
-      title: item.title,
-      enabled: item.enabled,
-      tooltip_template: item.tooltip_template || '',
-      tooltip_variables: parseTooltipVariablesText(item.tooltip_variables_text, item.tooltip_variables),
-    })),
+function parseConfigSection(text: string, label: string, fallback: unknown, showError: boolean) {
+  try {
+    return JSON.parse(text || JSON.stringify(fallback))
+  } catch {
+    if (showError) ElMessage.error(`${label} 必须是合法 JSON`)
+    return undefined
   }
 }
 
-function normalizeConfig(raw: unknown): JobConfig {
-  const source = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
-  const columns = normalizeColumns(Array.isArray(source.columns) ? source.columns : [])
-  return {
-    show_unbounded_memory: typeof source.show_unbounded_memory === 'boolean' ? source.show_unbounded_memory : false,
-    columns: columns.length ? columns : defaultColumns(),
-  }
+function serializedConfig(showError = true) {
+  return serializeConfig(config, baseJobConfig.value, (text, label, fallback) => parseConfigSection(text, label, fallback, showError))
 }
 
-function normalizeColumns(rawColumns: unknown[]) {
-  const columns: JobColumnConfig[] = []
-  for (const raw of rawColumns) {
-    if (!raw || typeof raw !== 'object') continue
-    const item = raw as Record<string, unknown>
-    const variableKey = String(item.variable_key || '')
-    const legacyKey = String(item.key || '')
-    const variable = knownColumnOptions.value.find((entry) => entry.variable.key === variableKey)?.variable
-      || knownColumnOptions.value.find((entry) => entry.key === legacyKey)?.variable
-    if (!variable) continue
-    const key = String(variable.config?.field || variable.key)
-    const tooltipVariables = normalizeTooltipVariables(Array.isArray(item.tooltip_variables) ? item.tooltip_variables : Array.isArray(variable?.config?.tooltip_variables) ? variable.config.tooltip_variables : [])
-    columns.push({
-      key,
-      variable_key: variable.key,
-      title: String(item.title || variable?.name || key),
-      enabled: item.enabled !== false,
-      tooltip_template: String(item.tooltip_template || variable?.config?.tooltip_template || ''),
-      tooltip_variables: tooltipVariables,
-      tooltip_variables_text: JSON.stringify(tooltipVariables, null, 2),
-    })
-  }
-  return columns
+function addExecutionQuery() {
+  const lastOrder = config.execution_queries.reduce((max, item) => Math.max(max, numberValue(item.order, 0)), 0)
+  config.execution_queries.push({ variable_key: '', required: true, enabled: true, order: lastOrder + 10 })
+  syncExecutionPlan()
 }
 
-function emptyConfig(): JobConfig {
-  return {
-    show_unbounded_memory: false,
-    columns: [],
-  }
+function removeExecutionQuery(index: number) {
+  config.execution_queries.splice(index, 1)
+  syncExecutionPlan()
 }
 
-function defaultColumns(): JobColumnConfig[] {
-  return knownColumnOptions.value.map((item) => {
-    const variable = item.variable
-    const tooltipVariables = tooltipVariablesFromVariable(variable) || []
-    return {
-      key: item.key,
-      variable_key: variable.key,
-      title: item.title,
-      enabled: true,
-      tooltip_template: String(variable.config?.tooltip_template || ''),
-      tooltip_variables: tooltipVariables,
-      tooltip_variables_text: JSON.stringify(tooltipVariables, null, 2),
-    }
+function syncExecutionPlan() {
+  syncVisualToJSON()
+}
+
+function addIdentityRule() {
+  config.identity_rules.push({ target_variable: 'job.id', target_field: 'job_id', inputs: [] })
+  syncIdentityRules()
+}
+
+function removeIdentityRule(index: number) {
+  config.identity_rules.splice(index, 1)
+  syncIdentityRules()
+}
+
+function addIdentityInput(rule: JobIdentityRuleConfig) {
+  rule.inputs.push({ variable_key: '', value_from: 'labels', label_candidates_text: '$job_id_label, job_id, jobid' })
+  syncIdentityRules()
+}
+
+function removeIdentityInput(rule: JobIdentityRuleConfig, index: number) {
+  rule.inputs.splice(index, 1)
+  syncIdentityRules()
+}
+
+function syncIdentityRules() {
+  syncVisualToJSON()
+}
+
+function addAggregationRule() {
+  config.aggregation_rules.push({ input_variable: '', target_kind: '', actions: [] })
+  syncAggregationRules()
+}
+
+function removeAggregationRule(index: number) {
+  config.aggregation_rules.splice(index, 1)
+  syncAggregationRules()
+}
+
+function syncAggregationRules() {
+  syncVisualToJSON()
+}
+
+function addAggregationAction(rule: JobAggregationRuleConfig) {
+  rule.actions.push({
+    op: 'set_from_label',
+    target_variable: '',
+    target: '',
+    label: '',
+    value: '',
+    require_valid_state: false,
+    extra: {},
   })
+  syncAggregationRules()
+}
+
+function removeAggregationAction(rule: JobAggregationRuleConfig, index: number) {
+  rule.actions.splice(index, 1)
+  syncAggregationRules()
 }
 
 function addColumn() {
@@ -612,7 +685,7 @@ function removeColumn(index: number) {
 }
 
 function restoreDefaultColumns() {
-  config.columns = defaultColumns()
+  config.columns = defaultColumns(knownColumnOptions.value)
   syncVisualToJSON()
   relayoutConfigTables()
 }
@@ -654,6 +727,12 @@ function handleEditorTabChange(name: string | number) {
   syncJSONToVisual()
 }
 
+function selectConfigTab(tab: typeof activeConfigTab.value) {
+  rememberConfigScroll()
+  activeConfigTab.value = tab
+  restoreConfigScroll()
+}
+
 function rememberConfigScroll() {
   configTabScrollTop.value = window.scrollY
 }
@@ -669,47 +748,7 @@ function restoreConfigScroll() {
 }
 
 function relayoutConfigTables() {
-  nextTick(() => {
-    window.requestAnimationFrame(() => {
-      columnTableRef.value?.doLayout()
-    })
-  })
-}
-
-function tooltipVariablesFromVariable(variable: PlatformVariableItem): TooltipVariableConfig[] | undefined {
-  const raw = variable.config?.tooltip_variables
-  if (!Array.isArray(raw)) return undefined
-  const items = normalizeTooltipVariables(raw)
-  return items.length ? items : undefined
-}
-
-function normalizeTooltipVariables(rawVariables: unknown[]) {
-  const variables: TooltipVariableConfig[] = []
-  for (const raw of rawVariables) {
-    if (!raw || typeof raw !== 'object') continue
-    const item = raw as Record<string, unknown>
-    const name = String(item.name || '')
-    const source = String(item.source || '')
-    if (!name || !source) continue
-    variables.push({
-      name,
-      title: String(item.title || ''),
-      source,
-      format: String(item.format || ''),
-      join: String(item.join || ', '),
-    })
-  }
-  return variables
-}
-
-function parseTooltipVariablesText(text: string, fallback: TooltipVariableConfig[]) {
-  try {
-    const parsed = JSON.parse(text || '[]')
-    if (!Array.isArray(parsed)) return fallback
-    return normalizeTooltipVariables(parsed)
-  } catch {
-    return fallback
-  }
+  nextTick()
 }
 
 function bindingTarget(item: MetricTemplateBindingItem) {
@@ -777,6 +816,52 @@ onMounted(loadData)
   gap: 14px;
 }
 
+.job-config-workspace {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.job-config-nav {
+  display: grid;
+  gap: 6px;
+  position: sticky;
+  top: 12px;
+}
+
+.job-config-nav-item {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #e4e7ed;
+  border-radius: 6px;
+  background: #fff;
+  color: #606266;
+  text-align: left;
+  cursor: pointer;
+}
+
+.job-config-nav-item strong {
+  color: #303133;
+  font-size: 13px;
+}
+
+.job-config-nav-item span {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.job-config-nav-item.active {
+  border-color: #409eff;
+  background: #f5f9ff;
+}
+
+.job-config-editor {
+  min-width: 0;
+}
+
 .section-header {
   display: flex;
   align-items: center;
@@ -813,6 +898,53 @@ onMounted(loadData)
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
   font-size: 12px;
   line-height: 1.45;
+}
+
+.config-json-grid {
+  display: grid;
+  gap: 12px;
+}
+
+.config-json-grid :deep(.el-textarea__inner),
+.job-config > .el-form-item :deep(.el-textarea__inner) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.identity-rule-list,
+.action-editor {
+  display: grid;
+  gap: 10px;
+}
+
+.rule-block {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid #e4e7ed;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.rule-block-header {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(160px, 0.7fr) auto auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.section-header.compact {
+  margin-top: 4px;
+  margin-bottom: 6px;
+}
+
+.action-row {
+  display: grid;
+  grid-template-columns: 180px 220px 130px 130px 130px 52px 64px;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
 }
 
 .tooltip-variable-editor {
@@ -853,6 +985,14 @@ onMounted(loadData)
     flex: 1 1 auto;
   }
 
+  .job-config-workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .job-config-nav {
+    position: static;
+  }
+
   .section-header {
     align-items: flex-start;
     flex-direction: column;
@@ -871,6 +1011,11 @@ onMounted(loadData)
   }
 
   .tooltip-variable-row {
+    grid-template-columns: 1fr;
+  }
+
+  .rule-block-header,
+  .action-row {
     grid-template-columns: 1fr;
   }
 }

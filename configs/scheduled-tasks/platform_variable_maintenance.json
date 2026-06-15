@@ -1,0 +1,35 @@
+{
+  "key": "platform_variable_maintenance",
+  "name": "平台变量历史维护",
+  "type": "platform_variable_maintenance",
+  "enabled": true,
+  "interval_seconds": 600,
+  "config": {
+    "source": {
+      "kind": "database",
+      "data_source_keys": [],
+      "cluster_codes": []
+    },
+    "query": {
+      "mode": "platform_variable_maintenance"
+    },
+    "transform": {
+      "mode": "cleanup"
+    },
+    "sink": {
+      "kind": "database",
+      "target": "platform_variable_samples",
+      "ttl_seconds": 604800
+    },
+    "policy": {
+      "cleanup_expired_samples": true,
+      "cleanup_disabled_samples": true,
+      "cleanup_expired_latest": true,
+      "cleanup_disabled_latest": false,
+      "cleanup_batch_size": 10000,
+      "cleanup_max_batches": 10,
+      "cleanup_max_duration_ms": 20000,
+      "max_run_seconds": 600
+    }
+  }
+}

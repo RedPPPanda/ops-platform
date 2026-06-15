@@ -1,7 +1,10 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"ops-platform/backend/internal/models"
@@ -57,7 +60,7 @@ func TestEscapePrometheusRegexValueQuotesRegexInput(t *testing.T) {
 
 func TestJobMonitoringSampleIdentityUsesConfiguredLabels(t *testing.T) {
 	config := jobMetricConfig{
-		JobIDLabel: "slurm_job_id",
+		LabelAliases: map[string]string{"$job_id_label": "slurm_job_id"},
 		QueryIdentities: map[string]JobMonitoringIdentityConfig{
 			"cpu": {
 				ValueFrom: "labels",
@@ -72,7 +75,7 @@ func TestJobMonitoringSampleIdentityUsesConfiguredLabels(t *testing.T) {
 }
 
 func TestJobMonitoringSampleIdentityRequiresConfig(t *testing.T) {
-	config := jobMetricConfig{JobIDLabel: "job_id"}
+	config := jobMetricConfig{LabelAliases: map[string]string{"$job_id_label": "job_id"}}
 	sample := PrometheusQueryResult{Metric: map[string]string{"job_id": "123"}}
 	if got := jobMonitoringSampleIdentity(config, "cpu", sample); got != "" {
 		t.Fatalf("expected no identity without query config, got %q", got)
@@ -81,13 +84,29 @@ func TestJobMonitoringSampleIdentityRequiresConfig(t *testing.T) {
 
 func TestParseJobMonitoringAggregationActionsKeepsTargetVariable(t *testing.T) {
 	actions := parseJobMonitoringAggregationActions([]any{
-		map[string]any{"op": "set_field", "target": "cpu", "target_variable": "job.cpu_usage_cores"},
+		map[string]any{
+			"op":                  "set_from_label_candidates_if_empty",
+			"target":              "job_name",
+			"target_variable":     "job.name",
+			"labels":              []any{"job_name", "jobname"},
+			"ignore_values":       []any{"job_name"},
+			"require_valid_state": true,
+		},
 	})
 	if len(actions) != 1 {
 		t.Fatalf("expected one action, got %d", len(actions))
 	}
-	if actions[0].TargetVariable != "job.cpu_usage_cores" {
+	if actions[0].TargetVariable != "job.name" {
 		t.Fatalf("expected target variable to be parsed, got %q", actions[0].TargetVariable)
+	}
+	if len(actions[0].Labels) != 2 || actions[0].Labels[1] != "jobname" {
+		t.Fatalf("expected label candidates to be parsed, got %#v", actions[0].Labels)
+	}
+	if len(actions[0].IgnoreValues) != 1 || actions[0].IgnoreValues[0] != "job_name" {
+		t.Fatalf("expected ignore values to be parsed, got %#v", actions[0].IgnoreValues)
+	}
+	if !actions[0].RequireValidState {
+		t.Fatal("expected require_valid_state to be parsed")
 	}
 }
 
@@ -129,6 +148,149 @@ func TestApplyJobAggregationActionCollectsTargetVariableSet(t *testing.T) {
 	}
 }
 
+func TestApplyJobAggregationActionSetsStaticField(t *testing.T) {
+	group := &jobAggregation{
+		item:           JobMonitoringItem{},
+		variableValues: models.JSONB{},
+	}
+	action := JobMonitoringAggregationAction{
+		Op:     "set_static_field",
+		Target: "allocation_accuracy",
+		Value:  "job",
+	}
+	applyJobAggregationAction(group, jobMetricConfig{}, "allocated_cpu", PrometheusQueryResult{}, 0, nil, action)
+	if group.item.AllocationAccuracy != "job" {
+		t.Fatalf("expected allocation accuracy to be set, got %q", group.item.AllocationAccuracy)
+	}
+}
+
+func TestApplyJobAggregationActionSetsBoolFromNumber(t *testing.T) {
+	group := &jobAggregation{
+		item:           JobMonitoringItem{},
+		variableValues: models.JSONB{},
+	}
+	action := JobMonitoringAggregationAction{
+		Op:       "set_bool_from_number",
+		Target:   "memory_limit_set",
+		Operator: ">",
+		Value:    "0",
+	}
+	applyJobAggregationAction(group, jobMetricConfig{}, "allocated_memory", PrometheusQueryResult{}, 1024, nil, action)
+	if !group.item.MemoryLimitSet {
+		t.Fatal("expected memory_limit_set to be true")
+	}
+}
+
+func TestApplyJobAggregationActionSetsFromLabelCandidatesIfEmpty(t *testing.T) {
+	group := &jobAggregation{
+		item:           JobMonitoringItem{},
+		variableValues: models.JSONB{},
+	}
+	action := JobMonitoringAggregationAction{
+		Op:             "set_from_label_candidates_if_empty",
+		Target:         "job_name",
+		TargetVariable: "job.name",
+		Labels:         []string{"job_name", "jobname"},
+		IgnoreValues:   []string{"job_name"},
+	}
+	sample := PrometheusQueryResult{Metric: map[string]string{"job_name": "job_name", "jobname": "train.py"}}
+	applyJobAggregationAction(group, jobMetricConfig{}, "program_info", sample, 0, nil, action)
+	if group.item.JobName != "train.py" {
+		t.Fatalf("expected fallback job name, got %q", group.item.JobName)
+	}
+	if got := group.variableValues["job.name"]; got != "train.py" {
+		t.Fatalf("expected job.name variable, got %#v", got)
+	}
+}
+
+func TestApplyJobAggregationActionCanRequireValidState(t *testing.T) {
+	group := &jobAggregation{
+		item:           JobMonitoringItem{},
+		variableValues: models.JSONB{},
+	}
+	config := jobMetricConfig{
+		ValidJobStates: map[string]struct{}{"RUNNING": {}},
+	}
+	action := JobMonitoringAggregationAction{
+		Op:                "set_from_label",
+		Target:            "state",
+		TargetVariable:    "job.state",
+		Label:             "state",
+		RequireValidState: true,
+	}
+	applyJobAggregationAction(group, config, "cluster_info", PrometheusQueryResult{Metric: map[string]string{"state": "COMPLETED"}}, 0, nil, action)
+	if group.item.State != "" {
+		t.Fatalf("expected invalid state sample to be ignored, got %q", group.item.State)
+	}
+	applyJobAggregationAction(group, config, "cluster_info", PrometheusQueryResult{Metric: map[string]string{"state": "RUNNING"}}, 0, nil, action)
+	if group.item.State != "RUNNING" {
+		t.Fatalf("expected valid state to be set, got %q", group.item.State)
+	}
+}
+
+func TestApplyJobAggregationActionCollectsDeviceIdentityFromMapping(t *testing.T) {
+	group := &jobAggregation{
+		item:    JobMonitoringItem{},
+		gpuIdx:  map[string]struct{}{},
+		gpus:    map[string]struct{}{},
+		gpuUtil: map[string]float64{},
+	}
+	config := jobMetricConfig{
+		DeviceMappings: map[string]JobMonitoringDeviceMapping{
+			"gpu": {
+				Key:                 "gpu",
+				IdentityLabel:       "uuid",
+				FallbackIndexLabels: []string{"gpu", "gpu_index", "index"},
+			},
+		},
+	}
+	action := JobMonitoringAggregationAction{
+		Op:             "collect_device_identity",
+		DeviceMapping:  "gpu",
+		TargetVariable: "job.gpu_identity",
+	}
+	sample := PrometheusQueryResult{Metric: map[string]string{"uuid": "GPU-a", "gpu": "3"}}
+	devices := map[string]map[string]deviceSnapshot{"gpu": {"GPU-a": {index: "1", utilization: 72.5}}}
+	applyJobAggregationAction(group, config, "gpu_info", sample, 0, devices, action)
+	if _, ok := group.gpus["GPU-a"]; !ok {
+		t.Fatalf("expected uuid to be collected")
+	}
+	if _, ok := group.gpuIdx["1"]; !ok {
+		t.Fatalf("expected mapped index to be collected, got %#v", group.gpuIdx)
+	}
+	if got := group.gpuUtil["GPU-a"]; got != 72.5 {
+		t.Fatalf("expected utilization to be collected, got %#v", got)
+	}
+}
+
+func TestSetJobAggregationFinalVariableValuesUsesConfigRules(t *testing.T) {
+	group := &jobAggregation{
+		item: JobMonitoringItem{
+			Users:     []string{"alice"},
+			GPUMemory: 2048,
+		},
+		variableValues: models.JSONB{},
+	}
+	config := jobMetricConfig{
+		FinalizeRules: []JobMonitoringFinalizeRule{
+			{TargetVariable: "job.users", SourceField: "users"},
+			{TargetVariable: "job.gpu_memory_bytes", SourceField: "gpu_memory"},
+			{TargetVariable: "job.gpu_usage_percent", SourceField: "gpu_usage_percent", SkipEmpty: true},
+		},
+	}
+	setJobAggregationFinalVariableValues(group, config)
+	users, ok := group.variableValues["job.users"].([]string)
+	if !ok || len(users) != 1 || users[0] != "alice" {
+		t.Fatalf("expected users finalized, got %#v", group.variableValues["job.users"])
+	}
+	if got := group.variableValues["job.gpu_memory_bytes"]; got != 2048.0 {
+		t.Fatalf("expected gpu memory finalized, got %#v", got)
+	}
+	if _, ok := group.variableValues["job.gpu_usage_percent"]; ok {
+		t.Fatalf("expected empty pointer field to be skipped")
+	}
+}
+
 func TestSortJobsUsesVariableValues(t *testing.T) {
 	items := []JobMonitoringItem{
 		{JobID: "b", Values: models.JSONB{"job.cpu_usage_cores": 1.0}},
@@ -145,6 +307,58 @@ func TestSortJobsUsesVariableValues(t *testing.T) {
 	}
 }
 
+func TestJobMonitoringValueResolvesFieldVariableAliases(t *testing.T) {
+	item := JobMonitoringItem{JobID: "a", Values: models.JSONB{"job.cpu_usage_cores": 4.0}}
+	config := jobMetricConfig{
+		Fields: map[string]JobMonitoringFieldDefinition{
+			"cpu":                 {Key: "cpu", VariableKey: "job.cpu_usage_cores", Field: "cpu"},
+			"job.cpu_usage_cores": {Key: "job.cpu_usage_cores", VariableKey: "job.cpu_usage_cores", Field: "cpu"},
+		},
+	}
+	if got, ok := jobMonitoringNumericValue(item, config, "cpu"); !ok || got != 4.0 {
+		t.Fatalf("expected cpu alias to resolve variable value 4.0, got %#v ok=%v", got, ok)
+	}
+	if got, ok := jobMonitoringNumericValue(item, config, "job.cpu_usage_cores"); !ok || got != 4.0 {
+		t.Fatalf("expected variable key to resolve value 4.0, got %#v ok=%v", got, ok)
+	}
+}
+
+func TestSortJobsUsesFieldAliasVariableValues(t *testing.T) {
+	items := []JobMonitoringItem{
+		{JobID: "b", Values: models.JSONB{"job.cpu_usage_cores": 1.0}},
+		{JobID: "a", Values: models.JSONB{"job.cpu_usage_cores": 4.0}},
+	}
+	config := jobMetricConfig{
+		Fields: map[string]JobMonitoringFieldDefinition{
+			"cpu": {Key: "cpu", VariableKey: "job.cpu_usage_cores", Field: "cpu"},
+		},
+	}
+	got := sortJobs(items, "cpu", "desc", config)
+	if got[0].JobID != "a" {
+		t.Fatalf("expected field alias sort to put job a first, got %q", got[0].JobID)
+	}
+}
+
+func TestSortJobsUsesConfiguredTextAndListValues(t *testing.T) {
+	items := []JobMonitoringItem{
+		{JobID: "2", Programs: []string{"python"}},
+		{JobID: "1", Programs: []string{"bash"}},
+	}
+	config := jobMetricConfig{
+		Fields: map[string]JobMonitoringFieldDefinition{
+			"programs": {Key: "programs", Field: "programs"},
+		},
+	}
+	got := sortJobs(items, "programs", "asc", config)
+	if got[0].JobID != "1" {
+		t.Fatalf("expected program text sort to put bash first, got %q", got[0].JobID)
+	}
+	got = sortJobs(items, "programs", "desc", config)
+	if got[0].JobID != "2" {
+		t.Fatalf("expected program desc sort to put python first, got %q", got[0].JobID)
+	}
+}
+
 func TestEvaluateJobSummaryValueUsesVariableValues(t *testing.T) {
 	items := []JobMonitoringItem{
 		{JobID: "a", Values: models.JSONB{"job.cpu_usage_cores": 2.0}},
@@ -158,6 +372,41 @@ func TestEvaluateJobSummaryValueUsesVariableValues(t *testing.T) {
 	got := evaluateJobSummaryValue(items, JobMonitoringSummaryConfig{Op: "sum", Field: "job.cpu_usage_cores"}, config)
 	if got != 5.0 {
 		t.Fatalf("expected summary to sum variable values, got %v", got)
+	}
+}
+
+func TestEvaluateJobSummaryValueUsesFieldAliasVariableValues(t *testing.T) {
+	items := []JobMonitoringItem{
+		{JobID: "a", Values: models.JSONB{"job.cpu_usage_cores": 2.0}},
+		{JobID: "b", Values: models.JSONB{"job.cpu_usage_cores": 3.0}},
+	}
+	config := jobMetricConfig{
+		Fields: map[string]JobMonitoringFieldDefinition{
+			"cpu": {Key: "cpu", VariableKey: "job.cpu_usage_cores", Field: "cpu"},
+		},
+	}
+	got := evaluateJobSummaryValue(items, JobMonitoringSummaryConfig{Op: "sum", Field: "cpu"}, config)
+	if got != 5.0 {
+		t.Fatalf("expected summary to sum field alias variable values, got %v", got)
+	}
+}
+
+func TestJobMonitoringSummaryValuesUsesConfigTargets(t *testing.T) {
+	items := []JobMonitoringItem{
+		{JobID: "a", Values: models.JSONB{"job.custom_score": 2.0}},
+		{JobID: "b", Values: models.JSONB{"job.custom_score": 3.0}},
+	}
+	config := jobMetricConfig{
+		Fields: map[string]JobMonitoringFieldDefinition{
+			"job.custom_score": {Key: "job.custom_score", Field: "custom_score"},
+		},
+		SummaryConfigs: []JobMonitoringSummaryConfig{
+			{Key: "job.summary.custom_score", VariableKey: "job.summary.custom_score", Target: "custom_score", Op: "sum", Field: "job.custom_score", Enabled: true},
+		},
+	}
+	got := jobMonitoringSummaryValues(items, config)
+	if got["custom_score"] != 5.0 || got["job.summary.custom_score"] != 5.0 {
+		t.Fatalf("expected dynamic summary values to be keyed by target and variable, got %#v", got)
 	}
 }
 
@@ -188,6 +437,149 @@ func TestApplyJobDerivedFieldsUsesVariableValues(t *testing.T) {
 	}
 }
 
+func TestApplyJobDerivedFieldsCanDefaultMissingAllocationConfig(t *testing.T) {
+	item := JobMonitoringItem{}
+	config := jobMetricConfig{
+		View: JobMonitoringViewConfig{
+			DerivedFields: []JobMonitoringDerivedField{
+				{
+					Key:          "allocation_accuracy",
+					VariableKey:  "job.allocation_accuracy",
+					Type:         "condition",
+					DefaultValue: "none",
+					Rules: []JobMonitoringDerivedRule{
+						{Field: "allocation_accuracy", Operator: "present", Skip: true},
+					},
+				},
+				{
+					Key:          "allocation_help",
+					VariableKey:  "job.allocation_help",
+					Type:         "template",
+					Template:     "来自 Job 级 Slurm 申请 CPU 指标。",
+					DefaultValue: "来自 Job 级 Slurm 申请 CPU 指标。",
+					Rules: []JobMonitoringDerivedRule{
+						{Field: "allocation_accuracy", Operator: "missing", Template: "缺少 Slurm 申请量指标。"},
+						{Field: "allocation_accuracy", Operator: "eq", Value: "none", Template: "缺少 Slurm 申请量指标。"},
+					},
+				},
+			},
+		},
+		Fields: map[string]JobMonitoringFieldDefinition{
+			"allocation_accuracy": {Key: "allocation_accuracy", VariableKey: "job.allocation_accuracy", Field: "allocation_accuracy"},
+			"allocation_help":     {Key: "allocation_help", VariableKey: "job.allocation_help", Field: "allocation_help"},
+		},
+	}
+	applyJobDerivedFields(&item, config)
+	if item.AllocationAccuracy != "none" {
+		t.Fatalf("expected missing allocation accuracy to default to none, got %q", item.AllocationAccuracy)
+	}
+	if item.AllocationHelp != "缺少 Slurm 申请量指标。" {
+		t.Fatalf("expected missing allocation help, got %q", item.AllocationHelp)
+	}
+}
+
+func TestApplyJobDerivedFieldsUsesGPUHealthBeforeCPUHealth(t *testing.T) {
+	allocatedCPU := 64.0
+	cpuUsagePercent := 2.0
+	allocatedGPU := 4.0
+	gpuUsagePercent := 80.0
+	item := JobMonitoringItem{
+		State:           "running",
+		AllocatedCPU:    &allocatedCPU,
+		CPUUsagePercent: &cpuUsagePercent,
+		AllocatedGPU:    &allocatedGPU,
+		GPUUsagePercent: &gpuUsagePercent,
+	}
+	config := jobMetricConfig{
+		View: JobMonitoringViewConfig{
+			IdleCPUUsagePercent: 10,
+			IdleGPUUsagePercent: 10,
+			DerivedFields: []JobMonitoringDerivedField{
+				{
+					Key:          "health",
+					Type:         "condition",
+					DefaultValue: "normal",
+					Rules: []JobMonitoringDerivedRule{
+						{
+							Field:    "gpu_usage_percent",
+							Operator: "lt",
+							Value:    "$idle_gpu_usage_percent",
+							Result:   "idle",
+							Conditions: []JobMonitoringDerivedCondition{
+								{Field: "allocated_gpu", Operator: "gt", Value: "0"},
+							},
+						},
+						{
+							Field:    "cpu_usage_percent",
+							Operator: "lt",
+							Value:    "$idle_cpu_usage_percent",
+							Result:   "idle",
+							Conditions: []JobMonitoringDerivedCondition{
+								{Field: "allocated_gpu", Operator: "missing"},
+							},
+						},
+						{
+							Field:    "cpu_usage_percent",
+							Operator: "lt",
+							Value:    "$idle_cpu_usage_percent",
+							Result:   "idle",
+							Conditions: []JobMonitoringDerivedCondition{
+								{Field: "allocated_gpu", Operator: "lte", Value: "0"},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	applyJobDerivedFields(&item, config)
+	if item.Health != "normal" {
+		t.Fatalf("expected GPU job with active GPU to stay normal even if CPU is low, got %q", item.Health)
+	}
+
+	gpuUsagePercent = 1.0
+	applyJobDerivedFields(&item, config)
+	if item.Health != "idle" {
+		t.Fatalf("expected GPU job with low GPU utilization to be idle, got %q", item.Health)
+	}
+}
+
+func TestApplyJobDerivedFieldsPreservesConfiguredAllocationConfig(t *testing.T) {
+	item := JobMonitoringItem{
+		AllocationAccuracy: "job",
+		AllocationSource:   "cluster_ext_slurm_job_cpus_requested",
+	}
+	config := jobMetricConfig{
+		View: JobMonitoringViewConfig{
+			DerivedFields: []JobMonitoringDerivedField{
+				{
+					Key:          "allocation_accuracy",
+					Type:         "condition",
+					DefaultValue: "none",
+					Rules: []JobMonitoringDerivedRule{
+						{Field: "allocation_accuracy", Operator: "present", Skip: true},
+					},
+				},
+				{
+					Key:          "allocation_source",
+					Type:         "condition",
+					DefaultValue: "none",
+					Rules: []JobMonitoringDerivedRule{
+						{Field: "allocation_source", Operator: "present", Skip: true},
+					},
+				},
+			},
+		},
+	}
+	applyJobDerivedFields(&item, config)
+	if item.AllocationAccuracy != "job" {
+		t.Fatalf("expected configured allocation accuracy to be preserved, got %q", item.AllocationAccuracy)
+	}
+	if item.AllocationSource != "cluster_ext_slurm_job_cpus_requested" {
+		t.Fatalf("expected configured allocation source to be preserved, got %q", item.AllocationSource)
+	}
+}
+
 func TestValidateJobMonitoringTemplateConfigRejectsBadColumnKey(t *testing.T) {
 	err := validateJobMonitoringTemplateConfig(map[string]any{
 		"job_monitoring": map[string]any{
@@ -201,31 +593,155 @@ func TestValidateJobMonitoringTemplateConfigRejectsBadColumnKey(t *testing.T) {
 	}
 }
 
-func TestValidateJobMonitoringTemplateConfigAcceptsNewShape(t *testing.T) {
-	err := validateJobMonitoringTemplateConfig(map[string]any{
-		"job_monitoring": map[string]any{
-			"columns": []any{
-				map[string]any{
-					"key":       "cpu",
-					"title":     "CPU",
-					"formatter": "cores",
-					"tooltip_variables": []any{
-						map[string]any{"name": "cpu", "source": "cpu", "format": "cores"},
-					},
+func TestValidateJobMonitoringTemplateConfigRejectsInvalidAggregationActionShape(t *testing.T) {
+	err := validateJobMonitoringTemplateConfig(minimalJobMonitoringTemplateConfig(map[string]any{
+		"aggregation_rules": []any{
+			map[string]any{
+				"input_variable": "job.query.cpu",
+				"target_kind":    "cpu",
+				"actions": []any{
+					map[string]any{"op": "set_field", "target_variable": "job.cpu"},
 				},
 			},
-			"queries": []any{
-				map[string]any{"kind": "cpu", "query": "sum(rate(x[5m])) by (jobid)", "enabled": true},
-			},
-			"summary_configs": []any{
-				map[string]any{"key": "running_jobs", "target": "running_jobs", "op": "count", "formatter": "integer"},
-			},
-			"top_configs": []any{
-				map[string]any{"key": "cpu", "sort_by": "cpu", "formatter": "cores", "limit": 5},
+		},
+	}))
+	if err == nil {
+		t.Fatal("expected missing target error")
+	}
+}
+
+func TestValidateJobMonitoringTemplateConfigRejectsUnsupportedAggregationActionField(t *testing.T) {
+	err := validateJobMonitoringTemplateConfig(minimalJobMonitoringTemplateConfig(map[string]any{
+		"aggregation_rules": []any{
+			map[string]any{
+				"input_variable": "job.query.cpu",
+				"target_kind":    "cpu",
+				"actions": []any{
+					map[string]any{"op": "touch", "target_variable": "job.cpu"},
+				},
 			},
 		},
-	})
+	}))
+	if err == nil {
+		t.Fatal("expected unsupported action field error")
+	}
+}
+
+func TestValidateJobMonitoringTemplateConfigRejectsUnsupportedBoolOperator(t *testing.T) {
+	err := validateJobMonitoringTemplateConfig(minimalJobMonitoringTemplateConfig(map[string]any{
+		"aggregation_rules": []any{
+			map[string]any{
+				"input_variable": "job.query.cpu",
+				"target_kind":    "cpu",
+				"actions": []any{
+					map[string]any{"op": "set_bool_from_number", "target": "memory_limit_set", "operator": "roughly", "value": "0"},
+				},
+			},
+		},
+	}))
+	if err == nil {
+		t.Fatal("expected unsupported bool operator error")
+	}
+}
+
+func TestValidateJobMonitoringTemplateConfigAcceptsNewShape(t *testing.T) {
+	err := validateJobMonitoringTemplateConfig(minimalJobMonitoringTemplateConfig(nil))
 	if err != nil {
 		t.Fatalf("unexpected validation error: %v", err)
+	}
+}
+
+func minimalJobMonitoringTemplateConfig(overrides map[string]any) map[string]any {
+	config := map[string]any{
+		"label_aliases": map[string]any{
+			"$job_id_label": "jobid",
+			"$node_label":   "node",
+			"$role_label":   "role",
+			"$user_label":   "user",
+		},
+		"columns": []any{
+			map[string]any{
+				"key":       "cpu",
+				"title":     "CPU",
+				"formatter": "cores",
+				"tooltip_variables": []any{
+					map[string]any{"name": "cpu", "source": "cpu", "format": "cores"},
+				},
+			},
+		},
+		"execution_plan": map[string]any{
+			"subject_type":      "job",
+			"identity_variable": "job.id",
+			"merge":             map[string]any{"strategy": "merge_by_identity"},
+			"queries": []any{
+				map[string]any{"variable_key": "job.query.cpu", "required": true, "enabled": true, "order": 10},
+			},
+		},
+		"identity_rules": []any{
+			map[string]any{
+				"target_variable": "job.id",
+				"target_field":    "job_id",
+				"inputs": []any{
+					map[string]any{"variable_key": "job.query.cpu", "value_from": "labels", "label_candidates": []any{"jobid"}},
+				},
+			},
+		},
+		"aggregation_rules": []any{
+			map[string]any{
+				"input_variable": "job.query.cpu",
+				"target_kind":    "cpu",
+				"actions": []any{
+					map[string]any{"op": "set_field", "target": "cpu", "target_variable": "job.cpu"},
+				},
+			},
+		},
+		"finalize_rules": []any{
+			map[string]any{"target_variable": "job.users", "source_field": "users"},
+		},
+		"summary_configs": []any{
+			map[string]any{"key": "running_jobs", "target": "running_jobs", "op": "count", "formatter": "integer"},
+		},
+		"top_configs": []any{
+			map[string]any{"key": "cpu", "sort_by": "cpu", "formatter": "cores", "limit": 5},
+		},
+		"record": map[string]any{
+			"id_field": "job_id",
+			"labels": []any{
+				map[string]any{"key": "job_id", "field": "job_id"},
+			},
+		},
+		"sort_options": []any{
+			map[string]any{"label": "CPU", "value": "cpu"},
+		},
+		"health_labels": []any{
+			map[string]any{"value": "normal", "label": "正常", "type": "success"},
+		},
+		"allocation_accuracy_labels": []any{
+			map[string]any{"value": "job", "label": "来自 Job 级 Slurm 申请 CPU 指标。"},
+		},
+		"valid_job_states": []any{"RUNNING", "PENDING"},
+	}
+	for key, value := range overrides {
+		config[key] = value
+	}
+	return map[string]any{"job_monitoring": config}
+}
+
+func TestValidateRepositoryJobMonitoringTemplateConfig(t *testing.T) {
+	path := filepath.Join("..", "..", "..", "configs", "metric-templates", "job-monitoring-default.json")
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read template config: %v", err)
+	}
+	var config models.JSONB
+	if err := json.Unmarshal(content, &config); err != nil {
+		t.Fatalf("decode template config: %v", err)
+	}
+	templateConfig, ok := config["config"].(map[string]any)
+	if !ok {
+		t.Fatal("template config payload is missing config object")
+	}
+	if err := validateJobMonitoringTemplateConfig(templateConfig); err != nil {
+		t.Fatalf("template config is invalid: %v", err)
 	}
 }

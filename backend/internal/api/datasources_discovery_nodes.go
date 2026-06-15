@@ -1,0 +1,146 @@
+package api
+
+import (
+	"errors"
+	"sort"
+	"strings"
+	"time"
+
+	"ops-platform/backend/internal/models"
+
+	"gorm.io/gorm"
+)
+
+func aggregatePrometheusNodes(config models.JSONB, results []PrometheusQueryResult, now time.Time, staleAfter time.Duration, offlineAfter time.Duration) map[string]*discoveredNode {
+	instanceLabel := metricLabelName(config, "instance", "instance")
+	nodeLabel := metricLabelName(config, "node", "node")
+	roleLabel := metricLabelName(config, "role", "role")
+	jobLabel := metricLabelName(config, "job", "job")
+
+	nodes := make(map[string]*discoveredNode)
+	for _, result := range results {
+		instance := strings.TrimSpace(result.Metric[instanceLabel])
+		hostname := strings.TrimSpace(result.Metric[nodeLabel])
+		if hostname == "" {
+			hostname = hostnameFromInstance(instance)
+		}
+		if hostname == "" {
+			continue
+		}
+
+		node, ok := nodes[hostname]
+		if !ok {
+			node = &discoveredNode{
+				Hostname:    hostname,
+				Status:      "offline",
+				ExporterSet: map[string]struct{}{},
+				Jobs:        map[string]struct{}{},
+				ObservedAt:  &now,
+			}
+			nodes[hostname] = node
+		}
+
+		role := strings.TrimSpace(result.Metric[roleLabel])
+		if node.Role == "" && role != "" {
+			node.Role = role
+		}
+
+		job := strings.TrimSpace(result.Metric[jobLabel])
+		if job != "" {
+			node.Jobs[job] = struct{}{}
+		}
+		if instance != "" {
+			node.Instances = append(node.Instances, instance)
+		}
+
+		exporterKey := job
+		if exporterKey == "" {
+			exporterKey = instance
+		}
+		if exporterKey != "" {
+			node.ExporterSet[exporterKey] = struct{}{}
+		}
+
+		value := prometheusSampleValue(result)
+		observedAt := prometheusSampleTimestamp(result)
+		node.LastValue = value
+		if observedAt != nil && (node.ObservedAt == nil || observedAt.After(*node.ObservedAt)) {
+			node.ObservedAt = observedAt
+		}
+		node.Status = mergeObservedStatus(node.Status, observedTargetStatus(value, observedAt, now, staleAfter, offlineAfter))
+	}
+
+	return nodes
+}
+
+func upsertDiscoveredNode(tx *gorm.DB, clusterID uint, item *discoveredNode, observedAt time.Time) (models.Node, bool, error) {
+	var node models.Node
+	err := tx.Where("cluster_id = ? AND hostname = ?", clusterID, item.Hostname).First(&node).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return node, false, err
+	}
+
+	metadata := models.JSONB{
+		"discovery_source": "prometheus",
+		"exporters":        sortedKeys(item.ExporterSet),
+		"jobs":             sortedKeys(item.Jobs),
+		"instances":        uniqueStrings(item.Instances),
+	}
+
+	role := item.Role
+	if role == "" {
+		role = "unknown"
+	}
+
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		node = models.Node{
+			ClusterID:      clusterID,
+			Hostname:       item.Hostname,
+			Role:           role,
+			Status:         item.Status,
+			LastObservedAt: &observedAt,
+			Metadata:       metadata,
+			Labels:         models.JSONB{},
+		}
+		if err := tx.Create(&node).Error; err != nil {
+			return node, false, err
+		}
+		return node, true, nil
+	}
+
+	node.Role = role
+	node.Status = item.Status
+	node.LastObservedAt = &observedAt
+	node.Metadata = mergeJSONB(node.Metadata, metadata)
+	if err := tx.Save(&node).Error; err != nil {
+		return node, false, err
+	}
+	return node, false, nil
+}
+
+func sortedKeys(values map[string]struct{}) []string {
+	result := make([]string, 0, len(values))
+	for value := range values {
+		result = append(result, value)
+	}
+	sort.Strings(result)
+	return result
+}
+
+func uniqueStrings(values []string) []string {
+	seen := map[string]struct{}{}
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		result = append(result, value)
+	}
+	sort.Strings(result)
+	return result
+}

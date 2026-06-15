@@ -1,0 +1,70 @@
+{
+  "key": "job_monitoring_archive",
+  "name": "作业监控归档",
+  "type": "job_monitoring_archive",
+  "enabled": true,
+  "interval_seconds": 60,
+  "config": {
+    "source": {
+      "kind": "prometheus",
+      "data_source_keys": [],
+      "cluster_codes": []
+    },
+    "query": {
+      "mode": "job_monitoring_archive",
+      "template": ""
+    },
+    "transform": {
+      "mode": "job_lifecycle"
+    },
+    "accounting": {
+      "enabled": true,
+      "selector_labels": [
+        "site",
+        "cluster"
+      ],
+      "info_metric": "cluster_ext_slurm_acct_job_info",
+      "submit_metric": "cluster_ext_slurm_acct_job_submit_timestamp_seconds",
+      "start_metric": "cluster_ext_slurm_acct_job_start_timestamp_seconds",
+      "end_metric": "cluster_ext_slurm_acct_job_end_timestamp_seconds",
+      "elapsed_metric": "cluster_ext_slurm_acct_job_elapsed_seconds",
+      "alloc_cpus_metric": "cluster_ext_slurm_acct_job_alloc_cpus"
+    },
+    "backfill": {
+      "enabled": false,
+      "max_jobs_per_run": 20,
+      "lookback_seconds": 604800,
+      "max_window_seconds": 86400,
+      "step_seconds": 300,
+      "active_gap_enabled": true,
+      "max_active_gap_jobs_per_run": 50,
+      "active_gap_min_seconds": 900,
+      "active_gap_lookback_seconds": 21600
+    },
+    "sink": {
+      "kind": "database",
+      "target": "job_archive",
+      "ttl_seconds": 604800
+    },
+    "policy": {
+      "archive_current": true,
+      "archive_events": true,
+      "archive_history": true,
+      "archive_accounting": false,
+      "archive_missing_as_history": true,
+      "archive_samples": true,
+      "archive_node_samples": true,
+      "history_sample_interval_seconds": 300,
+      "node_history_sample_interval_seconds": 300,
+      "run_backfill_inline": false,
+      "missing_history_grace_seconds": 120,
+      "missing_final_state": "ENDED",
+      "cleanup_expired": false,
+      "retention_seconds": 604800,
+      "sample_retention_seconds": 604800,
+      "node_sample_retention_seconds": 604800,
+      "max_jobs_per_cluster": 5000,
+      "cleanup_batch_size": 5000
+    }
+  }
+}

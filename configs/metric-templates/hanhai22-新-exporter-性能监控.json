@@ -1,0 +1,49 @@
+{
+  "id": 51,
+  "key": "hanhai22-新-exporter-性能监控",
+  "name": "hanhai22 新 Exporter 性能监控",
+  "type": "cluster_panel",
+  "enabled": true,
+  "config": {
+    "blocks": [
+      {
+        "display_type": "line_chart",
+        "key": "cpu_usage",
+        "type": "line_chart",
+        "variable_key": "cluster.cpu_usage_percent"
+      },
+      {
+        "display_type": "line_chart",
+        "key": "memory_usage",
+        "type": "line_chart",
+        "variable_key": "cluster.memory_usage_percent"
+      },
+      {
+        "display_type": "line_chart",
+        "key": "load1",
+        "type": "line_chart",
+        "variable_key": "cluster.load1"
+      },
+      {
+        "display_type": "line_chart",
+        "key": "network_rx",
+        "type": "line_chart",
+        "variable_key": "cluster.network_receive_bps"
+      },
+      {
+        "display_type": "line_chart",
+        "key": "network_tx",
+        "type": "line_chart",
+        "variable_key": "cluster.network_transmit_bps"
+      },
+      {
+        "display_type": "line_chart",
+        "key": "io_wait",
+        "type": "line_chart",
+        "variable_key": "cluster.io_wait_percent"
+      }
+    ],
+    "title": "性能监控"
+  },
+  "description": "基于 node_ext 指标展示集群整体平均 CPU、内存、负载和网络传输趋势"
+}

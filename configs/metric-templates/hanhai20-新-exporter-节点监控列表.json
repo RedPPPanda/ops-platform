@@ -1,0 +1,212 @@
+{
+  "id": 42,
+  "key": "hanhai20-新-exporter-节点监控列表",
+  "name": "hanhai20 新 Exporter 节点监控列表",
+  "type": "node_health_table",
+  "enabled": true,
+  "config": {
+    "columns": [
+      {
+        "display_type": "status",
+        "key": "node_up",
+        "type": "status",
+        "variable_key": "node_ext.health.status"
+      },
+      {
+        "display_type": "job_relation",
+        "key": "running_jobs",
+        "source": "job_current",
+        "title": "运行作业",
+        "type": "job_relation"
+      },
+      {
+        "display_type": "label",
+        "key": "slurm_state",
+        "query": "max by (node,state) ((cluster_ext_slurm_node_state{site=\"$cluster\"} == 1) or (cluster_ext_slurm_node_info{site=\"$cluster\"} == 1))",
+        "title": "Slurm 状态",
+        "type": "label",
+        "value_label": "state"
+      },
+      {
+        "display_type": "stat",
+        "key": "slurm_cpus_allocated",
+        "query": "max by (node) (cluster_ext_slurm_node_cpus_allocated{site=\"$cluster\"})",
+        "title": "已分配 CPU",
+        "type": "stat"
+      },
+      {
+        "display_type": "stat",
+        "key": "slurm_cpus_total",
+        "query": "max by (node) (cluster_ext_slurm_node_cpus_total{site=\"$cluster\"})",
+        "title": "CPU 总量",
+        "type": "stat"
+      },
+      {
+        "display_type": "stat",
+        "key": "slurm_memory_allocated",
+        "query": "max by (node) (cluster_ext_slurm_node_memory_allocated_megabytes{site=\"$cluster\"}) * 1024 * 1024",
+        "title": "已分配内存",
+        "type": "stat",
+        "unit": "B"
+      },
+      {
+        "display_type": "stat",
+        "key": "slurm_memory_total",
+        "query": "max by (node) (cluster_ext_slurm_node_memory_total_megabytes{site=\"$cluster\"}) * 1024 * 1024",
+        "title": "内存总量",
+        "type": "stat",
+        "unit": "B"
+      },
+      {
+        "display_type": "stat",
+        "key": "slurm_gpus_allocated",
+        "query": "max by (node) (cluster_ext_slurm_node_gpus_allocated{site=\"$cluster\"})",
+        "title": "已分配 GPU",
+        "type": "stat"
+      },
+      {
+        "display_type": "stat",
+        "key": "slurm_gpus_total",
+        "query": "max by (node) (cluster_ext_slurm_node_gpus_total{site=\"$cluster\"})",
+        "title": "GPU 总量",
+        "type": "stat"
+      },
+      {
+        "display_type": "label",
+        "key": "slurm_gres",
+        "query": "max by (node,gres) (cluster_ext_slurm_node_gres_info{site=\"$cluster\"})",
+        "title": "GRES",
+        "type": "label",
+        "value_label": "gres"
+      },
+      {
+        "display_type": "stat",
+        "key": "cpu_usage",
+        "type": "stat",
+        "variable_key": "node_ext.cpu_usage_percent"
+      },
+      {
+        "display_type": "stat",
+        "key": "memory_usage",
+        "type": "stat",
+        "variable_key": "node_ext.memory_usage_percent"
+      },
+      {
+        "display_type": "stat",
+        "key": "load1",
+        "type": "stat",
+        "variable_key": "node_ext.load1"
+      },
+      {
+        "display_type": "stat",
+        "key": "network_rx",
+        "type": "stat",
+        "variable_key": "node_ext.network_receive_bps"
+      },
+      {
+        "display_type": "stat",
+        "key": "network_tx",
+        "type": "stat",
+        "variable_key": "node_ext.network_transmit_bps"
+      },
+      {
+        "display_type": "stat",
+        "key": "gpu_utilization",
+        "type": "stat",
+        "variable_key": "node_ext.gpu_usage_percent"
+      },
+      {
+        "display_type": "stat",
+        "key": "gpu_temperature",
+        "type": "stat",
+        "variable_key": "node_ext.gpu_temperature_celsius"
+      },
+      {
+        "display_type": "stat",
+        "key": "ipmi_inlet_temperature",
+        "type": "stat",
+        "variable_key": "node_ext.ipmi_inlet_temperature_celsius"
+      },
+      {
+        "display_type": "stat",
+        "key": "ipmi_outlet_temperature",
+        "type": "stat",
+        "variable_key": "node_ext.ipmi_outlet_temperature_celsius"
+      },
+      {
+        "display_type": "stat",
+        "key": "ipmi_cpu_temperature",
+        "type": "stat",
+        "variable_key": "node_ext.ipmi_cpu_temperature_celsius"
+      },
+      {
+        "display_type": "stat",
+        "key": "ipmi_power",
+        "type": "stat",
+        "variable_key": "node_ext.ipmi_power_watts"
+      },
+      {
+        "display_type": "stat",
+        "key": "psu_power",
+        "type": "stat",
+        "variable_key": "node_ext.psu_power_watts"
+      },
+      {
+        "display_type": "stat",
+        "key": "local_disk_read_iops",
+        "type": "stat",
+        "variable_key": "node_ext.local_disk_read_iops"
+      },
+      {
+        "display_type": "stat",
+        "key": "local_disk_write_iops",
+        "type": "stat",
+        "variable_key": "node_ext.local_disk_write_iops"
+      },
+      {
+        "display_type": "stat",
+        "key": "local_disk_read_bps",
+        "type": "stat",
+        "variable_key": "node_ext.local_disk_read_bps"
+      },
+      {
+        "display_type": "stat",
+        "key": "local_disk_write_bps",
+        "type": "stat",
+        "variable_key": "node_ext.local_disk_write_bps"
+      },
+      {
+        "display_type": "stat",
+        "key": "filesystem_usage",
+        "type": "stat",
+        "variable_key": "node_ext.filesystem_usage_percent"
+      },
+      {
+        "display_type": "status",
+        "key": "ib_up",
+        "type": "status",
+        "variable_key": "node_ext.ib.status"
+      },
+      {
+        "display_type": "status",
+        "key": "service_up",
+        "type": "status",
+        "variable_key": "node_ext.service.status"
+      },
+      {
+        "display_type": "stat",
+        "key": "edac_errors",
+        "type": "stat",
+        "variable_key": "node_ext.edac_errors"
+      },
+      {
+        "display_type": "stat",
+        "key": "pcie_errors",
+        "type": "stat",
+        "variable_key": "node_ext.pcie_errors"
+      }
+    ],
+    "title": "节点监控列表"
+  },
+  "description": "基于 node_ext 指标展示节点级 CPU、内存、网络、GPU、IPMI 和本地 IO 列表"
+}

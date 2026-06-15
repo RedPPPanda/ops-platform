@@ -9,14 +9,16 @@
       "display_enabled": true,
       "source_kind": "variable",
       "subject_type": "job",
+      "parameter_kind": "object_identity",
+      "parameter_role": "identity",
       "generated_by": {
         "type": "job_identity",
         "input_selector": {
-          "identity_target_variable": "job.id",
           "parameter_kind": "metric_query",
           "runtime_type": "job_monitoring",
-          "source_kind": "prometheus",
-          "subject_type": "job"
+          "source_kind": "variable",
+          "subject_type": "job",
+          "identity_target_variable": "job.id"
         },
         "value_from": "labels",
         "label_candidates": [
@@ -25,8 +27,6 @@
           "jobid"
         ]
       },
-      "parameter_kind": "object_identity",
-      "parameter_role": "identity",
       "availability": {
         "scope": "subject",
         "callable": true,
@@ -38,7 +38,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 1,
     "scope_type": "job",
@@ -50,6 +54,234 @@
     "managed_by": "config",
     "category": "job",
     "visibility": "normal",
+    "editable": true,
+    "lock_fields": {
+      "fields": [
+        "key",
+        "source_type",
+        "value_type",
+        "scope_type",
+        "managed_by"
+      ]
+    }
+  },
+  {
+    "key": "job.internal_id",
+    "name": "Slurm 内部作业 ID",
+    "config": {
+      "field": "internal_id",
+      "formatter": "",
+      "display_order": 1,
+      "display_enabled": false,
+      "source_kind": "variable",
+      "subject_type": "job",
+      "generated_by": {
+        "type": "aggregation_postprocess",
+        "inputs": [
+          "job.array_job_id",
+          "job.array_task_id"
+        ],
+        "actions": [
+          {
+            "variable_key": "job.aggregation.cluster_info",
+            "op": "set_from_label_candidates_if_empty",
+            "target": "internal_job_id",
+            "target_variable": "job.internal_id",
+            "labels": [
+              "slurm_job_id",
+              "internal_job_id",
+              "JobId",
+              "job_id"
+            ]
+          },
+          {
+            "variable_key": "job.aggregation.program_info",
+            "op": "set_from_label_candidates_if_empty",
+            "target": "internal_job_id",
+            "target_variable": "job.internal_id",
+            "labels": [
+              "slurm_job_id",
+              "internal_job_id",
+              "JobId",
+              "job_id"
+            ]
+          }
+        ]
+      },
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {
+        "scope": "subject",
+        "callable": true,
+        "contexts": [
+          "job_monitoring"
+        ],
+        "visibility": "advanced"
+      },
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
+    },
+    "priority": 1,
+    "scope_type": "job",
+    "value_type": "string",
+    "description": "Slurm 实际内部 JobId，用于数组子任务与展示 ID 的映射。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "job",
+    "visibility": "advanced",
+    "editable": true,
+    "lock_fields": {
+      "fields": [
+        "key",
+        "source_type",
+        "value_type",
+        "scope_type",
+        "managed_by"
+      ]
+    }
+  },
+  {
+    "key": "job.array_job_id",
+    "name": "数组作业 ID",
+    "config": {
+      "field": "array_job_id",
+      "formatter": "",
+      "display_order": 1,
+      "display_enabled": false,
+      "source_kind": "variable",
+      "subject_type": "job",
+      "generated_by": {
+        "type": "aggregation_actions",
+        "actions": [
+          {
+            "variable_key": "job.aggregation.cluster_info",
+            "op": "set_from_label_candidates_if_empty",
+            "target": "array_job_id",
+            "target_variable": "job.array_job_id",
+            "labels": [
+              "array_job_id",
+              "arrayjobid",
+              "ArrayJobId"
+            ]
+          },
+          {
+            "variable_key": "job.aggregation.program_info",
+            "op": "set_from_label_candidates_if_empty",
+            "target": "array_job_id",
+            "target_variable": "job.array_job_id",
+            "labels": [
+              "array_job_id",
+              "arrayjobid",
+              "ArrayJobId"
+            ]
+          }
+        ]
+      },
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {
+        "scope": "subject",
+        "callable": true,
+        "contexts": [
+          "job_monitoring"
+        ],
+        "visibility": "advanced"
+      },
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
+    },
+    "priority": 1,
+    "scope_type": "job",
+    "value_type": "string",
+    "description": "Slurm 数组作业的父作业 ID。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "job",
+    "visibility": "advanced",
+    "editable": true,
+    "lock_fields": {
+      "fields": [
+        "key",
+        "source_type",
+        "value_type",
+        "scope_type",
+        "managed_by"
+      ]
+    }
+  },
+  {
+    "key": "job.array_task_id",
+    "name": "数组任务 ID",
+    "config": {
+      "field": "array_task_id",
+      "formatter": "",
+      "display_order": 1,
+      "display_enabled": false,
+      "source_kind": "variable",
+      "subject_type": "job",
+      "generated_by": {
+        "type": "aggregation_actions",
+        "actions": [
+          {
+            "variable_key": "job.aggregation.cluster_info",
+            "op": "set_from_label_candidates_if_empty",
+            "target": "array_task_id",
+            "target_variable": "job.array_task_id",
+            "labels": [
+              "array_task_id",
+              "arraytaskid",
+              "ArrayTaskId"
+            ]
+          },
+          {
+            "variable_key": "job.aggregation.program_info",
+            "op": "set_from_label_candidates_if_empty",
+            "target": "array_task_id",
+            "target_variable": "job.array_task_id",
+            "labels": [
+              "array_task_id",
+              "arraytaskid",
+              "ArrayTaskId"
+            ]
+          }
+        ]
+      },
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {
+        "scope": "subject",
+        "callable": true,
+        "contexts": [
+          "job_monitoring"
+        ],
+        "visibility": "advanced"
+      },
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
+    },
+    "priority": 1,
+    "scope_type": "job",
+    "value_type": "string",
+    "description": "Slurm 数组作业的子任务 ID。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "job",
+    "visibility": "advanced",
     "editable": true,
     "lock_fields": {
       "fields": [
@@ -106,7 +338,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 2,
     "scope_type": "job",
@@ -152,27 +388,59 @@
         "actions": [
           {
             "variable_key": "job.aggregation.cluster_info",
-            "op": "set_job_name_if_empty",
-            "target": null,
-            "target_variable": "job.name"
+            "op": "set_from_label_candidates_if_empty",
+            "target": "job_name",
+            "target_variable": "job.name",
+            "labels": [
+              "job_name",
+              "jobname"
+            ],
+            "ignore_values": [
+              "job_name"
+            ],
+            "require_valid_state": true
           },
           {
             "variable_key": "job.aggregation.cluster_state",
-            "op": "set_job_name_if_empty",
-            "target": null,
-            "target_variable": "job.name"
+            "op": "set_from_label_candidates_if_empty",
+            "target": "job_name",
+            "target_variable": "job.name",
+            "labels": [
+              "job_name",
+              "jobname"
+            ],
+            "ignore_values": [
+              "job_name"
+            ],
+            "require_valid_state": true
           },
           {
             "variable_key": "job.aggregation.program_info",
-            "op": "set_job_name_if_empty",
-            "target": null,
-            "target_variable": "job.name"
+            "op": "set_from_label_candidates_if_empty",
+            "target": "job_name",
+            "target_variable": "job.name",
+            "labels": [
+              "job_name",
+              "jobname"
+            ],
+            "ignore_values": [
+              "job_name"
+            ],
+            "require_valid_state": true
           },
           {
             "variable_key": "job.aggregation.gpu_info",
-            "op": "set_job_name_if_empty",
-            "target": null,
-            "target_variable": "job.name"
+            "op": "set_from_label_candidates_if_empty",
+            "target": "job_name",
+            "target_variable": "job.name",
+            "labels": [
+              "job_name",
+              "jobname"
+            ],
+            "ignore_values": [
+              "job_name"
+            ],
+            "require_valid_state": true
           }
         ]
       },
@@ -186,7 +454,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 3,
     "scope_type": "job",
@@ -258,12 +530,80 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 4,
     "scope_type": "job",
     "value_type": "enum",
     "description": "作业调度状态。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "job",
+    "visibility": "normal",
+    "editable": true,
+    "lock_fields": {
+      "fields": [
+        "key",
+        "source_type",
+        "value_type",
+        "scope_type",
+        "managed_by"
+      ]
+    }
+  },
+  {
+    "key": "job.reason",
+    "name": "排队/调度原因",
+    "config": {
+      "field": "reason",
+      "formatter": "",
+      "display_order": 5,
+      "display_enabled": true,
+      "source_kind": "variable",
+      "subject_type": "job",
+      "generated_by": {
+        "type": "aggregation_actions",
+        "actions": [
+          {
+            "variable_key": "job.aggregation.cluster_info",
+            "op": "set_from_label_if_empty",
+            "target": "reason",
+            "target_variable": "job.reason"
+          },
+          {
+            "variable_key": "job.aggregation.cluster_state",
+            "op": "set_from_label_if_empty",
+            "target": "reason",
+            "target_variable": "job.reason"
+          }
+        ]
+      },
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {
+        "scope": "subject",
+        "callable": true,
+        "contexts": [
+          "job_monitoring"
+        ],
+        "visibility": "normal"
+      },
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
+    },
+    "priority": 5,
+    "scope_type": "job",
+    "value_type": "string",
+    "description": "Slurm 返回的排队或调度原因，例如 Priority、Resources、QOSMaxJobsPerUserLimit。",
     "source_type": "variable",
     "refresh_seconds": 60,
     "retention_seconds": 604800,
@@ -352,7 +692,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 6,
     "scope_type": "job",
@@ -434,7 +778,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 7,
     "scope_type": "job",
@@ -514,12 +862,334 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 8,
     "scope_type": "job",
     "value_type": "string",
     "description": "作业分区。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "job",
+    "visibility": "normal",
+    "editable": true,
+    "lock_fields": {
+      "fields": [
+        "key",
+        "source_type",
+        "value_type",
+        "scope_type",
+        "managed_by"
+      ]
+    }
+  },
+  {
+    "key": "job.command",
+    "name": "执行命令",
+    "config": {
+      "field": "command",
+      "formatter": "",
+      "display_order": 80,
+      "display_enabled": true,
+      "tooltip_template": "{{value}}",
+      "tooltip_variables": [
+        {
+          "name": "value",
+          "title": "command",
+          "source": "command"
+        }
+      ],
+      "source_kind": "variable",
+      "subject_type": "job",
+      "generated_by": {
+        "type": "aggregation_actions",
+        "actions": [
+          {
+            "variable_key": "job.aggregation.detail_info",
+            "op": "set_from_label_if_empty",
+            "label": "command",
+            "target": "command",
+            "target_variable": "job.command"
+          }
+        ]
+      },
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {
+        "scope": "subject",
+        "callable": true,
+        "contexts": [
+          "job_monitoring",
+          "alert",
+          "report"
+        ],
+        "visibility": "normal"
+      },
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
+    },
+    "priority": 80,
+    "scope_type": "job",
+    "value_type": "string",
+    "description": "Slurm 作业提交或执行命令，来自 cluster_ext_slurm_job_detail_info 的 command 标签。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "job",
+    "visibility": "normal",
+    "editable": true,
+    "lock_fields": {
+      "fields": [
+        "key",
+        "source_type",
+        "value_type",
+        "scope_type",
+        "managed_by"
+      ]
+    }
+  },
+  {
+    "key": "job.workdir",
+    "name": "执行目录",
+    "config": {
+      "field": "workdir",
+      "formatter": "",
+      "display_order": 81,
+      "display_enabled": true,
+      "tooltip_template": "{{value}}",
+      "tooltip_variables": [
+        {
+          "name": "value",
+          "title": "workdir",
+          "source": "workdir"
+        }
+      ],
+      "source_kind": "variable",
+      "subject_type": "job",
+      "generated_by": {
+        "type": "aggregation_actions",
+        "actions": [
+          {
+            "variable_key": "job.aggregation.detail_info",
+            "op": "set_from_label_if_empty",
+            "label": "workdir",
+            "target": "workdir",
+            "target_variable": "job.workdir"
+          }
+        ]
+      },
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {
+        "scope": "subject",
+        "callable": true,
+        "contexts": [
+          "job_monitoring",
+          "alert",
+          "report"
+        ],
+        "visibility": "normal"
+      },
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
+    },
+    "priority": 81,
+    "scope_type": "job",
+    "value_type": "string",
+    "description": "Slurm 作业工作目录，来自 cluster_ext_slurm_job_detail_info 的 workdir 标签。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "job",
+    "visibility": "normal",
+    "editable": true,
+    "lock_fields": {
+      "fields": [
+        "key",
+        "source_type",
+        "value_type",
+        "scope_type",
+        "managed_by"
+      ]
+    }
+  },
+  {
+    "key": "job.stdout",
+    "name": "标准输出文件",
+    "config": {
+      "field": "stdout",
+      "formatter": "",
+      "display_order": 82,
+      "display_enabled": true,
+      "source_kind": "variable",
+      "subject_type": "job",
+      "generated_by": {
+        "type": "aggregation_actions",
+        "actions": [
+          {
+            "variable_key": "job.aggregation.detail_info",
+            "op": "set_from_label_if_empty",
+            "label": "stdout",
+            "target": "stdout",
+            "target_variable": "job.stdout"
+          }
+        ]
+      },
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {
+        "scope": "subject",
+        "callable": true,
+        "contexts": [
+          "job_monitoring",
+          "report"
+        ],
+        "visibility": "normal"
+      },
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
+    },
+    "priority": 82,
+    "scope_type": "job",
+    "value_type": "string",
+    "description": "Slurm 作业标准输出文件路径，来自 cluster_ext_slurm_job_detail_info 的 stdout 标签。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "job",
+    "visibility": "normal",
+    "editable": true,
+    "lock_fields": {
+      "fields": [
+        "key",
+        "source_type",
+        "value_type",
+        "scope_type",
+        "managed_by"
+      ]
+    }
+  },
+  {
+    "key": "job.stderr",
+    "name": "标准错误文件",
+    "config": {
+      "field": "stderr",
+      "formatter": "",
+      "display_order": 83,
+      "display_enabled": true,
+      "source_kind": "variable",
+      "subject_type": "job",
+      "generated_by": {
+        "type": "aggregation_actions",
+        "actions": [
+          {
+            "variable_key": "job.aggregation.detail_info",
+            "op": "set_from_label_if_empty",
+            "label": "stderr",
+            "target": "stderr",
+            "target_variable": "job.stderr"
+          }
+        ]
+      },
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {
+        "scope": "subject",
+        "callable": true,
+        "contexts": [
+          "job_monitoring",
+          "report"
+        ],
+        "visibility": "normal"
+      },
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
+    },
+    "priority": 83,
+    "scope_type": "job",
+    "value_type": "string",
+    "description": "Slurm 作业标准错误文件路径，来自 cluster_ext_slurm_job_detail_info 的 stderr 标签。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "job",
+    "visibility": "normal",
+    "editable": true,
+    "lock_fields": {
+      "fields": [
+        "key",
+        "source_type",
+        "value_type",
+        "scope_type",
+        "managed_by"
+      ]
+    }
+  },
+  {
+    "key": "job.account",
+    "name": "账户",
+    "config": {
+      "field": "account",
+      "formatter": "",
+      "display_order": 84,
+      "display_enabled": true,
+      "source_kind": "variable",
+      "subject_type": "job",
+      "generated_by": {
+        "type": "aggregation_actions",
+        "actions": [
+          {
+            "variable_key": "job.aggregation.detail_info",
+            "op": "set_from_label_if_empty",
+            "label": "account",
+            "target": "account",
+            "target_variable": "job.account"
+          }
+        ]
+      },
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {
+        "scope": "subject",
+        "callable": true,
+        "contexts": [
+          "job_monitoring",
+          "report"
+        ],
+        "visibility": "normal"
+      },
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
+    },
+    "priority": 84,
+    "scope_type": "job",
+    "value_type": "string",
+    "description": "Slurm 作业 account 标签。",
     "source_type": "variable",
     "refresh_seconds": 60,
     "retention_seconds": 604800,
@@ -596,7 +1266,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 9,
     "scope_type": "job",
@@ -627,27 +1301,109 @@
       "field": "health",
       "rules": [
         {
+          "field": "state",
+          "value": "running",
+          "result": "waiting",
+          "operator": "ne"
+        },
+        {
           "field": "allocated_cpu",
           "result": "unknown",
-          "operator": "missing"
+          "operator": "missing",
+          "conditions": [
+            {
+              "field": "allocated_gpu",
+              "operator": "missing"
+            }
+          ]
         },
         {
           "field": "allocated_cpu",
           "value": "0",
           "result": "unknown",
-          "operator": "lte"
+          "operator": "lte",
+          "conditions": [
+            {
+              "field": "allocated_gpu",
+              "value": "0",
+              "operator": "lte"
+            }
+          ]
+        },
+        {
+          "field": "gpu_usage_percent",
+          "result": "unknown",
+          "operator": "missing",
+          "conditions": [
+            {
+              "field": "allocated_gpu",
+              "value": "0",
+              "operator": "gt"
+            }
+          ]
+        },
+        {
+          "field": "gpu_usage_percent",
+          "value": "$idle_gpu_usage_percent",
+          "result": "idle",
+          "operator": "lt",
+          "conditions": [
+            {
+              "field": "allocated_gpu",
+              "value": "0",
+              "operator": "gt"
+            }
+          ]
         },
         {
           "field": "cpu_usage_percent",
           "value": "$idle_cpu_usage_percent",
           "result": "idle",
-          "operator": "lt"
+          "operator": "lt",
+          "conditions": [
+            {
+              "field": "allocated_gpu",
+              "operator": "missing"
+            }
+          ]
+        },
+        {
+          "field": "cpu_usage_percent",
+          "value": "$idle_cpu_usage_percent",
+          "result": "idle",
+          "operator": "lt",
+          "conditions": [
+            {
+              "field": "allocated_gpu",
+              "value": "0",
+              "operator": "lte"
+            }
+          ]
         },
         {
           "field": "cpu_usage_percent",
           "value": "$overloaded_cpu_usage_percent",
           "result": "overloaded",
-          "operator": "gt"
+          "operator": "gt",
+          "conditions": [
+            {
+              "field": "allocated_gpu",
+              "operator": "missing"
+            }
+          ]
+        },
+        {
+          "field": "cpu_usage_percent",
+          "value": "$overloaded_cpu_usage_percent",
+          "result": "overloaded",
+          "operator": "gt",
+          "conditions": [
+            {
+              "field": "allocated_gpu",
+              "value": "0",
+              "operator": "lte"
+            }
+          ]
         }
       ],
       "formatter": "",
@@ -674,27 +1430,109 @@
         "expression": null,
         "rules": [
           {
+            "field": "state",
+            "value": "running",
+            "result": "waiting",
+            "operator": "ne"
+          },
+          {
             "field": "allocated_cpu",
             "result": "unknown",
-            "operator": "missing"
+            "operator": "missing",
+            "conditions": [
+              {
+                "field": "allocated_gpu",
+                "operator": "missing"
+              }
+            ]
           },
           {
             "field": "allocated_cpu",
             "value": "0",
             "result": "unknown",
-            "operator": "lte"
+            "operator": "lte",
+            "conditions": [
+              {
+                "field": "allocated_gpu",
+                "value": "0",
+                "operator": "lte"
+              }
+            ]
+          },
+          {
+            "field": "gpu_usage_percent",
+            "result": "unknown",
+            "operator": "missing",
+            "conditions": [
+              {
+                "field": "allocated_gpu",
+                "value": "0",
+                "operator": "gt"
+              }
+            ]
+          },
+          {
+            "field": "gpu_usage_percent",
+            "value": "$idle_gpu_usage_percent",
+            "result": "idle",
+            "operator": "lt",
+            "conditions": [
+              {
+                "field": "allocated_gpu",
+                "value": "0",
+                "operator": "gt"
+              }
+            ]
           },
           {
             "field": "cpu_usage_percent",
             "value": "$idle_cpu_usage_percent",
             "result": "idle",
-            "operator": "lt"
+            "operator": "lt",
+            "conditions": [
+              {
+                "field": "allocated_gpu",
+                "operator": "missing"
+              }
+            ]
+          },
+          {
+            "field": "cpu_usage_percent",
+            "value": "$idle_cpu_usage_percent",
+            "result": "idle",
+            "operator": "lt",
+            "conditions": [
+              {
+                "field": "allocated_gpu",
+                "value": "0",
+                "operator": "lte"
+              }
+            ]
           },
           {
             "field": "cpu_usage_percent",
             "value": "$overloaded_cpu_usage_percent",
             "result": "overloaded",
-            "operator": "gt"
+            "operator": "gt",
+            "conditions": [
+              {
+                "field": "allocated_gpu",
+                "operator": "missing"
+              }
+            ]
+          },
+          {
+            "field": "cpu_usage_percent",
+            "value": "$overloaded_cpu_usage_percent",
+            "result": "overloaded",
+            "operator": "gt",
+            "conditions": [
+              {
+                "field": "allocated_gpu",
+                "value": "0",
+                "operator": "lte"
+              }
+            ]
           }
         ]
       },
@@ -708,7 +1546,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 60
+      }
     },
     "priority": 10,
     "dimensions": {
@@ -776,7 +1618,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 10,
     "scope_type": "job",
@@ -807,27 +1653,109 @@
       "field": "health_message",
       "rules": [
         {
+          "field": "state",
+          "value": "running",
+          "operator": "ne",
+          "template": "作业尚未运行，当前状态 {{state}}；原因：{{reason}}"
+        },
+        {
           "field": "allocated_cpu",
           "operator": "missing",
-          "template": "缺少 Job 级申请 CPU，无法判断闲置或超额运行"
+          "template": "缺少 Job 级申请 CPU，无法判断闲置或超额运行",
+          "conditions": [
+            {
+              "field": "allocated_gpu",
+              "operator": "missing"
+            }
+          ]
         },
         {
           "field": "allocated_cpu",
           "value": "0",
           "operator": "lte",
-          "template": "缺少 Job 级申请 CPU，无法判断闲置或超额运行"
+          "template": "缺少 Job 级申请 CPU，无法判断闲置或超额运行",
+          "conditions": [
+            {
+              "field": "allocated_gpu",
+              "value": "0",
+              "operator": "lte"
+            }
+          ]
+        },
+        {
+          "field": "gpu_usage_percent",
+          "operator": "missing",
+          "template": "申请了 GPU，但缺少作业 GPU 利用率，无法判断 GPU 是否闲置",
+          "conditions": [
+            {
+              "field": "allocated_gpu",
+              "value": "0",
+              "operator": "gt"
+            }
+          ]
+        },
+        {
+          "field": "gpu_usage_percent",
+          "value": "$idle_gpu_usage_percent",
+          "operator": "lt",
+          "template": "GPU 利用率低于 {{idle_gpu_usage_percent|percent}}；申请 {{allocated_gpu|count}} 张 GPU，当前约 {{gpu_usage_percent|percent}}",
+          "conditions": [
+            {
+              "field": "allocated_gpu",
+              "value": "0",
+              "operator": "gt"
+            }
+          ]
         },
         {
           "field": "cpu_usage_percent",
           "value": "$idle_cpu_usage_percent",
           "operator": "lt",
-          "template": "CPU 使用低于申请量的 {{idle_cpu_usage_percent|percent}}；实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}"
+          "template": "CPU 使用低于申请量的 {{idle_cpu_usage_percent|percent}}；实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}",
+          "conditions": [
+            {
+              "field": "allocated_gpu",
+              "operator": "missing"
+            }
+          ]
+        },
+        {
+          "field": "cpu_usage_percent",
+          "value": "$idle_cpu_usage_percent",
+          "operator": "lt",
+          "template": "CPU 使用低于申请量的 {{idle_cpu_usage_percent|percent}}；实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}",
+          "conditions": [
+            {
+              "field": "allocated_gpu",
+              "value": "0",
+              "operator": "lte"
+            }
+          ]
         },
         {
           "field": "cpu_usage_percent",
           "value": "$overloaded_cpu_usage_percent",
           "operator": "gt",
-          "template": "CPU 使用高于申请量的 {{overloaded_cpu_usage_percent|percent}}，疑似超额运行或节点负载过高；实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}"
+          "template": "CPU 使用高于申请量的 {{overloaded_cpu_usage_percent|percent}}，疑似超额运行或节点负载过高；实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}",
+          "conditions": [
+            {
+              "field": "allocated_gpu",
+              "operator": "missing"
+            }
+          ]
+        },
+        {
+          "field": "cpu_usage_percent",
+          "value": "$overloaded_cpu_usage_percent",
+          "operator": "gt",
+          "template": "CPU 使用高于申请量的 {{overloaded_cpu_usage_percent|percent}}，疑似超额运行或节点负载过高；实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}",
+          "conditions": [
+            {
+              "field": "allocated_gpu",
+              "value": "0",
+              "operator": "lte"
+            }
+          ]
         }
       ],
       "sort_order": "desc",
@@ -843,27 +1771,109 @@
         "expression": null,
         "rules": [
           {
+            "field": "state",
+            "value": "running",
+            "operator": "ne",
+            "template": "作业尚未运行，当前状态 {{state}}；原因：{{reason}}"
+          },
+          {
             "field": "allocated_cpu",
             "operator": "missing",
-            "template": "缺少 Job 级申请 CPU，无法判断闲置或超额运行"
+            "template": "缺少 Job 级申请 CPU，无法判断闲置或超额运行",
+            "conditions": [
+              {
+                "field": "allocated_gpu",
+                "operator": "missing"
+              }
+            ]
           },
           {
             "field": "allocated_cpu",
             "value": "0",
             "operator": "lte",
-            "template": "缺少 Job 级申请 CPU，无法判断闲置或超额运行"
+            "template": "缺少 Job 级申请 CPU，无法判断闲置或超额运行",
+            "conditions": [
+              {
+                "field": "allocated_gpu",
+                "value": "0",
+                "operator": "lte"
+              }
+            ]
+          },
+          {
+            "field": "gpu_usage_percent",
+            "operator": "missing",
+            "template": "申请了 GPU，但缺少作业 GPU 利用率，无法判断 GPU 是否闲置",
+            "conditions": [
+              {
+                "field": "allocated_gpu",
+                "value": "0",
+                "operator": "gt"
+              }
+            ]
+          },
+          {
+            "field": "gpu_usage_percent",
+            "value": "$idle_gpu_usage_percent",
+            "operator": "lt",
+            "template": "GPU 利用率低于 {{idle_gpu_usage_percent|percent}}；申请 {{allocated_gpu|count}} 张 GPU，当前约 {{gpu_usage_percent|percent}}",
+            "conditions": [
+              {
+                "field": "allocated_gpu",
+                "value": "0",
+                "operator": "gt"
+              }
+            ]
           },
           {
             "field": "cpu_usage_percent",
             "value": "$idle_cpu_usage_percent",
             "operator": "lt",
-            "template": "CPU 使用低于申请量的 {{idle_cpu_usage_percent|percent}}；实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}"
+            "template": "CPU 使用低于申请量的 {{idle_cpu_usage_percent|percent}}；实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}",
+            "conditions": [
+              {
+                "field": "allocated_gpu",
+                "operator": "missing"
+              }
+            ]
+          },
+          {
+            "field": "cpu_usage_percent",
+            "value": "$idle_cpu_usage_percent",
+            "operator": "lt",
+            "template": "CPU 使用低于申请量的 {{idle_cpu_usage_percent|percent}}；实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}",
+            "conditions": [
+              {
+                "field": "allocated_gpu",
+                "value": "0",
+                "operator": "lte"
+              }
+            ]
           },
           {
             "field": "cpu_usage_percent",
             "value": "$overloaded_cpu_usage_percent",
             "operator": "gt",
-            "template": "CPU 使用高于申请量的 {{overloaded_cpu_usage_percent|percent}}，疑似超额运行或节点负载过高；实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}"
+            "template": "CPU 使用高于申请量的 {{overloaded_cpu_usage_percent|percent}}，疑似超额运行或节点负载过高；实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}",
+            "conditions": [
+              {
+                "field": "allocated_gpu",
+                "operator": "missing"
+              }
+            ]
+          },
+          {
+            "field": "cpu_usage_percent",
+            "value": "$overloaded_cpu_usage_percent",
+            "operator": "gt",
+            "template": "CPU 使用高于申请量的 {{overloaded_cpu_usage_percent|percent}}，疑似超额运行或节点负载过高；实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}",
+            "conditions": [
+              {
+                "field": "allocated_gpu",
+                "value": "0",
+                "operator": "lte"
+              }
+            ]
           }
         ]
       },
@@ -877,7 +1887,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 11,
     "dimensions": {
@@ -960,7 +1974,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 11,
     "scope_type": "job",
@@ -1015,7 +2033,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 14,
     "scope_type": "job",
@@ -1072,7 +2094,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 20,
     "dimensions": {
@@ -1134,8 +2160,8 @@
         "actions": [
           {
             "variable_key": "job.aggregation.allocated_cpu",
-            "op": "set_allocated_cpu",
-            "target": null,
+            "op": "set_field",
+            "target": "allocated_cpu",
             "target_variable": "job.allocated_cpu_cores"
           }
         ]
@@ -1150,7 +2176,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 21,
     "dimensions": {
@@ -1242,7 +2272,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 60
+      }
     },
     "priority": 22,
     "dimensions": {
@@ -1316,7 +2350,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 30,
     "dimensions": {
@@ -1365,8 +2403,8 @@
         "actions": [
           {
             "variable_key": "job.aggregation.allocated_memory",
-            "op": "set_allocated_memory",
-            "target": null,
+            "op": "set_field",
+            "target": "allocated_memory",
             "target_variable": "job.allocated_memory_bytes"
           }
         ]
@@ -1381,7 +2419,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 31,
     "dimensions": {
@@ -1464,7 +2506,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 40,
     "dimensions": {
@@ -1532,7 +2578,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 41,
     "dimensions": {
@@ -1549,6 +2599,74 @@
     "scope_type": "job",
     "value_type": "number",
     "description": "作业底层写入速率。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "job",
+    "visibility": "normal",
+    "editable": true,
+    "lock_fields": {
+      "fields": [
+        "key",
+        "source_type",
+        "value_type",
+        "scope_type",
+        "managed_by"
+      ]
+    }
+  },
+  {
+    "key": "job.io_bps",
+    "name": "作业 IO 总速率",
+    "unit": "B/s",
+    "config": {
+      "sort": "io",
+      "field": "io",
+      "formatter": "rate",
+      "expression": "read_bps + write_bps",
+      "sort_order": "desc",
+      "display_order": 42,
+      "display_enabled": true,
+      "source_kind": "variable",
+      "subject_type": "job",
+      "generated_by": {
+        "type": "derived_field",
+        "field": "io",
+        "derived_type": "expression",
+        "expression": "read_bps + write_bps"
+      },
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {
+        "scope": "subject",
+        "callable": true,
+        "contexts": [
+          "job_monitoring"
+        ],
+        "visibility": "normal"
+      },
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
+    },
+    "priority": 42,
+    "dimensions": {
+      "labels": [
+        "user",
+        "state",
+        "partition"
+      ],
+      "primary": [
+        "cluster_id",
+        "job_id"
+      ]
+    },
+    "scope_type": "job",
+    "value_type": "number",
+    "description": "作业读取速率与写入速率之和，用于 IO 排序和 TOP 计算。",
     "source_type": "variable",
     "refresh_seconds": 60,
     "retention_seconds": 604800,
@@ -1600,7 +2718,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 42,
     "dimensions": {
@@ -1668,7 +2790,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 50,
     "dimensions": {
@@ -1723,22 +2849,26 @@
         "actions": [
           {
             "variable_key": "job.aggregation.cluster_info",
-            "op": "collect_gpu_device",
+            "op": "collect_device_identity",
+            "device_mapping": "gpu",
             "target_variable": "job.gpu_usage_percent"
           },
           {
             "variable_key": "job.aggregation.cluster_state",
-            "op": "collect_gpu_device",
+            "op": "collect_device_identity",
+            "device_mapping": "gpu",
             "target_variable": "job.gpu_usage_percent"
           },
           {
             "variable_key": "job.aggregation.program_info",
-            "op": "collect_gpu_device",
+            "op": "collect_device_identity",
+            "device_mapping": "gpu",
             "target_variable": "job.gpu_usage_percent"
           },
           {
             "variable_key": "job.aggregation.gpu_info",
-            "op": "collect_gpu_device",
+            "op": "collect_device_identity",
+            "device_mapping": "gpu",
             "target_variable": "job.gpu_usage_percent"
           }
         ]
@@ -1753,7 +2883,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 60
+      }
     },
     "priority": 51,
     "dimensions": {
@@ -1828,7 +2962,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 52,
     "dimensions": {
@@ -1897,7 +3035,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 53,
     "dimensions": {
@@ -1957,50 +3099,26 @@
         "actions": [
           {
             "variable_key": "job.aggregation.cluster_info",
-            "op": "collect_gpu_device",
-            "target": null,
-            "target_variable": "job.gpu_identity"
-          },
-          {
-            "variable_key": "job.aggregation.cluster_info",
-            "op": "collect_gpu_indexes",
-            "target": null,
+            "op": "collect_device_identity",
+            "device_mapping": "gpu",
             "target_variable": "job.gpu_identity"
           },
           {
             "variable_key": "job.aggregation.cluster_state",
-            "op": "collect_gpu_device",
-            "target": null,
-            "target_variable": "job.gpu_identity"
-          },
-          {
-            "variable_key": "job.aggregation.cluster_state",
-            "op": "collect_gpu_indexes",
-            "target": null,
+            "op": "collect_device_identity",
+            "device_mapping": "gpu",
             "target_variable": "job.gpu_identity"
           },
           {
             "variable_key": "job.aggregation.program_info",
-            "op": "collect_gpu_device",
-            "target": null,
-            "target_variable": "job.gpu_identity"
-          },
-          {
-            "variable_key": "job.aggregation.program_info",
-            "op": "collect_gpu_indexes",
-            "target": null,
+            "op": "collect_device_identity",
+            "device_mapping": "gpu",
             "target_variable": "job.gpu_identity"
           },
           {
             "variable_key": "job.aggregation.gpu_info",
-            "op": "collect_gpu_device",
-            "target": null,
-            "target_variable": "job.gpu_identity"
-          },
-          {
-            "variable_key": "job.aggregation.gpu_info",
-            "op": "collect_gpu_indexes",
-            "target": null,
+            "op": "collect_device_identity",
+            "device_mapping": "gpu",
             "target_variable": "job.gpu_identity"
           }
         ]
@@ -2015,7 +3133,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 54,
     "scope_type": "job",
@@ -2072,7 +3194,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 60,
     "dimensions": {
@@ -2140,7 +3266,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 61,
     "dimensions": {
@@ -2224,12 +3354,152 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 90,
     "scope_type": "job",
     "value_type": "number",
     "description": "作业指标观测时间。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "job",
+    "visibility": "normal",
+    "editable": true,
+    "lock_fields": {
+      "fields": [
+        "key",
+        "source_type",
+        "value_type",
+        "scope_type",
+        "managed_by"
+      ]
+    }
+  },
+  {
+    "key": "job.allocation_source",
+    "name": "申请量来源",
+    "config": {
+      "field": "allocation_source",
+      "rules": [
+        {
+          "field": "allocation_source",
+          "operator": "present",
+          "skip": true
+        }
+      ],
+      "default_value": "none",
+      "derived_type": "condition",
+      "derived_field": true,
+      "source_kind": "variable",
+      "subject_type": "job",
+      "generated_by": {
+        "type": "derived_field",
+        "field": "allocation_source",
+        "derived_type": "condition",
+        "expression": null,
+        "default_value": "none",
+        "rules": [
+          {
+            "field": "allocation_source",
+            "operator": "present",
+            "skip": true
+          }
+        ]
+      },
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {
+        "scope": "subject",
+        "callable": true,
+        "contexts": [
+          "job_monitoring"
+        ],
+        "visibility": "normal"
+      },
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
+    },
+    "priority": 98,
+    "scope_type": "job",
+    "value_type": "string",
+    "description": "作业申请量来源。缺少申请 CPU 指标时由配置默认写为 none。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "job",
+    "visibility": "normal",
+    "editable": true,
+    "lock_fields": {
+      "fields": [
+        "key",
+        "source_type",
+        "value_type",
+        "scope_type",
+        "managed_by"
+      ]
+    }
+  },
+  {
+    "key": "job.allocation_accuracy",
+    "name": "申请量准确度",
+    "config": {
+      "field": "allocation_accuracy",
+      "rules": [
+        {
+          "field": "allocation_accuracy",
+          "operator": "present",
+          "skip": true
+        }
+      ],
+      "default_value": "none",
+      "derived_type": "condition",
+      "derived_field": true,
+      "source_kind": "variable",
+      "subject_type": "job",
+      "generated_by": {
+        "type": "derived_field",
+        "field": "allocation_accuracy",
+        "derived_type": "condition",
+        "expression": null,
+        "default_value": "none",
+        "rules": [
+          {
+            "field": "allocation_accuracy",
+            "operator": "present",
+            "skip": true
+          }
+        ]
+      },
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {
+        "scope": "subject",
+        "callable": true,
+        "contexts": [
+          "job_monitoring"
+        ],
+        "visibility": "normal"
+      },
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
+    },
+    "priority": 99,
+    "scope_type": "job",
+    "value_type": "string",
+    "description": "作业申请量准确度。缺少申请 CPU 指标时由配置默认写为 none。",
     "source_type": "variable",
     "refresh_seconds": 60,
     "retention_seconds": 604800,
@@ -2255,6 +3525,11 @@
       "rules": [
         {
           "field": "allocation_accuracy",
+          "operator": "missing",
+          "template": "缺少 Slurm 申请量指标。"
+        },
+        {
+          "field": "allocation_accuracy",
           "value": "none",
           "operator": "eq",
           "template": "缺少 Slurm 申请量指标。"
@@ -2273,6 +3548,11 @@
         "rules": [
           {
             "field": "allocation_accuracy",
+            "operator": "missing",
+            "template": "缺少 Slurm 申请量指标。"
+          },
+          {
+            "field": "allocation_accuracy",
             "value": "none",
             "operator": "eq",
             "template": "缺少 Slurm 申请量指标。"
@@ -2289,7 +3569,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 100,
     "scope_type": "job",
@@ -2300,7 +3584,7 @@
     "managed_by": "config",
     "category": "job",
     "visibility": "normal",
-    "editable": false,
+    "editable": true,
     "lock_fields": {
       "fields": [
         "key",
@@ -2357,7 +3641,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 100,
     "scope_type": "job",
@@ -2417,7 +3705,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 100,
     "dimensions": {
@@ -2481,7 +3773,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 101,
     "scope_type": "job",
@@ -2542,7 +3838,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 101,
     "dimensions": {
@@ -2580,7 +3880,7 @@
     "name": "申请 CPU",
     "config": {
       "kind": "allocated_cpu",
-      "query": "max by (job_id) (cluster_ext_slurm_job_cpus_requested{$unified_selector})",
+      "query": "max by (job_id,array_job_id,array_task_id) (cluster_ext_slurm_job_cpus_requested{$unified_selector}) or sum by (job_id,array_job_id,array_task_id) (cluster_ext_slurm_job_node_cpus_allocated{$unified_selector})",
       "display_order": 102,
       "preview_field": "allocated_cpu",
       "display_enabled": true,
@@ -2606,12 +3906,89 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 102,
     "scope_type": "job",
     "value_type": "query",
     "description": "Job 级申请核数。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "job",
+    "visibility": "advanced",
+    "editable": false,
+    "lock_fields": {
+      "fields": [
+        "key",
+        "name",
+        "source_type",
+        "value_type",
+        "scope_type",
+        "data_source_key",
+        "metric_template_key",
+        "unit",
+        "managed_by",
+        "category",
+        "visibility",
+        "editable",
+        "lock_fields",
+        "dimensions",
+        "config",
+        "refresh_seconds",
+        "retention_seconds",
+        "priority",
+        "enabled",
+        "description"
+      ]
+    }
+  },
+  {
+    "key": "job.query.node_allocation_info",
+    "name": "作业节点分配信息",
+    "config": {
+      "kind": "node_allocation_info",
+      "query": "max by (job_id,node,user,partition,state,job_name,array_job_id,array_task_id) (cluster_ext_slurm_job_node_info{$unified_selector})",
+      "display_order": 103,
+      "preview_field": "nodes",
+      "display_enabled": true,
+      "source_kind": "variable",
+      "subject_type": "job",
+      "identity": {
+        "target_variable": "job.id",
+        "subject_type": "job",
+        "value_from": "labels",
+        "labels": [
+          "$job_id_label",
+          "job_id",
+          "jobid"
+        ]
+      },
+      "parameter_kind": "metric_query",
+      "parameter_role": "source",
+      "availability": {
+        "scope": "subject",
+        "callable": true,
+        "contexts": [
+          "job_monitoring"
+        ],
+        "visibility": "advanced"
+      },
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
+    },
+    "priority": 103,
+    "scope_type": "job",
+    "value_type": "query",
+    "description": "Slurm 作业节点分配信息，保留 node 标签用于作业与节点关联。",
     "source_type": "variable",
     "refresh_seconds": 60,
     "retention_seconds": 604800,
@@ -2667,7 +4044,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 102,
     "dimensions": {
@@ -2705,7 +4086,7 @@
     "name": "申请内存",
     "config": {
       "kind": "allocated_memory",
-      "query": "max by (job_id) (cluster_ext_slurm_job_memory_requested_megabytes{$unified_selector}) * 1024 * 1024",
+      "query": "((max by (job_id,array_job_id,array_task_id) (cluster_ext_slurm_job_memory_requested_megabytes{$unified_selector}) * 1024 * 1024) > 0) or (sum by (job_id,array_job_id,array_task_id) (cluster_ext_slurm_job_node_memory_allocated_bytes{$unified_selector}) > 0)",
       "display_order": 103,
       "preview_field": "allocated_memory",
       "display_enabled": true,
@@ -2731,7 +4112,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 103,
     "scope_type": "job",
@@ -2791,7 +4176,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 103,
     "dimensions": {
@@ -2829,7 +4218,7 @@
     "name": "申请 GPU",
     "config": {
       "kind": "allocated_gpu",
-      "query": "max by (job_id) (cluster_ext_slurm_job_gpus_requested{$unified_selector})",
+      "query": "max by (job_id,array_job_id,array_task_id) (cluster_ext_slurm_job_gpus_requested{$unified_selector}) or sum by (job_id,array_job_id,array_task_id) (cluster_ext_slurm_job_node_gres_info{$unified_selector,gres=~\"gpu.*\"})",
       "display_order": 104,
       "preview_field": "allocated_gpu",
       "display_enabled": true,
@@ -2855,7 +4244,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 104,
     "scope_type": "job",
@@ -2916,7 +4309,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 104,
     "dimensions": {
@@ -2954,7 +4351,7 @@
     "name": "提交时间",
     "config": {
       "kind": "submit_time",
-      "query": "max by (job_id) (cluster_ext_slurm_job_submit_timestamp_seconds{$unified_selector})",
+      "query": "max by (job_id,array_job_id,array_task_id) (cluster_ext_slurm_job_submit_timestamp_seconds{$unified_selector})",
       "display_order": 105,
       "preview_field": "submit_time",
       "display_enabled": true,
@@ -2980,7 +4377,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 105,
     "scope_type": "job",
@@ -3041,7 +4442,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 105,
     "dimensions": {
@@ -3079,7 +4484,7 @@
     "name": "开始时间",
     "config": {
       "kind": "start_time",
-      "query": "max by (job_id) (cluster_ext_slurm_job_start_timestamp_seconds{$unified_selector})",
+      "query": "max by (job_id,array_job_id,array_task_id) (cluster_ext_slurm_job_start_timestamp_seconds{$unified_selector})",
       "display_order": 106,
       "preview_field": "start_time",
       "display_enabled": true,
@@ -3105,7 +4510,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 106,
     "scope_type": "job",
@@ -3148,7 +4557,7 @@
     "name": "运行时长",
     "config": {
       "kind": "elapsed_seconds",
-      "query": "max by (job_id) (cluster_ext_slurm_job_elapsed_seconds{$unified_selector})",
+      "query": "max by (job_id,array_job_id,array_task_id) (cluster_ext_slurm_job_elapsed_seconds{$unified_selector})",
       "display_order": 107,
       "preview_field": "elapsed_seconds",
       "display_enabled": true,
@@ -3174,7 +4583,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 107,
     "scope_type": "job",
@@ -3217,7 +4630,7 @@
     "name": "排队时长",
     "config": {
       "kind": "queue_seconds",
-      "query": "max by (job_id) (cluster_ext_slurm_job_queue_duration_seconds{$unified_selector})",
+      "query": "max by (job_id,array_job_id,array_task_id) (cluster_ext_slurm_job_queue_duration_seconds{$unified_selector})",
       "display_order": 108,
       "preview_field": "queue_seconds",
       "display_enabled": true,
@@ -3243,7 +4656,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 108,
     "scope_type": "job",
@@ -3286,7 +4703,7 @@
     "name": "时间限制",
     "config": {
       "kind": "time_limit_seconds",
-      "query": "max by (job_id) (cluster_ext_slurm_job_time_limit_seconds{$unified_selector})",
+      "query": "max by (job_id,array_job_id,array_task_id) (cluster_ext_slurm_job_time_limit_seconds{$unified_selector})",
       "display_order": 109,
       "preview_field": "time_limit_seconds",
       "display_enabled": true,
@@ -3312,7 +4729,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 109,
     "scope_type": "job",
@@ -3355,7 +4776,7 @@
     "name": "剩余时间",
     "config": {
       "kind": "time_left_seconds",
-      "query": "max by (job_id) (cluster_ext_slurm_job_time_left_seconds{$unified_selector})",
+      "query": "max by (job_id,array_job_id,array_task_id) (cluster_ext_slurm_job_time_left_seconds{$unified_selector})",
       "display_order": 110,
       "preview_field": "time_left_seconds",
       "display_enabled": true,
@@ -3381,7 +4802,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 110,
     "scope_type": "job",
@@ -3442,7 +4867,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 110,
     "dimensions": {
@@ -3498,7 +4927,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 111,
     "dimensions": {
@@ -3536,7 +4969,7 @@
     "name": "实际 CPU 使用核数",
     "config": {
       "kind": "cpu",
-      "query": "sum by (job_id) (rate(node_ext_slurm_job_cpu_seconds_total{$unified_node_selector}[$rate_window]))",
+      "query": "sum by (job_id,array_display_id,array_job_id,array_task_id) (rate(node_ext_slurm_job_cpu_seconds_total{$unified_node_selector}[$rate_window]))",
       "display_order": 120,
       "preview_field": "cpu",
       "display_enabled": true,
@@ -3547,6 +4980,7 @@
         "subject_type": "job",
         "value_from": "labels",
         "labels": [
+          "array_display_id",
           "$job_id_label",
           "job_id",
           "jobid"
@@ -3562,7 +4996,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 120,
     "scope_type": "job",
@@ -3623,7 +5061,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 120,
     "dimensions": {
@@ -3661,7 +5103,7 @@
     "name": "RSS 内存",
     "config": {
       "kind": "memory_rss",
-      "query": "sum by (job_id) (node_ext_slurm_job_memory_rss_bytes{$unified_node_selector})",
+      "query": "sum by (job_id,array_display_id,array_job_id,array_task_id) (node_ext_slurm_job_memory_rss_bytes{$unified_node_selector})",
       "display_order": 121,
       "preview_field": "memory",
       "display_enabled": true,
@@ -3672,6 +5114,7 @@
         "subject_type": "job",
         "value_from": "labels",
         "labels": [
+          "array_display_id",
           "$job_id_label",
           "job_id",
           "jobid"
@@ -3687,7 +5130,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 121,
     "scope_type": "job",
@@ -3748,7 +5195,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 121,
     "dimensions": {
@@ -3786,7 +5237,7 @@
     "name": "Cgroup 当前内存",
     "config": {
       "kind": "memory_cgroup",
-      "query": "sum by (job_id) (node_ext_slurm_job_cgroup_memory_current_bytes{$unified_node_selector})",
+      "query": "sum by (job_id,array_display_id,array_job_id,array_task_id) (node_ext_slurm_job_cgroup_memory_current_bytes{$unified_node_selector})",
       "display_order": 122,
       "preview_field": "memory",
       "display_enabled": true,
@@ -3797,6 +5248,7 @@
         "subject_type": "job",
         "value_from": "labels",
         "labels": [
+          "array_display_id",
           "$job_id_label",
           "job_id",
           "jobid"
@@ -3812,7 +5264,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 122,
     "scope_type": "job",
@@ -3873,7 +5329,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 122,
     "dimensions": {
@@ -3911,7 +5371,7 @@
     "name": "读取速率",
     "config": {
       "kind": "read",
-      "query": "sum by (job_id) (rate(node_ext_slurm_job_read_bytes_total{$unified_node_selector}[$rate_window]))",
+      "query": "sum by (job_id,array_display_id,array_job_id,array_task_id) (rate(node_ext_slurm_job_read_bytes_total{$unified_node_selector}[$rate_window]))",
       "display_order": 123,
       "preview_field": "read_bps",
       "display_enabled": true,
@@ -3922,6 +5382,7 @@
         "subject_type": "job",
         "value_from": "labels",
         "labels": [
+          "array_display_id",
           "$job_id_label",
           "job_id",
           "jobid"
@@ -3937,7 +5398,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 123,
     "scope_type": "job",
@@ -3980,7 +5445,7 @@
     "name": "写入速率",
     "config": {
       "kind": "write",
-      "query": "sum by (job_id) (rate(node_ext_slurm_job_write_bytes_total{$unified_node_selector}[$rate_window]))",
+      "query": "sum by (job_id,array_display_id,array_job_id,array_task_id) (rate(node_ext_slurm_job_write_bytes_total{$unified_node_selector}[$rate_window]))",
       "display_order": 124,
       "preview_field": "write_bps",
       "display_enabled": true,
@@ -3991,6 +5456,7 @@
         "subject_type": "job",
         "value_from": "labels",
         "labels": [
+          "array_display_id",
           "$job_id_label",
           "job_id",
           "jobid"
@@ -4006,7 +5472,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 124,
     "scope_type": "job",
@@ -4049,7 +5519,7 @@
     "name": "进程数",
     "config": {
       "kind": "processes",
-      "query": "sum by (job_id) (node_ext_slurm_job_processes{$unified_node_selector})",
+      "query": "sum by (job_id,array_display_id,array_job_id,array_task_id) (node_ext_slurm_job_processes{$unified_node_selector})",
       "display_order": 125,
       "preview_field": "processes",
       "display_enabled": true,
@@ -4060,6 +5530,7 @@
         "subject_type": "job",
         "value_from": "labels",
         "labels": [
+          "array_display_id",
           "$job_id_label",
           "job_id",
           "jobid"
@@ -4075,7 +5546,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 125,
     "scope_type": "job",
@@ -4118,7 +5593,7 @@
     "name": "GPU 显存",
     "config": {
       "kind": "gpu_memory",
-      "query": "sum by (job_id) (node_ext_slurm_job_gpu_memory_used_bytes{$unified_node_selector})",
+      "query": "sum by (job_id,array_display_id,array_job_id,array_task_id) (node_ext_slurm_job_gpu_memory_used_bytes{$unified_node_selector})",
       "display_order": 130,
       "preview_field": "gpu_memory",
       "display_enabled": true,
@@ -4129,6 +5604,7 @@
         "subject_type": "job",
         "value_from": "labels",
         "labels": [
+          "array_display_id",
           "$job_id_label",
           "job_id",
           "jobid"
@@ -4144,7 +5620,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 130,
     "scope_type": "job",
@@ -4205,7 +5685,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 130,
     "dimensions": {
@@ -4243,7 +5727,7 @@
     "name": "GPU 进程",
     "config": {
       "kind": "gpu_processes",
-      "query": "sum by (job_id) (node_ext_slurm_job_gpu_processes{$unified_node_selector})",
+      "query": "sum by (job_id,array_display_id,array_job_id,array_task_id) (node_ext_slurm_job_gpu_processes{$unified_node_selector})",
       "display_order": 131,
       "preview_field": "gpu_processes",
       "display_enabled": true,
@@ -4254,6 +5738,7 @@
         "subject_type": "job",
         "value_from": "labels",
         "labels": [
+          "array_display_id",
           "$job_id_label",
           "job_id",
           "jobid"
@@ -4269,7 +5754,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 131,
     "scope_type": "job",
@@ -4330,7 +5819,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 131,
     "dimensions": {
@@ -4368,7 +5861,7 @@
     "name": "GPU 进程显存兜底",
     "config": {
       "kind": "gpu_process_memory",
-      "query": "sum by (job_id) (node_ext_gpu_process_memory_used_bytes{$unified_node_selector})",
+      "query": "sum by (job_id,array_display_id,array_job_id,array_task_id) (node_ext_gpu_process_memory_used_bytes{$unified_node_selector})",
       "display_order": 132,
       "preview_field": "gpu_memory",
       "display_enabled": true,
@@ -4379,6 +5872,7 @@
         "subject_type": "job",
         "value_from": "labels",
         "labels": [
+          "array_display_id",
           "$job_id_label",
           "job_id",
           "jobid"
@@ -4394,7 +5888,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 132,
     "scope_type": "job",
@@ -4437,7 +5935,7 @@
     "name": "GPU 分配信息",
     "config": {
       "kind": "gpu_info",
-      "query": "max by (job_id,user,uuid,process,instance,cuda_visible_devices,slurm_step_gpus,slurm_job_gpus) (node_ext_slurm_job_gpu_allocation_info{$unified_node_selector})",
+      "query": "max by (job_id,array_display_id,array_job_id,array_task_id,user,uuid,process,instance,cuda_visible_devices,slurm_step_gpus,slurm_job_gpus) (node_ext_slurm_job_gpu_allocation_info{$unified_node_selector})",
       "display_order": 133,
       "preview_field": "gpu_indexes",
       "display_enabled": true,
@@ -4448,6 +5946,7 @@
         "subject_type": "job",
         "value_from": "labels",
         "labels": [
+          "array_display_id",
           "$job_id_label",
           "job_id",
           "jobid"
@@ -4463,7 +5962,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 133,
     "scope_type": "job",
@@ -4506,7 +6009,7 @@
     "name": "程序信息",
     "config": {
       "kind": "program_info",
-      "query": "max by (job_id,user,state,program) (node_ext_slurm_program_job_info{$unified_node_selector})",
+      "query": "max by (job_id,array_display_id,array_job_id,array_task_id,user,state,program) (node_ext_slurm_program_job_info{$unified_node_selector})",
       "display_order": 140,
       "preview_field": "job_name",
       "display_enabled": true,
@@ -4517,6 +6020,7 @@
         "subject_type": "job",
         "value_from": "labels",
         "labels": [
+          "array_display_id",
           "$job_id_label",
           "job_id",
           "jobid"
@@ -4532,7 +6036,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 140,
     "scope_type": "job",
@@ -4571,6 +6079,64 @@
     }
   },
   {
+    "key": "job.query.detail_info",
+    "name": "作业执行信息",
+    "config": {
+      "kind": "detail_info",
+      "query": "max by (job_id,job_name,user,account,state,partition,command,workdir,stdout,stderr) (cluster_ext_slurm_job_detail_info{$unified_selector})",
+      "display_order": 141,
+      "preview_field": "workdir",
+      "display_enabled": true,
+      "source_kind": "variable",
+      "subject_type": "job",
+      "identity": {
+        "target_variable": "job.id",
+        "subject_type": "job",
+        "value_from": "labels",
+        "labels": [
+          "$job_id_label",
+          "job_id",
+          "jobid"
+        ]
+      },
+      "parameter_kind": "metric_query",
+      "parameter_role": "source",
+      "availability": {
+        "scope": "subject",
+        "callable": true,
+        "contexts": [
+          "job_monitoring"
+        ],
+        "visibility": "advanced"
+      },
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
+    },
+    "priority": 141,
+    "scope_type": "job",
+    "value_type": "query",
+    "description": "Slurm 作业执行信息，补充 command、workdir、stdout、stderr、account 等标签。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "job",
+    "visibility": "advanced",
+    "editable": true,
+    "lock_fields": {
+      "fields": [
+        "key",
+        "source_type",
+        "value_type",
+        "scope_type",
+        "managed_by"
+      ]
+    }
+  },
+  {
     "key": "gpfs.cluster.read_bps",
     "name": "GPFS 集群读取",
     "unit": "B/s",
@@ -4604,7 +6170,12 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": true,
+        "cache_only": false,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 200,
     "dimensions": {
@@ -4657,7 +6228,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 60
+      }
     },
     "priority": 200,
     "scope_type": "node",
@@ -4714,7 +6289,12 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": true,
+        "cache_only": false,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 201,
     "dimensions": {
@@ -4768,7 +6348,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 60
+      }
     },
     "priority": 201,
     "scope_type": "node",
@@ -4814,7 +6398,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 60
+      }
     },
     "priority": 202,
     "scope_type": "node",
@@ -4859,7 +6447,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 60
+      }
     },
     "priority": 203,
     "scope_type": "node",
@@ -4905,7 +6497,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 204,
     "scope_type": "node",
@@ -4951,7 +6547,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 205,
     "scope_type": "node",
@@ -4979,7 +6579,7 @@
     "name": "GPFS Storage Pool 数据使用率",
     "unit": "%",
     "config": {
-      "query": "cluster_ext_gpfs_api_storage_pool_data_usage_ratio{site=\"$cluster\"} * 100",
+      "query": "sum by (site) (cluster_ext_gpfs_api_storage_pool_data_used_bytes{site=\"$cluster\"}) / sum by (site) (cluster_ext_gpfs_api_storage_pool_data_total_bytes{site=\"$cluster\"}) * 100",
       "block_key": "gpfs_pool_data_usage",
       "node_query": "",
       "display_type": "line_chart",
@@ -4992,9 +6592,9 @@
         "subject_type": "cluster",
         "include_raw_labels": true
       },
-      "subject_type": "storage_pool",
+      "subject_type": "cluster",
       "display_order": 436,
-      "subject_label": "pool",
+      "subject_label": "site",
       "source_kind": "prometheus",
       "parameter_kind": "metric_query",
       "parameter_role": "field",
@@ -5008,22 +6608,25 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": true,
+        "cache_only": false,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 210,
     "dimensions": {
       "labels": [
-        "filesystem",
-        "pool"
+        "site"
       ],
       "primary": [
-        "cluster_id",
-        "pool"
+        "cluster_id"
       ]
     },
-    "scope_type": "storage_pool",
+    "scope_type": "cluster",
     "value_type": "number",
-    "description": "GPFS Storage Pool 数据空间使用率。",
+    "description": "GPFS Storage Pool 数据空间整体使用率，按集群汇总 used/total 后计算。",
     "source_type": "prometheus",
     "refresh_seconds": 300,
     "retention_seconds": 604800,
@@ -5064,7 +6667,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 210,
     "scope_type": "node",
@@ -5092,7 +6699,7 @@
     "name": "GPFS Storage Pool 元数据使用率",
     "unit": "%",
     "config": {
-      "query": "cluster_ext_gpfs_api_storage_pool_metadata_usage_ratio{site=\"$cluster\"} * 100",
+      "query": "sum by (site) (cluster_ext_gpfs_api_storage_pool_metadata_used_bytes{site=\"$cluster\"}) / sum by (site) (cluster_ext_gpfs_api_storage_pool_metadata_total_bytes{site=\"$cluster\"}) * 100",
       "block_key": "gpfs_pool_metadata_usage",
       "node_query": "",
       "display_type": "line_chart",
@@ -5105,9 +6712,9 @@
         "subject_type": "cluster",
         "include_raw_labels": true
       },
-      "subject_type": "storage_pool",
+      "subject_type": "cluster",
       "display_order": 437,
-      "subject_label": "pool",
+      "subject_label": "site",
       "source_kind": "prometheus",
       "parameter_kind": "metric_query",
       "parameter_role": "field",
@@ -5121,22 +6728,25 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": true,
+        "cache_only": false,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 211,
     "dimensions": {
       "labels": [
-        "filesystem",
-        "pool"
+        "site"
       ],
       "primary": [
-        "cluster_id",
-        "pool"
+        "cluster_id"
       ]
     },
-    "scope_type": "storage_pool",
+    "scope_type": "cluster",
     "value_type": "number",
-    "description": "GPFS Storage Pool 元数据空间使用率。",
+    "description": "GPFS Storage Pool 元数据空间整体使用率，按集群汇总 used/total 后计算。",
     "source_type": "prometheus",
     "refresh_seconds": 300,
     "retention_seconds": 604800,
@@ -5177,7 +6787,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 211,
     "scope_type": "node",
@@ -5223,7 +6837,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 220,
     "scope_type": "node",
@@ -5269,7 +6887,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 221,
     "scope_type": "node",
@@ -5315,7 +6937,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 222,
     "scope_type": "node",
@@ -5361,7 +6987,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 223,
     "scope_type": "node",
@@ -5407,7 +7037,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 224,
     "scope_type": "node",
@@ -5453,7 +7087,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 230,
     "scope_type": "node",
@@ -5499,7 +7137,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 231,
     "scope_type": "node",
@@ -5545,7 +7187,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 232,
     "scope_type": "node",
@@ -5591,7 +7237,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 233,
     "scope_type": "node",
@@ -5637,7 +7287,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 234,
     "scope_type": "node",
@@ -5682,7 +7336,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 240,
     "scope_type": "node",
@@ -5727,7 +7385,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 241,
     "scope_type": "node",
@@ -5773,7 +7435,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 250,
     "scope_type": "node",
@@ -5819,7 +7485,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "node_health"
+      "runtime_type": "node_health",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 251,
     "scope_type": "node",
@@ -5876,7 +7546,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 300,
     "dimensions": {
@@ -5937,7 +7611,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 300,
     "scope_type": "job",
@@ -6005,7 +7683,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 301,
     "scope_type": "job",
@@ -6073,7 +7755,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 302,
     "scope_type": "job",
@@ -6141,7 +7827,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 303,
     "scope_type": "job",
@@ -6209,7 +7899,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 304,
     "scope_type": "job",
@@ -6277,7 +7971,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 305,
     "scope_type": "job",
@@ -6322,9 +8020,8 @@
       "kind": "allocated_cpu",
       "actions": [
         {
-          "op": "set_allocated_cpu",
-          "source": "cluster_ext_slurm_job_cpus_requested",
-          "accuracy": "job",
+          "op": "set_field",
+          "target": "allocated_cpu",
           "target_variable": "job.allocated_cpu_cores"
         },
         {
@@ -6346,7 +8043,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 306,
     "scope_type": "job",
@@ -6391,7 +8092,8 @@
       "kind": "allocated_memory",
       "actions": [
         {
-          "op": "set_allocated_memory",
+          "op": "set_field",
+          "target": "allocated_memory",
           "target_variable": "job.allocated_memory_bytes"
         },
         {
@@ -6413,7 +8115,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 307,
     "scope_type": "job",
@@ -6481,7 +8187,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 308,
     "scope_type": "job",
@@ -6549,7 +8259,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 309,
     "scope_type": "job",
@@ -6617,7 +8331,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 310,
     "scope_type": "job",
@@ -6685,7 +8403,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 311,
     "scope_type": "job",
@@ -6753,7 +8475,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 312,
     "scope_type": "job",
@@ -6821,7 +8547,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 313,
     "scope_type": "job",
@@ -6889,7 +8619,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 314,
     "scope_type": "job",
@@ -6957,7 +8691,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 315,
     "scope_type": "job",
@@ -7025,7 +8763,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 316,
     "scope_type": "job",
@@ -7093,7 +8835,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 317,
     "scope_type": "job",
@@ -7168,8 +8914,17 @@
           "target_variable": "job.partition"
         },
         {
-          "op": "set_job_name_if_empty",
-          "target_variable": "job.name"
+          "op": "set_from_label_candidates_if_empty",
+          "target": "job_name",
+          "target_variable": "job.name",
+          "labels": [
+            "job_name",
+            "jobname"
+          ],
+          "ignore_values": [
+            "job_name"
+          ],
+          "require_valid_state": true
         },
         {
           "op": "set_from_label",
@@ -7184,11 +8939,8 @@
           "target_variable": "job.programs"
         },
         {
-          "op": "collect_gpu_device",
-          "target_variable": "job.gpu_identity"
-        },
-        {
-          "op": "collect_gpu_indexes",
+          "op": "collect_device_identity",
+          "device_mapping": "gpu",
           "target_variable": "job.gpu_identity"
         },
         {
@@ -7231,7 +8983,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 320,
     "scope_type": "job",
@@ -7306,8 +9062,17 @@
           "target_variable": "job.partition"
         },
         {
-          "op": "set_job_name_if_empty",
-          "target_variable": "job.name"
+          "op": "set_from_label_candidates_if_empty",
+          "target": "job_name",
+          "target_variable": "job.name",
+          "labels": [
+            "job_name",
+            "jobname"
+          ],
+          "ignore_values": [
+            "job_name"
+          ],
+          "require_valid_state": true
         },
         {
           "op": "set_from_label",
@@ -7322,11 +9087,8 @@
           "target_variable": "job.programs"
         },
         {
-          "op": "collect_gpu_device",
-          "target_variable": "job.gpu_identity"
-        },
-        {
-          "op": "collect_gpu_indexes",
+          "op": "collect_device_identity",
+          "device_mapping": "gpu",
           "target_variable": "job.gpu_identity"
         },
         {
@@ -7369,7 +9131,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 321,
     "scope_type": "job",
@@ -7432,8 +9198,17 @@
           "target_variable": "job.partition"
         },
         {
-          "op": "set_job_name_if_empty",
-          "target_variable": "job.name"
+          "op": "set_from_label_candidates_if_empty",
+          "target": "job_name",
+          "target_variable": "job.name",
+          "labels": [
+            "job_name",
+            "jobname"
+          ],
+          "ignore_values": [
+            "job_name"
+          ],
+          "require_valid_state": true
         },
         {
           "op": "set_from_label",
@@ -7448,11 +9223,8 @@
           "target_variable": "job.programs"
         },
         {
-          "op": "collect_gpu_device",
-          "target_variable": "job.gpu_identity"
-        },
-        {
-          "op": "collect_gpu_indexes",
+          "op": "collect_device_identity",
+          "device_mapping": "gpu",
           "target_variable": "job.gpu_identity"
         },
         {
@@ -7500,7 +9272,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 324,
     "scope_type": "job",
@@ -7539,6 +9315,121 @@
     }
   },
   {
+    "key": "job.aggregation.detail_info",
+    "name": "聚合作业执行信息",
+    "config": {
+      "kind": "detail_info",
+      "actions": [
+        {
+          "op": "set_from_label_if_empty",
+          "label": "user",
+          "target": "user",
+          "target_variable": "job.user"
+        },
+        {
+          "op": "set_from_label_if_empty",
+          "label": "account",
+          "target": "account",
+          "target_variable": "job.account"
+        },
+        {
+          "op": "set_from_label_if_empty",
+          "label": "partition",
+          "target": "partition",
+          "target_variable": "job.partition"
+        },
+        {
+          "op": "set_from_label_if_empty",
+          "label": "job_name",
+          "target": "job_name",
+          "target_variable": "job.name"
+        },
+        {
+          "op": "set_from_label",
+          "label": "state",
+          "target": "state",
+          "target_variable": "job.state"
+        },
+        {
+          "op": "set_from_label_if_empty",
+          "label": "command",
+          "target": "command",
+          "target_variable": "job.command"
+        },
+        {
+          "op": "set_from_label_if_empty",
+          "label": "workdir",
+          "target": "workdir",
+          "target_variable": "job.workdir"
+        },
+        {
+          "op": "set_from_label_if_empty",
+          "label": "stdout",
+          "target": "stdout",
+          "target_variable": "job.stdout"
+        },
+        {
+          "op": "set_from_label_if_empty",
+          "label": "stderr",
+          "target": "stderr",
+          "target_variable": "job.stderr"
+        },
+        {
+          "op": "touch"
+        },
+        {
+          "op": "update_observed_at",
+          "target_variable": "job.observed_at"
+        },
+        {
+          "op": "add_source",
+          "value": "cluster_ext_slurm_job_detail",
+          "target_variable": "job.sources"
+        }
+      ],
+      "display_order": 325,
+      "preview_field": "workdir",
+      "display_enabled": true,
+      "source_kind": "variable",
+      "subject_type": "job",
+      "parameter_kind": "aggregation_rule",
+      "parameter_role": "rule",
+      "availability": {
+        "scope": "subject",
+        "callable": true,
+        "contexts": [
+          "job_monitoring"
+        ],
+        "visibility": "advanced"
+      },
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
+    },
+    "priority": 325,
+    "scope_type": "job",
+    "value_type": "table",
+    "description": "从 Slurm 作业执行信息标签补充命令、执行目录、输出文件和账户。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "job",
+    "visibility": "advanced",
+    "editable": true,
+    "lock_fields": {
+      "fields": [
+        "key",
+        "source_type",
+        "value_type",
+        "scope_type",
+        "managed_by"
+      ]
+    }
+  },
+  {
     "key": "job.aggregation.gpu_info",
     "name": "聚合 GPU 分配信息",
     "config": {
@@ -7563,8 +9454,17 @@
           "target_variable": "job.partition"
         },
         {
-          "op": "set_job_name_if_empty",
-          "target_variable": "job.name"
+          "op": "set_from_label_candidates_if_empty",
+          "target": "job_name",
+          "target_variable": "job.name",
+          "labels": [
+            "job_name",
+            "jobname"
+          ],
+          "ignore_values": [
+            "job_name"
+          ],
+          "require_valid_state": true
         },
         {
           "op": "set_from_label",
@@ -7579,11 +9479,8 @@
           "target_variable": "job.programs"
         },
         {
-          "op": "collect_gpu_device",
-          "target_variable": "job.gpu_identity"
-        },
-        {
-          "op": "collect_gpu_indexes",
+          "op": "collect_device_identity",
+          "device_mapping": "gpu",
           "target_variable": "job.gpu_identity"
         },
         {
@@ -7631,7 +9528,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 325,
     "scope_type": "job",
@@ -7693,7 +9594,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 330,
     "scope_type": "job",
@@ -7754,7 +9659,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 331,
     "scope_type": "job",
@@ -7814,7 +9723,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 340,
     "scope_type": "job",
@@ -7874,7 +9787,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 341,
     "scope_type": "job",
@@ -7934,7 +9851,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 342,
     "scope_type": "job",
@@ -7994,7 +9915,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 343,
     "scope_type": "job",
@@ -8037,9 +9962,9 @@
     "name": "运行作业数",
     "unit": "count",
     "config": {
-      "op": "count",
-      "field": "",
-      "value": "",
+      "op": "count_eq",
+      "field": "state",
+      "value": "running",
       "target": "running_jobs",
       "display_order": 350,
       "display_enabled": true,
@@ -8055,12 +9980,66 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 350,
     "scope_type": "job",
     "value_type": "number",
     "description": "作业监控顶部运行作业数。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "job",
+    "visibility": "normal",
+    "editable": true,
+    "lock_fields": {
+      "fields": [
+        "key",
+        "source_type",
+        "value_type",
+        "scope_type",
+        "managed_by"
+      ]
+    }
+  },
+  {
+    "key": "job.summary.pending_jobs",
+    "name": "排队作业数",
+    "unit": "count",
+    "config": {
+      "op": "count_eq",
+      "field": "state",
+      "value": "pending",
+      "target": "pending_jobs",
+      "display_order": 351,
+      "display_enabled": true,
+      "source_kind": "variable",
+      "subject_type": "job",
+      "parameter_kind": "summary",
+      "parameter_role": "summary",
+      "availability": {
+        "scope": "subject",
+        "callable": true,
+        "contexts": [
+          "job_monitoring"
+        ],
+        "visibility": "normal"
+      },
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
+    },
+    "priority": 351,
+    "scope_type": "job",
+    "value_type": "number",
+    "description": "作业监控顶部排队作业数。",
     "source_type": "variable",
     "refresh_seconds": 60,
     "retention_seconds": 604800,
@@ -8101,7 +10080,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 351,
     "scope_type": "job",
@@ -8147,7 +10130,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 352,
     "scope_type": "job",
@@ -8193,7 +10180,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 353,
     "scope_type": "job",
@@ -8226,7 +10217,7 @@
       "value": "",
       "target": "total_memory",
       "display_order": 354,
-      "display_enabled": true,
+      "display_enabled": false,
       "source_kind": "variable",
       "subject_type": "job",
       "parameter_kind": "summary",
@@ -8239,7 +10230,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 354,
     "scope_type": "job",
@@ -8285,7 +10280,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 355,
     "scope_type": "job",
@@ -8331,7 +10330,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 356,
     "scope_type": "job",
@@ -8377,7 +10380,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 357,
     "scope_type": "job",
@@ -8423,7 +10430,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 358,
     "scope_type": "job",
@@ -8469,7 +10480,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 359,
     "scope_type": "job",
@@ -8515,7 +10530,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 360,
     "scope_type": "job",
@@ -8561,7 +10580,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 361,
     "scope_type": "job",
@@ -8607,7 +10630,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 362,
     "scope_type": "job",
@@ -8653,7 +10680,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 363,
     "scope_type": "job",
@@ -8709,7 +10740,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 400,
     "scope_type": "cluster",
@@ -8765,7 +10800,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 401,
     "scope_type": "cluster",
@@ -8820,7 +10859,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 402,
     "scope_type": "cluster",
@@ -8876,7 +10919,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 403,
     "scope_type": "cluster",
@@ -8932,7 +10979,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 404,
     "scope_type": "cluster",
@@ -8988,7 +11039,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 405,
     "scope_type": "cluster",
@@ -9044,7 +11099,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 405,
     "scope_type": "cluster",
@@ -9100,7 +11159,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 406,
     "scope_type": "cluster",
@@ -9156,7 +11219,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 407,
     "scope_type": "cluster",
@@ -9212,7 +11279,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 407,
     "scope_type": "cluster",
@@ -9268,7 +11339,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 408,
     "scope_type": "cluster",
@@ -9324,7 +11399,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 409,
     "scope_type": "cluster",
@@ -9380,7 +11459,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 410,
     "scope_type": "cluster",
@@ -9436,7 +11519,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 410,
     "scope_type": "cluster",
@@ -9492,7 +11579,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 411,
     "scope_type": "cluster",
@@ -9548,7 +11639,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 414,
     "scope_type": "cluster",
@@ -9604,7 +11699,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 417,
     "scope_type": "cluster",
@@ -9660,7 +11759,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 420,
     "scope_type": "cluster",
@@ -9716,7 +11819,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 421,
     "scope_type": "cluster",
@@ -9772,7 +11879,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 422,
     "scope_type": "cluster",
@@ -9828,7 +11939,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 423,
     "scope_type": "cluster",
@@ -9884,7 +11999,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 424,
     "scope_type": "cluster",
@@ -9940,7 +12059,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 425,
     "scope_type": "cluster",
@@ -9996,7 +12119,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 426,
     "scope_type": "cluster",
@@ -10052,7 +12179,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 427,
     "scope_type": "cluster",
@@ -10108,7 +12239,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 428,
     "scope_type": "cluster",
@@ -10164,7 +12299,12 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": true,
+        "cache_only": false,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 432,
     "scope_type": "cluster",
@@ -10220,7 +12360,12 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": true,
+        "cache_only": false,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 433,
     "scope_type": "cluster",
@@ -10276,7 +12421,12 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": true,
+        "cache_only": false,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 434,
     "scope_type": "cluster",
@@ -10332,7 +12482,12 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": true,
+        "cache_only": false,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 435,
     "scope_type": "cluster",
@@ -10388,7 +12543,12 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": true,
+        "cache_only": false,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 438,
     "scope_type": "cluster",
@@ -10444,7 +12604,12 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": true,
+        "cache_only": false,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 439,
     "scope_type": "cluster",
@@ -10472,7 +12637,7 @@
     "name": "GPFS 物理盘读取",
     "unit": "B/s",
     "config": {
-      "query": "sum by (site) (rate(cluster_ext_gpfs_api_pdisk_read_bytes_total{site=\"$cluster\"}[5m]))",
+      "query": "sum by (site) (cluster_ext_gpfs_api_cluster_read_bps{site=\"$cluster\"})",
       "block_key": "gpfs_pdisk_read",
       "node_query": "",
       "display_type": "line_chart",
@@ -10500,7 +12665,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 440,
     "scope_type": "cluster",
@@ -10528,7 +12697,7 @@
     "name": "GPFS 物理盘写入",
     "unit": "B/s",
     "config": {
-      "query": "sum by (site) (rate(cluster_ext_gpfs_api_pdisk_written_bytes_total{site=\"$cluster\"}[5m]))",
+      "query": "sum by (site) (cluster_ext_gpfs_api_cluster_write_bps{site=\"$cluster\"})",
       "block_key": "gpfs_pdisk_write",
       "node_query": "",
       "display_type": "line_chart",
@@ -10556,7 +12725,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 441,
     "scope_type": "cluster",
@@ -10612,7 +12785,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 500,
     "scope_type": "cluster",
@@ -10668,7 +12845,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 501,
     "scope_type": "cluster",
@@ -10724,7 +12905,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 502,
     "scope_type": "cluster",
@@ -10780,7 +12965,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 503,
     "scope_type": "cluster",
@@ -10836,7 +13025,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 504,
     "scope_type": "cluster",
@@ -10892,7 +13085,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 505,
     "scope_type": "cluster",
@@ -10948,7 +13145,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 506,
     "scope_type": "cluster",
@@ -11004,7 +13205,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 507,
     "scope_type": "cluster",
@@ -11060,7 +13265,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 520,
     "scope_type": "cluster",
@@ -11116,7 +13325,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 521,
     "scope_type": "cluster",
@@ -11172,7 +13385,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 522,
     "scope_type": "cluster",
@@ -11228,7 +13445,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 523,
     "scope_type": "cluster",
@@ -11284,7 +13505,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 524,
     "scope_type": "cluster",
@@ -11340,7 +13565,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 525,
     "scope_type": "cluster",
@@ -11396,7 +13625,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 526,
     "scope_type": "cluster",
@@ -11452,7 +13685,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 600,
     "scope_type": "cluster",
@@ -11508,7 +13745,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 601,
     "scope_type": "cluster",
@@ -11562,7 +13803,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 700,
     "scope_type": "cluster",
@@ -11617,7 +13862,12 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": true,
+        "cache_only": false,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 701,
     "scope_type": "cluster",
@@ -11672,7 +13922,12 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": true,
+        "cache_only": false,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 702,
     "scope_type": "cluster",
@@ -11727,7 +13982,12 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": true,
+        "cache_only": false,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 703,
     "scope_type": "cluster",
@@ -11782,7 +14042,12 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": true,
+        "cache_only": false,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 704,
     "scope_type": "cluster",
@@ -11837,7 +14102,12 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": true,
+        "cache_only": false,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 705,
     "scope_type": "cluster",
@@ -11892,7 +14162,12 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": true,
+        "cache_only": false,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 706,
     "scope_type": "cluster",
@@ -11947,7 +14222,12 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": true,
+        "cache_only": false,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 707,
     "scope_type": "cluster",
@@ -12002,7 +14282,12 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": true,
+        "cache_only": false,
+        "history_interval_seconds": 300
+      }
     },
     "priority": 708,
     "scope_type": "cluster",
@@ -12056,14 +14341,19 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "history_interval_seconds": 300,
+        "cache_only": true
+      }
     },
     "priority": 720,
     "scope_type": "cluster",
     "value_type": "number",
     "description": "GPFS 物理盘状态表格查询变量。",
     "source_type": "prometheus",
-    "refresh_seconds": 60,
+    "refresh_seconds": 300,
     "retention_seconds": 604800,
     "managed_by": "config",
     "category": "storage",
@@ -12110,14 +14400,18 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 721,
     "scope_type": "cluster",
     "value_type": "number",
     "description": "GPFS 物理盘信息表格查询变量。",
     "source_type": "prometheus",
-    "refresh_seconds": 60,
+    "refresh_seconds": 300,
     "retention_seconds": 604800,
     "managed_by": "config",
     "category": "storage",
@@ -12164,14 +14458,18 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 722,
     "scope_type": "cluster",
     "value_type": "number",
     "description": "GPFS 物理盘是否正常表格查询变量。",
     "source_type": "prometheus",
-    "refresh_seconds": 60,
+    "refresh_seconds": 300,
     "retention_seconds": 604800,
     "managed_by": "config",
     "category": "storage",
@@ -12219,14 +14517,19 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "history_interval_seconds": 1800,
+        "cache_only": true
+      }
     },
     "priority": 723,
     "scope_type": "cluster",
     "value_type": "number",
     "description": "GPFS 物理盘容量表格查询变量。",
     "source_type": "prometheus",
-    "refresh_seconds": 60,
+    "refresh_seconds": 300,
     "retention_seconds": 604800,
     "managed_by": "config",
     "category": "storage",
@@ -12274,14 +14577,19 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "history_interval_seconds": 1800,
+        "cache_only": true
+      }
     },
     "priority": 724,
     "scope_type": "cluster",
     "value_type": "number",
     "description": "GPFS 物理盘可用表格查询变量。",
     "source_type": "prometheus",
-    "refresh_seconds": 60,
+    "refresh_seconds": 300,
     "retention_seconds": 604800,
     "managed_by": "config",
     "category": "storage",
@@ -12329,14 +14637,19 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "history_interval_seconds": 1800,
+        "cache_only": true
+      }
     },
     "priority": 725,
     "scope_type": "cluster",
     "value_type": "number",
     "description": "GPFS 物理盘 IO 错误表格查询变量。",
     "source_type": "prometheus",
-    "refresh_seconds": 60,
+    "refresh_seconds": 300,
     "retention_seconds": 604800,
     "managed_by": "config",
     "category": "storage",
@@ -12384,14 +14697,19 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "history_interval_seconds": 1800,
+        "cache_only": true
+      }
     },
     "priority": 726,
     "scope_type": "cluster",
     "value_type": "number",
     "description": "GPFS 物理盘介质错误表格查询变量。",
     "source_type": "prometheus",
-    "refresh_seconds": 60,
+    "refresh_seconds": 300,
     "retention_seconds": 604800,
     "managed_by": "config",
     "category": "storage",
@@ -12439,14 +14757,19 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "history_interval_seconds": 1800,
+        "cache_only": true
+      }
     },
     "priority": 727,
     "scope_type": "cluster",
     "value_type": "number",
     "description": "GPFS 物理盘校验错误表格查询变量。",
     "source_type": "prometheus",
-    "refresh_seconds": 60,
+    "refresh_seconds": 300,
     "retention_seconds": 604800,
     "managed_by": "config",
     "category": "storage",
@@ -12494,14 +14817,19 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "history_interval_seconds": 1800,
+        "cache_only": true
+      }
     },
     "priority": 728,
     "scope_type": "cluster",
     "value_type": "number",
     "description": "GPFS 物理盘路径错误表格查询变量。",
     "source_type": "prometheus",
-    "refresh_seconds": 60,
+    "refresh_seconds": 300,
     "retention_seconds": 604800,
     "managed_by": "config",
     "category": "storage",
@@ -12549,14 +14877,19 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "promql"
+      "runtime_type": "promql",
+      "sample_policy": {
+        "history_enabled": false,
+        "history_interval_seconds": 1800,
+        "cache_only": true
+      }
     },
     "priority": 729,
     "scope_type": "cluster",
     "value_type": "number",
     "description": "GPFS 物理盘 IO 超时表格查询变量。",
     "source_type": "prometheus",
-    "refresh_seconds": 60,
+    "refresh_seconds": 300,
     "retention_seconds": 604800,
     "managed_by": "config",
     "category": "storage",
@@ -12613,7 +14946,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "scheduler"
+      "runtime_type": "scheduler",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 900,
     "scope_type": "global",
@@ -12670,7 +15007,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "datasource"
+      "runtime_type": "datasource",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 1000,
     "scope_type": "cluster",
@@ -12727,7 +15068,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "datasource"
+      "runtime_type": "datasource",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 1001,
     "scope_type": "cluster",
@@ -12784,7 +15129,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "datasource"
+      "runtime_type": "datasource",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 1002,
     "scope_type": "cluster",
@@ -12841,7 +15190,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "datasource"
+      "runtime_type": "datasource",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 1003,
     "scope_type": "cluster",
@@ -12898,7 +15251,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "datasource"
+      "runtime_type": "datasource",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 1004,
     "scope_type": "cluster",
@@ -12955,7 +15312,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "datasource"
+      "runtime_type": "datasource",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 1005,
     "scope_type": "cluster",
@@ -13012,7 +15373,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "datasource"
+      "runtime_type": "datasource",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 1006,
     "scope_type": "cluster",
@@ -13069,7 +15434,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "datasource"
+      "runtime_type": "datasource",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 1007,
     "scope_type": "cluster",
@@ -13126,7 +15495,11 @@
         ],
         "visibility": "normal"
       },
-      "runtime_type": "datasource"
+      "runtime_type": "datasource",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 1008,
     "scope_type": "cluster",
@@ -13198,7 +15571,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 91,
     "scope_type": "job",
@@ -13256,7 +15633,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 92,
     "scope_type": "job",
@@ -13314,7 +15695,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 93,
     "scope_type": "job",
@@ -13357,7 +15742,11 @@
         ],
         "visibility": "advanced"
       },
-      "runtime_type": "job_monitoring"
+      "runtime_type": "job_monitoring",
+      "sample_policy": {
+        "history_enabled": false,
+        "cache_only": true
+      }
     },
     "priority": 15,
     "scope_type": "job",

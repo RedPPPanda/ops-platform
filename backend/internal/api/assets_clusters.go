@@ -1,0 +1,344 @@
+package api
+
+import (
+	"context"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/models"
+
+	"github.com/gin-gonic/gin"
+)
+
+func ListClusters(c *gin.Context) {
+	page, pageSize := pagination(c)
+	query := database.DB.Model(&models.Cluster{})
+
+	if status := strings.TrimSpace(c.Query("status")); status != "" {
+		query = query.Where("status = ?", status)
+	}
+	if keyword := strings.TrimSpace(c.Query("keyword")); keyword != "" {
+		like := "%" + keyword + "%"
+		query = query.Where("name ILIKE ? OR code ILIKE ?", like, like)
+	}
+
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "count clusters failed"})
+		return
+	}
+
+	var clusters []models.Cluster
+	if err := query.Order("id ASC").Limit(pageSize).Offset((page - 1) * pageSize).Find(&clusters).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "list clusters failed"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"items": clusters, "total": total, "page": page, "page_size": pageSize})
+}
+
+func GetCluster(c *gin.Context) {
+	var cluster models.Cluster
+	if err := database.DB.Where("id = ?", c.Param("id")).First(&cluster).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "cluster not found"})
+		return
+	}
+
+	var capacity ClusterCapacity
+	if err := database.DB.Model(&models.Node{}).
+		Select("COUNT(*) AS node_count, COALESCE(SUM(cpu_core_count), 0) AS cpu_core, COALESCE(SUM(memory_gb), 0) AS memory_gb, COALESCE(SUM(gpu_count), 0) AS gpu_count").
+		Where("cluster_id = ?", cluster.ID).
+		Scan(&capacity).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster capacity failed"})
+		return
+	}
+
+	var statusCounts []ClusterStatusCount
+	if err := database.DB.Model(&models.Node{}).
+		Select("status, COUNT(*) AS count").
+		Where("cluster_id = ?", cluster.ID).
+		Group("status").
+		Order("status ASC").
+		Scan(&statusCounts).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster status counts failed"})
+		return
+	}
+
+	var roleCounts []ClusterRoleCount
+	if err := database.DB.Model(&models.Node{}).
+		Select("role, COUNT(*) AS count").
+		Where("cluster_id = ?", cluster.ID).
+		Group("role").
+		Order("count DESC").
+		Scan(&roleCounts).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster role counts failed"})
+		return
+	}
+
+	c.JSON(http.StatusOK, ClusterDetailResponse{
+		Cluster:      cluster,
+		Capacity:     capacity,
+		StatusCounts: statusCounts,
+		RoleCounts:   roleCounts,
+	})
+}
+
+func ListClusterNodes(c *gin.Context) {
+	page, pageSize := pagination(c)
+	var cluster models.Cluster
+	if err := database.DB.Where("id = ?", c.Param("id")).First(&cluster).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "cluster not found"})
+		return
+	}
+
+	query := database.DB.Model(&models.Node{}).Preload("Cluster").Where("cluster_id = ?", c.Param("id"))
+
+	if keyword := strings.TrimSpace(c.Query("keyword")); keyword != "" {
+		like := "%" + keyword + "%"
+		query = query.Where("hostname ILIKE ? OR management_ip ILIKE ? OR service_ip ILIKE ?", like, like, like)
+	}
+
+	var nodes []models.Node
+	if err := query.Find(&nodes).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "list cluster nodes failed"})
+		return
+	}
+
+	liveNodes := clusterLiveNodeStatusMap(c.Request.Context(), cluster)
+	nodes = applyLiveClusterNodeStatusesWithMap(nodes, liveNodes)
+	nodes = filterClusterNodesByMonitoringAccess(nodes, liveNodes, c.Query("monitoring"))
+	nodes = filterLiveClusterNodes(nodes, c.Query("status"))
+	roleCounts := roleCountsFromNodes(nodes)
+	nodes = filterClusterNodesByRole(nodes, c.Query("role"))
+	sortClusterNodes(nodes, c)
+	total := int64(len(nodes))
+	start := (page - 1) * pageSize
+	if start > len(nodes) {
+		start = len(nodes)
+	}
+	end := start + pageSize
+	if end > len(nodes) {
+		end = len(nodes)
+	}
+
+	c.JSON(http.StatusOK, gin.H{"items": nodes[start:end], "total": total, "page": page, "page_size": pageSize, "role_counts": roleCounts})
+}
+
+func applyLiveClusterNodeStatuses(ctx context.Context, cluster models.Cluster, nodes []models.Node) []models.Node {
+	return applyLiveClusterNodeStatusesWithMap(nodes, clusterLiveNodeStatusMap(ctx, cluster))
+}
+
+func clusterLiveNodeStatusMap(ctx context.Context, cluster models.Cluster) map[string]observedNodeStatus {
+	_, config, ok, err := clusterMonitoringDataSource(cluster)
+	if err != nil || !ok {
+		return map[string]observedNodeStatus{}
+	}
+	return liveClusterNodeStatuses(ctx, cluster, config)
+}
+
+func applyLiveClusterNodeStatusesWithMap(nodes []models.Node, liveNodes map[string]observedNodeStatus) []models.Node {
+	if len(liveNodes) == 0 {
+		return nodes
+	}
+	liveByLowerHostname := liveNodeStatusesByLowerHostname(liveNodes)
+	for index := range nodes {
+		live, ok := liveNodes[nodes[index].Hostname]
+		if !ok {
+			live, ok = liveByLowerHostname[strings.ToLower(nodes[index].Hostname)]
+		}
+		if !ok {
+			continue
+		}
+		nodes[index].Status = defaultString(live.Status, nodes[index].Status)
+		if live.ObservedAt != nil {
+			nodes[index].LastObservedAt = live.ObservedAt
+		}
+	}
+	return nodes
+}
+
+func filterClusterNodesByMonitoringAccess(nodes []models.Node, liveNodes map[string]observedNodeStatus, mode string) []models.Node {
+	mode = strings.TrimSpace(mode)
+	if mode == "" || mode == "all" {
+		return nodes
+	}
+	liveByLowerHostname := liveNodeStatusesByLowerHostname(liveNodes)
+	filtered := make([]models.Node, 0, len(nodes))
+	for _, node := range nodes {
+		_, monitored := liveNodes[node.Hostname]
+		if !monitored {
+			_, monitored = liveByLowerHostname[strings.ToLower(node.Hostname)]
+		}
+		if (mode == "monitored" && monitored) || (mode == "unmonitored" && !monitored) {
+			filtered = append(filtered, node)
+		}
+	}
+	return filtered
+}
+
+func filterClusterNodesByRole(nodes []models.Node, role string) []models.Node {
+	role = strings.TrimSpace(role)
+	if role == "" {
+		return nodes
+	}
+	filtered := make([]models.Node, 0, len(nodes))
+	for _, node := range nodes {
+		if strings.EqualFold(node.Role, role) {
+			filtered = append(filtered, node)
+		}
+	}
+	return filtered
+}
+
+func roleCountsFromNodes(nodes []models.Node) []ClusterRoleCount {
+	counts := map[string]int64{}
+	for _, node := range nodes {
+		counts[defaultString(node.Role, "unknown")]++
+	}
+	roles := make([]ClusterRoleCount, 0, len(counts))
+	for role, count := range counts {
+		roles = append(roles, ClusterRoleCount{Role: role, Count: count})
+	}
+	sort.SliceStable(roles, func(i, j int) bool {
+		if roles[i].Count == roles[j].Count {
+			return roles[i].Role < roles[j].Role
+		}
+		return roles[i].Count > roles[j].Count
+	})
+	return roles
+}
+
+func liveNodeStatusesByLowerHostname(liveNodes map[string]observedNodeStatus) map[string]observedNodeStatus {
+	liveByLowerHostname := make(map[string]observedNodeStatus, len(liveNodes))
+	for hostname, live := range liveNodes {
+		liveByLowerHostname[strings.ToLower(hostname)] = live
+	}
+	return liveByLowerHostname
+}
+
+func filterLiveClusterNodes(nodes []models.Node, status string) []models.Node {
+	status = strings.TrimSpace(status)
+	if status == "" {
+		return nodes
+	}
+	filtered := make([]models.Node, 0, len(nodes))
+	for _, node := range nodes {
+		if strings.EqualFold(node.Status, status) {
+			filtered = append(filtered, node)
+		}
+	}
+	return filtered
+}
+
+func sortClusterNodes(nodes []models.Node, c *gin.Context) {
+	desc := strings.EqualFold(c.Query("sort_order"), "desc") || strings.EqualFold(c.Query("sort_order"), "descending")
+	sortBy := strings.TrimSpace(c.Query("sort_by"))
+	sort.SliceStable(nodes, func(i, j int) bool {
+		left, right := nodes[i], nodes[j]
+		compare := 0
+		switch sortBy {
+		case "role":
+			compare = strings.Compare(left.Role, right.Role)
+		case "status":
+			compare = strings.Compare(left.Status, right.Status)
+		case "last_observed_at":
+			compare = compareNodeObservedAt(left.LastObservedAt, right.LastObservedAt)
+		default:
+			compare = strings.Compare(left.Hostname, right.Hostname)
+		}
+		if compare == 0 {
+			compare = strings.Compare(left.Hostname, right.Hostname)
+		}
+		if desc {
+			return compare > 0
+		}
+		return compare < 0
+	})
+}
+
+func compareNodeObservedAt(left *time.Time, right *time.Time) int {
+	if left == nil && right == nil {
+		return 0
+	}
+	if left == nil {
+		return 1
+	}
+	if right == nil {
+		return -1
+	}
+	if left.Equal(*right) {
+		return 0
+	}
+	if left.Before(*right) {
+		return -1
+	}
+	return 1
+}
+
+func CreateCluster(c *gin.Context) {
+	var req ClusterRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		return
+	}
+
+	cluster := clusterFromRequest(req)
+	if err := database.DB.Create(&cluster).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "create cluster failed"})
+		return
+	}
+
+	c.JSON(http.StatusCreated, cluster)
+}
+
+func UpdateCluster(c *gin.Context) {
+	var cluster models.Cluster
+	if err := database.DB.Where("id = ?", c.Param("id")).First(&cluster).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "cluster not found"})
+		return
+	}
+
+	var req ClusterRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		return
+	}
+
+	updated := clusterFromRequest(req)
+	updated.ID = cluster.ID
+	updated.CreatedAt = cluster.CreatedAt
+	if err := database.DB.Save(&updated).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "update cluster failed"})
+		return
+	}
+
+	c.JSON(http.StatusOK, updated)
+}
+
+func DeleteCluster(c *gin.Context) {
+	var cluster models.Cluster
+	if err := database.DB.Where("id = ?", c.Param("id")).First(&cluster).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "cluster not found"})
+		return
+	}
+
+	var nodeCount int64
+	if err := database.DB.Model(&models.Node{}).Where("cluster_id = ?", cluster.ID).Count(&nodeCount).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "count cluster nodes failed"})
+		return
+	}
+	if nodeCount > 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "cluster has nodes"})
+		return
+	}
+
+	if err := database.DB.Delete(&cluster).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "delete cluster failed"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"deleted": true})
+}

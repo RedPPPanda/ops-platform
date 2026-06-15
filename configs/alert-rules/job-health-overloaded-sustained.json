@@ -1,0 +1,17 @@
+{
+  "key": "job-health-overloaded-sustained",
+  "name": "作业持续疑似超额",
+  "rule_type": "variable",
+  "variable_key": "job.health",
+  "scope_type": "cluster",
+  "cluster_code": "hanhai22",
+  "operator": "==",
+  "value_string": "overloaded",
+  "for_seconds": 1800,
+  "severity": "critical",
+  "unit": "",
+  "limit": 100,
+  "priority": 90,
+  "enabled": true,
+  "description": "作业健康状态持续为 overloaded 超过 30 分钟时触发。"
+}

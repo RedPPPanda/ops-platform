@@ -84,6 +84,32 @@ export interface AlertEventItem {
   updated_at: string
 }
 
+export interface AlertEventHistoryItem {
+  id: number
+  alert_event_id?: number
+  alert_rule_id: number
+  alert_rule?: AlertRuleItem
+  cluster_id: number
+  cluster?: ClusterItem
+  node_id?: number
+  node?: NodeItem
+  fingerprint: string
+  hostname: string
+  metric_key: string
+  title: string
+  severity: string
+  action: string
+  status_before: string
+  status_after: string
+  value: number
+  value_text: string
+  unit: string
+  message: string
+  actor: string
+  occurred_at: string
+  created_at: string
+}
+
 export interface AlertEvaluationResult {
   evaluated: number
   firing: number
@@ -126,6 +152,18 @@ export async function getAlertEvents(params: {
   keyword?: string
 }): Promise<PageResponse<AlertEventItem>> {
   return request.get('/api/v1/alert-rules/events', { params })
+}
+
+export async function getAlertEventHistory(params: {
+  page: number
+  page_size: number
+  status?: string
+  action?: string
+  severity?: string
+  cluster_id?: number
+  keyword?: string
+}): Promise<PageResponse<AlertEventHistoryItem>> {
+  return request.get('/api/v1/alert-rules/events/history', { params })
 }
 
 export async function acknowledgeAlertEvent(id: number): Promise<AlertEventItem> {

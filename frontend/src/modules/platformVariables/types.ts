@@ -1,0 +1,32 @@
+export interface VariableLifecycleForm {
+  sourceType: string
+  parameterKind: string
+  runtimeType: string
+  parameterRole: string
+  subjectType: string
+  subjectKey: string
+  valuePath: string
+  nodeKey: string
+  field: string
+  query: string
+  kind: string
+  labelsText: string
+  filtersText: string
+  inputsText: string
+  transformRuleText: string
+  actionsText: string
+  availabilityScope: string
+  availabilityCallable: boolean
+  availabilityContexts: string[]
+  availabilityVisibility: string
+  displayEnabled: boolean
+  displayOrder: number
+  formatter: string
+  tooltipTemplate: string
+  samplingEnabled: boolean
+  cacheEnabled: boolean
+  cacheTTLSeconds: number
+  staleSeconds: number
+  previewLimit: number
+  onError: string
+}

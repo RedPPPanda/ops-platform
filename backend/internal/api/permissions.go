@@ -107,6 +107,10 @@ func UpdateRole(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
 		return
 	}
+	if role.BuiltIn {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "built-in role cannot be modified"})
+		return
+	}
 
 	role.DisplayName = strings.TrimSpace(req.DisplayName)
 	role.Description = strings.TrimSpace(req.Description)
@@ -165,6 +169,10 @@ func DeleteRole(c *gin.Context) {
 }
 
 func permissionsForRole(roleName string) ([]string, error) {
+	var role models.Role
+	if err := database.DB.Where("name = ? AND status = ?", roleName, "active").First(&role).Error; err != nil {
+		return []string{}, nil
+	}
 	var rows []models.RolePermission
 	if err := database.DB.Where("role_name = ?", roleName).Order("id ASC").Find(&rows).Error; err != nil {
 		return nil, err

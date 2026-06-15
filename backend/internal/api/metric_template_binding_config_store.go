@@ -3,11 +3,9 @@ package api
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"ops-platform/backend/internal/config"
 	"ops-platform/backend/internal/database"
@@ -19,6 +17,7 @@ import (
 const metricTemplateBindingDefinitionSource = "config_file"
 
 var metricTemplateBindingConfigMu sync.Mutex
+var metricTemplateBindingConfigLastSyncedAt time.Time
 
 type metricTemplateBindingConfigItem struct {
 	Key          string       `json:"key"`
@@ -40,9 +39,25 @@ func syncMetricTemplateBindingConfigProjection() error {
 	if err := syncMetricTemplateConfigProjection(); err != nil {
 		return err
 	}
+	return syncMetricTemplateBindingConfigProjectionWithForce(false)
+}
+
+func forceSyncMetricTemplateBindingConfigProjection() error {
+	if err := forceSyncMetricTemplateConfigProjection(); err != nil {
+		return err
+	}
+	return syncMetricTemplateBindingConfigProjectionWithForce(true)
+}
+
+func syncMetricTemplateBindingConfigProjectionWithForce(force bool) error {
 	metricTemplateBindingConfigMu.Lock()
 	defer metricTemplateBindingConfigMu.Unlock()
-	return syncMetricTemplateBindingConfigProjectionLocked()
+	if !force && time.Since(metricTemplateBindingConfigLastSyncedAt) < configProjectionSyncInterval {
+		return nil
+	}
+	err := syncMetricTemplateBindingConfigProjectionLocked()
+	recordConfigProjectionSync("metric_template_bindings", err)
+	return err
 }
 
 func syncMetricTemplateBindingConfigProjectionLocked() error {
@@ -76,6 +91,7 @@ func syncMetricTemplateBindingConfigProjectionLocked() error {
 			return err
 		}
 	}
+	metricTemplateBindingConfigLastSyncedAt = time.Now()
 	return nil
 }
 
@@ -84,35 +100,12 @@ func loadMetricTemplateBindingConfigFiles() ([]metricTemplateBindingConfigItem, 
 	if err != nil {
 		return nil, err
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return []metricTemplateBindingConfigItem{}, nil
-		}
-		return nil, err
-	}
-	items := []metricTemplateBindingConfigItem{}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
-		if err != nil {
-			return nil, err
-		}
-		parsed, err := parseMetricTemplateBindingConfigFile(data)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", entry.Name(), err)
-		}
-		for _, item := range parsed {
-			item.Key = defaultString(strings.TrimSpace(item.Key), strings.TrimSuffix(entry.Name(), ".json"))
-			items = append(items, item)
-		}
-	}
-	sort.SliceStable(items, func(i, j int) bool {
-		return items[i].Key < items[j].Key
+	return loadConfigItemsFromDir(dir, parseMetricTemplateBindingConfigFile, func(item metricTemplateBindingConfigItem) string {
+		return item.Key
+	}, func(item metricTemplateBindingConfigItem, defaultKey string) metricTemplateBindingConfigItem {
+		item.Key = defaultString(strings.TrimSpace(item.Key), defaultKey)
+		return item
 	})
-	return items, nil
 }
 
 func parseMetricTemplateBindingConfigFile(data []byte) ([]metricTemplateBindingConfigItem, error) {
@@ -162,12 +155,23 @@ func upsertMetricTemplateBindingConfigProjection(item metricTemplateBindingConfi
 }
 
 func writeMetricTemplateBindingConfigFile(binding models.MetricTemplateBinding) error {
+	return writeMetricTemplateBindingConfigFileWithTemplateKey(binding, "")
+}
+
+func writeMetricTemplateBindingConfigFileWithTemplateKey(binding models.MetricTemplateBinding, templateKey string) error {
 	metricTemplateBindingConfigMu.Lock()
 	defer metricTemplateBindingConfigMu.Unlock()
 
+	if templateKey == "" && binding.Template.DefinitionKey != "" {
+		templateKey = binding.Template.DefinitionKey
+	}
+	if templateKey == "" {
+		templateKey = metricTemplateKeyByID(binding.TemplateID)
+	}
+
 	item := metricTemplateBindingConfigItem{
 		Key:          binding.DefinitionKey,
-		TemplateKey:  metricTemplateKeyByID(binding.TemplateID),
+		TemplateKey:  templateKey,
 		TargetType:   binding.TargetType,
 		ClusterCode:  clusterCodeByID(binding.ClusterID),
 		NodeHostname: nodeHostnameByID(binding.NodeID),
@@ -190,11 +194,7 @@ func deleteMetricTemplateBindingConfigFile(key string) error {
 	if err != nil {
 		return err
 	}
-	err = os.Remove(filepath.Join(dir, metricTemplateBindingConfigFileName(key)))
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return nil
+	return removeConfigFile(dir, metricTemplateBindingConfigFileName(key), "invalid metric template binding key")
 }
 
 func saveMetricTemplateBindingConfigItem(item metricTemplateBindingConfigItem) error {
@@ -202,15 +202,7 @@ func saveMetricTemplateBindingConfigItem(item metricTemplateBindingConfigItem) e
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(item, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	return os.WriteFile(filepath.Join(dir, metricTemplateBindingConfigFileName(item.Key)), data, 0o644)
+	return writeConfigJSONFile(dir, metricTemplateBindingConfigFileName(item.Key), item)
 }
 
 func metricTemplateBindingConfigDir() (string, error) {
@@ -251,10 +243,5 @@ func metricTemplateBindingConfigKey(binding models.MetricTemplateBinding) string
 }
 
 func metricTemplateBindingConfigFileName(key string) string {
-	key = strings.TrimSpace(key)
-	if key == "" {
-		return ""
-	}
-	key = strings.ReplaceAll(key, string(filepath.Separator), "-")
-	return key + ".json"
+	return configFileNameForKey(key)
 }

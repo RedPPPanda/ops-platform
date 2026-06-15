@@ -1,21 +1,7 @@
 import request from './request'
+import type { NodeItem } from './assets'
 
-export interface JobMonitoringSummary {
-  running_jobs: number
-  active_users: number
-  total_cpu: number
-  total_allocated_cpu: number
-  total_memory: number
-  total_read_bps: number
-  total_write_bps: number
-  total_processes: number
-  total_allocated_gpu: number
-  total_gpu_memory: number
-  total_gpu_processes: number
-  idle_jobs: number
-  overloaded_jobs: number
-  unbounded_memory_jobs: number
-}
+export type JobMonitoringSummary = Record<string, unknown>
 
 export interface JobMonitoringColumn {
   key: string
@@ -30,6 +16,7 @@ export interface JobMonitoringColumn {
   fixed?: string
   sortable?: boolean
   sort_key?: string
+  fallback_fields?: string[]
   tooltip_template?: string
   tooltip_variables?: JobMonitoringTooltipVariable[]
 }
@@ -79,6 +66,20 @@ export interface JobMonitoringSupportQuery {
   enabled: boolean
 }
 
+export interface JobMonitoringDeviceValueSource {
+  support_query: string
+  identity_label: string
+  value_label?: string
+}
+
+export interface JobMonitoringDeviceMapping {
+  key: string
+  identity_label: string
+  index_source: JobMonitoringDeviceValueSource
+  utilization_source: JobMonitoringDeviceValueSource
+  fallback_index_labels?: string[]
+}
+
 export interface JobMonitoringTopConfig {
   key: string
   title?: string
@@ -121,15 +122,27 @@ export interface JobMonitoringConfig {
   overloaded_cpu_usage_percent: number
   show_unbounded_memory: boolean
   columns: JobMonitoringColumn[]
+  fields?: JobMonitoringColumn[]
   queries: JobMonitoringQuery[]
   derived_fields: JobMonitoringDerivedField[]
   aggregation_rules?: unknown[]
+  device_mappings?: JobMonitoringDeviceMapping[]
   support_queries?: JobMonitoringSupportQuery[]
   top_configs?: JobMonitoringTopConfig[]
   summary_configs?: JobMonitoringSummaryConfig[]
   sort_options?: JobMonitoringSortOption[]
   health_labels?: JobMonitoringValueLabel[]
   allocation_accuracy_labels?: JobMonitoringValueLabel[]
+  valid_job_states?: string[]
+  node_relation?: JobMonitoringNodeRelation
+  node_detail?: JobNodeDetailConfig
+}
+
+export interface JobMonitoringNodeRelation {
+  source_variable: string
+  source_field: string
+  match_fields: string[]
+  normalizers: string[]
 }
 
 export interface JobMonitoringRecord {
@@ -158,10 +171,76 @@ export interface JobMonitoringResponse {
   message: string
 }
 
+export interface JobNodeResolveItem {
+  name: string
+  matched_by: string
+  node: NodeItem
+}
+
+export interface JobNodeResolveResponse {
+  cluster_id: number
+  job_id: string
+  source_variable: string
+  source_field: string
+  requested_nodes: string[]
+  matched_nodes: JobNodeResolveItem[]
+  unmatched_nodes: string[]
+  total: number
+  matched: number
+  relation: JobMonitoringNodeRelation
+}
+
+export interface JobNodeDetailConfig {
+  enabled: boolean
+  title?: string
+  columns?: JobNodeDetailColumn[]
+}
+
+export interface JobNodeDetailColumn {
+  key: string
+  title?: string
+  type?: string
+  unit?: string
+  width?: number
+  min_width?: number
+}
+
+export interface JobNodeDetailValue {
+  value?: number
+  text?: string
+  status: string
+  message?: string
+  observed_at?: string
+}
+
+export interface JobNodeDetailRow {
+  name: string
+  matched_by: string
+  node: NodeItem
+  values: Record<string, JobNodeDetailValue>
+}
+
+export interface JobNodeDetailResponse {
+  cluster_id: number
+  job_id: string
+  source: string
+  source_variable: string
+  source_field: string
+  requested_nodes: string[]
+  matched_nodes: JobNodeResolveItem[]
+  unmatched_nodes: string[]
+  columns: JobNodeDetailColumn[]
+  rows: JobNodeDetailRow[]
+  relation: JobMonitoringNodeRelation
+  message?: string
+}
+
 export async function getJobMonitoring(params: {
   cluster_id: number
+  job_id?: string
   user?: string
   node?: string
+  state?: string
   sort?: string
   sort_order?: 'asc' | 'desc'
   page?: number
@@ -169,4 +248,20 @@ export async function getJobMonitoring(params: {
   limit?: number
 }): Promise<JobMonitoringResponse> {
   return request.get('/api/v1/jobs/metrics', { params })
+}
+
+export async function resolveJobNodes(params: {
+  cluster_id: number
+  job_id: string
+  nodes?: string
+}): Promise<JobNodeResolveResponse> {
+  return request.get('/api/v1/jobs/nodes/resolve', { params })
+}
+
+export async function getJobNodeDetails(params: {
+  cluster_id: number
+  job_id: string
+  nodes?: string
+}): Promise<JobNodeDetailResponse> {
+  return request.get('/api/v1/jobs/nodes/detail', { params })
 }

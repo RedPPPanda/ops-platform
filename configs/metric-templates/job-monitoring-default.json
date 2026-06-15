@@ -5,13 +5,4031 @@
   "enabled": true,
   "config": {
     "job_monitoring": {
-      "columns": [],
-      "queries": [],
-      "derived_fields": [],
-      "aggregation_rules": [],
-      "top_configs": [],
-      "summary_configs": []
+      "label_aliases": {
+        "$job_id_label": "jobid",
+        "$instance_label": "instance",
+        "$node_label": "node",
+        "$role_label": "role",
+        "$user_label": "user"
+      },
+      "node_relation": {
+        "source_variable": "job.nodes",
+        "source_field": "nodes",
+        "fallback_fields": [
+          "reason",
+          "job.reason"
+        ],
+        "match_fields": [
+          "hostname",
+          "management_ip",
+          "service_ip"
+        ],
+        "normalizers": [
+          "trim_instance_port",
+          "short_hostname",
+          "lowercase"
+        ]
+      },
+      "node_detail": {
+        "enabled": true,
+        "title": "节点运行明细",
+        "cache_enabled": true,
+        "cache_ttl_seconds": 30,
+        "node_label": "node",
+        "instance_label": "instance",
+        "queries": [
+          {
+            "key": "job_node_cpu_cores",
+            "title": "作业 CPU",
+            "type": "stat",
+            "unit": "cores",
+            "node_label": "instance",
+            "query": "sum by (instance) (rate(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\",job_id=\"$job_id\"}[$rate_window]))"
+          },
+          {
+            "key": "job_node_cpus_allocated",
+            "title": "分配 CPU",
+            "type": "stat",
+            "unit": "cores",
+            "node_label": "node",
+            "query": "max by (node) (cluster_ext_slurm_job_node_cpus_allocated{site=\"$cluster\",job_id=\"$job_id\"})"
+          },
+          {
+            "key": "job_node_memory_allocated",
+            "title": "分配内存",
+            "type": "stat",
+            "unit": "B",
+            "node_label": "node",
+            "query": "max by (node) (cluster_ext_slurm_job_node_memory_allocated_bytes{site=\"$cluster\",job_id=\"$job_id\"})"
+          },
+          {
+            "key": "job_node_allocation_estimated",
+            "title": "估算分配",
+            "type": "status",
+            "unit": "",
+            "node_label": "node",
+            "query": "max by (node) (cluster_ext_slurm_job_node_allocation_estimated{site=\"$cluster\",job_id=\"$job_id\"} or (cluster_ext_slurm_job_node_info{site=\"$cluster\",job_id=\"$job_id\"} * 0))"
+          },
+          {
+            "key": "job_node_gres",
+            "title": "GRES",
+            "type": "text",
+            "unit": "",
+            "node_label": "node",
+            "value_label": "gres",
+            "query": "max by (node,gres) (cluster_ext_slurm_job_node_gres_info{site=\"$cluster\",job_id=\"$job_id\"})"
+          },
+          {
+            "key": "node_cpu_usage",
+            "title": "节点 CPU",
+            "type": "stat",
+            "unit": "%",
+            "cache_mode": "prefer_cache",
+            "cache_variable_key": "node_ext.cpu_usage_percent",
+            "cache_max_age_seconds": 180,
+            "node_label": "instance",
+            "query": "node_ext_node_cpu_usage_ratio{site=\"$cluster\",instance=~\"$node_regex:.*\"} * 100"
+          },
+          {
+            "key": "node_memory_usage",
+            "title": "节点内存",
+            "type": "stat",
+            "unit": "%",
+            "cache_mode": "prefer_cache",
+            "cache_variable_key": "node_ext.memory_usage_percent",
+            "cache_max_age_seconds": 180,
+            "node_label": "instance",
+            "query": "node_ext_node_memory_usage_ratio{site=\"$cluster\",instance=~\"$node_regex:.*\"} * 100"
+          },
+          {
+            "key": "node_gpu_utilization",
+            "title": "节点 GPU",
+            "type": "stat",
+            "unit": "%",
+            "cache_mode": "prefer_cache",
+            "cache_variable_key": "gpu.cluster.usage_percent",
+            "cache_max_age_seconds": 180,
+            "node_label": "instance",
+            "query": "avg by (instance) (node_ext_gpu_utilization_ratio{site=\"$cluster\",instance=~\"$node_regex:.*\"} * 100)"
+          },
+          {
+            "key": "node_gpu_memory_usage",
+            "title": "节点显存",
+            "type": "stat",
+            "unit": "%",
+            "cache_mode": "prefer_cache",
+            "cache_variable_key": "gpu.cluster.memory_usage_percent",
+            "cache_max_age_seconds": 180,
+            "node_label": "instance",
+            "query": "(sum by (instance) (node_ext_gpu_memory_used_bytes{site=\"$cluster\",instance=~\"$node_regex:.*\"}) / sum by (instance) (node_ext_gpu_memory_total_bytes{site=\"$cluster\",instance=~\"$node_regex:.*\"})) * 100"
+          },
+          {
+            "key": "node_gpu_memory_used",
+            "title": "节点显存占用",
+            "type": "stat",
+            "unit": "B",
+            "cache_mode": "prefer_cache",
+            "cache_variable_key": "gpu.cluster.memory_usage_percent",
+            "cache_max_age_seconds": 180,
+            "node_label": "instance",
+            "query": "sum by (instance) (node_ext_gpu_memory_used_bytes{site=\"$cluster\",instance=~\"$node_regex:.*\"})"
+          },
+          {
+            "key": "node_load1",
+            "title": "Load1",
+            "type": "stat",
+            "unit": "",
+            "cache_mode": "prefer_cache",
+            "cache_variable_key": "node_ext.load1",
+            "cache_max_age_seconds": 180,
+            "node_label": "instance",
+            "query": "node_ext_node_load1{site=\"$cluster\",instance=~\"$node_regex:.*\"}"
+          }
+        ],
+        "derived_fields": [
+          {
+            "key": "job_node_cpu_percent",
+            "title": "作业节点利用率",
+            "type": "expression",
+            "unit": "%",
+            "expression": "job_node_cpu_cores / job_node_cpus_allocated * 100"
+          }
+        ],
+        "columns": [
+          {
+            "key": "hostname",
+            "title": "节点",
+            "type": "node",
+            "width": 130
+          },
+          {
+            "key": "job_node_cpu_cores",
+            "title": "作业 CPU",
+            "unit": "cores",
+            "width": 100
+          },
+          {
+            "key": "job_node_cpus_allocated",
+            "title": "分配 CPU",
+            "unit": "cores",
+            "width": 100
+          },
+          {
+            "key": "job_node_cpu_percent",
+            "title": "作业节点利用率",
+            "unit": "%",
+            "width": 125
+          },
+          {
+            "key": "job_node_memory_allocated",
+            "title": "分配内存",
+            "unit": "B",
+            "width": 110
+          },
+          {
+            "key": "job_node_gres",
+            "title": "GRES",
+            "type": "text",
+            "min_width": 110
+          },
+          {
+            "key": "job_node_allocation_estimated",
+            "title": "估算",
+            "type": "status",
+            "width": 80
+          },
+          {
+            "key": "node_cpu_usage",
+            "title": "节点 CPU",
+            "unit": "%",
+            "width": 95
+          },
+          {
+            "key": "node_memory_usage",
+            "title": "节点内存",
+            "unit": "%",
+            "width": 95
+          },
+          {
+            "key": "node_load1",
+            "title": "Load1",
+            "width": 80
+          }
+        ]
+      },
+      "gpu_detail": {
+        "enabled": true,
+        "title": "GPU 占用明细",
+        "cache_enabled": false,
+        "node_label": "node",
+        "instance_label": "instance",
+        "queries": [
+          {
+            "key": "gpu_index",
+            "title": "GPU 编号",
+            "type": "lookup",
+            "unit": "",
+            "value_label": "index",
+            "query": "max by (instance,uuid,index) (node_ext_gpu_info{site=\"$cluster\",instance=~\"$node_regex:.*\"})"
+          },
+          {
+            "key": "gpu_allocation",
+            "title": "进程绑定",
+            "type": "text",
+            "unit": "",
+            "value_label": "process",
+            "query": "max by (instance,uuid,pid,process,cuda_visible_devices,slurm_job_gpus,slurm_step_gpus,user) (node_ext_slurm_job_gpu_allocation_info{site=\"$cluster\",job_id=\"$job_id\"})"
+          },
+          {
+            "key": "gpu_memory_used",
+            "title": "作业显存",
+            "type": "stat",
+            "unit": "B",
+            "query": "max by (instance,uuid) (node_ext_slurm_job_gpu_memory_used_bytes{site=\"$cluster\",job_id=\"$job_id\"})"
+          },
+          {
+            "key": "gpu_processes",
+            "title": "GPU 进程",
+            "type": "stat",
+            "unit": "count",
+            "query": "max by (instance,uuid) (node_ext_slurm_job_gpu_processes{site=\"$cluster\",job_id=\"$job_id\"})"
+          },
+          {
+            "key": "gpu_device_utilization",
+            "title": "设备 GPU 利用率",
+            "type": "lookup",
+            "unit": "%",
+            "query": "max by (instance,uuid) (node_ext_gpu_utilization_ratio{site=\"$cluster\",instance=~\"$node_regex:.*\"} * 100)"
+          },
+          {
+            "key": "gpu_device_memory_usage",
+            "title": "设备显存利用率",
+            "type": "lookup",
+            "unit": "%",
+            "query": "(max by (instance,uuid) (node_ext_gpu_memory_used_bytes{site=\"$cluster\",instance=~\"$node_regex:.*\"}) / max by (instance,uuid) (node_ext_gpu_memory_total_bytes{site=\"$cluster\",instance=~\"$node_regex:.*\"})) * 100"
+          }
+        ],
+        "columns": [
+          {
+            "key": "node",
+            "title": "节点",
+            "type": "label",
+            "width": 120
+          },
+          {
+            "key": "gpu_index",
+            "title": "GPU",
+            "type": "value",
+            "width": 80
+          },
+          {
+            "key": "uuid",
+            "title": "UUID",
+            "type": "label",
+            "min_width": 180
+          },
+          {
+            "key": "slurm_job_gpus",
+            "title": "Slurm GPU",
+            "type": "label",
+            "width": 110
+          },
+          {
+            "key": "cuda_visible_devices",
+            "title": "CUDA 可见",
+            "type": "label",
+            "width": 110
+          },
+          {
+            "key": "process",
+            "title": "进程",
+            "type": "label",
+            "min_width": 180
+          },
+          {
+            "key": "pid",
+            "title": "PID",
+            "type": "label",
+            "min_width": 120
+          },
+          {
+            "key": "gpu_memory_used",
+            "title": "作业显存",
+            "type": "value",
+            "unit": "B",
+            "width": 120
+          },
+          {
+            "key": "gpu_processes",
+            "title": "GPU 进程",
+            "type": "value",
+            "unit": "count",
+            "width": 100
+          },
+          {
+            "key": "gpu_device_utilization",
+            "title": "设备 GPU",
+            "type": "value",
+            "unit": "%",
+            "width": 110
+          },
+          {
+            "key": "gpu_device_memory_usage",
+            "title": "设备显存",
+            "type": "value",
+            "unit": "%",
+            "width": 110
+          }
+        ]
+      },
+      "columns": [
+        {
+          "key": "job_id",
+          "variable_key": "job.id",
+          "title": "Job ID",
+          "enabled": true,
+          "formatter": "",
+          "value_type": "string",
+          "unit": "",
+          "width": 0,
+          "min_width": 130,
+          "fixed": "left",
+          "sortable": true,
+          "sort_key": "job_id",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "user",
+          "variable_key": "job.user",
+          "title": "用户",
+          "enabled": true,
+          "formatter": "",
+          "value_type": "string",
+          "unit": "",
+          "width": 0,
+          "min_width": 110,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "user",
+          "tooltip_template": "{{value}}",
+          "tooltip_variables": [
+            {
+              "name": "value",
+              "title": "user",
+              "source": "user"
+            }
+          ]
+        },
+        {
+          "key": "job_name",
+          "variable_key": "job.name",
+          "title": "名称",
+          "enabled": true,
+          "formatter": "",
+          "value_type": "string",
+          "unit": "",
+          "width": 0,
+          "min_width": 160,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "job_name",
+          "tooltip_template": "{{value}}",
+          "tooltip_variables": [
+            {
+              "name": "value",
+              "title": "job_name",
+              "source": "job_name"
+            }
+          ]
+        },
+        {
+          "key": "state",
+          "variable_key": "job.state",
+          "title": "状态",
+          "enabled": true,
+          "formatter": "",
+          "value_type": "enum",
+          "unit": "",
+          "width": 0,
+          "min_width": 110,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "state",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "reason",
+          "variable_key": "job.reason",
+          "title": "排队/调度原因",
+          "enabled": true,
+          "formatter": "",
+          "value_type": "string",
+          "unit": "",
+          "width": 0,
+          "min_width": 150,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "reason",
+          "tooltip_template": "{{value}}",
+          "tooltip_variables": [
+            {
+              "name": "value",
+              "title": "reason",
+              "source": "reason"
+            }
+          ]
+        },
+        {
+          "key": "health",
+          "variable_key": "job.health",
+          "title": "作业健康状态",
+          "enabled": true,
+          "formatter": "",
+          "value_type": "enum",
+          "unit": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "health",
+          "tooltip_template": "{{message}}",
+          "tooltip_variables": [
+            {
+              "name": "message",
+              "title": "健康说明",
+              "source": "health_message"
+            }
+          ]
+        },
+        {
+          "key": "nodes",
+          "variable_key": "job.nodes",
+          "title": "节点",
+          "enabled": true,
+          "formatter": "list",
+          "value_type": "table",
+          "unit": "",
+          "width": 0,
+          "min_width": 180,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "nodes",
+          "tooltip_template": "{{items}}",
+          "tooltip_variables": [
+            {
+              "join": ", ",
+              "name": "items",
+              "title": "完整列表",
+              "format": "list",
+              "source": "nodes"
+            }
+          ]
+        },
+        {
+          "key": "programs",
+          "variable_key": "job.programs",
+          "title": "程序",
+          "enabled": true,
+          "formatter": "list",
+          "value_type": "table",
+          "unit": "",
+          "width": 0,
+          "min_width": 180,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "programs",
+          "tooltip_template": "{{items}}",
+          "tooltip_variables": [
+            {
+              "join": ", ",
+              "name": "items",
+              "title": "完整列表",
+              "format": "list",
+              "source": "programs"
+            }
+          ]
+        },
+        {
+          "key": "partition",
+          "variable_key": "job.partition",
+          "title": "分区",
+          "enabled": true,
+          "formatter": "",
+          "value_type": "string",
+          "unit": "",
+          "width": 0,
+          "min_width": 110,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "partition",
+          "tooltip_template": "{{value}}",
+          "tooltip_variables": [
+            {
+              "name": "value",
+              "title": "partition",
+              "source": "partition"
+            }
+          ]
+        },
+        {
+          "key": "roles",
+          "variable_key": "job.roles",
+          "title": "节点类型",
+          "enabled": true,
+          "formatter": "list",
+          "value_type": "table",
+          "unit": "",
+          "width": 0,
+          "min_width": 130,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "roles",
+          "tooltip_template": "{{items}}",
+          "tooltip_variables": [
+            {
+              "join": ", ",
+              "name": "items",
+              "title": "完整列表",
+              "format": "list",
+              "source": "roles"
+            }
+          ]
+        },
+        {
+          "key": "submit_time",
+          "variable_key": "job.submit_time",
+          "title": "提交时间",
+          "enabled": true,
+          "formatter": "time",
+          "value_type": "number",
+          "unit": "s",
+          "width": 0,
+          "min_width": 170,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "submit_time",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "health_message",
+          "variable_key": "job.health_message",
+          "title": "作业健康说明",
+          "enabled": true,
+          "formatter": "",
+          "value_type": "string",
+          "unit": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "health_message",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "start_time",
+          "variable_key": "job.start_time",
+          "title": "开始时间",
+          "enabled": true,
+          "formatter": "time",
+          "value_type": "number",
+          "unit": "s",
+          "width": 0,
+          "min_width": 170,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "start_time",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "elapsed_seconds",
+          "variable_key": "job.elapsed_seconds",
+          "title": "作业运行时长",
+          "enabled": true,
+          "formatter": "duration",
+          "value_type": "number",
+          "unit": "s",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "elapsed_seconds",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "queue_seconds",
+          "variable_key": "job.queue_seconds",
+          "title": "作业排队时长",
+          "enabled": true,
+          "formatter": "duration",
+          "value_type": "number",
+          "unit": "s",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "queue_seconds",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "time_left_seconds",
+          "variable_key": "job.time_left_seconds",
+          "title": "剩余时间",
+          "enabled": true,
+          "formatter": "duration",
+          "value_type": "number",
+          "unit": "s",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "time_left_seconds",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "cpu",
+          "variable_key": "job.cpu_usage_cores",
+          "title": "作业 CPU 使用核数",
+          "enabled": true,
+          "formatter": "cores",
+          "value_type": "number",
+          "unit": "cores",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "cpu_usage",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "allocated_cpu",
+          "variable_key": "job.allocated_cpu_cores",
+          "title": "作业申请核数",
+          "enabled": true,
+          "formatter": "cores",
+          "value_type": "number",
+          "unit": "cores",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "allocated_cpu",
+          "tooltip_template": "{{help}}",
+          "tooltip_variables": [
+            {
+              "name": "help",
+              "title": "申请核数说明",
+              "source": "allocation_help"
+            }
+          ]
+        },
+        {
+          "key": "cpu_usage_percent",
+          "variable_key": "job.cpu_usage_percent",
+          "title": "作业 CPU 利用率",
+          "enabled": true,
+          "formatter": "percent",
+          "value_type": "number",
+          "unit": "%",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "cpu_usage",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "memory",
+          "variable_key": "job.memory_bytes",
+          "title": "作业内存使用",
+          "enabled": true,
+          "formatter": "bytes",
+          "value_type": "number",
+          "unit": "B",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "memory",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "allocated_memory",
+          "variable_key": "job.allocated_memory_bytes",
+          "title": "作业申请内存",
+          "enabled": true,
+          "formatter": "bytes",
+          "value_type": "number",
+          "unit": "B",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "allocated_memory",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "read_bps",
+          "variable_key": "job.read_bps",
+          "title": "作业读取速率",
+          "enabled": true,
+          "formatter": "rate",
+          "value_type": "number",
+          "unit": "B/s",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "read",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "write_bps",
+          "variable_key": "job.write_bps",
+          "title": "作业写入速率",
+          "enabled": true,
+          "formatter": "rate",
+          "value_type": "number",
+          "unit": "B/s",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "write",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "processes",
+          "variable_key": "job.processes",
+          "title": "作业进程数",
+          "enabled": true,
+          "formatter": "integer",
+          "value_type": "number",
+          "unit": "count",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "processes",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "allocated_gpu",
+          "variable_key": "job.allocated_gpu_count",
+          "title": "作业申请 GPU 数",
+          "enabled": true,
+          "formatter": "integer",
+          "value_type": "number",
+          "unit": "count",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "allocated_gpu",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "gpu_usage_percent",
+          "variable_key": "job.gpu_usage_percent",
+          "title": "作业 GPU 利用率",
+          "enabled": true,
+          "formatter": "percent",
+          "value_type": "number",
+          "unit": "%",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "gpu_usage",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "gpu_memory",
+          "variable_key": "job.gpu_memory_bytes",
+          "title": "作业 GPU 显存",
+          "enabled": true,
+          "formatter": "bytes",
+          "value_type": "number",
+          "unit": "B",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "gpu_memory",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "gpu_processes",
+          "variable_key": "job.gpu_processes",
+          "title": "作业 GPU 进程数",
+          "enabled": true,
+          "formatter": "integer",
+          "value_type": "number",
+          "unit": "count",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "gpu_processes",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "gpu_identity",
+          "variable_key": "job.gpu_identity",
+          "title": "GPU 序号",
+          "enabled": true,
+          "formatter": "list",
+          "value_type": "table",
+          "unit": "",
+          "width": 0,
+          "min_width": 130,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "gpu_identity",
+          "tooltip_template": "{{items}}",
+          "tooltip_variables": [
+            {
+              "join": ", ",
+              "name": "items",
+              "title": "完整列表",
+              "format": "list",
+              "source": "gpu_identity"
+            }
+          ]
+        },
+        {
+          "key": "observed_at",
+          "variable_key": "job.observed_at",
+          "title": "观测时间",
+          "enabled": true,
+          "formatter": "time",
+          "value_type": "number",
+          "unit": "s",
+          "width": 0,
+          "min_width": 170,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "observed_at",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "allocation_help",
+          "variable_key": "job.allocation_help",
+          "title": "申请量来源说明",
+          "enabled": false,
+          "formatter": "",
+          "value_type": "string",
+          "unit": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "allocation_help",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        }
+      ],
+      "derived_fields": [
+        {
+          "key": "cpu_usage_percent",
+          "variable_key": "job.cpu_usage_percent",
+          "title": "作业 CPU 利用率",
+          "type": "expression",
+          "expression": "cpu / allocated_cpu * 100",
+          "rules": [
+            {
+              "skip": true,
+              "field": "allocated_cpu",
+              "operator": "missing"
+            },
+            {
+              "skip": true,
+              "field": "allocated_cpu",
+              "value": "0",
+              "operator": "lte"
+            }
+          ]
+        },
+        {
+          "key": "health",
+          "variable_key": "job.health",
+          "title": "作业健康状态",
+          "type": "condition",
+          "default_value": "normal",
+          "rules": [
+            {
+              "field": "state",
+              "value": "running",
+              "result": "waiting",
+              "operator": "ne"
+            },
+            {
+              "field": "allocated_cpu",
+              "result": "unknown",
+              "operator": "missing",
+              "conditions": [
+                {
+                  "field": "allocated_gpu",
+                  "operator": "missing"
+                }
+              ]
+            },
+            {
+              "field": "allocated_cpu",
+              "value": "0",
+              "result": "unknown",
+              "operator": "lte",
+              "conditions": [
+                {
+                  "field": "allocated_gpu",
+                  "value": "0",
+                  "operator": "lte"
+                }
+              ]
+            },
+            {
+              "field": "gpu_usage_percent",
+              "result": "unknown",
+              "operator": "missing",
+              "conditions": [
+                {
+                  "field": "allocated_gpu",
+                  "value": "0",
+                  "operator": "gt"
+                }
+              ]
+            },
+            {
+              "field": "gpu_usage_percent",
+              "value": "$idle_gpu_usage_percent",
+              "result": "idle",
+              "operator": "lt",
+              "conditions": [
+                {
+                  "field": "allocated_gpu",
+                  "value": "0",
+                  "operator": "gt"
+                }
+              ]
+            },
+            {
+              "field": "cpu_usage_percent",
+              "value": "$idle_cpu_usage_percent",
+              "result": "idle",
+              "operator": "lt",
+              "conditions": [
+                {
+                  "field": "allocated_gpu",
+                  "operator": "missing"
+                }
+              ]
+            },
+            {
+              "field": "cpu_usage_percent",
+              "value": "$idle_cpu_usage_percent",
+              "result": "idle",
+              "operator": "lt",
+              "conditions": [
+                {
+                  "field": "allocated_gpu",
+                  "value": "0",
+                  "operator": "lte"
+                }
+              ]
+            },
+            {
+              "field": "cpu_usage_percent",
+              "value": "$overloaded_cpu_usage_percent",
+              "result": "overloaded",
+              "operator": "gt",
+              "conditions": [
+                {
+                  "field": "allocated_gpu",
+                  "operator": "missing"
+                }
+              ]
+            },
+            {
+              "field": "cpu_usage_percent",
+              "value": "$overloaded_cpu_usage_percent",
+              "result": "overloaded",
+              "operator": "gt",
+              "conditions": [
+                {
+                  "field": "allocated_gpu",
+                  "value": "0",
+                  "operator": "lte"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "key": "health_message",
+          "variable_key": "job.health_message",
+          "title": "作业健康说明",
+          "type": "condition",
+          "default_value": "实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}",
+          "rules": [
+            {
+              "field": "state",
+              "value": "running",
+              "operator": "ne",
+              "template": "作业尚未运行，当前状态 {{state}}；原因：{{reason}}"
+            },
+            {
+              "field": "allocated_cpu",
+              "operator": "missing",
+              "template": "缺少 Job 级申请 CPU，无法判断闲置或超额运行",
+              "conditions": [
+                {
+                  "field": "allocated_gpu",
+                  "operator": "missing"
+                }
+              ]
+            },
+            {
+              "field": "allocated_cpu",
+              "value": "0",
+              "operator": "lte",
+              "template": "缺少 Job 级申请 CPU，无法判断闲置或超额运行",
+              "conditions": [
+                {
+                  "field": "allocated_gpu",
+                  "value": "0",
+                  "operator": "lte"
+                }
+              ]
+            },
+            {
+              "field": "gpu_usage_percent",
+              "operator": "missing",
+              "template": "申请了 GPU，但缺少作业 GPU 利用率，无法判断 GPU 是否闲置",
+              "conditions": [
+                {
+                  "field": "allocated_gpu",
+                  "value": "0",
+                  "operator": "gt"
+                }
+              ]
+            },
+            {
+              "field": "gpu_usage_percent",
+              "value": "$idle_gpu_usage_percent",
+              "operator": "lt",
+              "template": "GPU 利用率低于 {{idle_gpu_usage_percent|percent}}；申请 {{allocated_gpu|count}} 张 GPU，当前约 {{gpu_usage_percent|percent}}",
+              "conditions": [
+                {
+                  "field": "allocated_gpu",
+                  "value": "0",
+                  "operator": "gt"
+                }
+              ]
+            },
+            {
+              "field": "cpu_usage_percent",
+              "value": "$idle_cpu_usage_percent",
+              "operator": "lt",
+              "template": "CPU 使用低于申请量的 {{idle_cpu_usage_percent|percent}}；实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}",
+              "conditions": [
+                {
+                  "field": "allocated_gpu",
+                  "operator": "missing"
+                }
+              ]
+            },
+            {
+              "field": "cpu_usage_percent",
+              "value": "$idle_cpu_usage_percent",
+              "operator": "lt",
+              "template": "CPU 使用低于申请量的 {{idle_cpu_usage_percent|percent}}；实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}",
+              "conditions": [
+                {
+                  "field": "allocated_gpu",
+                  "value": "0",
+                  "operator": "lte"
+                }
+              ]
+            },
+            {
+              "field": "cpu_usage_percent",
+              "value": "$overloaded_cpu_usage_percent",
+              "operator": "gt",
+              "template": "CPU 使用高于申请量的 {{overloaded_cpu_usage_percent|percent}}，疑似超额运行或节点负载过高；实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}",
+              "conditions": [
+                {
+                  "field": "allocated_gpu",
+                  "operator": "missing"
+                }
+              ]
+            },
+            {
+              "field": "cpu_usage_percent",
+              "value": "$overloaded_cpu_usage_percent",
+              "operator": "gt",
+              "template": "CPU 使用高于申请量的 {{overloaded_cpu_usage_percent|percent}}，疑似超额运行或节点负载过高；实际 {{cpu|cores}} / 申请 {{allocated_cpu|cores}}，约 {{cpu_usage_percent|percent}}",
+              "conditions": [
+                {
+                  "field": "allocated_gpu",
+                  "value": "0",
+                  "operator": "lte"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "key": "allocation_help",
+          "variable_key": "job.allocation_help",
+          "title": "申请量来源说明",
+          "type": "template",
+          "template": "来自 Job 级 Slurm 申请 CPU 指标。",
+          "rules": [
+            {
+              "field": "allocation_accuracy",
+              "operator": "missing",
+              "template": "缺少 Slurm 申请量指标。"
+            },
+            {
+              "field": "allocation_accuracy",
+              "value": "none",
+              "operator": "eq",
+              "template": "缺少 Slurm 申请量指标。"
+            },
+            {
+              "field": "allocation_accuracy",
+              "value": "job_or_node",
+              "operator": "eq",
+              "template": "来自作业级 Slurm 申请指标；缺失时使用节点级 Slurm 分配指标聚合。"
+            }
+          ]
+        },
+        {
+          "key": "allocation_source",
+          "variable_key": "job.allocation_source",
+          "title": "申请量来源",
+          "type": "condition",
+          "default_value": "none",
+          "rules": [
+            {
+              "field": "allocation_source",
+              "operator": "present",
+              "skip": true
+            }
+          ]
+        },
+        {
+          "key": "allocation_accuracy",
+          "variable_key": "job.allocation_accuracy",
+          "title": "申请量准确度",
+          "type": "condition",
+          "default_value": "none",
+          "rules": [
+            {
+              "field": "allocation_accuracy",
+              "operator": "present",
+              "skip": true
+            }
+          ]
+        }
+      ],
+      "aggregation_rules": [
+        {
+          "input_variable": "job.query.cluster_info",
+          "target_kind": "cluster_info",
+          "actions": [
+            {
+              "op": "collect_from_label",
+              "label": "$node_label",
+              "labels": [
+                "$node_label",
+                "$instance_label",
+                "hostname",
+                "nodename"
+              ],
+              "target": "nodes",
+              "target_variable": "job.nodes"
+            },
+            {
+              "op": "collect_from_label",
+              "label": "$role_label",
+              "target": "roles",
+              "target_variable": "job.roles"
+            },
+            {
+              "op": "collect_from_label",
+              "label": "$user_label",
+              "target": "users",
+              "target_variable": "job.users"
+            },
+            {
+              "op": "set_from_label_if_empty",
+              "label": "$user_label",
+              "target": "user",
+              "target_variable": "job.user"
+            },
+            {
+              "op": "set_from_label_if_empty",
+              "label": "partition",
+              "target": "partition",
+              "target_variable": "job.partition",
+              "require_valid_state": true
+            },
+            {
+              "op": "set_from_label_candidates_if_empty",
+              "target": "job_name",
+              "target_variable": "job.name",
+              "labels": [
+                "job_name",
+                "jobname"
+              ],
+              "ignore_values": [
+                "job_name"
+              ],
+              "require_valid_state": true
+            },
+            {
+              "op": "set_from_label",
+              "label": "state",
+              "target": "state",
+              "target_variable": "job.state",
+              "require_valid_state": true
+            },
+            {
+              "op": "set_from_label_if_empty",
+              "label": "reason",
+              "target": "reason",
+              "target_variable": "job.reason",
+              "require_valid_state": true
+            },
+            {
+              "op": "collect_from_label",
+              "label": "program",
+              "target": "programs",
+              "target_variable": "job.programs"
+            },
+            {
+              "op": "collect_device_identity",
+              "device_mapping": "gpu",
+              "target_variable": "job.gpu_identity"
+            },
+            {
+              "op": "collect_from_label",
+              "label": "process",
+              "target": "gpu_process_names",
+              "target_variable": "job.gpu_process_names"
+            },
+            {
+              "op": "collect_from_label",
+              "label": "source",
+              "target": "sources",
+              "target_variable": "job.sources"
+            },
+            {
+              "op": "touch"
+            },
+            {
+              "op": "update_observed_at",
+              "target_variable": "job.observed_at"
+            },
+            {
+              "op": "add_source",
+              "value": "cluster_ext_slurm",
+              "target_variable": "job.sources"
+            }
+          ]
+        },
+        {
+          "input_variable": "job.query.cluster_state",
+          "target_kind": "cluster_state",
+          "actions": [
+            {
+              "op": "collect_from_label",
+              "label": "$node_label",
+              "labels": [
+                "$node_label",
+                "$instance_label",
+                "hostname",
+                "nodename"
+              ],
+              "target": "nodes",
+              "target_variable": "job.nodes"
+            },
+            {
+              "op": "collect_from_label",
+              "label": "$role_label",
+              "target": "roles",
+              "target_variable": "job.roles"
+            },
+            {
+              "op": "collect_from_label",
+              "label": "$user_label",
+              "target": "users",
+              "target_variable": "job.users"
+            },
+            {
+              "op": "set_from_label_if_empty",
+              "label": "$user_label",
+              "target": "user",
+              "target_variable": "job.user"
+            },
+            {
+              "op": "set_from_label_if_empty",
+              "label": "partition",
+              "target": "partition",
+              "target_variable": "job.partition",
+              "require_valid_state": true
+            },
+            {
+              "op": "set_from_label_candidates_if_empty",
+              "target": "job_name",
+              "target_variable": "job.name",
+              "labels": [
+                "job_name",
+                "jobname"
+              ],
+              "ignore_values": [
+                "job_name"
+              ],
+              "require_valid_state": true
+            },
+            {
+              "op": "set_from_label",
+              "label": "state",
+              "target": "state",
+              "target_variable": "job.state",
+              "require_valid_state": true
+            },
+            {
+              "op": "set_from_label_if_empty",
+              "label": "reason",
+              "target": "reason",
+              "target_variable": "job.reason",
+              "require_valid_state": true
+            },
+            {
+              "op": "collect_from_label",
+              "label": "program",
+              "target": "programs",
+              "target_variable": "job.programs"
+            },
+            {
+              "op": "collect_device_identity",
+              "device_mapping": "gpu",
+              "target_variable": "job.gpu_identity"
+            },
+            {
+              "op": "collect_from_label",
+              "label": "process",
+              "target": "gpu_process_names",
+              "target_variable": "job.gpu_process_names"
+            },
+            {
+              "op": "collect_from_label",
+              "label": "source",
+              "target": "sources",
+              "target_variable": "job.sources"
+            },
+            {
+              "op": "touch"
+            },
+            {
+              "op": "update_observed_at",
+              "target_variable": "job.observed_at"
+            },
+            {
+              "op": "add_source",
+              "value": "cluster_ext_slurm",
+              "target_variable": "job.sources"
+            }
+          ]
+        },
+        {
+          "input_variable": "job.query.allocated_cpu",
+          "target_kind": "allocated_cpu",
+          "actions": [
+            {
+              "op": "set_field",
+              "target": "allocated_cpu",
+              "target_variable": "job.allocated_cpu_cores"
+            },
+            {
+              "op": "set_static_field",
+              "target": "allocation_source",
+              "value": "cluster_ext_slurm_job_cpus_requested_or_node_allocation"
+            },
+            {
+              "op": "set_static_field",
+              "target": "allocation_accuracy",
+              "value": "job_or_node"
+            },
+            {
+              "op": "touch"
+            }
+          ]
+        },
+        {
+          "input_variable": "job.query.node_allocation_info",
+          "target_kind": "node_allocation_info",
+          "actions": [
+            {
+              "op": "collect_from_label",
+              "label": "node",
+              "target": "nodes",
+              "target_variable": "job.nodes"
+            },
+            {
+              "op": "set_from_label_if_empty",
+              "label": "user",
+              "target": "user",
+              "target_variable": "job.user"
+            },
+            {
+              "op": "set_from_label_if_empty",
+              "label": "partition",
+              "target": "partition",
+              "target_variable": "job.partition"
+            },
+            {
+              "op": "set_from_label_candidates_if_empty",
+              "target": "job_name",
+              "target_variable": "job.name",
+              "labels": [
+                "job_name",
+                "name"
+              ]
+            },
+            {
+              "op": "set_from_label_candidates_if_empty",
+              "target": "array_job_id",
+              "target_variable": "job.array_job_id",
+              "labels": [
+                "array_job_id",
+                "arrayjobid",
+                "ArrayJobId"
+              ]
+            },
+            {
+              "op": "set_from_label_candidates_if_empty",
+              "target": "array_task_id",
+              "target_variable": "job.array_task_id",
+              "labels": [
+                "array_task_id",
+                "arraytaskid",
+                "ArrayTaskId"
+              ]
+            },
+            {
+              "op": "set_from_label_candidates_if_empty",
+              "target": "internal_job_id",
+              "target_variable": "job.internal_id",
+              "labels": [
+                "slurm_job_id",
+                "internal_job_id",
+                "JobId",
+                "job_id"
+              ]
+            },
+            {
+              "op": "add_source",
+              "value": "cluster_ext_slurm_job_node_info",
+              "target_variable": "job.sources"
+            },
+            {
+              "op": "touch"
+            }
+          ]
+        },
+        {
+          "input_variable": "job.query.allocated_memory",
+          "target_kind": "allocated_memory",
+          "actions": [
+            {
+              "op": "set_field",
+              "target": "allocated_memory",
+              "target_variable": "job.allocated_memory_bytes"
+            },
+            {
+              "op": "set_bool_from_number",
+              "target": "memory_limit_set",
+              "operator": ">",
+              "value": "0"
+            },
+            {
+              "op": "touch"
+            }
+          ]
+        },
+        {
+          "input_variable": "job.query.allocated_gpu",
+          "target_kind": "allocated_gpu",
+          "actions": [
+            {
+              "op": "set_field",
+              "target": "allocated_gpu",
+              "target_variable": "job.allocated_gpu_count"
+            },
+            {
+              "op": "touch"
+            }
+          ]
+        },
+        {
+          "input_variable": "job.query.submit_time",
+          "target_kind": "submit_time",
+          "actions": [
+            {
+              "op": "set_time_field",
+              "target": "submit_time",
+              "target_variable": "job.submit_time"
+            },
+            {
+              "op": "set_from_label_candidates_if_empty",
+              "target": "array_job_id",
+              "target_variable": "job.array_job_id",
+              "labels": [
+                "array_job_id",
+                "arrayjobid",
+                "ArrayJobId"
+              ]
+            },
+            {
+              "op": "set_from_label_candidates_if_empty",
+              "target": "array_task_id",
+              "target_variable": "job.array_task_id",
+              "labels": [
+                "array_task_id",
+                "arraytaskid",
+                "ArrayTaskId"
+              ]
+            },
+            {
+              "op": "touch"
+            }
+          ]
+        },
+        {
+          "input_variable": "job.query.start_time",
+          "target_kind": "start_time",
+          "actions": [
+            {
+              "op": "set_time_field",
+              "target": "start_time",
+              "target_variable": "job.start_time"
+            },
+            {
+              "op": "set_from_label_candidates_if_empty",
+              "target": "array_job_id",
+              "target_variable": "job.array_job_id",
+              "labels": [
+                "array_job_id",
+                "arrayjobid",
+                "ArrayJobId"
+              ]
+            },
+            {
+              "op": "set_from_label_candidates_if_empty",
+              "target": "array_task_id",
+              "target_variable": "job.array_task_id",
+              "labels": [
+                "array_task_id",
+                "arraytaskid",
+                "ArrayTaskId"
+              ]
+            },
+            {
+              "op": "touch"
+            }
+          ]
+        },
+        {
+          "input_variable": "job.query.elapsed_seconds",
+          "target_kind": "elapsed_seconds",
+          "actions": [
+            {
+              "op": "set_field",
+              "target": "elapsed_seconds",
+              "target_variable": "job.elapsed_seconds"
+            },
+            {
+              "op": "set_from_label_candidates_if_empty",
+              "target": "array_job_id",
+              "target_variable": "job.array_job_id",
+              "labels": [
+                "array_job_id",
+                "arrayjobid",
+                "ArrayJobId"
+              ]
+            },
+            {
+              "op": "set_from_label_candidates_if_empty",
+              "target": "array_task_id",
+              "target_variable": "job.array_task_id",
+              "labels": [
+                "array_task_id",
+                "arraytaskid",
+                "ArrayTaskId"
+              ]
+            },
+            {
+              "op": "touch"
+            }
+          ]
+        },
+        {
+          "input_variable": "job.query.queue_seconds",
+          "target_kind": "queue_seconds",
+          "actions": [
+            {
+              "op": "set_field",
+              "target": "queue_seconds",
+              "target_variable": "job.queue_seconds"
+            },
+            {
+              "op": "set_from_label_candidates_if_empty",
+              "target": "array_job_id",
+              "target_variable": "job.array_job_id",
+              "labels": [
+                "array_job_id",
+                "arrayjobid",
+                "ArrayJobId"
+              ]
+            },
+            {
+              "op": "set_from_label_candidates_if_empty",
+              "target": "array_task_id",
+              "target_variable": "job.array_task_id",
+              "labels": [
+                "array_task_id",
+                "arraytaskid",
+                "ArrayTaskId"
+              ]
+            },
+            {
+              "op": "touch"
+            }
+          ]
+        },
+        {
+          "input_variable": "job.query.time_limit_seconds",
+          "target_kind": "time_limit_seconds",
+          "actions": [
+            {
+              "op": "set_field",
+              "target": "time_limit_seconds",
+              "target_variable": "job.time_limit_seconds"
+            },
+            {
+              "op": "touch"
+            }
+          ]
+        },
+        {
+          "input_variable": "job.query.time_left_seconds",
+          "target_kind": "time_left_seconds",
+          "actions": [
+            {
+              "op": "set_field",
+              "target": "time_left_seconds",
+              "target_variable": "job.time_left_seconds"
+            },
+            {
+              "op": "touch"
+            }
+          ]
+        },
+        {
+          "input_variable": "job.query.cpu",
+          "target_kind": "cpu",
+          "actions": [
+            {
+              "op": "set_field",
+              "target": "cpu",
+              "target_variable": "job.cpu_usage_cores"
+            },
+            {
+              "op": "touch"
+            }
+          ]
+        },
+        {
+          "input_variable": "job.query.memory_rss",
+          "target_kind": "memory_rss",
+          "actions": [
+            {
+              "op": "set_field_if_zero",
+              "target": "memory",
+              "target_variable": "job.memory_bytes"
+            },
+            {
+              "op": "touch"
+            }
+          ]
+        },
+        {
+          "input_variable": "job.query.memory_cgroup",
+          "target_kind": "memory_cgroup",
+          "actions": [
+            {
+              "op": "set_field",
+              "target": "memory",
+              "target_variable": "job.memory_bytes"
+            },
+            {
+              "op": "touch"
+            }
+          ]
+        },
+        {
+          "input_variable": "job.query.read",
+          "target_kind": "read",
+          "actions": [
+            {
+              "op": "set_field",
+              "target": "read_bps",
+              "target_variable": "job.read_bps"
+            },
+            {
+              "op": "touch"
+            }
+          ]
+        },
+        {
+          "input_variable": "job.query.write",
+          "target_kind": "write",
+          "actions": [
+            {
+              "op": "set_field",
+              "target": "write_bps",
+              "target_variable": "job.write_bps"
+            },
+            {
+              "op": "touch"
+            }
+          ]
+        },
+        {
+          "input_variable": "job.query.processes",
+          "target_kind": "processes",
+          "actions": [
+            {
+              "op": "set_field",
+              "target": "processes",
+              "target_variable": "job.processes"
+            },
+            {
+              "op": "touch"
+            }
+          ]
+        },
+        {
+          "input_variable": "job.query.gpu_memory",
+          "target_kind": "gpu_memory",
+          "actions": [
+            {
+              "op": "set_field",
+              "target": "gpu_memory",
+              "target_variable": "job.gpu_memory_bytes"
+            },
+            {
+              "op": "touch"
+            }
+          ]
+        },
+        {
+          "input_variable": "job.query.gpu_processes",
+          "target_kind": "gpu_processes",
+          "actions": [
+            {
+              "op": "set_field",
+              "target": "gpu_processes",
+              "target_variable": "job.gpu_processes"
+            },
+            {
+              "op": "touch"
+            }
+          ]
+        },
+        {
+          "input_variable": "job.query.gpu_process_memory",
+          "target_kind": "gpu_process_memory",
+          "actions": [
+            {
+              "op": "set_field_if_zero",
+              "target": "gpu_memory",
+              "target_variable": "job.gpu_memory_bytes"
+            },
+            {
+              "op": "touch"
+            }
+          ]
+        },
+        {
+          "input_variable": "job.query.gpu_info",
+          "target_kind": "gpu_info",
+          "actions": [
+            {
+              "op": "collect_from_label",
+              "label": "$node_label",
+              "labels": [
+                "$node_label",
+                "$instance_label",
+                "hostname",
+                "nodename"
+              ],
+              "target": "nodes",
+              "target_variable": "job.nodes"
+            },
+            {
+              "op": "collect_from_label",
+              "label": "$role_label",
+              "target": "roles",
+              "target_variable": "job.roles"
+            },
+            {
+              "op": "set_from_label_if_empty",
+              "label": "partition",
+              "target": "partition",
+              "target_variable": "job.partition"
+            },
+            {
+              "op": "set_from_label_candidates_if_empty",
+              "target": "job_name",
+              "target_variable": "job.name",
+              "labels": [
+                "job_name",
+                "jobname"
+              ],
+              "ignore_values": [
+                "job_name"
+              ]
+            },
+            {
+              "op": "set_from_label",
+              "label": "state",
+              "target": "state",
+              "target_variable": "job.state"
+            },
+            {
+              "op": "collect_from_label",
+              "label": "program",
+              "target": "programs",
+              "target_variable": "job.programs"
+            },
+            {
+              "op": "collect_device_identity",
+              "device_mapping": "gpu",
+              "target_variable": "job.gpu_identity"
+            },
+            {
+              "op": "collect_from_label",
+              "label": "process",
+              "target": "gpu_process_names",
+              "target_variable": "job.gpu_process_names"
+            },
+            {
+              "op": "collect_from_label",
+              "label": "source",
+              "target": "sources",
+              "target_variable": "job.sources"
+            },
+            {
+              "op": "touch"
+            },
+            {
+              "op": "update_observed_at",
+              "target_variable": "job.observed_at"
+            },
+            {
+              "op": "collect_instance_hostname",
+              "target": "nodes",
+              "target_variable": "job.nodes"
+            },
+            {
+              "op": "add_source",
+              "value": "node_ext_gpu",
+              "target_variable": "job.sources"
+            }
+          ]
+        },
+        {
+          "input_variable": "job.query.program_info",
+          "target_kind": "program_info",
+          "actions": [
+            {
+              "op": "collect_from_label",
+              "label": "$node_label",
+              "labels": [
+                "$node_label",
+                "$instance_label",
+                "hostname",
+                "nodename"
+              ],
+              "target": "nodes",
+              "target_variable": "job.nodes"
+            },
+            {
+              "op": "collect_from_label",
+              "label": "$role_label",
+              "target": "roles",
+              "target_variable": "job.roles"
+            },
+            {
+              "op": "set_from_label_if_empty",
+              "label": "partition",
+              "target": "partition",
+              "target_variable": "job.partition"
+            },
+            {
+              "op": "set_from_label_candidates_if_empty",
+              "target": "job_name",
+              "target_variable": "job.name",
+              "labels": [
+                "job_name",
+                "jobname"
+              ],
+              "ignore_values": [
+                "job_name"
+              ]
+            },
+            {
+              "op": "set_from_label",
+              "label": "state",
+              "target": "state",
+              "target_variable": "job.state"
+            },
+            {
+              "op": "collect_from_label",
+              "label": "program",
+              "target": "programs",
+              "target_variable": "job.programs"
+            },
+            {
+              "op": "collect_device_identity",
+              "device_mapping": "gpu",
+              "target_variable": "job.gpu_identity"
+            },
+            {
+              "op": "collect_from_label",
+              "label": "process",
+              "target": "gpu_process_names",
+              "target_variable": "job.gpu_process_names"
+            },
+            {
+              "op": "collect_from_label",
+              "label": "source",
+              "target": "sources",
+              "target_variable": "job.sources"
+            },
+            {
+              "op": "touch"
+            },
+            {
+              "op": "update_observed_at",
+              "target_variable": "job.observed_at"
+            },
+            {
+              "op": "collect_instance_hostname",
+              "target": "nodes",
+              "target_variable": "job.nodes"
+            },
+            {
+              "op": "add_source",
+              "value": "node_ext_slurm_program",
+              "target_variable": "job.sources"
+            }
+          ]
+        },
+        {
+          "input_variable": "job.query.detail_info",
+          "target_kind": "detail_info",
+          "actions": [
+            {
+              "op": "set_from_label_if_empty",
+              "label": "user",
+              "target": "user",
+              "target_variable": "job.user",
+              "require_valid_state": true
+            },
+            {
+              "op": "set_from_label_if_empty",
+              "label": "account",
+              "target": "account",
+              "target_variable": "job.account",
+              "require_valid_state": true
+            },
+            {
+              "op": "set_from_label_if_empty",
+              "label": "partition",
+              "target": "partition",
+              "target_variable": "job.partition",
+              "require_valid_state": true
+            },
+            {
+              "op": "set_from_label_candidates_if_empty",
+              "target": "job_name",
+              "target_variable": "job.name",
+              "labels": [
+                "job_name",
+                "jobname"
+              ],
+              "ignore_values": [
+                "job_name"
+              ],
+              "require_valid_state": true
+            },
+            {
+              "op": "set_from_label",
+              "label": "state",
+              "target": "state",
+              "target_variable": "job.state",
+              "require_valid_state": true
+            },
+            {
+              "op": "set_from_label_candidates_if_empty",
+              "target": "array_job_id",
+              "target_variable": "job.array_job_id",
+              "labels": [
+                "array_job_id",
+                "arrayjobid",
+                "ArrayJobId"
+              ]
+            },
+            {
+              "op": "set_from_label_candidates_if_empty",
+              "target": "array_task_id",
+              "target_variable": "job.array_task_id",
+              "labels": [
+                "array_task_id",
+                "arraytaskid",
+                "ArrayTaskId"
+              ]
+            },
+            {
+              "op": "set_from_label_candidates_if_empty",
+              "target": "internal_job_id",
+              "target_variable": "job.internal_id",
+              "labels": [
+                "slurm_job_id",
+                "internal_job_id",
+                "JobId",
+                "job_id"
+              ]
+            },
+            {
+              "op": "set_from_label_if_empty",
+              "label": "command",
+              "target": "command",
+              "target_variable": "job.command"
+            },
+            {
+              "op": "set_from_label_if_empty",
+              "label": "workdir",
+              "target": "workdir",
+              "target_variable": "job.workdir"
+            },
+            {
+              "op": "set_from_label_if_empty",
+              "label": "stdout",
+              "target": "stdout",
+              "target_variable": "job.stdout"
+            },
+            {
+              "op": "set_from_label_if_empty",
+              "label": "stderr",
+              "target": "stderr",
+              "target_variable": "job.stderr"
+            },
+            {
+              "op": "touch"
+            },
+            {
+              "op": "update_observed_at",
+              "target_variable": "job.observed_at"
+            },
+            {
+              "op": "add_source",
+              "value": "cluster_ext_slurm_job_detail",
+              "target_variable": "job.sources"
+            }
+          ]
+        }
+      ],
+      "top_configs": [
+        {
+          "key": "job.top.cpu",
+          "title": "CPU TOP",
+          "sort_by": "cpu",
+          "formatter": "cores",
+          "metric_title": "CPU 使用",
+          "limit": 5,
+          "positive_only": false,
+          "enabled": true
+        },
+        {
+          "key": "job.top.memory",
+          "title": "内存 TOP",
+          "sort_by": "memory",
+          "formatter": "bytes",
+          "metric_title": "内存使用",
+          "limit": 5,
+          "positive_only": false,
+          "enabled": true
+        },
+        {
+          "key": "job.top.io",
+          "title": "IO TOP",
+          "sort_by": "io",
+          "formatter": "rate",
+          "metric_title": "IO 速率",
+          "limit": 5,
+          "positive_only": false,
+          "enabled": true
+        },
+        {
+          "key": "job.top.gpu",
+          "title": "GPU TOP",
+          "sort_by": "gpu_memory",
+          "formatter": "bytes",
+          "metric_title": "GPU 显存",
+          "limit": 5,
+          "positive_only": true,
+          "enabled": true
+        }
+      ],
+      "summary_configs": [
+        {
+          "key": "job.summary.running_jobs",
+          "variable_key": "job.summary.running_jobs",
+          "title": "运行作业数",
+          "target": "running_jobs",
+          "op": "count_eq",
+          "field": "state",
+          "value": "running",
+          "formatter": "number",
+          "unit": "count",
+          "value_type": "number",
+          "emphasis": "",
+          "enabled": true
+        },
+        {
+          "key": "job.summary.pending_jobs",
+          "variable_key": "job.summary.pending_jobs",
+          "title": "排队作业数",
+          "target": "pending_jobs",
+          "op": "count_eq",
+          "field": "state",
+          "value": "pending",
+          "formatter": "number",
+          "unit": "count",
+          "value_type": "number",
+          "emphasis": "",
+          "enabled": true
+        },
+        {
+          "key": "job.summary.active_users",
+          "variable_key": "job.summary.active_users",
+          "title": "活跃用户数",
+          "target": "active_users",
+          "op": "unique_count",
+          "field": "users",
+          "value": "",
+          "formatter": "number",
+          "unit": "count",
+          "value_type": "number",
+          "emphasis": "",
+          "enabled": true
+        },
+        {
+          "key": "job.summary.total_cpu",
+          "variable_key": "job.summary.total_cpu",
+          "title": "CPU 使用核数合计",
+          "target": "total_cpu",
+          "op": "sum",
+          "field": "cpu",
+          "value": "",
+          "formatter": "number",
+          "unit": "cores",
+          "value_type": "number",
+          "emphasis": "",
+          "enabled": true
+        },
+        {
+          "key": "job.summary.total_allocated_cpu",
+          "variable_key": "job.summary.total_allocated_cpu",
+          "title": "申请 CPU 合计",
+          "target": "total_allocated_cpu",
+          "op": "sum",
+          "field": "allocated_cpu",
+          "value": "",
+          "formatter": "number",
+          "unit": "cores",
+          "value_type": "number",
+          "emphasis": "",
+          "enabled": true
+        },
+        {
+          "key": "job.summary.total_memory",
+          "variable_key": "job.summary.total_memory",
+          "title": "内存合计",
+          "target": "total_memory",
+          "op": "sum",
+          "field": "memory",
+          "value": "",
+          "formatter": "bytes",
+          "unit": "B",
+          "value_type": "number",
+          "emphasis": "",
+          "enabled": false
+        },
+        {
+          "key": "job.summary.total_read_bps",
+          "variable_key": "job.summary.total_read_bps",
+          "title": "读取速率合计",
+          "target": "total_read_bps",
+          "op": "sum",
+          "field": "read_bps",
+          "value": "",
+          "formatter": "rate",
+          "unit": "B/s",
+          "value_type": "number",
+          "emphasis": "",
+          "enabled": true
+        },
+        {
+          "key": "job.summary.total_write_bps",
+          "variable_key": "job.summary.total_write_bps",
+          "title": "写入速率合计",
+          "target": "total_write_bps",
+          "op": "sum",
+          "field": "write_bps",
+          "value": "",
+          "formatter": "rate",
+          "unit": "B/s",
+          "value_type": "number",
+          "emphasis": "",
+          "enabled": true
+        },
+        {
+          "key": "job.summary.total_processes",
+          "variable_key": "job.summary.total_processes",
+          "title": "进程数合计",
+          "target": "total_processes",
+          "op": "sum",
+          "field": "processes",
+          "value": "",
+          "formatter": "number",
+          "unit": "count",
+          "value_type": "number",
+          "emphasis": "",
+          "enabled": true
+        },
+        {
+          "key": "job.summary.total_allocated_gpu",
+          "variable_key": "job.summary.total_allocated_gpu",
+          "title": "申请 GPU 合计",
+          "target": "total_allocated_gpu",
+          "op": "sum",
+          "field": "allocated_gpu",
+          "value": "",
+          "formatter": "number",
+          "unit": "count",
+          "value_type": "number",
+          "emphasis": "",
+          "enabled": true
+        },
+        {
+          "key": "job.summary.total_gpu_memory",
+          "variable_key": "job.summary.total_gpu_memory",
+          "title": "GPU 显存合计",
+          "target": "total_gpu_memory",
+          "op": "sum",
+          "field": "gpu_memory",
+          "value": "",
+          "formatter": "bytes",
+          "unit": "B",
+          "value_type": "number",
+          "emphasis": "",
+          "enabled": false
+        },
+        {
+          "key": "job.summary.total_gpu_processes",
+          "variable_key": "job.summary.total_gpu_processes",
+          "title": "GPU 进程合计",
+          "target": "total_gpu_processes",
+          "op": "sum",
+          "field": "gpu_processes",
+          "value": "",
+          "formatter": "number",
+          "unit": "count",
+          "value_type": "number",
+          "emphasis": "",
+          "enabled": true
+        },
+        {
+          "key": "job.summary.idle_jobs",
+          "variable_key": "job.summary.idle_jobs",
+          "title": "疑似闲置作业数",
+          "target": "idle_jobs",
+          "op": "count_eq",
+          "field": "health",
+          "value": "idle",
+          "formatter": "number",
+          "unit": "count",
+          "value_type": "number",
+          "emphasis": "",
+          "enabled": true
+        },
+        {
+          "key": "job.summary.overloaded_jobs",
+          "variable_key": "job.summary.overloaded_jobs",
+          "title": "疑似超额作业数",
+          "target": "overloaded_jobs",
+          "op": "count_eq",
+          "field": "health",
+          "value": "overloaded",
+          "formatter": "number",
+          "unit": "count",
+          "value_type": "number",
+          "emphasis": "",
+          "enabled": true
+        },
+        {
+          "key": "job.summary.unbounded_memory_jobs",
+          "variable_key": "job.summary.unbounded_memory_jobs",
+          "title": "未限制内存作业数",
+          "target": "unbounded_memory_jobs",
+          "op": "count_false",
+          "field": "memory_limit_set",
+          "value": "",
+          "formatter": "number",
+          "unit": "count",
+          "value_type": "number",
+          "emphasis": "",
+          "enabled": true
+        }
+      ],
+      "execution_plan": {
+        "subject_type": "job",
+        "identity_variable": "job.id",
+        "merge": {
+          "strategy": "merge_by_identity"
+        },
+        "queries": [
+          {
+            "variable_key": "job.query.cluster_info",
+            "required": true,
+            "enabled": true,
+            "order": 10
+          },
+          {
+            "variable_key": "job.query.cluster_state",
+            "required": true,
+            "enabled": true,
+            "order": 20
+          },
+          {
+            "variable_key": "job.query.allocated_cpu",
+            "required": true,
+            "enabled": true,
+            "order": 30
+          },
+          {
+            "variable_key": "job.query.node_allocation_info",
+            "required": false,
+            "enabled": true,
+            "order": 35
+          },
+          {
+            "variable_key": "job.query.allocated_memory",
+            "required": true,
+            "enabled": true,
+            "order": 40
+          },
+          {
+            "variable_key": "job.query.allocated_gpu",
+            "required": true,
+            "enabled": true,
+            "order": 50
+          },
+          {
+            "variable_key": "job.query.submit_time",
+            "required": true,
+            "enabled": true,
+            "order": 60
+          },
+          {
+            "variable_key": "job.query.start_time",
+            "required": true,
+            "enabled": true,
+            "order": 70
+          },
+          {
+            "variable_key": "job.query.elapsed_seconds",
+            "required": true,
+            "enabled": true,
+            "order": 80
+          },
+          {
+            "variable_key": "job.query.queue_seconds",
+            "required": true,
+            "enabled": true,
+            "order": 90
+          },
+          {
+            "variable_key": "job.query.time_limit_seconds",
+            "required": true,
+            "enabled": true,
+            "order": 100
+          },
+          {
+            "variable_key": "job.query.time_left_seconds",
+            "required": true,
+            "enabled": true,
+            "order": 110
+          },
+          {
+            "variable_key": "job.query.cpu",
+            "required": true,
+            "enabled": true,
+            "order": 120
+          },
+          {
+            "variable_key": "job.query.memory_rss",
+            "required": true,
+            "enabled": true,
+            "order": 130
+          },
+          {
+            "variable_key": "job.query.memory_cgroup",
+            "required": true,
+            "enabled": true,
+            "order": 140
+          },
+          {
+            "variable_key": "job.query.read",
+            "required": true,
+            "enabled": true,
+            "order": 150
+          },
+          {
+            "variable_key": "job.query.write",
+            "required": true,
+            "enabled": true,
+            "order": 160
+          },
+          {
+            "variable_key": "job.query.processes",
+            "required": true,
+            "enabled": true,
+            "order": 170
+          },
+          {
+            "variable_key": "job.query.gpu_memory",
+            "required": true,
+            "enabled": true,
+            "order": 180
+          },
+          {
+            "variable_key": "job.query.gpu_processes",
+            "required": true,
+            "enabled": true,
+            "order": 190
+          },
+          {
+            "variable_key": "job.query.gpu_process_memory",
+            "required": true,
+            "enabled": true,
+            "order": 200
+          },
+          {
+            "variable_key": "job.query.gpu_info",
+            "required": true,
+            "enabled": true,
+            "order": 210
+          },
+          {
+            "variable_key": "job.query.program_info",
+            "required": true,
+            "enabled": true,
+            "order": 220
+          },
+          {
+            "variable_key": "job.query.detail_info",
+            "required": false,
+            "enabled": true,
+            "order": 230
+          }
+        ]
+      },
+      "identity_rules": [
+        {
+          "target_variable": "job.id",
+          "target_field": "job_id",
+          "inputs": [
+            {
+              "variable_key": "job.query.cluster_info",
+              "value_from": "labels",
+              "label_candidates": [
+                "$job_id_label",
+                "job_id",
+                "jobid"
+              ]
+            },
+            {
+              "variable_key": "job.query.cluster_state",
+              "value_from": "labels",
+              "label_candidates": [
+                "$job_id_label",
+                "job_id",
+                "jobid"
+              ]
+            },
+            {
+              "variable_key": "job.query.allocated_cpu",
+              "value_from": "labels",
+              "label_candidates": [
+                "$job_id_label",
+                "job_id",
+                "jobid"
+              ]
+            },
+            {
+              "variable_key": "job.query.node_allocation_info",
+              "value_from": "labels",
+              "label_candidates": [
+                "$job_id_label",
+                "job_id",
+                "jobid"
+              ]
+            },
+            {
+              "variable_key": "job.query.allocated_memory",
+              "value_from": "labels",
+              "label_candidates": [
+                "$job_id_label",
+                "job_id",
+                "jobid"
+              ]
+            },
+            {
+              "variable_key": "job.query.allocated_gpu",
+              "value_from": "labels",
+              "label_candidates": [
+                "$job_id_label",
+                "job_id",
+                "jobid"
+              ]
+            },
+            {
+              "variable_key": "job.query.submit_time",
+              "value_from": "labels",
+              "label_candidates": [
+                "$job_id_label",
+                "job_id",
+                "jobid"
+              ]
+            },
+            {
+              "variable_key": "job.query.start_time",
+              "value_from": "labels",
+              "label_candidates": [
+                "$job_id_label",
+                "job_id",
+                "jobid"
+              ]
+            },
+            {
+              "variable_key": "job.query.elapsed_seconds",
+              "value_from": "labels",
+              "label_candidates": [
+                "$job_id_label",
+                "job_id",
+                "jobid"
+              ]
+            },
+            {
+              "variable_key": "job.query.queue_seconds",
+              "value_from": "labels",
+              "label_candidates": [
+                "$job_id_label",
+                "job_id",
+                "jobid"
+              ]
+            },
+            {
+              "variable_key": "job.query.time_limit_seconds",
+              "value_from": "labels",
+              "label_candidates": [
+                "$job_id_label",
+                "job_id",
+                "jobid"
+              ]
+            },
+            {
+              "variable_key": "job.query.time_left_seconds",
+              "value_from": "labels",
+              "label_candidates": [
+                "$job_id_label",
+                "job_id",
+                "jobid"
+              ]
+            },
+            {
+              "variable_key": "job.query.cpu",
+              "value_from": "labels",
+              "label_candidates": [
+                "array_display_id",
+                "$job_id_label",
+                "job_id",
+                "jobid"
+              ]
+            },
+            {
+              "variable_key": "job.query.memory_rss",
+              "value_from": "labels",
+              "label_candidates": [
+                "array_display_id",
+                "$job_id_label",
+                "job_id",
+                "jobid"
+              ]
+            },
+            {
+              "variable_key": "job.query.memory_cgroup",
+              "value_from": "labels",
+              "label_candidates": [
+                "array_display_id",
+                "$job_id_label",
+                "job_id",
+                "jobid"
+              ]
+            },
+            {
+              "variable_key": "job.query.read",
+              "value_from": "labels",
+              "label_candidates": [
+                "array_display_id",
+                "$job_id_label",
+                "job_id",
+                "jobid"
+              ]
+            },
+            {
+              "variable_key": "job.query.write",
+              "value_from": "labels",
+              "label_candidates": [
+                "array_display_id",
+                "$job_id_label",
+                "job_id",
+                "jobid"
+              ]
+            },
+            {
+              "variable_key": "job.query.processes",
+              "value_from": "labels",
+              "label_candidates": [
+                "array_display_id",
+                "$job_id_label",
+                "job_id",
+                "jobid"
+              ]
+            },
+            {
+              "variable_key": "job.query.gpu_memory",
+              "value_from": "labels",
+              "label_candidates": [
+                "array_display_id",
+                "$job_id_label",
+                "job_id",
+                "jobid"
+              ]
+            },
+            {
+              "variable_key": "job.query.gpu_processes",
+              "value_from": "labels",
+              "label_candidates": [
+                "array_display_id",
+                "$job_id_label",
+                "job_id",
+                "jobid"
+              ]
+            },
+            {
+              "variable_key": "job.query.gpu_process_memory",
+              "value_from": "labels",
+              "label_candidates": [
+                "array_display_id",
+                "$job_id_label",
+                "job_id",
+                "jobid"
+              ]
+            },
+            {
+              "variable_key": "job.query.gpu_info",
+              "value_from": "labels",
+              "label_candidates": [
+                "array_display_id",
+                "$job_id_label",
+                "job_id",
+                "jobid"
+              ]
+            },
+            {
+              "variable_key": "job.query.program_info",
+              "value_from": "labels",
+              "label_candidates": [
+                "$job_id_label",
+                "job_id",
+                "jobid"
+              ]
+            },
+            {
+              "variable_key": "job.query.detail_info",
+              "value_from": "labels",
+              "label_candidates": [
+                "$job_id_label",
+                "job_id",
+                "jobid"
+              ]
+            }
+          ]
+        }
+      ],
+      "fields": [
+        {
+          "key": "job.id",
+          "variable_key": "job.id",
+          "title": "Job ID",
+          "field": "job_id",
+          "enabled": true,
+          "value_type": "string",
+          "formatter": "",
+          "unit": "",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 130,
+          "fixed": "left",
+          "sortable": true,
+          "sort_key": "job_id",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.user",
+          "variable_key": "job.user",
+          "title": "用户",
+          "field": "user",
+          "enabled": true,
+          "value_type": "string",
+          "formatter": "",
+          "unit": "",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 110,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "user",
+          "tooltip_template": "{{value}}",
+          "tooltip_variables": [
+            {
+              "name": "value",
+              "title": "user",
+              "source": "user"
+            }
+          ]
+        },
+        {
+          "key": "job.name",
+          "variable_key": "job.name",
+          "title": "名称",
+          "field": "job_name",
+          "enabled": true,
+          "value_type": "string",
+          "formatter": "",
+          "unit": "",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 160,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "job_name",
+          "tooltip_template": "{{value}}",
+          "tooltip_variables": [
+            {
+              "name": "value",
+              "title": "job_name",
+              "source": "job_name"
+            }
+          ]
+        },
+        {
+          "key": "job.state",
+          "variable_key": "job.state",
+          "title": "状态",
+          "field": "state",
+          "enabled": true,
+          "value_type": "enum",
+          "formatter": "",
+          "unit": "",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 110,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "state",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.reason",
+          "variable_key": "job.reason",
+          "title": "排队/调度原因",
+          "field": "reason",
+          "enabled": true,
+          "value_type": "string",
+          "formatter": "",
+          "unit": "",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 150,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "reason",
+          "tooltip_template": "{{value}}",
+          "tooltip_variables": [
+            {
+              "name": "value",
+              "title": "reason",
+              "source": "reason"
+            }
+          ]
+        },
+        {
+          "key": "job.health",
+          "variable_key": "job.health",
+          "title": "作业健康状态",
+          "field": "health",
+          "enabled": true,
+          "value_type": "enum",
+          "formatter": "",
+          "unit": "",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "health",
+          "tooltip_template": "{{message}}",
+          "tooltip_variables": [
+            {
+              "name": "message",
+              "title": "健康说明",
+              "source": "health_message"
+            }
+          ]
+        },
+        {
+          "key": "job.nodes",
+          "variable_key": "job.nodes",
+          "title": "节点",
+          "field": "nodes",
+          "enabled": true,
+          "value_type": "table",
+          "formatter": "list",
+          "unit": "",
+          "storage_kind": "",
+          "collection": true,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 180,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "nodes",
+          "tooltip_template": "{{items}}",
+          "tooltip_variables": [
+            {
+              "join": ", ",
+              "name": "items",
+              "title": "完整列表",
+              "format": "list",
+              "source": "nodes"
+            }
+          ]
+        },
+        {
+          "key": "job.programs",
+          "variable_key": "job.programs",
+          "title": "程序",
+          "field": "programs",
+          "enabled": true,
+          "value_type": "table",
+          "formatter": "list",
+          "unit": "",
+          "storage_kind": "",
+          "collection": true,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 180,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "programs",
+          "tooltip_template": "{{items}}",
+          "tooltip_variables": [
+            {
+              "join": ", ",
+              "name": "items",
+              "title": "完整列表",
+              "format": "list",
+              "source": "programs"
+            }
+          ]
+        },
+        {
+          "key": "job.command",
+          "variable_key": "job.command",
+          "title": "执行命令",
+          "field": "command",
+          "fallback_fields": [
+            "job.command"
+          ],
+          "enabled": true,
+          "value_type": "string",
+          "formatter": "",
+          "unit": "",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 220,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "command",
+          "tooltip_template": "{{value}}",
+          "tooltip_variables": [
+            {
+              "name": "value",
+              "title": "command",
+              "source": "command"
+            }
+          ]
+        },
+        {
+          "key": "job.workdir",
+          "variable_key": "job.workdir",
+          "title": "执行目录",
+          "field": "workdir",
+          "fallback_fields": [
+            "job.workdir"
+          ],
+          "enabled": true,
+          "value_type": "string",
+          "formatter": "",
+          "unit": "",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 220,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "workdir",
+          "tooltip_template": "{{value}}",
+          "tooltip_variables": [
+            {
+              "name": "value",
+              "title": "workdir",
+              "source": "workdir"
+            }
+          ]
+        },
+        {
+          "key": "job.stdout",
+          "variable_key": "job.stdout",
+          "title": "标准输出",
+          "field": "stdout",
+          "fallback_fields": [
+            "job.stdout"
+          ],
+          "enabled": true,
+          "value_type": "string",
+          "formatter": "",
+          "unit": "",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 220,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "stdout",
+          "tooltip_template": "{{value}}",
+          "tooltip_variables": [
+            {
+              "name": "value",
+              "title": "stdout",
+              "source": "stdout"
+            }
+          ]
+        },
+        {
+          "key": "job.stderr",
+          "variable_key": "job.stderr",
+          "title": "标准错误",
+          "field": "stderr",
+          "fallback_fields": [
+            "job.stderr"
+          ],
+          "enabled": true,
+          "value_type": "string",
+          "formatter": "",
+          "unit": "",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 220,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "stderr",
+          "tooltip_template": "{{value}}",
+          "tooltip_variables": [
+            {
+              "name": "value",
+              "title": "stderr",
+              "source": "stderr"
+            }
+          ]
+        },
+        {
+          "key": "job.account",
+          "variable_key": "job.account",
+          "title": "账户",
+          "field": "account",
+          "fallback_fields": [
+            "job.account"
+          ],
+          "enabled": true,
+          "value_type": "string",
+          "formatter": "",
+          "unit": "",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "account",
+          "tooltip_template": "{{value}}",
+          "tooltip_variables": [
+            {
+              "name": "value",
+              "title": "account",
+              "source": "account"
+            }
+          ]
+        },
+        {
+          "key": "job.partition",
+          "variable_key": "job.partition",
+          "title": "分区",
+          "field": "partition",
+          "enabled": true,
+          "value_type": "string",
+          "formatter": "",
+          "unit": "",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 110,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "partition",
+          "tooltip_template": "{{value}}",
+          "tooltip_variables": [
+            {
+              "name": "value",
+              "title": "partition",
+              "source": "partition"
+            }
+          ]
+        },
+        {
+          "key": "job.roles",
+          "variable_key": "job.roles",
+          "title": "节点类型",
+          "field": "roles",
+          "enabled": true,
+          "value_type": "table",
+          "formatter": "list",
+          "unit": "",
+          "storage_kind": "",
+          "collection": true,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 130,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "roles",
+          "tooltip_template": "{{items}}",
+          "tooltip_variables": [
+            {
+              "join": ", ",
+              "name": "items",
+              "title": "完整列表",
+              "format": "list",
+              "source": "roles"
+            }
+          ]
+        },
+        {
+          "key": "job.submit_time",
+          "variable_key": "job.submit_time",
+          "title": "提交时间",
+          "field": "submit_time",
+          "enabled": true,
+          "value_type": "number",
+          "formatter": "time",
+          "unit": "s",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 170,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "submit_time",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.health_message",
+          "variable_key": "job.health_message",
+          "title": "作业健康说明",
+          "field": "health_message",
+          "enabled": true,
+          "value_type": "string",
+          "formatter": "",
+          "unit": "",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "health_message",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.start_time",
+          "variable_key": "job.start_time",
+          "title": "开始时间",
+          "field": "start_time",
+          "enabled": true,
+          "value_type": "number",
+          "formatter": "time",
+          "unit": "s",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 170,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "start_time",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.elapsed_seconds",
+          "variable_key": "job.elapsed_seconds",
+          "title": "作业运行时长",
+          "field": "elapsed_seconds",
+          "enabled": true,
+          "value_type": "number",
+          "formatter": "duration",
+          "unit": "s",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "elapsed_seconds",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.queue_seconds",
+          "variable_key": "job.queue_seconds",
+          "title": "作业排队时长",
+          "field": "queue_seconds",
+          "enabled": true,
+          "value_type": "number",
+          "formatter": "duration",
+          "unit": "s",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "queue_seconds",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.time_left_seconds",
+          "variable_key": "job.time_left_seconds",
+          "title": "剩余时间",
+          "field": "time_left_seconds",
+          "enabled": true,
+          "value_type": "number",
+          "formatter": "duration",
+          "unit": "s",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "time_left_seconds",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.time_limit_seconds",
+          "variable_key": "job.time_limit_seconds",
+          "title": "作业时间限制秒数",
+          "field": "time_limit_seconds",
+          "enabled": false,
+          "value_type": "number",
+          "formatter": "duration",
+          "unit": "",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "time_limit_seconds",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.cpu_usage_cores",
+          "variable_key": "job.cpu_usage_cores",
+          "title": "作业 CPU 使用核数",
+          "field": "cpu",
+          "enabled": true,
+          "value_type": "number",
+          "formatter": "cores",
+          "unit": "cores",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "cpu_usage",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.allocated_cpu_cores",
+          "variable_key": "job.allocated_cpu_cores",
+          "title": "作业申请核数",
+          "field": "allocated_cpu",
+          "enabled": true,
+          "value_type": "number",
+          "formatter": "cores",
+          "unit": "cores",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "allocated_cpu",
+          "tooltip_template": "{{help}}",
+          "tooltip_variables": [
+            {
+              "name": "help",
+              "title": "申请核数说明",
+              "source": "allocation_help"
+            }
+          ]
+        },
+        {
+          "key": "job.cpu_usage_percent",
+          "variable_key": "job.cpu_usage_percent",
+          "title": "作业 CPU 利用率",
+          "field": "cpu_usage_percent",
+          "enabled": true,
+          "value_type": "number",
+          "formatter": "percent",
+          "unit": "%",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "cpu_usage",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.memory_bytes",
+          "variable_key": "job.memory_bytes",
+          "title": "作业内存使用",
+          "field": "memory",
+          "enabled": true,
+          "value_type": "number",
+          "formatter": "bytes",
+          "unit": "B",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "memory",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.allocated_memory_bytes",
+          "variable_key": "job.allocated_memory_bytes",
+          "title": "作业申请内存",
+          "field": "allocated_memory",
+          "enabled": true,
+          "value_type": "number",
+          "formatter": "bytes",
+          "unit": "B",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "allocated_memory",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.read_bps",
+          "variable_key": "job.read_bps",
+          "title": "作业读取速率",
+          "field": "read_bps",
+          "enabled": true,
+          "value_type": "number",
+          "formatter": "rate",
+          "unit": "B/s",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "read",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.write_bps",
+          "variable_key": "job.write_bps",
+          "title": "作业写入速率",
+          "field": "write_bps",
+          "enabled": true,
+          "value_type": "number",
+          "formatter": "rate",
+          "unit": "B/s",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "write",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.processes",
+          "variable_key": "job.processes",
+          "title": "作业进程数",
+          "field": "processes",
+          "enabled": true,
+          "value_type": "number",
+          "formatter": "integer",
+          "unit": "count",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "processes",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.allocated_gpu_count",
+          "variable_key": "job.allocated_gpu_count",
+          "title": "作业申请 GPU 数",
+          "field": "allocated_gpu",
+          "enabled": true,
+          "value_type": "number",
+          "formatter": "integer",
+          "unit": "count",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "allocated_gpu",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.gpu_usage_percent",
+          "variable_key": "job.gpu_usage_percent",
+          "title": "作业 GPU 利用率",
+          "field": "gpu_usage_percent",
+          "enabled": true,
+          "value_type": "number",
+          "formatter": "percent",
+          "unit": "%",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "gpu_usage",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.gpu_memory_bytes",
+          "variable_key": "job.gpu_memory_bytes",
+          "title": "作业 GPU 显存",
+          "field": "gpu_memory",
+          "enabled": true,
+          "value_type": "number",
+          "formatter": "bytes",
+          "unit": "B",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "gpu_memory",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.gpu_processes",
+          "variable_key": "job.gpu_processes",
+          "title": "作业 GPU 进程数",
+          "field": "gpu_processes",
+          "enabled": true,
+          "value_type": "number",
+          "formatter": "integer",
+          "unit": "count",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "gpu_processes",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.gpu_identity",
+          "variable_key": "job.gpu_identity",
+          "title": "GPU 序号",
+          "field": "gpu_identity",
+          "enabled": true,
+          "value_type": "table",
+          "formatter": "list",
+          "unit": "",
+          "storage_kind": "",
+          "collection": true,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 130,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "gpu_identity",
+          "tooltip_template": "{{items}}",
+          "tooltip_variables": [
+            {
+              "join": ", ",
+              "name": "items",
+              "title": "完整列表",
+              "format": "list",
+              "source": "gpu_identity"
+            }
+          ],
+          "fallback_fields": [
+            "gpu_indexes",
+            "gpu_uuids"
+          ]
+        },
+        {
+          "key": "job.observed_at",
+          "variable_key": "job.observed_at",
+          "title": "观测时间",
+          "field": "observed_at",
+          "enabled": true,
+          "value_type": "number",
+          "formatter": "time",
+          "unit": "s",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 170,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "observed_at",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.users",
+          "variable_key": "job.users",
+          "title": "作业用户集合",
+          "field": "users",
+          "enabled": false,
+          "value_type": "table",
+          "formatter": "list",
+          "unit": "",
+          "storage_kind": "",
+          "collection": true,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "users",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.sources",
+          "variable_key": "job.sources",
+          "title": "作业数据来源集合",
+          "field": "sources",
+          "enabled": false,
+          "value_type": "table",
+          "formatter": "list",
+          "unit": "",
+          "storage_kind": "",
+          "collection": true,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "sources",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.gpu_process_names",
+          "variable_key": "job.gpu_process_names",
+          "title": "作业 GPU 进程名集合",
+          "field": "gpu_process_names",
+          "enabled": false,
+          "value_type": "table",
+          "formatter": "list",
+          "unit": "",
+          "storage_kind": "",
+          "collection": true,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "gpu_process_names",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.allocation_source",
+          "variable_key": "job.allocation_source",
+          "title": "申请量来源",
+          "field": "allocation_source",
+          "enabled": false,
+          "value_type": "string",
+          "formatter": "",
+          "unit": "",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "allocation_source",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.allocation_accuracy",
+          "variable_key": "job.allocation_accuracy",
+          "title": "申请量准确度",
+          "field": "allocation_accuracy",
+          "enabled": false,
+          "value_type": "string",
+          "formatter": "",
+          "unit": "",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "allocation_accuracy",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.allocation_help",
+          "variable_key": "job.allocation_help",
+          "title": "申请量来源说明",
+          "field": "allocation_help",
+          "enabled": true,
+          "value_type": "string",
+          "formatter": "",
+          "unit": "",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "allocation_help",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        },
+        {
+          "key": "job.io_bps",
+          "variable_key": "job.io_bps",
+          "title": "作业 IO 总速率",
+          "field": "io",
+          "enabled": true,
+          "value_type": "number",
+          "formatter": "rate",
+          "unit": "B/s",
+          "storage_kind": "",
+          "collection": false,
+          "sort_expression": "read_bps + write_bps",
+          "sort_field": "",
+          "width": 0,
+          "min_width": 120,
+          "fixed": "",
+          "sortable": true,
+          "sort_key": "io",
+          "tooltip_template": "",
+          "tooltip_variables": []
+        }
+      ],
+      "finalize_rules": [
+        {
+          "target_variable": "job.users",
+          "source_field": "users",
+          "skip_empty": false
+        },
+        {
+          "target_variable": "job.nodes",
+          "source_field": "nodes",
+          "skip_empty": false
+        },
+        {
+          "target_variable": "job.roles",
+          "source_field": "roles",
+          "skip_empty": false
+        },
+        {
+          "target_variable": "job.programs",
+          "source_field": "programs",
+          "skip_empty": false
+        },
+        {
+          "target_variable": "job.sources",
+          "source_field": "sources",
+          "skip_empty": false
+        },
+        {
+          "target_variable": "job.gpu_process_names",
+          "source_field": "gpu_process_names",
+          "skip_empty": false
+        },
+        {
+          "target_variable": "job.gpu_usage_percent",
+          "source_field": "gpu_usage_percent",
+          "skip_empty": true
+        }
+      ],
+      "device_mappings": [
+        {
+          "key": "gpu",
+          "identity_label": "uuid",
+          "index_source": {
+            "support_query": "gpu_device_info",
+            "identity_label": "uuid",
+            "value_label": "index"
+          },
+          "utilization_source": {
+            "support_query": "gpu_device_utilization",
+            "identity_label": "uuid",
+            "value_label": "value"
+          },
+          "fallback_index_labels": [
+            "gpu",
+            "gpu_index",
+            "index"
+          ]
+        }
+      ],
+      "support_queries": [
+        {
+          "kind": "gpu_device_info",
+          "variable_key": "job.support.gpu_device_info",
+          "title": "GPU 设备信息辅助查询",
+          "query": "max by (instance,uuid,index) (node_ext_gpu_info{$unified_node_selector})",
+          "labels": {
+            "uuid": "uuid",
+            "index": "index"
+          },
+          "enabled": true
+        },
+        {
+          "kind": "gpu_device_utilization",
+          "variable_key": "job.support.gpu_device_utilization",
+          "title": "GPU 设备利用率辅助查询",
+          "query": "max by (instance,uuid) (node_ext_gpu_utilization_ratio{$unified_node_selector} * 100)",
+          "labels": {
+            "uuid": "uuid"
+          },
+          "enabled": true
+        }
+      ],
+      "record": {
+        "id_field": "job_id",
+        "labels": [
+          {
+            "key": "job_id",
+            "field": "job_id"
+          },
+          {
+            "key": "user",
+            "field": "user"
+          },
+          {
+            "key": "state",
+            "field": "state"
+          },
+          {
+            "key": "partition",
+            "field": "partition"
+          },
+          {
+            "key": "nodes",
+            "field": "nodes"
+          },
+          {
+            "key": "roles",
+            "field": "roles"
+          }
+        ]
+      },
+      "sort_options": [
+        {
+          "label": "CPU 使用核数",
+          "value": "cpu"
+        },
+        {
+          "label": "CPU 利用率",
+          "value": "cpu_usage"
+        },
+        {
+          "label": "内存使用",
+          "value": "memory"
+        },
+        {
+          "label": "IO 总速率",
+          "value": "io"
+        },
+        {
+          "label": "进程数",
+          "value": "processes"
+        },
+        {
+          "label": "GPU 显存",
+          "value": "gpu_memory"
+        },
+        {
+          "label": "GPU 利用率",
+          "value": "gpu_usage"
+        },
+        {
+          "label": "提交时间",
+          "value": "submit_time"
+        },
+        {
+          "label": "开始时间",
+          "value": "start_time"
+        },
+        {
+          "label": "运行时长",
+          "value": "elapsed_seconds"
+        },
+        {
+          "label": "排队时长",
+          "value": "queue_seconds"
+        },
+        {
+          "label": "剩余时间",
+          "value": "time_left_seconds"
+        }
+      ],
+      "health_labels": [
+        {
+          "value": "idle",
+          "label": "疑似闲置",
+          "type": "warning"
+        },
+        {
+          "value": "overloaded",
+          "label": "疑似超额",
+          "type": "danger"
+        },
+        {
+          "value": "waiting",
+          "label": "等待调度",
+          "type": "warning"
+        },
+        {
+          "value": "normal",
+          "label": "正常",
+          "type": "success"
+        },
+        {
+          "value": "unknown",
+          "label": "未知",
+          "type": "info"
+        }
+      ],
+      "attention_filter": {
+        "key": "attention",
+        "label": "疑似异常",
+        "state_groups": [
+          "FAILED"
+        ],
+        "health_values": [
+          "idle",
+          "overloaded",
+          "unknown"
+        ]
+      },
+      "allocation_accuracy_labels": [
+        {
+          "value": "job",
+          "label": "来自 Job 级 Slurm 申请 CPU 指标。"
+        },
+        {
+          "value": "none",
+          "label": "缺少 Slurm 申请量指标。"
+        }
+      ],
+      "valid_job_states": [
+        "BOOT_FAIL",
+        "CANCELLED",
+        "COMPLETED",
+        "CONFIGURING",
+        "COMPLETING",
+        "DEADLINE",
+        "FAILED",
+        "NODE_FAIL",
+        "OUT_OF_MEMORY",
+        "PENDING",
+        "PREEMPTED",
+        "REQUEUED",
+        "RESIZING",
+        "REVOKED",
+        "RUNNING",
+        "SIGNALING",
+        "SPECIAL_EXIT",
+        "STAGE_OUT",
+        "STOPPED",
+        "SUSPENDED",
+        "TIMEOUT"
+      ]
     }
   },
-  "description": "作业监控默认面板模板。字段、查询、派生字段和聚合规则当前由平台变量配置投影生成；后续应逐步显式写入本配置文件。"
+  "description": "作业监控默认面板模板。查询顺序由本配置文件显式声明；具体 PromQL、列、派生字段、聚合规则仍由平台变量配置投影生成，后续继续分批迁移。"
 }

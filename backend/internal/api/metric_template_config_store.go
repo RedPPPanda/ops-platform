@@ -3,11 +3,9 @@ package api
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"ops-platform/backend/internal/config"
 	"ops-platform/backend/internal/database"
@@ -19,6 +17,7 @@ import (
 const metricTemplateDefinitionSource = "config_file"
 
 var metricTemplateConfigMu sync.Mutex
+var metricTemplateConfigLastSyncedAt time.Time
 
 type metricTemplateConfigItem struct {
 	ID          uint         `json:"id,omitempty"`
@@ -35,9 +34,22 @@ type metricTemplateConfigPackage struct {
 }
 
 func syncMetricTemplateConfigProjection() error {
+	return syncMetricTemplateConfigProjectionWithForce(false)
+}
+
+func forceSyncMetricTemplateConfigProjection() error {
+	return syncMetricTemplateConfigProjectionWithForce(true)
+}
+
+func syncMetricTemplateConfigProjectionWithForce(force bool) error {
 	metricTemplateConfigMu.Lock()
 	defer metricTemplateConfigMu.Unlock()
-	return syncMetricTemplateConfigProjectionLocked()
+	if !force && time.Since(metricTemplateConfigLastSyncedAt) < configProjectionSyncInterval {
+		return nil
+	}
+	err := syncMetricTemplateConfigProjectionLocked()
+	recordConfigProjectionSync("metric_templates", err)
+	return err
 }
 
 func syncMetricTemplateConfigProjectionLocked() error {
@@ -76,6 +88,7 @@ func syncMetricTemplateConfigProjectionLocked() error {
 			return err
 		}
 	}
+	metricTemplateConfigLastSyncedAt = time.Now()
 	return nil
 }
 
@@ -84,35 +97,12 @@ func loadMetricTemplateConfigFiles() ([]metricTemplateConfigItem, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return []metricTemplateConfigItem{}, nil
-		}
-		return nil, err
-	}
-	items := []metricTemplateConfigItem{}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
-		if err != nil {
-			return nil, err
-		}
-		parsed, err := parseMetricTemplateConfigFile(data)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", entry.Name(), err)
-		}
-		for _, item := range parsed {
-			item.Key = defaultString(strings.TrimSpace(item.Key), strings.TrimSuffix(entry.Name(), ".json"))
-			items = append(items, item)
-		}
-	}
-	sort.SliceStable(items, func(i, j int) bool {
-		return items[i].Key < items[j].Key
+	return loadConfigItemsFromDir(dir, parseMetricTemplateConfigFile, func(item metricTemplateConfigItem) string {
+		return item.Key
+	}, func(item metricTemplateConfigItem, defaultKey string) metricTemplateConfigItem {
+		item.Key = defaultString(strings.TrimSpace(item.Key), defaultKey)
+		return item
 	})
-	return items, nil
 }
 
 func parseMetricTemplateConfigFile(data []byte) ([]metricTemplateConfigItem, error) {
@@ -197,15 +187,7 @@ func deleteMetricTemplateConfigFile(key string) error {
 	if err != nil {
 		return err
 	}
-	filename := metricTemplateConfigFileName(key)
-	if filename == "" {
-		return fmt.Errorf("invalid metric template key")
-	}
-	err = os.Remove(filepath.Join(dir, filename))
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	return nil
+	return removeConfigFile(dir, metricTemplateConfigFileName(key), "invalid metric template key")
 }
 
 func saveMetricTemplateConfigItem(item metricTemplateConfigItem) error {
@@ -213,15 +195,7 @@ func saveMetricTemplateConfigItem(item metricTemplateConfigItem) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	data, err := json.MarshalIndent(item, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	return os.WriteFile(filepath.Join(dir, metricTemplateConfigFileName(item.Key)), data, 0o644)
+	return writeConfigJSONFile(dir, metricTemplateConfigFileName(item.Key), item)
 }
 
 func metricTemplateConfigDir() (string, error) {
@@ -233,21 +207,9 @@ func metricTemplateConfigDir() (string, error) {
 }
 
 func metricTemplateConfigKey(name string, id uint) string {
-	key := strings.ToLower(strings.TrimSpace(name))
-	replacer := strings.NewReplacer(" ", "-", "_", "-", "/", "-", "\\", "-", ":", "-", ".", "-")
-	key = replacer.Replace(key)
-	key = strings.Trim(key, "-")
-	if key == "" {
-		key = fmt.Sprintf("metric-template-%d", id)
-	}
-	return key
+	return configKeyFromName(name, id, "metric-template")
 }
 
 func metricTemplateConfigFileName(key string) string {
-	key = strings.TrimSpace(key)
-	if key == "" {
-		return ""
-	}
-	key = strings.ReplaceAll(key, string(filepath.Separator), "-")
-	return key + ".json"
+	return configFileNameForKey(key)
 }

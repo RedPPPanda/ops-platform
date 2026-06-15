@@ -1,0 +1,10 @@
+{
+  "key": "template-46-cluster-cluster-hanhai25",
+  "template_key": "hanhai25-新-exporter-硬件监控",
+  "target_type": "cluster",
+  "cluster_code": "hanhai25",
+  "role": "",
+  "selector": {},
+  "priority": 130,
+  "enabled": true
+}

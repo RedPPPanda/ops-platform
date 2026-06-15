@@ -27,3 +27,5 @@
 PromQL 规则可使用 `data_source_key` 指向数据源配置，节点范围可使用 `node_hostname`。也可以使用数组，或 `{ "items": [...] }` 包格式。`key` 是稳定定义标识；前端创建和编辑告警规则时会写入独立 JSON 文件。
 
 跨环境配置必须使用 `data_source_key`、`variable_key`、`cluster_code` 和 `node_hostname`。`data_source_id`、`variable_id`、`cluster_id`、`node_id` 不再作为配置定义引用。
+
+告警评估由 `configs/scheduled-tasks/alert_rule_evaluation.json` 中的调度任务周期执行。该任务的 `source.data_source_keys`、`source.cluster_codes`、`query.rule_keys`、`query.variable_keys` 和 `policy.evaluate_*` 字段用于控制评估范围；告警状态和持续时间判断写入 `alert_rule_states`，最终事件写入 `alert_events`。

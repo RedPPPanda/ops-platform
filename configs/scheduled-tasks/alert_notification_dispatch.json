@@ -1,0 +1,36 @@
+{
+  "key": "alert_notification_dispatch",
+  "name": "告警通知分发",
+  "type": "alert_notification_dispatch",
+  "enabled": false,
+  "interval_seconds": 60,
+  "config": {
+    "source": {
+      "kind": "database",
+      "cluster_codes": [],
+      "data_source_keys": []
+    },
+    "query": {
+      "mode": "alert_events",
+      "policy_keys": [],
+      "channel_keys": [],
+      "statuses": [
+        "firing",
+        "acknowledged",
+        "resolved"
+      ]
+    },
+    "transform": {
+      "mode": "policy_match"
+    },
+    "sink": {
+      "kind": "notification_delivery",
+      "target": "alert_notification_deliveries",
+      "ttl_seconds": 120
+    },
+    "policy": {
+      "enabled": true,
+      "limit": 200
+    }
+  }
+}

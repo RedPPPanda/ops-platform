@@ -1,0 +1,10 @@
+{
+  "key": "template-38-cluster-cluster-hanhai20",
+  "template_key": "hanhai20-新-exporter-加速卡监控",
+  "target_type": "cluster",
+  "cluster_code": "hanhai20",
+  "role": "",
+  "selector": {},
+  "priority": 120,
+  "enabled": true
+}

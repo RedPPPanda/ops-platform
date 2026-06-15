@@ -1,0 +1,32 @@
+{
+  "key": "alert_rule_evaluation",
+  "name": "告警规则评估",
+  "type": "alert_rule_evaluation",
+  "enabled": true,
+  "interval_seconds": 60,
+  "config": {
+    "source": {
+      "kind": "prometheus",
+      "data_source_keys": [],
+      "cluster_codes": []
+    },
+    "query": {
+      "mode": "alert_rule_evaluation",
+      "template": "",
+      "rule_keys": [],
+      "variable_keys": []
+    },
+    "transform": {
+      "mode": "stateful_threshold"
+    },
+    "sink": {
+      "kind": "database",
+      "target": "alert_events",
+      "ttl_seconds": 604800
+    },
+    "policy": {
+      "evaluate_promql_rules": true,
+      "evaluate_variable_rules": true
+    }
+  }
+}

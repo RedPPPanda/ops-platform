@@ -1,0 +1,30 @@
+{
+  "key": "critical-alerts-webhook",
+  "name": "严重告警 Webhook 通知",
+  "enabled": false,
+  "match": {
+    "severity": [
+      "critical"
+    ],
+    "status": [
+      "firing",
+      "resolved"
+    ]
+  },
+  "routes": {
+    "items": [
+      {
+        "channel_key": "ops-webhook",
+        "on": [
+          "firing",
+          "resolved"
+        ],
+        "repeat_interval_seconds": 1800,
+        "template": "[{{severity}}] {{rule_name}} {{status}}：{{message}}，集群 {{cluster}}，对象 {{hostname}}"
+      }
+    ]
+  },
+  "priority": 100,
+  "repeat_interval_seconds": 1800,
+  "description": "严重告警默认 webhook 策略。启用策略和通道后生效。"
+}

@@ -1,0 +1,153 @@
+{
+  "key": "job-analysis-default",
+  "title": "作业分析",
+  "description": "基于当前作业、历史作业和事件归档进行资源与状态分析。",
+  "default_range": "7d",
+  "cache": {
+    "enabled": true,
+    "range_ttl_seconds": {
+      "1h": 300,
+      "6h": 600,
+      "24h": 1800,
+      "7d": 3600,
+      "30d": 86400
+    }
+  },
+  "panels": [
+    {
+      "key": "current_state_distribution",
+      "title": "当前作业状态分布",
+      "description": "统计当前仍在平台视野内的活跃作业状态。",
+      "visualization": "pie",
+      "dataset": "job_current",
+      "group_by": "state",
+      "metric": "job_id",
+      "op": "count"
+    },
+    {
+      "key": "current_user_jobs",
+      "title": "当前用户作业数排行",
+      "description": "按真实 Slurm 用户统计当前活跃作业数量。",
+      "visualization": "bar",
+      "dataset": "job_current",
+      "group_by": "user",
+      "metric": "job_id",
+      "op": "count",
+      "limit": 10
+    },
+    {
+      "key": "current_user_cpu",
+      "title": "用户 CPU 使用排行",
+      "description": "按真实 Slurm 用户统计当前作业实际 CPU 使用核数合计。",
+      "visualization": "bar",
+      "dataset": "job_current",
+      "group_by": "user",
+      "metric": "cpu",
+      "op": "sum",
+      "unit": "core",
+      "limit": 10
+    },
+    {
+      "key": "current_partition_jobs",
+      "title": "当前分区作业数排行",
+      "description": "按分区统计当前活跃作业数量。",
+      "visualization": "bar",
+      "dataset": "job_current",
+      "group_by": "partition",
+      "metric": "job_id",
+      "op": "count",
+      "limit": 10
+    },
+    {
+      "key": "pending_reason_distribution",
+      "title": "排队原因分布",
+      "description": "只统计当前排队作业，按 Slurm reason 归类。",
+      "visualization": "pie",
+      "dataset": "job_current",
+      "group_by": "reason",
+      "metric": "job_id",
+      "op": "count",
+      "limit": 10,
+      "filters": {
+        "state": "PENDING"
+      }
+    },
+    {
+      "key": "pending_reason_queue_seconds",
+      "title": "排队原因平均等待时长",
+      "description": "只统计当前排队作业，按 Slurm reason 计算平均排队秒数。",
+      "visualization": "bar",
+      "dataset": "job_current",
+      "group_by": "reason",
+      "metric": "queue_seconds",
+      "op": "avg",
+      "unit": "s",
+      "limit": 10,
+      "filters": {
+        "state": "PENDING"
+      }
+    },
+    {
+      "key": "long_idle_cpu_jobs",
+      "title": "长时间低 CPU 作业",
+      "description": "只统计已运行至少 30 分钟的运行中作业，且存在连续 30 分钟以上 CPU 利用率低于 10% 的采样片段。",
+      "visualization": "table",
+      "dataset": "job_sample_window",
+      "metric_variable": "job.cpu_usage_percent",
+      "unit": "%",
+      "limit": 20,
+      "condition": "lte",
+      "threshold": 10,
+      "min_samples": 5,
+      "min_elapsed_seconds": 1800,
+      "min_sustained_seconds": 1800,
+      "range_step_seconds": {
+        "1h": 60,
+        "6h": 120,
+        "24h": 300,
+        "7d": 900,
+        "30d": 3600
+      },
+      "row_action": {
+        "type": "route",
+        "path": "/jobs",
+        "query": {
+          "cluster_id": "$cluster_id",
+          "job_id": "$label",
+          "state": "running"
+        }
+      }
+    },
+    {
+      "key": "long_overloaded_cpu_jobs",
+      "title": "长时间 CPU 超额作业",
+      "description": "只统计已运行至少 30 分钟的运行中作业，且存在连续 30 分钟以上 CPU 利用率高于 120% 的采样片段。",
+      "visualization": "table",
+      "dataset": "job_sample_window",
+      "metric_variable": "job.cpu_usage_percent",
+      "unit": "%",
+      "limit": 20,
+      "condition": "gte",
+      "threshold": 120,
+      "min_samples": 5,
+      "min_elapsed_seconds": 1800,
+      "min_sustained_seconds": 1800,
+      "range_step_seconds": {
+        "1h": 60,
+        "6h": 120,
+        "24h": 300,
+        "7d": 900,
+        "30d": 3600
+      },
+      "row_action": {
+        "type": "route",
+        "path": "/jobs",
+        "query": {
+          "cluster_id": "$cluster_id",
+          "job_id": "$label",
+          "state": "running"
+        }
+      }
+    }
+  ]
+}

@@ -58,6 +58,9 @@ export interface MonitoringTableColumn {
   format?: string
   compute?: string
   fields?: string[]
+  numerator?: string
+  denominator?: string
+  value_map?: Record<string, string>
   sortable?: boolean
   width?: number | string
   min_width?: number | string
