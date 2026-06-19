@@ -81,7 +81,7 @@
       {
         "display_type": "status",
         "key": "ib_up",
-        "query": "min (node_ext_ib_port_up{site=\"$cluster\",instance=~\"$hostname:.*\"})",
+        "query": "max (node_ext_ib_port_up{site=\"$cluster\",instance=~\"$hostname:.*\"})",
         "title": "IB 端口在线",
         "type": "status",
         "unit": ""

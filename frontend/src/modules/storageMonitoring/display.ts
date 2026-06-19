@@ -1,5 +1,5 @@
 import { safeMetricMessage } from '../../utils/displayErrors'
-import { formatBytes, formatNumber, formatPercent } from '../../utils/format'
+import { formatBytes, formatInteger, formatNumber, formatPercent } from '../../utils/format'
 import type { MonitoringTableColumn } from '../../api/metricTemplates'
 import type { StorageTableBlockRow } from './types'
 
@@ -13,6 +13,7 @@ export function formatTableCell(value: string | number | undefined, column: Moni
     if (typeof numeric !== 'number') return '-'
     return numeric > 0 ? '正常' : '异常'
   }
+  if (column.format === 'integer') return formatInteger(numberValue(value))
   if (column.format === 'number') return formatNumber(numberValue(value), 1)
   if (value === undefined || value === '') return '-'
   return String(value)

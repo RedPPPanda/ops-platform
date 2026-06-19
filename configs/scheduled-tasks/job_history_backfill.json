@@ -44,7 +44,7 @@
       "job_metrics": [
         {
           "key": "cpu",
-          "query": "sum by (job_id) (rate(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\",job_id=\"$job_id\"}[$rate_window]))"
+          "query": "sum by (job_id) (rate(node_ext_slurm_job_process_cpu_seconds_total{site=\"$cluster\",job_id=\"$job_id\"}[$rate_window]))"
         },
         {
           "key": "memory",
@@ -68,7 +68,7 @@
         },
         {
           "key": "allocated_memory",
-          "query": "sum by (job_id) (cluster_ext_slurm_job_node_memory_allocated_bytes{site=\"$cluster\",job_id=\"$job_id\"})"
+          "query": "((max by (job_id) (cluster_ext_slurm_job_memory_requested_megabytes{site=\"$cluster\",job_id=\"$job_id\"}) * 1024 * 1024) > 0) or (sum by (job_id) (cluster_ext_slurm_job_node_memory_allocated_bytes{site=\"$cluster\",job_id=\"$job_id\"}) > 0)"
         },
         {
           "key": "allocated_gpu",
@@ -90,7 +90,7 @@
       "node_metrics": [
         {
           "key": "cpu",
-          "query": "sum by (node) (label_replace(rate(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\",job_id=\"$job_id\"}[$rate_window]), \"node\", \"$1\", \"instance\", \"([^:]+).*\"))"
+          "query": "sum by (node) (label_replace(rate(node_ext_slurm_job_process_cpu_seconds_total{site=\"$cluster\",job_id=\"$job_id\"}[$rate_window]), \"node\", \"$1\", \"instance\", \"([^:]+).*\"))"
         },
         {
           "key": "memory",
@@ -110,7 +110,7 @@
         },
         {
           "key": "allocated_memory",
-          "query": "max by (node) (cluster_ext_slurm_job_node_memory_allocated_bytes{site=\"$cluster\",job_id=\"$job_id\"})"
+          "query": "(max by (node) (cluster_ext_slurm_job_node_memory_allocated_bytes{site=\"$cluster\",job_id=\"$job_id\"} > 0)) or max by (node) ((0 * cluster_ext_slurm_job_node_memory_allocated_bytes{site=\"$cluster\",job_id=\"$job_id\"}) + on(job_id) group_left() (max by (job_id) (cluster_ext_slurm_job_memory_requested_megabytes{site=\"$cluster\",job_id=\"$job_id\"}) * 1024 * 1024))"
         },
         {
           "key": "allocated_gpu",

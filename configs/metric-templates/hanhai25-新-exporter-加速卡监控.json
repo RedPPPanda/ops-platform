@@ -32,7 +32,7 @@
       },
       {
         "display_type": "line_chart",
-        "key": "gpu_memory_clock",
+        "key": "gpu_graphics_clock",
         "type": "line_chart",
         "variable_key": "gpu.cluster.memory_clock_mhz"
       },

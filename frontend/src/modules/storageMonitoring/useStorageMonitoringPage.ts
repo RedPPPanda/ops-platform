@@ -1,7 +1,14 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getClusters, type ClusterItem } from '../../api/assets'
-import { queryMonitoringInstant, queryMonitoringRange } from '../../api/monitoring'
+import {
+  getGPFSIOAttribution,
+  queryMonitoringInstant,
+  queryMonitoringRange,
+  type GPFSIOAnnotation,
+  type GPFSIOAttributionResponse,
+  type GPFSIOAttributionParams,
+} from '../../api/monitoring'
 import { getMonitoringPanelGroups, type MonitoringPanelGroup, type MonitoringTemplateBlock } from '../../api/metricTemplates'
 import { shortTrendMessage } from './display'
 import {
@@ -30,6 +37,8 @@ import type {
 const pageSize = 100
 const storageClusterStorageKey = 'ops.storage_monitoring.cluster_id'
 const storageTrendRangeStorageKey = 'ops.storage_monitoring.trend_range'
+const gpfsAttributionMetrics: GPFSIOAttributionParams['metric'][] = ['read_bps', 'write_bps', 'read_iops', 'write_iops']
+type TrendWindow = ReturnType<typeof trendWindow>
 
 export function useStorageMonitoringPage() {
   const clustersLoading = ref(false)
@@ -46,6 +55,7 @@ export function useStorageMonitoringPage() {
   const tableBlockPageSizes = ref<Record<string, number>>({})
   const tableBlockSorts = ref<Record<string, StorageTableBlockSort>>({})
   const activeTableBlockKey = ref('')
+  const gpfsAttributions = ref<Partial<Record<GPFSIOAttributionParams['metric'], GPFSIOAttributionResponse>>>({})
   let requestSeq = 0
 
   const selectedCluster = computed(() => clusters.value.find((item) => item.id === selectedClusterID.value))
@@ -67,6 +77,15 @@ export function useStorageMonitoringPage() {
         stale_ttl_seconds: block.stale_ttl_seconds,
       })),
   )
+  const gpfsAttributionEnabled = computed(() => activeLineBlocks.value.some((block) => gpfsMetricFromTrendKey(block.key)))
+  const activeGPFSAttributionMetrics = computed(() => {
+    const values = new Set<GPFSIOAttributionParams['metric']>()
+    for (const block of activeLineBlocks.value) {
+      const metric = gpfsMetricFromTrendKey(block.key)
+      if (metric) values.add(metric)
+    }
+    return gpfsAttributionMetrics.filter((metric) => values.has(metric))
+  })
   const trendLegend = computed(() => selectedCluster.value?.name || '集群')
   const storageStatus = computed(() => {
     if (!selectedClusterID.value) return { text: '未选择', type: 'info' as const }
@@ -109,6 +128,7 @@ export function useStorageMonitoringPage() {
       const response = await getMonitoringPanelGroups(clusterID)
       if (currentSeq !== requestSeq || selectedClusterID.value !== clusterID) return
       storageGroups.value = normalizeStorageGroups(response.groups || [])
+      clearGPFSAttribution()
       trendCards.value = defaultTrendCards('loading')
       await Promise.all([loadTrends(currentSeq, clusterID), loadTableBlocks(currentSeq, clusterID)])
     } catch {
@@ -157,6 +177,7 @@ export function useStorageMonitoringPage() {
       )
       if (currentSeq !== requestSeq || selectedClusterID.value !== clusterID || trendRange.value !== range) return
       trendCards.value = results
+      if (gpfsAttributionEnabled.value) loadGPFSAttributions({ start, end, step })
     } finally {
       if (currentSeq === requestSeq) trendsLoading.value = false
     }
@@ -197,12 +218,16 @@ export function useStorageMonitoringPage() {
       })
       if (currentSeq !== requestSeq || selectedClusterID.value !== clusterID) return []
       const rows = buildTableBlockRows(block, Object.fromEntries(entries))
+      const previousRows = tableBlockRows.value[block.key]
+      if (rows.length === 0 && previousRows?.length) return previousRows
       tableBlockRows.value = { ...tableBlockRows.value, [block.key]: rows }
       if (!tableBlockPages.value[block.key]) tableBlockPages.value = { ...tableBlockPages.value, [block.key]: 1 }
       return rows
     } catch {
       if (selectedClusterID.value === clusterID) {
-        tableBlockRows.value = { ...tableBlockRows.value, [block.key]: [] }
+        if (tableBlockRows.value[block.key] === undefined) {
+          tableBlockRows.value = { ...tableBlockRows.value, [block.key]: [] }
+        }
         ElMessage.error(`加载${block.title || block.key}失败`)
       }
       return []
@@ -216,7 +241,47 @@ export function useStorageMonitoringPage() {
   function handleClusterChange() {
     if (selectedClusterID.value) storeNumber(storageClusterStorageKey, selectedClusterID.value)
     resetTableBlockPagination()
+    clearGPFSAttribution()
     loadStorageData()
+  }
+
+  async function loadGPFSAttributions(window?: TrendWindow) {
+    if (!selectedClusterID.value || !gpfsAttributionEnabled.value) return
+    const clusterID = selectedClusterID.value
+    const range = trendRange.value
+    const { start, end, step } = window || trendWindow(range)
+    const metrics = [...activeGPFSAttributionMetrics.value]
+    if (!metrics.length) return
+    const entries = await runWithConcurrency(metrics, 2, async (metric) => {
+      try {
+        const response = await getGPFSIOAttribution({
+          cluster_id: clusterID,
+          metric,
+          start,
+          end,
+          step,
+          peak_limit: 8,
+          top_nodes: 5,
+        })
+        if (response.status === 'error') ElMessage.error(response.message || 'GPFS 峰值归因失败')
+        return [metric, response] as const
+      } catch {
+        if (selectedClusterID.value === clusterID) ElMessage.error('GPFS 峰值归因失败')
+        return [metric, undefined] as const
+      }
+    })
+    if (selectedClusterID.value !== clusterID || trendRange.value !== range) return
+    gpfsAttributions.value = Object.fromEntries(entries.filter((entry) => entry[1])) as Partial<Record<GPFSIOAttributionParams['metric'], GPFSIOAttributionResponse>>
+  }
+
+  function annotationsForTrendCard(card: StorageTrendCard): GPFSIOAnnotation[] {
+    const metric = gpfsMetricFromTrendKey(card.key)
+    if (!metric) return []
+    return gpfsAttributions.value[metric]?.peaks.flatMap((peak) => peak.annotations || []) || []
+  }
+
+  function clearGPFSAttribution() {
+    gpfsAttributions.value = {}
   }
 
   function normalizeStorageGroups(groups: MonitoringPanelGroup[]): StorageTrendGroup[] {
@@ -271,7 +336,7 @@ export function useStorageMonitoringPage() {
   }
 
   function tableBlockTabLabel(block: MonitoringTemplateBlock) {
-    return getTableBlockTabLabel(block, tableBlockRows.value)
+    return getTableBlockTabLabel(block, tableBlockRows.value, tableBlockLoading.value)
   }
 
   function tableBlockEmptyText(block: MonitoringTemplateBlock) {
@@ -312,6 +377,7 @@ export function useStorageMonitoringPage() {
 
   watch(trendRange, (value) => {
     if (typeof window !== 'undefined') window.localStorage.setItem(storageTrendRangeStorageKey, value)
+    clearGPFSAttribution()
   })
 
   watch(activeTableBlocks, (blocks) => {
@@ -335,10 +401,12 @@ export function useStorageMonitoringPage() {
     activeTableBlock,
     activeTableBlockKey,
     activeTableBlocks,
+    annotationsForTrendCard,
     clusters,
     clustersLoading,
     handleClusterChange,
     handleTableBlockSort,
+    loadGPFSAttributions,
     loadClusters,
     loadStorageData,
     loadTableBlock,
@@ -361,4 +429,13 @@ export function useStorageMonitoringPage() {
     trendRange,
     trendsLoading,
   }
+}
+
+function gpfsMetricFromTrendKey(key: string): GPFSIOAttributionParams['metric'] | undefined {
+  const normalized = String(key || '').toLowerCase()
+  if (normalized.includes('gpfs_read_bps')) return 'read_bps'
+  if (normalized.includes('gpfs_write_bps')) return 'write_bps'
+  if (normalized.includes('gpfs_read_iops')) return 'read_iops'
+  if (normalized.includes('gpfs_write_iops')) return 'write_iops'
+  return undefined
 }

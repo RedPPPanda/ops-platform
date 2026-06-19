@@ -77,6 +77,8 @@ export interface MonitoringTemplateBlock {
   query?: string
   node_query?: string
   row_key?: string[]
+  min_uid?: number
+  uid_field?: string
   queries?: Record<string, string | { variable_key?: string; query?: string }>
   columns?: MonitoringTableColumn[]
   height?: number | string

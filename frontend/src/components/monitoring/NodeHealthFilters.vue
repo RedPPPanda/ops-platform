@@ -7,6 +7,25 @@
       <el-option label="疑似异常" value="stale" />
       <el-option label="未知" value="unknown" />
     </el-select>
+    <el-select v-model="slurmStateModel" placeholder="Slurm 状态" clearable class="filter-select" @change="emit('filters-change')">
+      <el-option label="Slurm 正常" value="normal" />
+      <el-option label="Slurm 异常" value="issue" />
+      <el-option label="idle" value="idle" />
+      <el-option label="mixed" value="mixed" />
+      <el-option label="allocated" value="allocated" />
+      <el-option label="drain" value="drain" />
+      <el-option label="down" value="down" />
+      <el-option label="unknown" value="unknown" />
+      <el-option label="无 Slurm 数据" value="none" />
+    </el-select>
+    <el-select v-model="sortByModel" placeholder="排序" class="filter-select" @change="emit('filters-change')">
+      <el-option label="按主机名" value="hostname" />
+      <el-option label="按 Slurm 状态" value="slurm_state" />
+    </el-select>
+    <el-select v-model="sortOrderModel" placeholder="顺序" class="sort-order-select" @change="emit('filters-change')">
+      <el-option label="升序" value="asc" />
+      <el-option label="降序" value="desc" />
+    </el-select>
   </div>
   <div class="node-type-filter">
     <button
@@ -35,6 +54,9 @@ export interface NodeRoleTabView {
 const props = defineProps<{
   keyword: string
   status: string
+  slurmState: string
+  sortBy: string
+  sortOrder: string
   roles: NodeRoleTabView[]
   activeRole: string
 }>()
@@ -42,6 +64,9 @@ const props = defineProps<{
 const emit = defineEmits<{
   (event: 'update:keyword', value: string): void
   (event: 'update:status', value: string): void
+  (event: 'update:slurmState', value: string): void
+  (event: 'update:sortBy', value: string): void
+  (event: 'update:sortOrder', value: string): void
   (event: 'filters-change'): void
   (event: 'select-role', value: string): void
 }>()
@@ -53,6 +78,18 @@ const keywordModel = computed({
 const statusModel = computed({
   get: () => props.status,
   set: (value: string) => emit('update:status', value),
+})
+const slurmStateModel = computed({
+  get: () => props.slurmState,
+  set: (value: string) => emit('update:slurmState', value),
+})
+const sortByModel = computed({
+  get: () => props.sortBy,
+  set: (value: string) => emit('update:sortBy', value),
+})
+const sortOrderModel = computed({
+  get: () => props.sortOrder,
+  set: (value: string) => emit('update:sortOrder', value),
 })
 </script>
 
@@ -112,5 +149,9 @@ const statusModel = computed({
 
 .filter-select {
   width: 150px;
+}
+
+.sort-order-select {
+  width: 96px;
 }
 </style>

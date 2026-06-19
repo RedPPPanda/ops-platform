@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { login, getMe } from '../api/auth'
 import { getMyPermissions } from '../api/access'
+import { withBasePath } from '../utils/basePath'
 
 interface UserInfo {
   id: number
@@ -58,7 +59,7 @@ export const useAuthStore = defineStore('auth', {
       localStorage.removeItem('must_change_password')
       const portal = localStorage.getItem('portal') === 'admin' ? 'admin' : 'user'
       localStorage.removeItem('portal')
-      window.location.href = portal === 'admin' ? '/admin/login' : '/login'
+      window.location.href = withBasePath(portal === 'admin' ? '/admin/login' : '/login')
     },
   },
 })

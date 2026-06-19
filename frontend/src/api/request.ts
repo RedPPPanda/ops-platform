@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { withBasePath } from '../utils/basePath'
 
 const request = axios.create({
   baseURL: '',
@@ -21,7 +22,7 @@ request.interceptors.response.use(
     if (error.response?.status === 401 && !isLoginRequest) {
       const portal = localStorage.getItem('portal') === 'admin' ? 'admin' : 'user'
       localStorage.removeItem('token')
-      window.location.href = portal === 'admin' ? '/admin/login' : '/login'
+      window.location.href = withBasePath(portal === 'admin' ? '/admin/login' : '/login')
     }
     return Promise.reject(error)
   },

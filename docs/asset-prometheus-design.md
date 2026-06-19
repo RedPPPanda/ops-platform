@@ -307,10 +307,10 @@ Redis 缓存适合做前端可视化观测，但不建议做成可随意编辑�
 用户登录、长期未登录、账号锁定和僵尸进程不适合由平台主动登录节点获取。推荐在登录节点通过 `node_exporter` textfile collector 暴露只读指标：
 
 ```text
-hpc_user_login_session_active{cluster="hanhai20",node="login01",user="alice"} 1
-hpc_user_last_login_timestamp_seconds{cluster="hanhai20",user="alice"} 1716000000
-hpc_user_zombie_processes{cluster="hanhai20",node="login01",user="alice"} 0
-hpc_user_account_locked{cluster="hanhai20",user="alice"} 0
+hpc_user_login_session_active{cluster="hanhai22",node="login01",user="alice"} 1
+hpc_user_last_login_timestamp_seconds{cluster="hanhai22",user="alice"} 1716000000
+hpc_user_zombie_processes{cluster="hanhai22",node="login01",user="alice"} 0
+hpc_user_account_locked{cluster="hanhai22",user="alice"} 0
 ```
 
 脚本规范：

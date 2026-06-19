@@ -75,6 +75,49 @@ export function formatNodeTableMetricValue(item: NodeTableMetricValue | undefine
   return `${formatted}${column.unit || ''}`
 }
 
+export function slurmStateHealth(item: NodeTableMetricValue | undefined) {
+  const states = slurmStates(item)
+  if (!states.length) return ''
+  if (states.some((state) => slurmDangerStates.has(state))) return 'danger'
+  if (states.some((state) => slurmWarningStates.has(state) || !slurmNormalStates.has(state))) return 'warning'
+  return 'success'
+}
+
+export function slurmStateIssueLabel(item: NodeTableMetricValue | undefined) {
+  const health = slurmStateHealth(item)
+  if (health === 'danger' || health === 'warning') return 'Slurm 异常'
+  return ''
+}
+
+export function slurmStateTooltip(item: NodeTableMetricValue | undefined) {
+  const label = slurmStateIssueLabel(item)
+  if (!label) return ''
+  const states = slurmStates(item)
+  return states.length ? `${label}：${states.join(', ')}` : label
+}
+
+export function slurmStateText(item: NodeTableMetricValue | undefined) {
+  return String(item?.text || '').trim()
+}
+
+export function slurmStateMatchesFilter(item: NodeTableMetricValue | undefined, filter: string) {
+  filter = filter.trim().toLowerCase()
+  if (!filter) return true
+  const states = slurmStates(item)
+  if (filter === 'normal') return states.length > 0 && slurmStateHealth(item) === 'success'
+  if (filter === 'issue') return slurmStateHealth(item) === 'warning' || slurmStateHealth(item) === 'danger'
+  if (filter === 'none') return states.length === 0
+  return states.includes(filter)
+}
+
+export function slurmStateSortRank(item: NodeTableMetricValue | undefined) {
+  const health = slurmStateHealth(item)
+  if (health === 'danger') return 0
+  if (health === 'warning') return 1
+  if (health === 'success') return 2
+  return 3
+}
+
 export function parseNodeRunningJobs(item: NodeTableMetricValue | undefined): NodeRunningJob[] {
   const raw = item?.message || item?.text || ''
   if (!raw || raw === '-') return []
@@ -226,6 +269,52 @@ function fallbackNodeMetricOrder(key: string) {
     pcie_errors: 620,
   }
   return orders[key] || 1000
+}
+
+const slurmNormalStates = new Set([
+  'alloc',
+  'allocated',
+  'comp',
+  'completing',
+  'idle',
+  'mix',
+  'mixed',
+  'planned',
+])
+
+const slurmWarningStates = new Set([
+  'drain',
+  'draining',
+  'maint',
+  'maintenance',
+  'planned_down',
+  'power_down',
+  'powering_down',
+  'power_up',
+  'powering_up',
+  'reboot',
+  'reserved',
+  'resv',
+  'unk',
+  'unknown',
+])
+
+const slurmDangerStates = new Set([
+  'down',
+  'fail',
+  'failing',
+  'no_respond',
+  'not_responding',
+  'not responding',
+])
+
+function slurmStates(item: NodeTableMetricValue | undefined) {
+  const raw = String(item?.text || '').trim()
+  if (!raw || raw === '-') return []
+  return raw
+    .split(',')
+    .map((state) => state.trim().toLowerCase().replaceAll('-', '_'))
+    .filter(Boolean)
 }
 
 function isStatusColumn(column: NodeTableMetricColumn) {

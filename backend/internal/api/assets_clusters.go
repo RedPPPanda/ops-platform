@@ -113,7 +113,12 @@ func ListClusterNodes(c *gin.Context) {
 	nodes = filterLiveClusterNodes(nodes, c.Query("status"))
 	roleCounts := roleCountsFromNodes(nodes)
 	nodes = filterClusterNodesByRole(nodes, c.Query("role"))
-	sortClusterNodes(nodes, c)
+	slurmStates := map[string]string{}
+	if strings.TrimSpace(c.Query("slurm_state")) != "" || strings.TrimSpace(c.Query("sort_by")) == "slurm_state" {
+		slurmStates = clusterNodeSlurmStates(c.Request.Context(), cluster, nodes)
+		nodes = filterClusterNodesBySlurmState(nodes, slurmStates, c.Query("slurm_state"))
+	}
+	sortClusterNodes(nodes, c, slurmStates)
 	total := int64(len(nodes))
 	start := (page - 1) * pageSize
 	if start > len(nodes) {
@@ -233,7 +238,7 @@ func filterLiveClusterNodes(nodes []models.Node, status string) []models.Node {
 	return filtered
 }
 
-func sortClusterNodes(nodes []models.Node, c *gin.Context) {
+func sortClusterNodes(nodes []models.Node, c *gin.Context, slurmStates map[string]string) {
 	desc := strings.EqualFold(c.Query("sort_order"), "desc") || strings.EqualFold(c.Query("sort_order"), "descending")
 	sortBy := strings.TrimSpace(c.Query("sort_by"))
 	sort.SliceStable(nodes, func(i, j int) bool {
@@ -246,6 +251,11 @@ func sortClusterNodes(nodes []models.Node, c *gin.Context) {
 			compare = strings.Compare(left.Status, right.Status)
 		case "last_observed_at":
 			compare = compareNodeObservedAt(left.LastObservedAt, right.LastObservedAt)
+		case "slurm_state":
+			compare = slurmStateSortRank(slurmStates[left.Hostname]) - slurmStateSortRank(slurmStates[right.Hostname])
+			if compare == 0 {
+				compare = strings.Compare(slurmStates[left.Hostname], slurmStates[right.Hostname])
+			}
 		default:
 			compare = strings.Compare(left.Hostname, right.Hostname)
 		}

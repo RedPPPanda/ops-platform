@@ -89,3 +89,23 @@ func configFileNameForKey(key string) string {
 	key = strings.ReplaceAll(key, string(filepath.Separator), "-")
 	return key + ".json"
 }
+
+func resolveConfigEnvString(value string) string {
+	value = strings.TrimSpace(value)
+	if !strings.HasPrefix(value, "${") || !strings.HasSuffix(value, "}") {
+		return value
+	}
+	expression := strings.TrimSuffix(strings.TrimPrefix(value, "${"), "}")
+	parts := strings.SplitN(expression, ":", 2)
+	envKey := strings.TrimSpace(parts[0])
+	if envKey == "" {
+		return value
+	}
+	if envValue := os.Getenv(envKey); envValue != "" {
+		return envValue
+	}
+	if len(parts) == 2 {
+		return parts[1]
+	}
+	return ""
+}

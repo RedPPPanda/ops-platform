@@ -40,7 +40,7 @@ export function useJobMonitoringPage() {
   const response = ref<JobMonitoringResponse | null>(null)
   const selectedRecord = ref<JobMonitoringRecord | null>(null)
   const recordDetailVisible = ref(false)
-  const recordDetailTab = ref('variables')
+  const recordDetailTab = ref('trends')
   const detailTrendLoading = ref(false)
   const detailTrendMessage = ref('')
   const detailTrendSamples = ref<JobArchiveSample[]>([])
@@ -151,11 +151,12 @@ export function useJobMonitoringPage() {
 
   function openRecordDetail(row: JobMonitoringRecord) {
     selectedRecord.value = row
-    recordDetailTab.value = 'variables'
+    recordDetailTab.value = 'trends'
     detailTrendSamples.value = []
     detailTrendMessage.value = ''
     detailTrendLoading.value = false
     recordDetailVisible.value = true
+    loadRecordTrendSamples(row)
   }
 
   async function loadRecordTrendSamples(row: JobMonitoringRecord) {

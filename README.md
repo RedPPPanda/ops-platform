@@ -6,6 +6,8 @@
 
 > 开发总原则见 [DEVELOPMENT_PRINCIPLES.md](DEVELOPMENT_PRINCIPLES.md)：框架提供机制，业务内容由配置装配，尽可能减少硬编码。
 
+> 部署机更新流程和 `/ops/` 前缀注意事项见 [docs/deployment-ops.md](docs/deployment-ops.md)。生产前端必须使用 `VITE_BASE=/ops/` 构建，否则 `9094/ops/*` 入口会加载到错误的 `/assets/*` 路径。
+
 ---
 
 # 0. 当前工程状态
@@ -83,14 +85,14 @@
 - 作业监控：
   - 支持基于 `cluster_ext_slurm_*`、`node_ext_slurm_*` 和 `hpc_job_*` Prometheus 指标展示当前 Job 级 CPU、内存、IO 读写和进程数
   - 运行 Job 优先按 Slurm Job 信息指标的 `job_id` 去重，节点侧指标用于补充实际进程、节点、程序和资源消耗
-  - 实际 CPU 使用按 `rate(node_ext_slurm_job_cpu_seconds_total[5m])` 或 `rate(hpc_job_cpu_seconds_total[5m])` 计算，可理解为 CPU 使用核数；作业内存优先使用 `node_ext_slurm_job_cgroup_memory_current_bytes`，缺失时回退到 RSS 汇总
+  - 实际 CPU 使用按进程级 `rate(node_ext_slurm_job_process_cpu_seconds_total[5m])` 计算，可理解为 CPU 使用核数；作业内存优先使用 `node_ext_slurm_job_cgroup_memory_current_bytes`，缺失时回退到 RSS 汇总
   - 申请 CPU、内存和 GPU 只使用 Job 级 Slurm 申请量指标，不再使用用户平均值估算
   - 内存申请量缺失时显示为未设置，不计算内存申请使用率
   - 支持 Job GPU 申请数、GPU 利用率、GPU 显存、GPU 进程和 GPU UUID 展示，GPU 数据来自 `node_ext_slurm_job_gpu_*`、`node_ext_gpu_utilization_ratio` 与 `node_ext_gpu_process_memory_used_bytes`
   - 支持集群、用户、节点筛选和 CPU/内存/IO/GPU TOP5，并按 `job_panel.config.job_monitoring` 阈值标记疑似闲置/超额运行 Job；默认实际 CPU 低于申请核数 10% 标记为疑似闲置，超过 120% 标记为疑似超额
   - 监控模板页提供“作业监控配置”，可维护作业健康阈值、是否显示内存未限制、作业明细列显示与列名
   - 作业明细使用后端全量排序和分页，长节点列表、程序、节点类型、GPU 标识会在表格内截断并通过悬浮提示查看完整值
-  - 当前已验证瀚海22，瀚海20/25 未采集 `hpc_job_*` 时显示为空数据
+  - 当前已验证瀚海22，瀚海25 未采集 `hpc_job_*` 时显示为空数据
 - 仪表盘：
   - 读取真实集群数、节点数和节点状态分布
   - 不再展示人工登记的 CPU / 内存 / GPU 容量
@@ -154,7 +156,6 @@ pnpm dev
 - 监控模板负责可复用展示配置，集群监控、节点健康、节点详情和 GPFS 表格都应优先读取模板绑定。
 - 多集群汇总 Prometheus 场景下，一个数据源可以绑定多个集群。
 - 当前开发环境已验证汇总 Prometheus：
-  - `hanhai20`
   - `hanhai22`
   - `hanhai25`
 - 节点发现会把同一主机的多个 exporter 聚合为一个节点，避免重复资产。
@@ -174,10 +175,10 @@ pnpm dev
 用户登录和账号状态不建议由平台登录节点执行命令获取。推荐在登录节点使用 `node_exporter` textfile collector 暴露只读指标，再由 Prometheus 汇总：
 
 ```text
-hpc_user_login_session_active{cluster="hanhai20",node="login01",user="alice"} 1
-hpc_user_last_login_timestamp_seconds{cluster="hanhai20",user="alice"} 1716000000
-hpc_user_zombie_processes{cluster="hanhai20",node="login01",user="alice"} 0
-hpc_user_account_locked{cluster="hanhai20",user="alice"} 0
+hpc_user_login_session_active{cluster="hanhai22",node="login01",user="alice"} 1
+hpc_user_last_login_timestamp_seconds{cluster="hanhai22",user="alice"} 1716000000
+hpc_user_zombie_processes{cluster="hanhai22",node="login01",user="alice"} 0
+hpc_user_account_locked{cluster="hanhai22",user="alice"} 0
 ```
 
 采集脚本建议 5 到 15 分钟执行一次，写入临时文件后原子替换 `.prom` 文件。平台只查询 Prometheus，不直接登录节点。

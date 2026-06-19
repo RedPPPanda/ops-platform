@@ -135,6 +135,11 @@ func parseDataSourceConfigFile(data []byte) ([]dataSourceConfigItem, error) {
 }
 
 func upsertDataSourceConfigProjection(item dataSourceConfigItem) error {
+	item.URL = resolveConfigEnvString(item.URL)
+	item.Username = resolveConfigEnvString(item.Username)
+	item.Password = resolveConfigEnvString(item.Password)
+	item.Token = resolveConfigEnvString(item.Token)
+
 	clusterIDs, err := dataSourceClusterIDsFromCodes(item.ClusterCodes)
 	if err != nil {
 		return err

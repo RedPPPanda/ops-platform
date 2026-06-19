@@ -1,0 +1,1679 @@
+<template>
+  <div class="page">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">作业监控</h1>
+        <p class="page-subtitle">基于 Slurm 与节点侧 Job 指标展示当前作业资源占用</p>
+      </div>
+      <el-space>
+        <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
+      </el-space>
+    </div>
+
+    <section class="panel filter-panel">
+      <div class="job-toolbar">
+        <el-select v-model="clusterID" placeholder="选择集群" class="cluster-select" filterable>
+          <el-option v-for="cluster in clusters" :key="cluster.id" :label="cluster.name" :value="cluster.id">
+            <span>{{ cluster.name }}</span>
+            <span class="option-code">{{ cluster.code }}</span>
+          </el-option>
+        </el-select>
+        <el-input v-model="jobID" placeholder="Job ID" clearable class="filter-input" />
+        <el-input v-model="user" placeholder="用户" clearable class="filter-input" />
+        <el-input v-model="node" placeholder="节点" clearable class="filter-input" />
+        <el-select v-model="sortBy" placeholder="排序" class="filter-select" @change="handleSortByChange">
+          <el-option v-for="item in sortOptions" :key="item.value" :label="item.label" :value="item.value" />
+        </el-select>
+      </div>
+    </section>
+
+    <section class="job-overview">
+      <div class="summary-panel">
+        <el-alert
+          v-if="response?.message"
+          :title="response.message"
+          type="info"
+          show-icon
+          :closable="false"
+          class="message-alert"
+        />
+
+        <div class="summary-grid">
+          <div v-for="block in summaryBlocks" :key="block.key" class="summary-item" :class="block.emphasis">
+            <span>{{ block.title || block.target }}</span>
+            <strong>{{ formatConfiguredValue(summaryValue(block.target), block.formatter, block.unit) }}</strong>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="topBlocks.length" class="ranking-panel">
+        <el-tabs v-model="rankingTab" class="ranking-tabs">
+          <el-tab-pane v-for="block in topBlocks" :key="block.key" :label="block.title || block.key" :name="block.key" />
+        </el-tabs>
+        <el-table :data="rankingRows" size="small" border class="ranking-table">
+          <el-table-column label="Job ID" min-width="110" sortable :sort-method="rankingTextSortMethod('job_id')">
+            <template #default="{ row }">{{ recordValue(row, 'job_id') || row.id }}</template>
+          </el-table-column>
+          <el-table-column label="用户" min-width="110" show-overflow-tooltip sortable :sort-method="rankingTextSortMethod('user')">
+            <template #default="{ row }">{{ recordValue(row, 'user') || '-' }}</template>
+          </el-table-column>
+          <el-table-column :label="topMetricTitle(activeTopBlock)" min-width="120" sortable :sort-method="rankingSortMethod">
+            <template #default="{ row }">{{ rankingMetricValue(row, activeTopBlock) }}</template>
+          </el-table-column>
+        </el-table>
+      </div>
+    </section>
+
+    <section class="panel detail-panel">
+      <div class="table-header">
+        <div>
+          <div class="section-title">作业明细</div>
+          <div class="section-meta">共 {{ response?.total || 0 }} 条，当前 {{ currentRecordCount }} 条</div>
+        </div>
+        <div class="table-actions">
+          <el-segmented v-model="stateFilter" :options="jobStateFilterOptions" size="small" />
+        </div>
+      </div>
+      <div class="panel-body">
+        <el-table :data="jobRecords" v-loading="loading" border class="job-table" size="small" row-key="id" @sort-change="handleJobTableSort">
+          <el-table-column type="expand" width="42">
+            <template #default="{ row }">
+              <JobNodeContext :cluster-id="clusterID" :record="row" />
+            </template>
+          </el-table-column>
+          <el-table-column
+            v-for="column in jobTableColumns"
+            :key="column.key"
+            :prop="jobColumnProp(column)"
+            :label="jobColumnLabel(column)"
+            :min-width="jobColumnMinWidth(column)"
+            :width="jobColumnWidth(column)"
+            :fixed="jobColumnFixed(column)"
+            :sortable="jobColumnSortable(column)"
+            :sort-method="jobColumnSortMethod(column)"
+          >
+            <template #default="{ row }">
+              <el-tooltip :content="columnTooltip(column.key, row, jobColumnFallbackTooltip(column, row))" placement="top" :disabled="!shouldShowColumnTooltip(column, row)">
+                <el-tag v-if="column.key === 'health'" size="small" :type="healthTagType(jobStatus(row))">{{ healthText(jobStatus(row)) }}</el-tag>
+                <el-tag v-else-if="column.key === 'state'" size="small" :type="stateTagType(recordString(row, 'state'))">{{ stateText(recordString(row, 'state')) }}</el-tag>
+                <span v-else class="list-value">{{ formatJobCell(row, column) }}</span>
+              </el-tooltip>
+            </template>
+          </el-table-column>
+          <el-table-column label="" width="56" fixed="right" align="center">
+            <template #default="{ row }">
+              <el-tooltip content="查看详情" placement="top">
+                <el-button :icon="View" circle text size="small" @click="openRecordDetail(row)" />
+              </el-tooltip>
+            </template>
+          </el-table-column>
+        </el-table>
+        <div class="pagination">
+          <el-pagination
+            background
+            layout="total, sizes, prev, pager, next"
+            :total="response?.total || 0"
+            :page-sizes="[20, 50, 100, 200]"
+            v-model:current-page="jobPage"
+            v-model:page-size="jobPageSize"
+            @current-change="handleJobPageChange"
+            @size-change="handleJobPageSizeChange"
+          />
+        </div>
+        <div class="meta-line">
+          <span>来源：{{ response?.source || '-' }}</span>
+          <span>窗口：{{ response?.rate_window || '5m' }}</span>
+          <span>{{ response?.cache_hit ? '缓存命中' : '实时查询' }}</span>
+          <span>观测时间：{{ formatTime(response?.observed_at) }}</span>
+        </div>
+      </div>
+    </section>
+
+    <el-drawer v-model="recordDetailVisible" size="960px" class="job-detail-drawer" destroy-on-close>
+      <template #header>
+        <div class="drawer-title">
+          <span>作业详情</span>
+          <strong>{{ selectedRecord?.id || '-' }}</strong>
+        </div>
+      </template>
+
+      <div v-if="selectedRecord" class="job-record-detail">
+        <section class="detail-status-strip">
+          <div class="detail-status-primary">
+            <span>健康状态</span>
+            <el-tag size="large" :type="healthTagType(jobStatus(selectedRecord))">{{ healthText(jobStatus(selectedRecord)) }}</el-tag>
+          </div>
+          <div class="detail-status-meta">
+            <div class="detail-status-pills">
+              <span class="detail-status-item">
+                <small>运行状态</small>
+                <el-tag size="small" :type="stateTagType(recordString(selectedRecord, 'state'))">{{ stateText(recordString(selectedRecord, 'state')) }}</el-tag>
+              </span>
+              <span class="detail-status-item">
+                <small>记录类型</small>
+                <el-tag size="small" :type="recordTypeTagType(recordString(selectedRecord, 'record_type'))" effect="plain">{{ recordTypeText(selectedRecord) }}</el-tag>
+              </span>
+              <span class="detail-status-item detail-status-time">
+                <small>观测时间</small>
+                <strong>{{ formatTime(selectedRecord.observed_at) }}</strong>
+              </span>
+            </div>
+            <div class="detail-status-reason">
+              <span>{{ detailReasonTitle(selectedRecord) }}</span>
+              <strong>{{ detailReasonValue(selectedRecord) }}</strong>
+            </div>
+          </div>
+        </section>
+
+        <el-alert
+          v-if="recordString(selectedRecord, 'record_note')"
+          type="info"
+          show-icon
+          :closable="false"
+          :title="recordString(selectedRecord, 'record_note')"
+        />
+
+        <div v-if="executionInfoRows.length" class="execution-info">
+          <div v-for="row in executionInfoRows" :key="row.key" class="execution-info-item">
+            <span>{{ row.label }}</span>
+            <strong>{{ row.display }}</strong>
+          </div>
+        </div>
+
+        <div class="job-detail-groups">
+          <section v-for="group in jobDetailGroups" :key="group.key" class="job-detail-group">
+            <div class="job-detail-group__title">{{ group.title }}</div>
+            <div class="job-detail-group__grid">
+              <div v-for="item in group.items" :key="item.key" class="job-detail-field-card">
+                <span>{{ item.label }}</span>
+                <strong>{{ item.display }}</strong>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <el-tabs v-model="recordDetailTab" class="detail-tabs">
+          <el-tab-pane label="资源趋势" name="trends">
+            <div v-loading="detailTrendLoading" class="job-detail-trends">
+              <el-empty
+                v-if="!detailTrendLoading && detailTrendSamples.length === 0"
+                :description="detailTrendMessage || '暂无历史采样数据'"
+              />
+              <div v-else class="job-detail-trend-grid">
+                <JobArchiveTrendChart title="CPU" unit="cores" :points="detailTrendSamples" :fields="[{ key: 'cpu', label: '实际 CPU' }, { key: 'allocated_cpu', label: '申请 CPU', nullIfZero: true, connectNulls: true }]" />
+                <JobArchiveTrendChart title="内存" unit="bytes" :points="detailTrendSamples" :fields="[{ key: 'memory', label: '实际内存' }, { key: 'allocated_memory', label: '申请内存', nullIfZero: true, connectNulls: true }]" />
+                <JobArchiveTrendChart title="IO" unit="B/s" :points="detailTrendSamples" :fields="[{ key: 'read_bps', label: '读取' }, { key: 'write_bps', label: '写入' }]" />
+                <JobArchiveTrendChart title="GPU 利用率" unit="%" :points="detailTrendSamples" :fields="[{ key: 'gpu_usage_percent', label: '任务 GPU 利用率', connectNulls: true }]" />
+                <JobArchiveTrendChart title="GPU 占用" unit="count" :points="detailTrendSamples" :fields="[{ key: 'allocated_gpu', label: '申请 GPU', nullIfZero: true, connectNulls: true }, { key: 'gpu_processes', label: 'GPU 进程', connectNulls: true }]" />
+                <JobArchiveTrendChart title="GPU 显存" unit="bytes" :points="detailTrendSamples" :fields="[{ key: 'gpu_memory', label: '任务显存', connectNulls: true }]" />
+              </div>
+            </div>
+          </el-tab-pane>
+          <el-tab-pane label="变量" name="variables">
+            <el-table :data="detailVariableRows" size="small" border class="detail-kv-table">
+              <el-table-column prop="key" label="变量" min-width="220" show-overflow-tooltip />
+              <el-table-column label="值" min-width="260">
+                <template #default="{ row }">
+                  <span class="detail-value">{{ row.display }}</span>
+                </template>
+              </el-table-column>
+            </el-table>
+          </el-tab-pane>
+          <el-tab-pane label="标签" name="labels">
+            <el-table :data="detailLabelRows" size="small" border class="detail-kv-table">
+              <el-table-column prop="key" label="标签" min-width="180" show-overflow-tooltip />
+              <el-table-column label="值" min-width="260">
+                <template #default="{ row }">
+                  <span class="detail-value">{{ row.display }}</span>
+                </template>
+              </el-table-column>
+            </el-table>
+          </el-tab-pane>
+          <el-tab-pane label="兼容字段" name="fields">
+            <el-table :data="detailFieldRows" size="small" border class="detail-kv-table">
+              <el-table-column prop="key" label="字段" min-width="180" show-overflow-tooltip />
+              <el-table-column label="值" min-width="260">
+                <template #default="{ row }">
+                  <span class="detail-value">{{ row.display }}</span>
+                </template>
+              </el-table-column>
+            </el-table>
+          </el-tab-pane>
+          <el-tab-pane label="原始 JSON" name="json">
+            <pre class="detail-json">{{ selectedRecordJSON }}</pre>
+          </el-tab-pane>
+        </el-tabs>
+      </div>
+    </el-drawer>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { Refresh, View } from '@element-plus/icons-vue'
+import { useRoute } from 'vue-router'
+import { getClusters, type ClusterItem } from '../api/assets'
+import { getJobArchiveSamples, type JobArchiveSample } from '../api/jobArchive'
+import { getJobMonitoring, type JobMonitoringColumn, type JobMonitoringRecord, type JobMonitoringResponse, type JobMonitoringTopConfig } from '../api/jobs'
+import JobArchiveTrendChart from '../components/jobArchive/JobArchiveTrendChart.vue'
+import JobNodeContext from '../components/jobMonitoring/JobNodeContext.vue'
+import {
+  formatBytes,
+  formatCores,
+  formatDurationSeconds,
+  formatInteger,
+  formatOptionalBytes,
+  formatOptionalCores,
+  formatOptionalGPUCount,
+  formatPercent,
+  formatRate,
+  isFiniteNumber,
+} from '../utils/format'
+
+const loading = ref(false)
+const jobsClusterStorageKey = 'ops.jobs.cluster_id'
+const jobsPageStorageKey = 'ops.jobs.page'
+const jobsPageSizeStorageKey = 'ops.jobs.page_size'
+const jobsSortByStorageKey = 'ops.jobs.sort_by'
+const jobsSortOrderStorageKey = 'ops.jobs.sort_order'
+const jobsStateStorageKey = 'ops.jobs.state'
+const clusters = ref<ClusterItem[]>([])
+const clusterID = ref<number>()
+const jobID = ref('')
+const user = ref('')
+const node = ref('')
+const stateFilter = ref(storedString(jobsStateStorageKey, ''))
+if (stateFilter.value === 'failed') stateFilter.value = 'attention'
+const sortBy = ref(storedString(jobsSortByStorageKey, 'cpu'))
+const sortOrder = ref<'asc' | 'desc'>(storedString(jobsSortOrderStorageKey, 'desc') === 'asc' ? 'asc' : 'desc')
+const showGPUUUID = ref(false)
+const rankingTab = ref('')
+const response = ref<JobMonitoringResponse | null>(null)
+const selectedRecord = ref<JobMonitoringRecord | null>(null)
+const recordDetailVisible = ref(false)
+const recordDetailTab = ref('trends')
+const detailTrendLoading = ref(false)
+const detailTrendMessage = ref('')
+const detailTrendSamples = ref<JobArchiveSample[]>([])
+const jobPage = ref(storedNumber(jobsPageStorageKey) || 1)
+const jobPageSize = ref(normalizedJobPageSize(storedNumber(jobsPageSizeStorageKey)))
+const route = useRoute()
+const jobStateFilterOptions = [
+  { label: '全部', value: '' },
+  { label: '运行中', value: 'running' },
+  { label: '排队中', value: 'pending' },
+  { label: '疑似异常', value: 'attention' },
+]
+let initialized = false
+const serverSortableJobFields = new Set([
+  'cpu',
+  'allocated_cpu',
+  'cpu_usage_percent',
+  'memory',
+  'allocated_memory',
+  'read_bps',
+  'write_bps',
+  'processes',
+  'allocated_gpu',
+  'gpu_usage_percent',
+  'gpu_memory',
+  'gpu_processes',
+  'submit_time',
+  'start_time',
+  'elapsed_seconds',
+  'queue_seconds',
+  'time_left_seconds',
+])
+const hiddenJobTableColumnKeys = new Set([
+  'roles',
+  'programs',
+  'partition',
+  'submit_time',
+  'start_time',
+  'time_left_seconds',
+  'allocation_accuracy',
+  'allocation_help',
+  'gpu_identity',
+  'observed_at',
+])
+const hiddenJobTableVariableKeys = new Set(['job.roles', 'job.programs', 'job.partition', 'job.allocation_help'])
+const jobTableColumnOrders: Record<string, number> = {
+  job_id: 10,
+  user: 20,
+  job_name: 30,
+  state: 40,
+  health: 50,
+  reason: 60,
+  nodes: 70,
+  elapsed_seconds: 80,
+  queue_seconds: 90,
+  allocated_cpu: 100,
+  cpu: 110,
+  cpu_usage_percent: 120,
+  allocated_memory: 130,
+  memory: 140,
+  allocated_gpu: 150,
+  gpu_usage_percent: 160,
+  gpu_memory: 170,
+  read_bps: 180,
+  write_bps: 190,
+  processes: 200,
+  gpu_processes: 210,
+}
+
+const jobConfig = computed(() => response.value?.config || {
+  idle_cpu_usage_percent: 10,
+  overloaded_cpu_usage_percent: 120,
+  show_unbounded_memory: false,
+  columns: [],
+  queries: [],
+  derived_fields: [],
+  summary_configs: [],
+  top_configs: [],
+  sort_options: [],
+  health_labels: [],
+  allocation_accuracy_labels: [],
+  valid_job_states: [],
+})
+const sortOptions = computed(() => jobConfig.value.sort_options || [])
+const jobColumnMap = computed(() => {
+  const entries = (jobConfig.value.columns || []).map((item) => [item.key, item])
+  return Object.fromEntries(entries)
+})
+const jobTableColumns = computed(() => (jobConfig.value.columns || [])
+  .filter((item) => item.enabled !== false)
+  .filter((item) => !hiddenJobTableColumnKeys.has(item.key) && !hiddenJobTableVariableKeys.has(item.variable_key || ''))
+  .sort((left, right) => jobTableColumnOrder(left) - jobTableColumnOrder(right))
+)
+const summaryBlocks = computed(() => (jobConfig.value.summary_configs || [])
+  .filter((item) => item.enabled !== false)
+  .filter((item) => !['total_gpu_memory', 'total_memory'].includes(item.target))
+  .filter((item) => !['job.summary.total_gpu_memory', 'job.summary.total_memory'].includes(item.key))
+  .filter((item) => item.target !== 'unbounded_memory_jobs' || jobConfig.value.show_unbounded_memory)
+)
+const topBlocks = computed(() => (jobConfig.value.top_configs || []).filter((item) => item.enabled !== false))
+const activeTopBlock = computed(() => topBlocks.value.find((item) => item.key === rankingTab.value) || topBlocks.value[0])
+const jobRecords = computed(() => response.value?.records || [])
+const currentRecordCount = computed(() => jobRecords.value.length)
+const detailVariableRows = computed(() => detailRows(selectedRecord.value?.values, (key) => key.startsWith('job.')))
+const detailFieldRows = computed(() => detailRows(selectedRecord.value?.values, (key) => !key.startsWith('job.')))
+const detailLabelRows = computed(() => detailRows(selectedRecord.value?.labels))
+const selectedRecordJSON = computed(() => JSON.stringify(selectedRecord.value, null, 2))
+const executionInfoRows = computed(() => {
+  const record = selectedRecord.value
+  return [
+    { key: 'job.workdir', label: '执行目录', candidates: ['job.workdir', 'workdir', 'WorkDir'] },
+    { key: 'job.command', label: '执行命令', candidates: ['job.command', 'command', 'Command'] },
+    { key: 'job.stdout', label: '标准输出', candidates: ['job.stdout', 'stdout', 'StdOut'] },
+    { key: 'job.stderr', label: '标准错误', candidates: ['job.stderr', 'stderr', 'StdErr'] },
+    { key: 'job.account', label: '账户', candidates: ['job.account', 'account', 'Account'] },
+  ]
+    .map((item) => ({
+      key: item.key,
+      label: item.label,
+      value: firstRecordDetailValue(record, item.candidates),
+      display: formatDetailValue(firstRecordDetailValue(record, item.candidates)),
+    }))
+    .filter((item) => item.value !== undefined && item.value !== null && item.display !== '-')
+})
+const jobDetailGroups = computed(() => buildJobDetailGroups(selectedRecord.value))
+
+const rankingRows = computed(() => {
+  const block = activeTopBlock.value
+  if (!block) return []
+  return response.value?.top_results?.[block.key] || []
+})
+
+async function loadClusters() {
+  const result = await getClusters({ page: 1, page_size: 100 })
+  clusters.value = result.items
+  applyRouteJobFilters()
+  if (!clusterID.value) {
+    const storedClusterID = storedNumber(jobsClusterStorageKey)
+    const storedCluster = result.items.find((item) => item.id === storedClusterID)
+    const defaultCluster = result.items[0]
+    clusterID.value = storedCluster?.id || defaultCluster?.id
+    if (clusterID.value) storeNumber(jobsClusterStorageKey, clusterID.value)
+  }
+}
+
+function routeQueryString(key: string) {
+  const value = route.query[key]
+  if (Array.isArray(value)) return value[0] || ''
+  return value ? String(value) : ''
+}
+
+function applyRouteJobFilters() {
+  const queryClusterID = Number(routeQueryString('cluster_id'))
+  if (Number.isFinite(queryClusterID) && queryClusterID > 0) {
+    if (!clusters.value.length || clusters.value.some((item) => item.id === queryClusterID)) {
+      clusterID.value = queryClusterID
+      storeNumber(jobsClusterStorageKey, queryClusterID)
+    }
+  }
+  const queryUser = routeQueryString('user').trim()
+  if (queryUser) user.value = queryUser
+  const queryJobID = routeQueryString('job_id').trim()
+  if (queryJobID) jobID.value = queryJobID
+  const queryNode = routeQueryString('node').trim()
+  if (queryNode) node.value = queryNode
+  const queryState = routeQueryString('state').trim()
+  if (queryState) {
+    stateFilter.value = queryState
+    storeString(jobsStateStorageKey, queryState)
+  }
+  if (queryUser || queryJobID || queryNode || queryState || queryClusterID) {
+    jobPage.value = 1
+    storeNumber(jobsPageStorageKey, jobPage.value)
+  }
+}
+
+async function loadData() {
+  if (!clusterID.value) return
+  loading.value = true
+  try {
+    response.value = await getJobMonitoring({
+      cluster_id: clusterID.value,
+      job_id: jobID.value || undefined,
+      user: user.value || undefined,
+      node: node.value || undefined,
+      state: stateFilter.value || undefined,
+      sort: sortBy.value,
+      sort_order: sortOrder.value,
+      page: jobPage.value,
+      page_size: jobPageSize.value,
+    })
+    syncRankingTab()
+  } catch (error) {
+    ElMessage.error('加载作业监控失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+function syncRankingTab() {
+  const blocks = (response.value?.config.top_configs || []).filter((item) => item.enabled !== false)
+  if (!blocks.some((item) => item.key === rankingTab.value)) {
+    rankingTab.value = blocks[0]?.key || ''
+  }
+}
+
+function handleJobPageSizeChange() {
+  jobPage.value = 1
+  storeNumber(jobsPageStorageKey, jobPage.value)
+  storeNumber(jobsPageSizeStorageKey, jobPageSize.value)
+  loadData()
+}
+
+function handleJobPageChange() {
+  storeNumber(jobsPageStorageKey, jobPage.value)
+  loadData()
+}
+
+function handleSortByChange() {
+  sortOrder.value = 'desc'
+}
+
+function handleJobTableSort(event: { prop?: string; order?: 'ascending' | 'descending' | null }) {
+  const nextSort = jobTableSortField(event.prop)
+  if (!nextSort || !event.order) return
+  sortBy.value = nextSort
+  sortOrder.value = event.order === 'ascending' ? 'asc' : 'desc'
+  jobPage.value = 1
+}
+
+function openRecordDetail(row: JobMonitoringRecord) {
+  selectedRecord.value = row
+  recordDetailTab.value = 'variables'
+  detailTrendSamples.value = []
+  detailTrendMessage.value = ''
+  detailTrendLoading.value = false
+  recordDetailVisible.value = true
+}
+
+async function loadRecordTrendSamples(row: JobMonitoringRecord) {
+  const currentClusterID = clusterID.value
+  const jobIDs = detailTrendJobIDs(row)
+  detailTrendSamples.value = []
+  detailTrendMessage.value = ''
+  if (!currentClusterID || jobIDs.length === 0) {
+    detailTrendMessage.value = '缺少集群或作业 ID，无法加载资源趋势'
+    return
+  }
+  detailTrendLoading.value = true
+  try {
+    const range = detailTrendRange(row)
+    const responses = await Promise.all(jobIDs.map((jobID) => getJobArchiveSamples({
+      cluster_id: currentClusterID,
+      job_id: jobID,
+      from: range.from,
+      to: range.to,
+      limit: 2000,
+    })))
+    if (selectedRecord.value !== row) return
+    detailTrendSamples.value = normalizeDetailTrendSamples(responses.flatMap((item) => item.items || []))
+    if (detailTrendSamples.value.length === 0) detailTrendMessage.value = '当前作业暂无可用的历史采样点'
+  } catch (error) {
+    if (selectedRecord.value === row) {
+      detailTrendSamples.value = []
+      detailTrendMessage.value = '加载资源趋势失败'
+    }
+  } finally {
+    if (selectedRecord.value === row) detailTrendLoading.value = false
+  }
+}
+
+function detailTrendJobIDs(row: JobMonitoringRecord) {
+  return uniqueStrings([
+    row.id,
+    recordString(row, 'job_id'),
+    recordString(row, 'job.id'),
+    recordString(row, 'job.internal_id'),
+    recordString(row, 'internal_job_id'),
+  ])
+}
+
+function uniqueStrings(values: Array<unknown>) {
+  return Array.from(new Set(values.map((item) => String(item || '').trim()).filter(Boolean)))
+}
+
+function detailTrendRange(row: JobMonitoringRecord) {
+  const now = new Date()
+  const observed = validDate(recordString(row, 'observed_at')) || validDate(row.observed_at) || now
+  const end = observed.getTime() > now.getTime() ? observed : now
+  const startTime = validDate(recordString(row, 'start_time')) || validUnixSeconds(recordValue(row, 'start_time')) || validDate(recordString(row, 'job.start_time'))
+  const fallbackStart = new Date(end.getTime() - 6 * 60 * 60 * 1000)
+  const start = startTime && startTime.getTime() < end.getTime() ? startTime : fallbackStart
+  return {
+    from: start.toISOString(),
+    to: new Date(end.getTime() + 60 * 1000).toISOString(),
+  }
+}
+
+function normalizeDetailTrendSamples(samples: JobArchiveSample[]) {
+  const seen = new Set<string>()
+  return samples
+    .filter((item) => Number.isFinite(new Date(item.observed_at).getTime()))
+    .sort((left, right) => new Date(left.observed_at).getTime() - new Date(right.observed_at).getTime())
+    .filter((item) => {
+      const key = `${item.observed_at}:${item.job_id}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+}
+
+function validDate(value?: string | null) {
+  if (!value) return null
+  const timestamp = new Date(value).getTime()
+  return Number.isFinite(timestamp) ? new Date(timestamp) : null
+}
+
+function validUnixSeconds(value: unknown) {
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed) || parsed <= 0) return null
+  return new Date(parsed * 1000)
+}
+
+function formatOptionalPositiveInteger(value?: number) {
+  if (!isFiniteNumber(value) || value <= 0) return '-'
+  return formatInteger(value)
+}
+
+function jobColumnProp(column: JobMonitoringColumn) {
+  if (column.key === 'gpu_identity') return showGPUUUID.value ? 'gpu_uuids' : 'gpu_indexes'
+  return column.key
+}
+
+function jobColumnLabel(column: JobMonitoringColumn) {
+  if (column.key === 'gpu_identity') return showGPUUUID.value ? 'GPU UUID' : column.title
+  return column.title || column.key
+}
+
+function jobColumnFormatter(column: JobMonitoringColumn) {
+  return column.formatter || ''
+}
+
+function jobColumnWidth(column: JobMonitoringColumn) {
+  if (column.width) return column.width
+  const widths: Record<string, number> = {
+    state: 100,
+    health: 120,
+    elapsed_seconds: 120,
+    queue_seconds: 120,
+    time_left_seconds: 120,
+    cpu: 130,
+    allocated_cpu: 120,
+    cpu_usage_percent: 120,
+    memory: 140,
+    allocated_memory: 120,
+    read_bps: 120,
+    write_bps: 120,
+    processes: 90,
+    allocated_gpu: 110,
+    gpu_usage_percent: 120,
+    gpu_memory: 120,
+    gpu_processes: 110,
+  }
+  return widths[column.key]
+}
+
+function jobColumnMinWidth(column: JobMonitoringColumn) {
+  if (column.min_width) return column.min_width
+  const widths: Record<string, number> = {
+    job_id: 120,
+    user: 130,
+    job_name: 150,
+    nodes: 220,
+    programs: 140,
+    partition: 100,
+    roles: 120,
+    submit_time: 170,
+    start_time: 170,
+    gpu_identity: 180,
+    observed_at: 170,
+  }
+  return widths[column.key] || 110
+}
+
+function jobColumnFixed(column: JobMonitoringColumn) {
+  if (column.fixed === 'left' || column.fixed === 'right') return column.fixed
+  return false
+}
+
+function jobColumnSortable(column: JobMonitoringColumn) {
+  if (column.sortable === false) return false
+  if (column.sort_key || serverSortableJobFields.has(column.key)) return 'custom'
+  return true
+}
+
+function jobTableColumnOrder(column: JobMonitoringColumn) {
+  return jobTableColumnOrders[column.key] || 1000
+}
+
+function jobColumnSortMethod(column: JobMonitoringColumn) {
+  if (column.sort_key || serverSortableJobFields.has(column.key)) return undefined
+  return (left: JobMonitoringRecord, right: JobMonitoringRecord) => compareJobColumnValues(jobColumnRawValue(left, column), jobColumnRawValue(right, column))
+}
+
+function compareJobColumnValues(left: unknown, right: unknown) {
+  if (Array.isArray(left) || Array.isArray(right)) return compactList(left as string[] | undefined).localeCompare(compactList(right as string[] | undefined))
+  if (typeof left === 'number' || typeof right === 'number') return (Number(left) || 0) - (Number(right) || 0)
+  return String(left || '').localeCompare(String(right || ''))
+}
+
+function jobColumnRawValue(row: JobMonitoringRecord, column: JobMonitoringColumn) {
+  if (column.key === 'gpu_identity') return gpuIdentityValues(row)
+  return recordValue(row, column.key)
+}
+
+function formatJobCell(row: JobMonitoringRecord, column: JobMonitoringColumn) {
+  const value = jobColumnRawValue(row, column)
+  const formatter = jobColumnFormatter(column)
+  if (column.key === 'health') return healthText(jobStatus(row))
+  if (formatter === 'gpu_identity') return compactList(gpuIdentityValues(row))
+  return formatConfiguredValue(value, formatter, column.unit)
+}
+
+function formatConfiguredValue(value: unknown, formatter = '', unit = '') {
+  if (formatter === 'list') return compactList(value as string[] | undefined)
+  if (formatter === 'time') return typeof value === 'number' ? formatUnixSeconds(value) : formatTime(value as string | undefined)
+  if (formatter === 'duration') return formatDurationSeconds(value as number | undefined)
+  if (formatter === 'cores') return formatCores(value as number | undefined)
+  if (formatter === 'cores_optional') return formatOptionalCores(value as number | undefined)
+  if (formatter === 'percent') return formatPercent(value as number | undefined)
+  if (formatter === 'bytes') return formatBytes(value as number | undefined)
+  if (formatter === 'bytes_optional') return formatOptionalBytes(value as number | undefined)
+  if (formatter === 'rate') return formatRate(value as number | undefined)
+  if (formatter === 'integer') return formatInteger(value as number | undefined)
+  if (formatter === 'integer_positive_optional') return formatOptionalPositiveInteger(value as number | undefined)
+  if (formatter === 'gpu_optional') return formatOptionalGPUCount(value as number | undefined)
+  if (formatter === 'number') return isFiniteNumber(value as number) ? formatInteger(value as number) : '-'
+  if (!formatter && unit === 'B') return formatBytes(value as number | undefined)
+  if (!formatter && unit === 'B/s') return formatRate(value as number | undefined)
+  if (!formatter && unit === 'cores') return formatCores(value as number | undefined)
+  if (!formatter && unit === 'count') return formatInteger(value as number | undefined)
+  if (value === null || value === undefined || value === '') return '-'
+  return String(value)
+}
+
+function jobColumnFallbackTooltip(column: JobMonitoringColumn, row: JobMonitoringRecord) {
+  const formatter = jobColumnFormatter(column)
+  if (formatter === 'list' || formatter === 'gpu_identity') return fullList(jobColumnRawValue(row, column) as string[] | undefined)
+  if (column.key === 'allocated_cpu') return allocationHelp(recordString(row, 'allocation_accuracy'))
+  if (column.key === 'health') return recordString(row, 'health_message') || '-'
+  return formatJobCell(row, column)
+}
+
+function shouldShowColumnTooltip(column: JobMonitoringColumn, row: JobMonitoringRecord) {
+  const tooltip = columnTooltip(column.key, row, jobColumnFallbackTooltip(column, row))
+  const raw = jobColumnRawValue(row, column)
+  return Boolean(tooltip && (Array.isArray(raw) ? hasHiddenListItems(raw) : tooltip !== formatJobCell(row, column)))
+}
+
+function columnTooltip(key: string, row: JobMonitoringRecord, fallback = '') {
+  const template = jobColumnMap.value[key]?.tooltip_template || ''
+  const variables = jobColumnMap.value[key]?.tooltip_variables || []
+  const rendered = template ? renderJobTemplate(template, row, variables) : fallback
+  return rendered || fallback
+}
+
+function formatTime(value?: string | null) {
+  if (!value) return '-'
+  return new Date(value).toLocaleString()
+}
+
+function formatUnixSeconds(value?: number) {
+  if (!isFiniteNumber(value) || value <= 0) return '-'
+  return new Date(value * 1000).toLocaleString()
+}
+
+function compactList(values?: string[]) {
+  if (!values || values.length === 0) return '-'
+  if (values.length <= 4) return values.join(', ')
+  return `${values.slice(0, 4).join(', ')} 等 ${values.length} 个`
+}
+
+function recordList(row: JobMonitoringRecord, key: string) {
+  const value = recordValue(row, key)
+  if (Array.isArray(value)) return value.map((item) => String(item).trim()).filter(Boolean)
+  if (typeof value === 'string') return value.split(/[,;\s]+/).map((item) => item.trim()).filter(Boolean)
+  return []
+}
+
+function detailReasonTitle(row: JobMonitoringRecord) {
+  return normalizeJobState(recordString(row, 'state')) === 'RUNNING' ? '运行节点' : '排队/调度原因'
+}
+
+function detailReasonValue(row: JobMonitoringRecord) {
+  if (normalizeJobState(recordString(row, 'state')) === 'RUNNING') {
+    return compactList(recordList(row, 'nodes').length ? recordList(row, 'nodes') : recordList(row, 'job.nodes'))
+  }
+  return recordString(row, 'reason') || '-'
+}
+
+function fullList(values?: string[]) {
+  if (!values || values.length === 0) return '-'
+  return values.join(', ')
+}
+
+function renderJobTemplate(template: string, row: JobMonitoringRecord, variables: { name: string; source: string; format?: string; join?: string }[]) {
+  const variableMap = Object.fromEntries(variables.map((item) => [item.name, item]))
+  return template.replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g, (_, name: string) => {
+    const variable = variableMap[name]
+    if (variable) return stringifyJobTemplateValue(variable.source, row, variable)
+    return stringifyJobTemplateValue(name, row)
+  })
+}
+
+function stringifyJobTemplateValue(key: string, row: JobMonitoringRecord, variable?: { format?: string; join?: string }) {
+  const derived: Record<string, unknown> = {
+    allocation_help: recordValue(row, 'allocation_help') || allocationHelp(recordString(row, 'allocation_accuracy')),
+    gpu_identity: gpuIdentityValues(row),
+    health_text: healthText(jobStatus(row)),
+    observed_time: formatTime(recordString(row, 'observed_at')),
+    submit_time_text: formatTime(recordString(row, 'submit_time')),
+    start_time_text: formatTime(recordString(row, 'start_time')),
+  }
+  const value = key in derived ? derived[key] : recordValue(row, key)
+  const format = variable?.format || ''
+  if (Array.isArray(value)) return value.length ? value.map((item) => String(item)).join(variable?.join || ', ') : '-'
+  if (typeof value === 'number') {
+    if (format === 'bytes') return formatBytes(value)
+    if (format === 'cores') return formatCores(value)
+    if (format === 'percent') return formatPercent(value)
+    if (format === 'rate') return formatRate(value)
+    if (format === 'integer') return formatInteger(value)
+    if (format === 'duration') return formatDurationSeconds(value)
+    if (format === 'time') return formatUnixSeconds(value)
+    return String(value)
+  }
+  if (typeof value === 'boolean') return value ? 'true' : 'false'
+  if (value === null || value === undefined || value === '') return '-'
+  return String(value)
+}
+
+function hasHiddenListItems(values?: string[]) {
+  return Boolean(values && values.length > 4)
+}
+
+function rankingSortMethod(left: JobMonitoringRecord, right: JobMonitoringRecord) {
+  return rankingMetricRawValue(left, activeTopBlock.value) - rankingMetricRawValue(right, activeTopBlock.value)
+}
+
+function rankingTextSortMethod(key: string) {
+  return (left: JobMonitoringRecord, right: JobMonitoringRecord) => String(recordValue(left, key) || '').localeCompare(String(recordValue(right, key) || ''))
+}
+
+function rankingMetricRawValue(row: JobMonitoringRecord, block?: JobMonitoringTopConfig) {
+  const sortBy = block?.sort_by || 'cpu'
+  if (sortBy === 'io') return Number(recordValue(row, 'io') ?? Number(recordValue(row, 'read_bps') || 0) + Number(recordValue(row, 'write_bps') || 0))
+  const field = sortBy === 'read' ? 'read_bps' : sortBy === 'write' ? 'write_bps' : sortBy === 'gpu_usage' ? 'gpu_usage_percent' : sortBy === 'cpu_usage' ? 'cpu_usage_percent' : sortBy
+  const value = recordValue(row, field)
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0
+}
+
+function rankingMetricValue(row: JobMonitoringRecord, block?: JobMonitoringTopConfig) {
+  return formatConfiguredValue(rankingMetricRawValue(row, block), block?.formatter || topMetricFormatter(block))
+}
+
+function topMetricFormatter(block?: JobMonitoringTopConfig) {
+  const sortBy = block?.sort_by || ''
+  if (sortBy === 'cpu' || sortBy === 'allocated_cpu') return 'cores'
+  if (sortBy === 'memory' || sortBy === 'allocated_memory' || sortBy === 'gpu_memory') return 'bytes'
+  if (sortBy === 'read' || sortBy === 'write' || sortBy === 'io' || sortBy.endsWith('_bps')) return 'rate'
+  if (sortBy === 'cpu_usage' || sortBy === 'cpu_usage_percent' || sortBy === 'gpu_usage' || sortBy === 'gpu_usage_percent') return 'percent'
+  if (sortBy === 'elapsed_seconds' || sortBy === 'queue_seconds' || sortBy === 'time_left_seconds') return 'duration'
+  if (sortBy === 'submit_time' || sortBy === 'start_time') return 'time'
+  if (sortBy === 'processes' || sortBy === 'gpu_processes' || sortBy === 'allocated_gpu') return 'integer'
+  return ''
+}
+
+function topMetricTitle(block?: JobMonitoringTopConfig) {
+  if (block?.metric_title) return block.metric_title
+  const sortBy = block?.sort_by || ''
+  if (sortBy === 'cpu') return 'CPU 使用'
+  if (sortBy === 'memory') return '内存使用'
+  if (sortBy === 'io') return 'IO 速率'
+  if (sortBy === 'gpu_memory') return 'GPU 显存'
+  return '指标值'
+}
+
+function jobTableSortField(prop?: string) {
+  const configured = jobTableColumns.value.find((item) => jobColumnProp(item) === prop || item.key === prop)
+  if (configured?.sort_key) return configured.sort_key
+  const map: Record<string, string> = {
+    cpu: 'cpu',
+    allocated_cpu: 'allocated_cpu',
+    cpu_usage_percent: 'cpu_usage',
+    memory: 'memory',
+    allocated_memory: 'allocated_memory',
+    read_bps: 'read',
+    write_bps: 'write',
+    processes: 'processes',
+    allocated_gpu: 'allocated_gpu',
+    gpu_usage_percent: 'gpu_usage',
+    gpu_memory: 'gpu_memory',
+    gpu_processes: 'gpu_processes',
+    submit_time: 'submit_time',
+    start_time: 'start_time',
+    elapsed_seconds: 'elapsed_seconds',
+    queue_seconds: 'queue_seconds',
+    time_left_seconds: 'time_left_seconds',
+  }
+  return prop ? map[prop] : undefined
+}
+
+function summaryValue(target: string) {
+  return response.value?.summary_values?.[target] ?? response.value?.summary?.[target] ?? 0
+}
+
+function gpuIdentityValues(row: JobMonitoringRecord) {
+  const preferred = showGPUUUID.value ? recordValue(row, 'gpu_uuids') : recordValue(row, 'gpu_indexes')
+  return (preferred || recordValue(row, 'gpu_identity')) as string[] | undefined
+}
+
+function jobStatus(row: JobMonitoringRecord) {
+  return recordString(row, 'health') || row.status || undefined
+}
+
+function recordString(row: JobMonitoringRecord, key: string) {
+  const value = recordValue(row, key)
+  return typeof value === 'string' ? value : ''
+}
+
+function recordValue(row: JobMonitoringRecord, key: string): unknown {
+  if (row.values && key in row.values) return row.values[key]
+  if (row.labels && key in row.labels) return row.labels[key]
+  if (key === 'observed_at') return row.observed_at
+  if (key === 'health') return row.status
+  if (key === 'job_id') return row.id
+  return undefined
+}
+
+function detailRows(values?: Record<string, unknown>, predicate?: (key: string) => boolean) {
+  return Object.entries(values || {})
+    .filter(([key]) => (predicate ? predicate(key) : true))
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([key, value]) => ({
+      key,
+      value,
+      display: formatDetailValue(value),
+    }))
+}
+
+function buildJobDetailGroups(row: JobMonitoringRecord | null) {
+  if (!row) return []
+  return [
+    {
+      key: 'basic',
+      title: '基本信息',
+      items: [
+        detailGroupItem(row, 'job_id', '作业 ID'),
+        detailGroupItem(row, 'user', '用户'),
+        detailGroupItem(row, 'job_name', '名称'),
+        detailGroupItem(row, 'partition', '分区'),
+        detailGroupItem(row, 'account', '账户'),
+        detailGroupItem(row, 'programs', '程序', 'list'),
+        detailGroupItem(row, 'roles', '节点类型', 'list'),
+      ],
+    },
+    {
+      key: 'schedule',
+      title: '调度状态',
+      items: [
+        detailGroupItem(row, 'state', '状态', 'state'),
+        detailGroupItem(row, 'health', '健康', 'health'),
+        detailGroupItem(row, 'reason', detailReasonTitle(row)),
+        detailGroupItem(row, 'nodes', '运行节点', 'list'),
+        detailGroupItem(row, 'submit_time', '提交时间', 'time'),
+        detailGroupItem(row, 'start_time', '开始时间', 'time'),
+        detailGroupItem(row, 'elapsed_seconds', '运行时长', 'duration'),
+        detailGroupItem(row, 'queue_seconds', '排队时长', 'duration'),
+        detailGroupItem(row, 'time_left_seconds', '剩余时间', 'duration'),
+      ],
+    },
+    {
+      key: 'resources',
+      title: '资源使用',
+      items: [
+        detailGroupItem(row, 'allocated_cpu', '申请 CPU', 'cores_optional'),
+        detailGroupItem(row, 'cpu', 'CPU 使用', 'cores'),
+        detailGroupItem(row, 'cpu_usage_percent', 'CPU 利用率', 'percent'),
+        detailGroupItem(row, 'allocated_memory', '申请内存', 'bytes_optional'),
+        detailGroupItem(row, 'memory', '内存使用', 'bytes'),
+        detailGroupItem(row, 'allocated_gpu', '申请 GPU', 'gpu_optional'),
+        detailGroupItem(row, 'gpu_usage_percent', 'GPU 利用率', 'percent'),
+        detailGroupItem(row, 'gpu_memory', 'GPU 显存', 'bytes'),
+        detailGroupItem(row, 'gpu_indexes', 'GPU 编号', 'list'),
+        detailGroupItem(row, 'gpu_uuids', 'GPU UUID', 'list'),
+      ],
+    },
+    {
+      key: 'io_process',
+      title: 'IO 与进程',
+      items: [
+        detailGroupItem(row, 'read_bps', '读取速率', 'rate'),
+        detailGroupItem(row, 'write_bps', '写入速率', 'rate'),
+        detailGroupItem(row, 'processes', '进程数', 'integer'),
+        detailGroupItem(row, 'gpu_processes', 'GPU 进程', 'integer_positive_optional'),
+      ],
+    },
+  ]
+    .map((group) => ({ ...group, items: group.items.filter((item) => item.display !== '-') }))
+    .filter((group) => group.items.length)
+}
+
+function detailGroupItem(row: JobMonitoringRecord, key: string, label: string, formatter = '') {
+  const value = key === 'job_id' ? row.id : coalesceRecordValue(row, key, `job.${key}`)
+  return {
+    key,
+    label,
+    value,
+    display: formatter === 'state'
+      ? stateText(String(value || ''))
+      : formatter === 'health'
+        ? healthText(String(value || jobStatus(row) || ''))
+        : formatter === 'list'
+          ? compactList(recordList(row, key))
+          : formatConfiguredValue(value, formatter),
+  }
+}
+
+function coalesceRecordValue(row: JobMonitoringRecord, ...keys: string[]) {
+  for (const key of keys) {
+    const value = recordValue(row, key)
+    if (value !== undefined && value !== null && value !== '') return value
+  }
+  return undefined
+}
+
+function firstRecordDetailValue(row: JobMonitoringRecord | null, keys: string[]) {
+  if (!row) return undefined
+  return coalesceRecordValue(row, ...keys)
+}
+
+function formatDetailValue(value: unknown): string {
+  if (Array.isArray(value)) return value.length ? value.map((item) => formatDetailValue(item)).join(', ') : '[]'
+  if (value && typeof value === 'object') return JSON.stringify(value)
+  if (typeof value === 'boolean') return value ? 'true' : 'false'
+  if (value === null) return 'null'
+  if (value === undefined || value === '') return '-'
+  return String(value)
+}
+
+function healthTagType(value?: string) {
+  return healthLabel(value).type || 'info'
+}
+
+function healthText(value?: string) {
+  return healthLabel(value).label
+}
+
+function stateTagType(value?: string) {
+  const state = normalizeJobState(value)
+  if (state === 'RUNNING') return 'success'
+  if (state === 'PENDING') return 'warning'
+  if (state === 'CONFIGURING' || state === 'RESIZING' || state === 'SIGNALING' || state === 'STAGE_OUT') return 'primary'
+  if (state === 'COMPLETING' || state === 'SUSPENDED' || state === 'STOPPED') return 'info'
+  if (['FAILED', 'CANCELLED', 'TIMEOUT', 'NODE_FAIL', 'OUT_OF_MEMORY', 'BOOT_FAIL', 'DEADLINE'].includes(state)) return 'danger'
+  return 'info'
+}
+
+function stateText(value?: string) {
+  const state = normalizeJobState(value)
+  const labels: Record<string, string> = {
+    RUNNING: '运行中',
+    PENDING: '排队中',
+    CONFIGURING: '调度中',
+    COMPLETING: '结束中',
+    SUSPENDED: '已暂停',
+    STOPPED: '已停止',
+    RESIZING: '调整中',
+    SIGNALING: '信号处理中',
+    STAGE_OUT: '收尾中',
+    COMPLETED: '已完成',
+    CANCELLED: '已取消',
+    FAILED: '失败',
+    TIMEOUT: '超时',
+    NODE_FAIL: '节点失败',
+    OUT_OF_MEMORY: '内存超限',
+    BOOT_FAIL: '启动失败',
+  }
+  return labels[state] || value || '-'
+}
+
+function recordTypeText(row?: JobMonitoringRecord | null) {
+  if (!row) return '-'
+  const label = recordString(row, 'record_type_label')
+  if (label) return label
+  const normalized = recordString(row, 'record_type').toLowerCase()
+  const labels: Record<string, string> = {
+    normal: '普通作业',
+    array_task: '数组子任务',
+    array_task_alias: '数组子任务',
+    array_range: '数组范围占位',
+    array_parent: '数组父/汇总',
+    detail_mismatch: '详情疑似串用',
+    runtime_summary: '运行汇总',
+    unknown: '未知记录',
+  }
+  return labels[normalized] || '普通作业'
+}
+
+function recordTypeTagType(value?: string) {
+  const normalized = String(value || 'normal').toLowerCase()
+  if (normalized === 'normal') return 'info'
+  if (normalized === 'array_task' || normalized === 'array_task_alias') return 'success'
+  if (normalized === 'array_range' || normalized === 'array_parent' || normalized === 'runtime_summary') return 'warning'
+  if (normalized === 'detail_mismatch' || normalized === 'unknown') return 'danger'
+  return 'info'
+}
+
+function normalizeJobState(value?: string) {
+  return String(value || '').trim().toUpperCase()
+}
+
+function healthLabel(value?: string) {
+  const matched = jobConfig.value.health_labels?.find((item) => item.value === value)
+  return matched || { value: value || 'unknown', label: value || '未知', type: 'info' }
+}
+
+function allocationHelp(value?: string) {
+  const matched = jobConfig.value.allocation_accuracy_labels?.find((item) => item.value === value)
+  return matched?.label || value || '缺少 Slurm 申请量指标。'
+}
+
+watch([clusterID, jobID, user, node, stateFilter, sortBy, sortOrder], () => {
+  if (!initialized) return
+  jobPage.value = 1
+  if (clusterID.value) storeNumber(jobsClusterStorageKey, clusterID.value)
+  storeNumber(jobsPageStorageKey, jobPage.value)
+  storeNumber(jobsPageSizeStorageKey, jobPageSize.value)
+  storeString(jobsStateStorageKey, stateFilter.value)
+  storeString(jobsSortByStorageKey, sortBy.value)
+  storeString(jobsSortOrderStorageKey, sortOrder.value)
+  loadData()
+})
+
+watch(recordDetailTab, (tab) => {
+  if (tab !== 'trends' || !selectedRecord.value || detailTrendSamples.value.length || detailTrendLoading.value) return
+  loadRecordTrendSamples(selectedRecord.value)
+})
+
+onMounted(async () => {
+  try {
+    await loadClusters()
+    initialized = true
+    await loadData()
+  } catch (error) {
+    ElMessage.error('加载集群失败')
+  }
+})
+
+function storedNumber(key: string) {
+  if (typeof window === 'undefined') return undefined
+  const value = Number(window.localStorage.getItem(key))
+  return Number.isFinite(value) && value > 0 ? value : undefined
+}
+
+function normalizedJobPageSize(value?: number) {
+  const allowed = [20, 50, 100, 200]
+  return value && allowed.includes(value) ? value : 50
+}
+
+function storedString(key: string, fallback: string) {
+  if (typeof window === 'undefined') return fallback
+  const value = window.localStorage.getItem(key)
+  return value || fallback
+}
+
+function storeNumber(key: string, value: number) {
+  if (typeof window === 'undefined') return
+  window.localStorage.setItem(key, String(value))
+}
+
+function storeString(key: string, value: string) {
+  if (typeof window === 'undefined') return
+  window.localStorage.setItem(key, value)
+}
+</script>
+
+<style scoped>
+.filter-panel {
+  margin-bottom: 14px;
+}
+
+.job-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: flex-start;
+  align-items: center;
+  padding: 14px 16px;
+}
+
+.job-toolbar > * {
+  flex: 0 0 auto;
+}
+
+.cluster-select {
+  width: 220px;
+}
+
+.filter-input {
+  width: 180px;
+}
+
+.filter-select {
+  width: 140px;
+}
+
+.option-code {
+  float: right;
+  color: var(--ops-text-muted);
+  font-size: 12px;
+  margin-left: 18px;
+}
+
+.message-alert {
+  margin-bottom: 12px;
+}
+
+.job-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(420px, 2fr);
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.summary-panel,
+.ranking-panel {
+  border: 1px solid var(--ops-border);
+  border-radius: 8px;
+  background: #ffffff;
+  padding: 12px;
+  min-width: 0;
+}
+
+.summary-panel {
+  display: flex;
+  flex-direction: column;
+}
+
+.summary-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(3, minmax(62px, 1fr));
+  gap: 8px;
+}
+
+.summary-item {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 62px;
+  border: 1px solid var(--ops-border);
+  border-radius: 7px;
+  padding: 8px;
+  background: #ffffff;
+  min-width: 0;
+}
+
+.summary-item.primary {
+  background: #f8fafc;
+}
+
+.summary-item.risk strong {
+  color: #b45309;
+}
+
+.summary-item span {
+  display: block;
+  color: var(--ops-text-muted);
+  font-size: 12px;
+  line-height: 1.25;
+  margin-bottom: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.summary-item strong {
+  color: var(--ops-text);
+  font-size: 16px;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ranking-tabs {
+  margin-bottom: 8px;
+}
+
+.ranking-table {
+  width: 100%;
+}
+
+.detail-panel {
+  overflow: hidden;
+}
+
+.table-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 16px 8px;
+}
+
+.table-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
+.section-title {
+  font-weight: 700;
+  color: var(--ops-text);
+}
+
+.section-meta {
+  color: var(--ops-text-muted);
+  font-size: 12px;
+  margin-top: 3px;
+}
+
+.detail-panel .panel-body {
+  padding-top: 0;
+}
+
+.job-table {
+  margin-top: 0;
+}
+
+.list-value {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+}
+
+.meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  color: var(--ops-text-muted);
+  font-size: 12px;
+  margin-top: 12px;
+}
+
+.pagination {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.drawer-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.drawer-title span {
+  color: var(--ops-text);
+  font-weight: 700;
+}
+
+.drawer-title strong {
+  color: var(--ops-text-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.job-record-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.detail-status-strip {
+  display: grid;
+  grid-template-columns: minmax(150px, 0.34fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: stretch;
+  border: 1px solid #dfe7f2;
+  border-left: 4px solid #409eff;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fbff 100%);
+  padding: 14px 16px;
+}
+
+.detail-status-primary {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  min-width: 0;
+  text-align: left;
+}
+
+.detail-status-primary span,
+.detail-status-item small,
+.detail-status-reason span {
+  display: block;
+  color: var(--ops-text-muted);
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+.detail-status-primary :deep(.el-tag) {
+  align-self: center;
+  margin-top: 8px;
+  font-weight: 650;
+}
+
+.detail-status-meta {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.detail-status-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+}
+
+.detail-status-item {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+}
+
+.detail-status-item small {
+  flex: 0 0 auto;
+}
+
+.detail-status-time strong {
+  color: var(--ops-text);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.detail-status-reason {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  min-width: 0;
+  border-top: 1px solid #e8eef7;
+  padding-top: 10px;
+}
+
+.detail-status-reason strong {
+  color: var(--ops-text);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.execution-info {
+  border: 1px solid var(--ops-border);
+  border-radius: 7px;
+  display: grid;
+  gap: 0;
+  overflow: hidden;
+}
+
+.execution-info-item {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  padding: 9px 10px;
+  min-width: 0;
+}
+
+.execution-info-item + .execution-info-item {
+  border-top: 1px solid var(--ops-border);
+}
+
+.execution-info-item span {
+  color: var(--ops-text-muted);
+  font-size: 12px;
+}
+
+.execution-info-item strong {
+  color: var(--ops-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.job-detail-groups {
+  display: grid;
+  gap: 12px;
+}
+
+.job-detail-group {
+  min-width: 0;
+}
+
+.job-detail-group__title {
+  color: var(--ops-text);
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.job-detail-group__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.job-detail-field-card {
+  position: relative;
+  min-height: 62px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  text-align: left;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  background: #ffffff;
+  min-width: 0;
+  padding: 10px 12px 10px 14px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.job-detail-field-card::before {
+  content: '';
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: 0;
+  width: 3px;
+  border-radius: 0 999px 999px 0;
+  background: #d7e3f5;
+}
+
+.job-detail-field-card span {
+  display: block;
+  max-width: 100%;
+  color: var(--ops-text-muted);
+  font-size: 12px;
+  margin-bottom: 6px;
+  line-height: 1.25;
+}
+
+.job-detail-field-card strong {
+  max-width: 100%;
+  color: var(--ops-text);
+  display: block;
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.detail-tabs {
+  min-width: 0;
+}
+
+.job-detail-trends {
+  min-height: 300px;
+}
+
+.job-detail-trend-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.detail-kv-table {
+  width: 100%;
+}
+
+.detail-value {
+  display: inline-block;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.detail-json {
+  margin: 0;
+  border: 1px solid var(--ops-border);
+  border-radius: 7px;
+  padding: 12px;
+  max-height: 62vh;
+  overflow: auto;
+  background: #f8fafc;
+  color: var(--ops-text);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1200px) {
+  .job-overview {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 980px) {
+  :deep(.job-detail-drawer) {
+    width: min(100vw, 960px) !important;
+  }
+}
+
+@media (max-width: 760px) {
+  .job-detail-trend-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: none;
+  }
+
+  .cluster-select,
+  .filter-input,
+  .filter-select {
+    width: 100%;
+  }
+
+  .table-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .table-actions {
+    justify-content: flex-start;
+    width: 100%;
+  }
+
+  .table-actions :deep(.el-segmented) {
+    width: 100%;
+  }
+
+  .detail-status-strip {
+    grid-template-columns: 1fr;
+  }
+
+  .detail-status-reason {
+    grid-template-columns: 1fr;
+  }
+
+  .job-detail-group__grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

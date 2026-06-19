@@ -83,7 +83,7 @@
             "display_type": "line_chart"
           },
           {
-            "key": "gpu_memory_clock",
+            "key": "gpu_graphics_clock",
             "variable_key": "gpu.cluster.memory_clock_mhz",
             "type": "line_chart",
             "display_type": "line_chart"
@@ -349,6 +349,8 @@
               "fileset",
               "object_name"
             ],
+            "min_uid": 1000,
+            "uid_field": "object_id",
             "queries": {
               "info": "cluster_ext_gpfs_api_quota_info{site=\"$cluster\"}",
               "block_usage_bytes": "cluster_ext_gpfs_api_quota_block_usage_bytes{site=\"$cluster\"}",
@@ -438,7 +440,7 @@
                 "title": "文件数已用",
                 "source": "metric",
                 "query": "files_usage",
-                "format": "number",
+                "format": "integer",
                 "sortable": true,
                 "min_width": 120
               },
@@ -447,7 +449,7 @@
                 "title": "文件数软配额",
                 "source": "metric",
                 "query": "files_quota",
-                "format": "number",
+                "format": "integer",
                 "sortable": true,
                 "min_width": 130
               },
@@ -456,7 +458,7 @@
                 "title": "文件数硬限额",
                 "source": "metric",
                 "query": "files_limit",
-                "format": "number",
+                "format": "integer",
                 "sortable": true,
                 "min_width": 130
               },
@@ -1286,7 +1288,7 @@
             "type": "status",
             "display_type": "status",
             "unit": "",
-            "query": "min (node_ext_ib_port_up{site=\"$cluster\",instance=~\"$hostname:.*\"})"
+            "query": "max (node_ext_ib_port_up{site=\"$cluster\",instance=~\"$hostname:.*\"})"
           },
           {
             "key": "gpu_utilization",

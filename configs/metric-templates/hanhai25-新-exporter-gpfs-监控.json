@@ -179,6 +179,8 @@
           "fileset",
           "object_name"
         ],
+        "min_uid": 1000,
+        "uid_field": "object_id",
         "queries": {
           "info": "cluster_ext_gpfs_api_quota_info{site=\"$cluster\"}",
           "block_usage_bytes": "cluster_ext_gpfs_api_quota_block_usage_bytes{site=\"$cluster\"}",
@@ -268,7 +270,7 @@
             "title": "文件数已用",
             "source": "metric",
             "query": "files_usage",
-            "format": "number",
+            "format": "integer",
             "sortable": true,
             "min_width": 120
           },
@@ -277,7 +279,7 @@
             "title": "文件数软配额",
             "source": "metric",
             "query": "files_quota",
-            "format": "number",
+            "format": "integer",
             "sortable": true,
             "min_width": 130
           },
@@ -286,7 +288,7 @@
             "title": "文件数硬限额",
             "source": "metric",
             "query": "files_limit",
-            "format": "number",
+            "format": "integer",
             "sortable": true,
             "min_width": 130
           },

@@ -525,13 +525,13 @@ func jobBackfillMetrics(config models.JSONB, key string, defaults []jobBackfillM
 
 func defaultJobBackfillMetrics() []jobBackfillMetric {
 	return []jobBackfillMetric{
-		{Key: "cpu", Query: `sum by (job_id,array_display_id,array_job_id,array_task_id) (rate(node_ext_slurm_job_cpu_seconds_total{site="$cluster",job_id="$job_id"}[$rate_window]) or rate(node_ext_slurm_job_cpu_seconds_total{site="$cluster",array_display_id="$job_id"}[$rate_window]))`},
+		{Key: "cpu", Query: `sum by (job_id,array_display_id,array_job_id,array_task_id) (rate(node_ext_slurm_job_process_cpu_seconds_total{site="$cluster",job_id="$job_id"}[$rate_window]) or rate(node_ext_slurm_job_process_cpu_seconds_total{site="$cluster",array_display_id="$job_id"}[$rate_window]))`},
 		{Key: "memory", Query: `sum by (job_id,array_display_id,array_job_id,array_task_id) (node_ext_slurm_job_memory_rss_bytes{site="$cluster",job_id="$job_id"} or node_ext_slurm_job_memory_rss_bytes{site="$cluster",array_display_id="$job_id"})`},
 		{Key: "read_bps", Query: `sum by (job_id,array_display_id,array_job_id,array_task_id) (rate(node_ext_slurm_job_read_bytes_total{site="$cluster",job_id="$job_id"}[$rate_window]) or rate(node_ext_slurm_job_read_bytes_total{site="$cluster",array_display_id="$job_id"}[$rate_window]))`},
 		{Key: "write_bps", Query: `sum by (job_id,array_display_id,array_job_id,array_task_id) (rate(node_ext_slurm_job_write_bytes_total{site="$cluster",job_id="$job_id"}[$rate_window]) or rate(node_ext_slurm_job_write_bytes_total{site="$cluster",array_display_id="$job_id"}[$rate_window]))`},
 		{Key: "processes", Query: `sum by (job_id,array_display_id,array_job_id,array_task_id) (node_ext_slurm_job_processes{site="$cluster",job_id="$job_id"} or node_ext_slurm_job_processes{site="$cluster",array_display_id="$job_id"})`},
 		{Key: "allocated_cpu", Query: `sum by (job_id) (cluster_ext_slurm_job_node_cpus_allocated{site="$cluster",job_id="$job_id"})`},
-		{Key: "allocated_memory", Query: `sum by (job_id) (cluster_ext_slurm_job_node_memory_allocated_bytes{site="$cluster",job_id="$job_id"})`},
+		{Key: "allocated_memory", Query: `((max by (job_id,array_job_id,array_task_id) (cluster_ext_slurm_job_memory_requested_megabytes{site="$cluster",job_id="$job_id"} or cluster_ext_slurm_job_memory_requested_megabytes{site="$cluster",array_display_id="$job_id"}) * 1024 * 1024) > 0) or (sum by (job_id,array_job_id,array_task_id) (cluster_ext_slurm_job_node_memory_allocated_bytes{site="$cluster",job_id="$job_id"} or cluster_ext_slurm_job_node_memory_allocated_bytes{site="$cluster",array_display_id="$job_id"}) > 0)`},
 		{Key: "allocated_gpu", Query: `sum by (job_id) (cluster_ext_slurm_job_node_gres_info{site="$cluster",job_id="$job_id",gres=~"gpu.*"})`},
 		{Key: "gpu_memory", Query: `sum by (job_id,array_display_id,array_job_id,array_task_id) (node_ext_slurm_job_gpu_memory_used_bytes{site="$cluster",job_id="$job_id"} or node_ext_slurm_job_gpu_memory_used_bytes{site="$cluster",array_display_id="$job_id"})`},
 		{Key: "gpu_processes", Query: `sum by (job_id,array_display_id,array_job_id,array_task_id) (node_ext_slurm_job_gpu_processes{site="$cluster",job_id="$job_id"} or node_ext_slurm_job_gpu_processes{site="$cluster",array_display_id="$job_id"})`},
@@ -541,12 +541,12 @@ func defaultJobBackfillMetrics() []jobBackfillMetric {
 
 func defaultJobNodeBackfillMetrics() []jobBackfillMetric {
 	return []jobBackfillMetric{
-		{Key: "cpu", Query: `sum by (node) (label_replace(rate(node_ext_slurm_job_cpu_seconds_total{site="$cluster",job_id="$job_id"}[$rate_window]) or rate(node_ext_slurm_job_cpu_seconds_total{site="$cluster",array_display_id="$job_id"}[$rate_window]), "node", "$1", "instance", "([^:]+).*"))`},
+		{Key: "cpu", Query: `sum by (node) (label_replace(rate(node_ext_slurm_job_process_cpu_seconds_total{site="$cluster",job_id="$job_id"}[$rate_window]) or rate(node_ext_slurm_job_process_cpu_seconds_total{site="$cluster",array_display_id="$job_id"}[$rate_window]), "node", "$1", "instance", "([^:]+).*"))`},
 		{Key: "memory", Query: `sum by (node) (label_replace(node_ext_slurm_job_memory_rss_bytes{site="$cluster",job_id="$job_id"} or node_ext_slurm_job_memory_rss_bytes{site="$cluster",array_display_id="$job_id"}, "node", "$1", "instance", "([^:]+).*"))`},
 		{Key: "gpu_memory", Query: `sum by (node) (label_replace(node_ext_slurm_job_gpu_memory_used_bytes{site="$cluster",job_id="$job_id"} or node_ext_slurm_job_gpu_memory_used_bytes{site="$cluster",array_display_id="$job_id"}, "node", "$1", "instance", "([^:]+).*"))`},
 		{Key: "gpu_processes", Query: `sum by (node) (label_replace(node_ext_slurm_job_gpu_processes{site="$cluster",job_id="$job_id"} or node_ext_slurm_job_gpu_processes{site="$cluster",array_display_id="$job_id"}, "node", "$1", "instance", "([^:]+).*"))`},
 		{Key: "allocated_cpu", Query: `max by (node) (cluster_ext_slurm_job_node_cpus_allocated{site="$cluster",job_id="$job_id"})`},
-		{Key: "allocated_memory", Query: `max by (node) (cluster_ext_slurm_job_node_memory_allocated_bytes{site="$cluster",job_id="$job_id"})`},
+		{Key: "allocated_memory", Query: `(max by (node) ((cluster_ext_slurm_job_node_memory_allocated_bytes{site="$cluster",job_id="$job_id"} or cluster_ext_slurm_job_node_memory_allocated_bytes{site="$cluster",array_display_id="$job_id"}) > 0)) or max by (node) ((0 * (cluster_ext_slurm_job_node_memory_allocated_bytes{site="$cluster",job_id="$job_id"} or cluster_ext_slurm_job_node_memory_allocated_bytes{site="$cluster",array_display_id="$job_id"})) + on(job_id) group_left() (max by (job_id) (cluster_ext_slurm_job_memory_requested_megabytes{site="$cluster",job_id="$job_id"} or cluster_ext_slurm_job_memory_requested_megabytes{site="$cluster",array_display_id="$job_id"}) * 1024 * 1024))`},
 		{Key: "allocated_gpu", Query: `sum by (node) (cluster_ext_slurm_job_node_gres_info{site="$cluster",job_id="$job_id",gres=~"gpu.*"})`},
 		{Key: "gres", Query: `max by (node,gres) (cluster_ext_slurm_job_node_gres_info{site="$cluster",job_id="$job_id"})`},
 	}

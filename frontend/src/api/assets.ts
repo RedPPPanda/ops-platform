@@ -244,6 +244,7 @@ export async function getClusterNodes(
     role?: string
     monitoring?: string
     keyword?: string
+    slurm_state?: string
     sort_by?: string
     sort_order?: string
   },

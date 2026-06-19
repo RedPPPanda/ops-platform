@@ -227,6 +227,17 @@ func registerMonitoringRoutes(apiV1 *gin.RouterGroup) {
 			api.QueryMonitoringInstant,
 		)
 	}
+
+	storageRoutes := apiV1.Group("/storage")
+	storageRoutes.Use(middleware.AuthRequired())
+	{
+		storageRoutes.GET(
+			"/gpfs/io-attribution",
+			middleware.RequirePermission("monitoring_read_query"),
+			middleware.Audit("storage.gpfs.io_attribution", "storage"),
+			api.GetGPFSIOAttribution,
+		)
+	}
 }
 
 func registerJobRoutes(apiV1 *gin.RouterGroup) {

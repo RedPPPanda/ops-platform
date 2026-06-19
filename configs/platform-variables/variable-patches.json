@@ -4969,7 +4969,7 @@
     "name": "实际 CPU 使用核数",
     "config": {
       "kind": "cpu",
-      "query": "sum by (job_id,array_display_id,array_job_id,array_task_id) (rate(node_ext_slurm_job_cpu_seconds_total{$unified_node_selector}[$rate_window]))",
+      "query": "sum by (job_id,array_display_id,array_job_id,array_task_id) (rate(node_ext_slurm_job_process_cpu_seconds_total{$unified_node_selector}[$rate_window]))",
       "display_order": 120,
       "preview_field": "cpu",
       "display_enabled": true,
@@ -7319,7 +7319,7 @@
     "name": "IB",
     "config": {
       "field": "ib_up",
-      "query": "min by (instance) (node_ext_ib_port_up{site=\"$cluster\"})",
+      "query": "max by (instance) (node_ext_ib_port_up{site=\"$cluster\"})",
       "column_type": "status",
       "ttl_seconds": 60,
       "display_order": 240,
@@ -11428,12 +11428,12 @@
   },
   {
     "key": "gpu.cluster.memory_clock_mhz",
-    "name": "GPU 显存频率",
+    "name": "GPU 图形频率",
     "unit": "MHz",
     "config": {
-      "query": "avg by (site) (node_ext_gpu_clock_memory_mhz{site=\"$cluster\"})",
-      "block_key": "gpu_memory_clock",
-      "node_query": "avg (node_ext_gpu_clock_memory_mhz{site=\"$cluster\",instance=~\"$hostname:.*\"})",
+      "query": "avg by (site) (node_ext_gpu_clock_graphics_mhz{site=\"$cluster\"})",
+      "block_key": "gpu_graphics_clock",
+      "node_query": "avg (node_ext_gpu_clock_graphics_mhz{site=\"$cluster\",instance=~\"$hostname:.*\"})",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -11468,7 +11468,7 @@
     "priority": 410,
     "scope_type": "cluster",
     "value_type": "number",
-    "description": "GPU 显存频率监控变量。",
+    "description": "GPU 图形频率监控变量。",
     "source_type": "prometheus",
     "refresh_seconds": 60,
     "retention_seconds": 604800,
@@ -13237,9 +13237,9 @@
     "name": "Job 实际 CPU",
     "unit": "cores",
     "config": {
-      "query": "sum by (site) (rate(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\"}[5m]))",
+      "query": "sum by (site) (rate(node_ext_slurm_job_process_cpu_seconds_total{site=\"$cluster\"}[5m]))",
       "block_key": "job_cpu_rate",
-      "node_query": "sum (rate(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\",instance=~\"$hostname:.*\"}[5m]))",
+      "node_query": "sum (rate(node_ext_slurm_job_process_cpu_seconds_total{site=\"$cluster\",instance=~\"$hostname:.*\"}[5m]))",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",

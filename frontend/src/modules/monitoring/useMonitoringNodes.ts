@@ -19,6 +19,9 @@ import {
   nodeTableMetricTooltipValue,
   orderedNodeMetricColumns,
   parseNodeRunningJobs,
+  slurmStateHealth,
+  slurmStateIssueLabel,
+  slurmStateTooltip,
   summaryNodeMetricKeys,
   type NodeRunningJob,
 } from './display'
@@ -36,6 +39,9 @@ export function useMonitoringNodes(options: UseMonitoringNodesOptions) {
   const nodeMetricRows = ref<Record<number, NodeTableMetricRow>>({})
   const nodeKeyword = ref('')
   const nodeStatus = ref('')
+  const nodeSlurmState = ref('')
+  const nodeSortBy = ref('hostname')
+  const nodeSortOrder = ref<'asc' | 'desc'>('asc')
   const activeNodeRole = ref('all')
   const nodeRoleCounts = ref<ClusterRoleCount[]>([])
   const nodePage = ref(1)
@@ -75,6 +81,9 @@ export function useMonitoringNodes(options: UseMonitoringNodesOptions) {
     const keyword = nodeKeyword.value
     const status = nodeStatus.value
     const role = activeNodeRole.value
+    const sortBy = nodeSortBy.value
+    const sortOrder = nodeSortOrder.value
+    const slurmState = nodeSlurmState.value
     if (!optionsOverride.silent) nodesLoading.value = true
     try {
       const res = await getClusterNodes(clusterID, {
@@ -84,16 +93,17 @@ export function useMonitoringNodes(options: UseMonitoringNodesOptions) {
         status,
         monitoring: 'monitored',
         role: role === 'all' ? undefined : role,
-        sort_by: 'hostname',
-        sort_order: 'asc',
+        slurm_state: slurmState,
+        sort_by: sortBy,
+        sort_order: sortOrder,
       })
-      if (requestSeq !== nodesRequestSeq || options.selectedClusterID.value !== clusterID || nodePage.value !== page || nodeKeyword.value !== keyword || nodeStatus.value !== status || activeNodeRole.value !== role) {
+      if (!isCurrentNodeRequest(requestSeq, clusterID, page, keyword, status, role, sortBy, sortOrder, slurmState)) {
         return
       }
       nodes.value = res.items
       nodeTotal.value = res.total
       if (res.role_counts) nodeRoleCounts.value = res.role_counts
-      await loadNodeMetricColumns()
+      await loadNodeMetricColumns(nodes.value)
     } catch {
       if (requestSeq === nodesRequestSeq) ElMessage.error('加载节点列表失败')
     } finally {
@@ -163,8 +173,38 @@ export function useMonitoringNodes(options: UseMonitoringNodesOptions) {
     return nodeTableMetricTooltipValue(nodeTableMetric(nodeID, column.key), column)
   }
 
-  async function loadNodeMetricColumns() {
-    const nodeIds = nodes.value.map((node) => node.id)
+  function slurmHealthType(nodeID: number) {
+    return slurmStateHealth(nodeTableMetric(nodeID, 'slurm_state'))
+  }
+
+  function slurmIssueLabel(nodeID: number) {
+    return slurmStateIssueLabel(nodeTableMetric(nodeID, 'slurm_state'))
+  }
+
+  function slurmIssueTooltip(nodeID: number) {
+    return slurmStateTooltip(nodeTableMetric(nodeID, 'slurm_state'))
+  }
+
+  function nodeMetricStateClass(nodeID: number, column: NodeTableMetricColumn) {
+    if (column.key !== 'slurm_state') return ''
+    const health = slurmHealthType(nodeID)
+    return health ? `node-metric-item--${health}` : ''
+  }
+
+  function isCurrentNodeRequest(requestSeq: number, clusterID: number, page: number, keyword: string, status: string, role: string, sortBy: string, sortOrder: string, slurmState: string) {
+    return requestSeq === nodesRequestSeq
+      && options.selectedClusterID.value === clusterID
+      && nodePage.value === page
+      && nodeKeyword.value === keyword
+      && nodeStatus.value === status
+      && activeNodeRole.value === role
+      && nodeSortBy.value === sortBy
+      && nodeSortOrder.value === sortOrder
+      && nodeSlurmState.value === slurmState
+  }
+
+  async function loadNodeMetricColumns(sourceNodes: NodeItem[]) {
+    const nodeIds = sourceNodes.map((node) => node.id)
     if (!options.selectedClusterID.value || !nodeIds.length) {
       nodeMetricsRequestSeq += 1
       nodeMetricColumns.value = []
@@ -175,10 +215,10 @@ export function useMonitoringNodes(options: UseMonitoringNodesOptions) {
     const clusterID = options.selectedClusterID.value
     const requestedNodeIds = nodeIds.join(',')
     try {
-      const res = await getClusterNodeTableMetrics(clusterID, nodeIds)
-      if (requestSeq !== nodeMetricsRequestSeq || options.selectedClusterID.value !== clusterID || nodes.value.map((node) => node.id).join(',') !== requestedNodeIds) return
-      nodeMetricColumns.value = res.columns || []
-      nodeMetricRows.value = Object.fromEntries((res.rows || []).map((row) => [row.node_id, row]))
+      const response = await getClusterNodeTableMetrics(clusterID, nodeIds)
+      if (requestSeq !== nodeMetricsRequestSeq || options.selectedClusterID.value !== clusterID || sourceNodes.map((node) => node.id).join(',') !== requestedNodeIds) return
+      nodeMetricColumns.value = response.columns || []
+      nodeMetricRows.value = Object.fromEntries((response.rows || []).map((row) => [row.node_id, row]))
     } catch {
       if (requestSeq === nodeMetricsRequestSeq) {
         nodeMetricColumns.value = []
@@ -202,8 +242,12 @@ export function useMonitoringNodes(options: UseMonitoringNodesOptions) {
     nodeRoleTabs,
     nodeRunningJobCount,
     nodeRunningJobs,
+    nodeSlurmState,
+    nodeSortBy,
+    nodeSortOrder,
     nodeStatus,
     nodeStatusType,
+    nodeMetricStateClass,
     nodeTableMetricTooltip,
     nodeTotal,
     nodes,
@@ -212,6 +256,9 @@ export function useMonitoringNodes(options: UseMonitoringNodesOptions) {
     reloadNodes,
     resetNodeFilters,
     selectNodeRole,
+    slurmHealthType,
+    slurmIssueLabel,
+    slurmIssueTooltip,
     summaryNodeMetricColumns,
   }
 }

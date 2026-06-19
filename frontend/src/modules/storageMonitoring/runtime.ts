@@ -15,11 +15,17 @@ export async function runWithConcurrency<T, R>(items: T[], limit: number, worker
 }
 
 export function trendWindow(value: string) {
-  const now = new Date()
-  const hours = value === '24h' ? 24 : value === '6h' ? 6 : 1
-  const start = new Date(now.getTime() - hours * 60 * 60 * 1000)
-  const step = hours >= 24 ? '15m' : hours >= 6 ? '5m' : '1m'
-  return { start: start.toISOString(), end: now.toISOString(), step }
+	const now = new Date()
+	const hours = value === '24h' ? 24 : value === '6h' ? 6 : 1
+	const step = hours >= 24 ? '15m' : hours >= 6 ? '5m' : '1m'
+	const end = alignDateToStep(now, step)
+	const start = new Date(end.getTime() - hours * 60 * 60 * 1000)
+	return { start: start.toISOString(), end: end.toISOString(), step }
+}
+
+function alignDateToStep(value: Date, step: string) {
+	const stepMs = step === '15m' ? 15 * 60 * 1000 : step === '5m' ? 5 * 60 * 1000 : 60 * 1000
+	return new Date(Math.floor(value.getTime() / stepMs) * stepMs)
 }
 
 export function storedNumber(key: string) {

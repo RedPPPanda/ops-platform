@@ -75,10 +75,97 @@ export interface MonitoringInstantParams {
   stale_ttl_seconds?: number
 }
 
+export interface GPFSIOAttributionParams {
+  cluster_id: number
+  metric: 'read_bps' | 'write_bps' | 'read_iops' | 'write_iops'
+  start: string
+  end: string
+  step: string
+  peak_limit?: number
+  top_nodes?: number
+}
+
+export interface GPFSIOAnnotation {
+  type: 'point' | 'area'
+  start: string
+  end: string
+  peak_time: string
+  value: number
+  label: string
+  peak_id: string
+  top_node: string
+  severity: string
+  tooltip: string
+}
+
+export interface GPFSIOPeakNode {
+  node: string
+  role: 'gpfs_reference' | 'compute_candidate' | string
+  gpfs_value: number
+  gpfs_share: number
+  ib_value: number
+  ib_direction: string
+  ib_matched: boolean
+  ib_gpfs_ratio?: number
+  active_jobs?: number
+  active_processes?: number
+  parallel_risk?: boolean
+  parallel_job_ids?: string[]
+  jobs?: []
+  confidence: string
+  reason: string
+}
+
+export interface GPFSIOParallelJob {
+  job_id: string
+  user: string
+  nodes: string[]
+  node_count: number
+  processes: number
+  ib_value: number
+  confidence: string
+  reason: string
+}
+
+export interface GPFSIOPeak {
+  id: string
+  kind: string
+  start: string
+  end: string
+  peak_time: string
+  peak_value: number
+  average: number
+  duration_seconds: number
+  baseline: number
+  nodes: GPFSIOPeakNode[]
+  parallel_jobs?: GPFSIOParallelJob[]
+  confidence: string
+  reason: string
+  annotations?: GPFSIOAnnotation[]
+}
+
+export interface GPFSIOAttributionResponse {
+  data_source_id: number
+  cluster_id: number
+  cluster_code: string
+  metric: string
+  start: string
+  end: string
+  step: string
+  rendered_query: string
+  peaks: GPFSIOPeak[]
+  status: string
+  message: string
+}
+
 export async function queryMonitoringRange(params: MonitoringRangeParams): Promise<MonitoringRangeResponse> {
   return request.get('/api/v1/monitoring/query-range', { params, timeout: 45000 })
 }
 
 export async function queryMonitoringInstant(params: MonitoringInstantParams): Promise<MonitoringInstantResponse> {
   return request.get('/api/v1/monitoring/query', { params, timeout: 30000 })
+}
+
+export async function getGPFSIOAttribution(params: GPFSIOAttributionParams): Promise<GPFSIOAttributionResponse> {
+  return request.get('/api/v1/storage/gpfs/io-attribution', { params, timeout: 60000 })
 }

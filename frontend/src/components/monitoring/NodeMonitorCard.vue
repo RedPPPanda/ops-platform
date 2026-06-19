@@ -10,11 +10,14 @@
       </div>
       <div class="node-monitor-card__status">
         <el-tag :type="nodeStatusType(node.status)" size="small">{{ formatNodeStatus(node.status) }}</el-tag>
+        <el-tooltip v-if="slurmIssueLabel(node.id)" :content="slurmIssueTooltip(node.id)" placement="top">
+          <el-tag :type="slurmHealthType(node.id)" size="small">{{ slurmIssueLabel(node.id) }}</el-tag>
+        </el-tooltip>
       </div>
     </div>
 
     <div class="node-monitor-card__metrics">
-      <div v-for="column in summaryColumns" :key="column.key" class="node-metric-item">
+      <div v-for="column in summaryColumns" :key="column.key" class="node-metric-item" :class="metricStateClass(node.id, column)">
         <span class="node-metric-item__label">{{ column.title }}</span>
         <el-tooltip v-if="metricTooltip(node.id, column)" :content="metricTooltip(node.id, column)" placement="top">
           <strong class="node-metric-item__value">{{ formatMetric(node.id, column) }}</strong>
@@ -33,7 +36,7 @@
           <section v-for="group in detailGroups" :key="group.key" class="node-detail-group">
             <div class="node-detail-group__title">{{ group.title }}</div>
             <div class="node-monitor-card__metrics node-monitor-card__metrics--detail">
-              <div v-for="column in group.columns" :key="column.key" class="node-metric-item">
+              <div v-for="column in group.columns" :key="column.key" class="node-metric-item" :class="metricStateClass(node.id, column)">
                 <span class="node-metric-item__label">{{ column.title }}</span>
                 <el-tooltip v-if="metricTooltip(node.id, column)" :content="metricTooltip(node.id, column)" placement="top">
                   <strong class="node-metric-item__value">{{ formatMetric(node.id, column) }}</strong>
@@ -85,9 +88,13 @@ defineProps<{
   formatNodeStatus: (value: string) => string
   nodeStatusType: (value: string) => string
   formatMetric: (nodeID: number, column: NodeTableMetricColumn) => string
+  metricStateClass: (nodeID: number, column: NodeTableMetricColumn) => string
   metricTooltip: (nodeID: number, column: NodeTableMetricColumn) => string
   runningJobs: (nodeID: number) => NodeRunningJobView[]
   runningJobCount: (nodeID: number) => number
+  slurmHealthType: (nodeID: number) => string
+  slurmIssueLabel: (nodeID: number) => string
+  slurmIssueTooltip: (nodeID: number) => string
 }>()
 
 const emit = defineEmits<{
@@ -142,6 +149,11 @@ const emit = defineEmits<{
 
 .node-monitor-card__status {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .node-monitor-card__metrics {
@@ -192,6 +204,42 @@ const emit = defineEmits<{
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.node-metric-item--success {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+}
+
+.node-metric-item--success .node-metric-item__value {
+  color: #047857;
+}
+
+.node-metric-item--warning {
+  border-color: #fde68a;
+  background: #fffbeb;
+}
+
+.node-metric-item--warning .node-metric-item__value {
+  color: #b45309;
+}
+
+.node-metric-item--danger {
+  border-color: #fecaca;
+  background: #fef2f2;
+}
+
+.node-metric-item--danger .node-metric-item__value {
+  color: #b91c1c;
+}
+
+.node-metric-item--info {
+  border-color: #bfdbfe;
+  background: #eff6ff;
+}
+
+.node-metric-item--info .node-metric-item__value {
+  color: #1d4ed8;
 }
 
 .node-job-context {

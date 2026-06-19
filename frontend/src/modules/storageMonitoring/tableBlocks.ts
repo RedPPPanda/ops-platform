@@ -33,7 +33,18 @@ export function buildTableBlockRows(block: MonitoringTemplateBlock, groups: Stor
     }
   }
   for (const row of rows.values()) applyComputedColumns(row, block.columns || [])
-  return [...rows.values()].sort((left, right) => String(left.key || '').localeCompare(String(right.key || '')))
+  return filterTableBlockRows(block, [...rows.values()])
+    .sort((left, right) => String(left.key || '').localeCompare(String(right.key || '')))
+}
+
+export function filterTableBlockRows(block: MonitoringTemplateBlock, rows: StorageTableBlockRow[]) {
+  const minUID = Number(block.min_uid)
+  if (!Number.isFinite(minUID)) return rows
+  const uidField = block.uid_field || 'object_id'
+  return rows.filter((row) => {
+    const uid = numberValue(row[uidField])
+    return uid === undefined || uid >= minUID
+  })
 }
 
 export function applyComputedColumns(row: StorageTableBlockRow, columns: MonitoringTableColumn[]) {
@@ -80,8 +91,9 @@ export function tableBlockSortValue(row: StorageTableBlockRow, column: Monitorin
   return tableCellValue(row, column)
 }
 
-export function tableBlockTabLabel(block: MonitoringTemplateBlock, tableBlockRows: Record<string, StorageTableBlockRow[]>) {
+export function tableBlockTabLabel(block: MonitoringTemplateBlock, tableBlockRows: Record<string, StorageTableBlockRow[]>, tableBlockLoading: Record<string, boolean> = {}) {
   const title = block.title || block.key
+  if (tableBlockLoading[block.key] && tableBlockRows[block.key] === undefined) return `${title} (...)`
   const rows = tableBlockRows[block.key]
   if (rows === undefined) return title
   return `${title} (${rows.length})`

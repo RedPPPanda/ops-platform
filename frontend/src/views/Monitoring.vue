@@ -65,6 +65,9 @@
             <NodeHealthFilters
               v-model:keyword="nodeKeyword"
               v-model:status="nodeStatus"
+              v-model:slurm-state="nodeSlurmState"
+              v-model:sort-by="nodeSortBy"
+              v-model:sort-order="nodeSortOrder"
               :roles="nodeRoleTabs"
               :active-role="activeNodeRole"
               @filters-change="reloadNodes"
@@ -81,9 +84,13 @@
                 :format-node-status="formatNodeStatus"
                 :node-status-type="nodeStatusType"
                 :format-metric="formatNodeTableMetric"
+                :metric-state-class="nodeMetricStateClass"
                 :metric-tooltip="nodeTableMetricTooltip"
                 :running-jobs="nodeRunningJobs"
                 :running-job-count="nodeRunningJobCount"
+                :slurm-health-type="slurmHealthType"
+                :slurm-issue-label="slurmIssueLabel"
+                :slurm-issue-tooltip="slurmIssueTooltip"
                 @open-jobs="openNodeJobs"
               />
               <el-empty v-if="!nodesLoading && !nodes.length" description="暂无节点数据" :image-size="72" />
@@ -145,8 +152,12 @@ const {
   nodeRoleTabs,
   nodeRunningJobCount,
   nodeRunningJobs,
+  nodeSlurmState,
+  nodeSortBy,
+  nodeSortOrder,
   nodeStatus,
   nodeStatusType,
+  nodeMetricStateClass,
   nodeTableMetricTooltip,
   nodeTotal,
   nodes,
@@ -158,6 +169,9 @@ const {
   selectedCluster,
   selectedClusterID,
   selectNodeRole,
+  slurmHealthType,
+  slurmIssueLabel,
+  slurmIssueTooltip,
   setTableBlockPage,
   setTableBlockPageSize,
   statusCellType,

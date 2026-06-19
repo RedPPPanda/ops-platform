@@ -34,6 +34,7 @@
             :loading="trendsLoading"
             :status="item.status"
             :message="item.message"
+            :annotations="annotationsForTrendCard(item)"
           />
         </div>
 
@@ -79,6 +80,7 @@ const {
   activeTableBlock,
   activeTableBlockKey,
   activeTableBlocks,
+  annotationsForTrendCard,
   clusters,
   clustersLoading,
   handleClusterChange,

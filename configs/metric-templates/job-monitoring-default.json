@@ -44,7 +44,7 @@
             "type": "stat",
             "unit": "cores",
             "node_label": "instance",
-            "query": "sum by (instance) (rate(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\",job_id=\"$job_id\"}[$rate_window]))"
+            "query": "sum by (instance) (rate(node_ext_slurm_job_process_cpu_seconds_total{site=\"$cluster\",job_id=\"$job_id\"}[$rate_window]))"
           },
           {
             "key": "job_node_cpus_allocated",
@@ -60,7 +60,7 @@
             "type": "stat",
             "unit": "B",
             "node_label": "node",
-            "query": "max by (node) (cluster_ext_slurm_job_node_memory_allocated_bytes{site=\"$cluster\",job_id=\"$job_id\"})"
+            "query": "(max by (node) (cluster_ext_slurm_job_node_memory_allocated_bytes{site=\"$cluster\",job_id=\"$job_id\"} > 0)) or max by (node) ((0 * cluster_ext_slurm_job_node_memory_allocated_bytes{site=\"$cluster\",job_id=\"$job_id\"}) + on(job_id) group_left() (max by (job_id) (cluster_ext_slurm_job_memory_requested_megabytes{site=\"$cluster\",job_id=\"$job_id\"}) * 1024 * 1024))"
           },
           {
             "key": "job_node_allocation_estimated",

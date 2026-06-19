@@ -219,7 +219,6 @@ func runJobSampleWindowAnalysis(panel AnalysisPanelConfig, clusterID uint, analy
 		"job",
 		from,
 		to,
-		sampleStepSeconds,
 		threshold,
 		threshold,
 		clusterID,
@@ -233,20 +232,28 @@ func runJobSampleWindowAnalysis(panel AnalysisPanelConfig, clusterID uint, analy
 	args = append(args, minSamples, minSustainedSeconds)
 	args = append(args, panel.Limit)
 	query := fmt.Sprintf(`
-WITH sample_points AS (
+WITH raw_points AS (
 	SELECT
 		s.subject_key AS label,
-		to_timestamp(FLOOR(EXTRACT(EPOCH FROM s.observed_at) / NULLIF(?, 0)) * NULLIF(?, 0)) AS observed_at,
-		AVG(s.value_number) AS value_number,
-		MAX(s.labels->>'user') AS sample_user,
-		MAX(s.labels->>'partition') AS sample_partition
+		FLOOR(EXTRACT(EPOCH FROM s.observed_at) / NULLIF(?, 0)) * NULLIF(?, 0) AS bucket_epoch,
+		s.value_number,
+		s.labels
 	FROM platform_variable_samples AS s
 	WHERE s.variable_id = ?
 		AND s.cluster_id = ?
 		AND s.subject_type = ?
 		AND s.value_number IS NOT NULL
 		AND s.observed_at >= ? AND s.observed_at <= ?
-	GROUP BY s.subject_key, FLOOR(EXTRACT(EPOCH FROM s.observed_at) / NULLIF(?, 0))
+),
+sample_points AS (
+	SELECT
+		label,
+		to_timestamp(bucket_epoch) AS observed_at,
+		AVG(value_number) AS value_number,
+		MAX(labels->>'user') AS sample_user,
+		MAX(labels->>'partition') AS sample_partition
+	FROM raw_points
+	GROUP BY label, bucket_epoch
 ),
 raw_samples AS (
 	SELECT
