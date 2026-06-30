@@ -15,6 +15,7 @@ logs/
 backend/tmp/
 backend/bin/
 backend/*.exe
+backend/*.dev
 
 # Frontend
 frontend/node_modules/
@@ -28,3 +29,6 @@ frontend/.vite/
 # Docker
 *.pid
 deploy/data/
+
+# Release artifacts
+release/

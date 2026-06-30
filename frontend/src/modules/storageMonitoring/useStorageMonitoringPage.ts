@@ -60,7 +60,7 @@ export function useStorageMonitoringPage() {
 
   const selectedCluster = computed(() => clusters.value.find((item) => item.id === selectedClusterID.value))
   const activeGroup = computed(() => storageGroups.value[0])
-  const activeLineBlocks = computed(() => (activeGroup.value?.blocks || []).filter((block) => (block.display_type || block.type) === 'line_chart'))
+  const activeLineBlocks = computed(() => sortStorageLineBlocks((activeGroup.value?.blocks || []).filter((block) => (block.display_type || block.type) === 'line_chart')))
   const activeTableBlocks = computed(() => (activeGroup.value?.blocks || []).filter((block) => (block.display_type || block.type) === 'table'))
   const activeTableBlock = computed(() => activeTableBlocks.value.find((block) => block.key === activeTableBlockKey.value) || activeTableBlocks.value[0])
   const activeTrendDefinitions = computed<StorageTrendDefinition[]>(() =>
@@ -438,4 +438,23 @@ function gpfsMetricFromTrendKey(key: string): GPFSIOAttributionParams['metric'] 
   if (normalized.includes('gpfs_read_iops')) return 'read_iops'
   if (normalized.includes('gpfs_write_iops')) return 'write_iops'
   return undefined
+}
+
+function sortStorageLineBlocks(blocks: MonitoringTemplateBlock[]) {
+  const attributionOrder: Record<GPFSIOAttributionParams['metric'], number> = {
+    read_bps: 0,
+    write_bps: 1,
+    read_iops: 2,
+    write_iops: 3,
+  }
+  return blocks
+    .map((block, index) => ({ block, index }))
+    .sort((left, right) => {
+      const leftMetric = gpfsMetricFromTrendKey(left.block.key)
+      const rightMetric = gpfsMetricFromTrendKey(right.block.key)
+      const leftOrder = leftMetric ? attributionOrder[leftMetric] : Number.POSITIVE_INFINITY
+      const rightOrder = rightMetric ? attributionOrder[rightMetric] : Number.POSITIVE_INFINITY
+      return leftOrder - rightOrder || left.index - right.index
+    })
+    .map((item) => item.block)
 }

@@ -98,17 +98,18 @@ const chartOption = computed(() => ({
   color: ['#2563eb'],
   tooltip: {
     trigger: 'axis',
-    confine: false,
+    confine: true,
     appendToBody: true,
     backgroundColor: 'rgba(15, 23, 42, 0.92)',
     borderWidth: 0,
     padding: 0,
-    extraCssText: 'max-width: 560px; white-space: normal; z-index: 3000; border-radius: 8px; overflow: hidden; box-shadow: 0 14px 32px rgba(15, 23, 42, 0.28);',
+    extraCssText: 'max-width: min(720px, calc(100vw - 24px)); max-height: min(70vh, 640px); white-space: normal; z-index: 3000; border-radius: 8px; overflow: auto; box-shadow: 0 14px 32px rgba(15, 23, 42, 0.28);',
     textStyle: { color: '#f8fafc', fontSize: 12 },
     axisPointer: {
       type: 'line',
       lineStyle: { color: '#94a3b8', width: 1, type: 'dashed' },
     },
+    position: tooltipPosition,
     formatter: (params: unknown) => formatTooltip(params, props.unit || ''),
     valueFormatter: (value: unknown) => formatValueWithUnit(chartValue(value), props.unit || ''),
   },
@@ -234,6 +235,20 @@ function handleChartClick(params: unknown) {
   if (Array.isArray(data)) {
     const annotation = data.find((item) => item?.annotation)?.annotation
     if (annotation) emit('annotation-click', annotation)
+  }
+}
+
+function tooltipPosition(point: number[], _params: unknown, _dom: HTMLElement, _rect: unknown, size: { contentSize?: number[]; viewSize?: number[] }) {
+  const margin = 12
+  const [contentWidth = 0, contentHeight = 0] = size.contentSize || []
+  const [viewWidth = window.innerWidth, viewHeight = window.innerHeight] = size.viewSize || []
+  const preferredLeft = point[0] + 16
+  const preferredTop = point[1] - Math.min(contentHeight / 2, 220)
+  const maxLeft = Math.max(margin, viewWidth - contentWidth - margin)
+  const maxTop = Math.max(margin, viewHeight - Math.min(contentHeight, viewHeight - margin * 2) - margin)
+  return {
+    left: Math.min(Math.max(preferredLeft, margin), maxLeft),
+    top: Math.min(Math.max(preferredTop, margin), maxTop),
   }
 }
 

@@ -153,10 +153,11 @@ func GetGPFSIOAttribution(c *gin.Context) {
 	workloadProcessSeries, _ := gpfsRangeSeries(c, dataSource, workloadProcessQuery, start, end, step)
 	workloadDetailSeries, _ := gpfsRangeSeries(c, dataSource, workloadDetailQuery, start, end, step)
 
+	allowedNodes := gpfsClusterNodeSet(cluster.ID)
+	nodeIndex := filterGPFSSeriesByAllowedNodes(gpfsSeriesByNode(nodeSeries), allowedNodes)
 	clusterPoints := sumGPFSPointSeries(clusterSeries)
 	peaks := detectGPFSIOPeaks(metric, clusterPoints, peakLimit, stepDuration)
-	nodeIndex := gpfsSeriesByNode(nodeSeries)
-	ibIndex := gpfsSeriesByNode(ibSeries)
+	ibIndex := filterGPFSSeriesByAllowedNodes(gpfsSeriesByNode(ibSeries), allowedNodes)
 	workloadJobIndex := gpfsSeriesByNode(workloadJobSeries)
 	workloadProcessIndex := gpfsSeriesByNode(workloadProcessSeries)
 
@@ -220,8 +221,8 @@ func gpfsAttributionMetricConfig(metric string) (gpfsAttributionMetric, bool) {
 	case "read_bps":
 		return gpfsAttributionMetric{
 			clusterQuery: `sum by (site) (cluster_ext_gpfs_api_cluster_read_bps{site="$cluster"})`,
-			nodeQuery:    `sum by (node) (cluster_ext_gpfs_api_node_read_bps{site="$cluster"})`,
-			ibQuery:      `sum by (node) (label_replace(node_ext_ib_port_rcv_bytes_per_second{site="$cluster"}, "node", "$1", "instance", "([^:]+).*") or label_replace(rate(node_ext_ib_port_rcv_bytes_total{site="$cluster"}[5m]), "node", "$1", "instance", "([^:]+).*"))`,
+			nodeQuery:    gpfsFSNodeQuery("read_bytes_per_second"),
+			ibQuery:      gpfsPhysicalIBQuery("rx"),
 			direction:    "receive",
 			unit:         "B/s",
 			title:        "读吞吐",
@@ -230,8 +231,8 @@ func gpfsAttributionMetricConfig(metric string) (gpfsAttributionMetric, bool) {
 	case "write_bps":
 		return gpfsAttributionMetric{
 			clusterQuery: `sum by (site) (cluster_ext_gpfs_api_cluster_write_bps{site="$cluster"})`,
-			nodeQuery:    `sum by (node) (cluster_ext_gpfs_api_node_write_bps{site="$cluster"})`,
-			ibQuery:      `sum by (node) (label_replace(node_ext_ib_port_xmit_bytes_per_second{site="$cluster"}, "node", "$1", "instance", "([^:]+).*") or label_replace(rate(node_ext_ib_port_xmit_bytes_total{site="$cluster"}[5m]), "node", "$1", "instance", "([^:]+).*"))`,
+			nodeQuery:    gpfsFSNodeQuery("write_bytes_per_second"),
+			ibQuery:      gpfsPhysicalIBQuery("tx"),
 			direction:    "transmit",
 			unit:         "B/s",
 			title:        "写吞吐",
@@ -240,8 +241,8 @@ func gpfsAttributionMetricConfig(metric string) (gpfsAttributionMetric, bool) {
 	case "read_iops":
 		return gpfsAttributionMetric{
 			clusterQuery: `sum by (site) (cluster_ext_gpfs_api_cluster_read_iops{site="$cluster"})`,
-			nodeQuery:    `sum by (node) (cluster_ext_gpfs_api_node_read_iops{site="$cluster"})`,
-			ibQuery:      `sum by (node) (label_replace(node_ext_ib_port_rcv_bytes_per_second{site="$cluster"}, "node", "$1", "instance", "([^:]+).*") or label_replace(rate(node_ext_ib_port_rcv_bytes_total{site="$cluster"}[5m]), "node", "$1", "instance", "([^:]+).*"))`,
+			nodeQuery:    gpfsFSNodeQuery("read_iops"),
+			ibQuery:      gpfsPhysicalIBQuery("rx"),
 			direction:    "receive",
 			unit:         "IOPS",
 			title:        "读 IOPS",
@@ -250,8 +251,8 @@ func gpfsAttributionMetricConfig(metric string) (gpfsAttributionMetric, bool) {
 	case "write_iops":
 		return gpfsAttributionMetric{
 			clusterQuery: `sum by (site) (cluster_ext_gpfs_api_cluster_write_iops{site="$cluster"})`,
-			nodeQuery:    `sum by (node) (cluster_ext_gpfs_api_node_write_iops{site="$cluster"})`,
-			ibQuery:      `sum by (node) (label_replace(node_ext_ib_port_xmit_bytes_per_second{site="$cluster"}, "node", "$1", "instance", "([^:]+).*") or label_replace(rate(node_ext_ib_port_xmit_bytes_total{site="$cluster"}[5m]), "node", "$1", "instance", "([^:]+).*"))`,
+			nodeQuery:    gpfsFSNodeQuery("write_iops"),
+			ibQuery:      gpfsPhysicalIBQuery("tx"),
 			direction:    "transmit",
 			unit:         "IOPS",
 			title:        "写 IOPS",
@@ -259,6 +260,21 @@ func gpfsAttributionMetricConfig(metric string) (gpfsAttributionMetric, bool) {
 		}, true
 	default:
 		return gpfsAttributionMetric{}, false
+	}
+}
+
+func gpfsFSNodeQuery(metric string) string {
+	return `sum by (node) (label_replace(node_ext_gpfs_fs_` + metric + `{filesystem="gpfs",site="$cluster",instance!~"io[0-9]+(:.*)?",role!~"io|storage|mgmt"}, "node", "$1", "instance", "([^:]+).*"))`
+}
+
+func gpfsPhysicalIBQuery(direction string) string {
+	switch direction {
+	case "rx":
+		return `sum by (node) (cluster_ext_ib_physical_rx_bytes_per_second{node!=""}) or sum by (node) (label_replace(node_ext_ib_port_rcv_bytes_per_second{site="$cluster"}, "node", "$1", "instance", "([^:]+).*") or label_replace(rate(node_ext_ib_port_rcv_bytes_total{site="$cluster"}[5m]), "node", "$1", "instance", "([^:]+).*"))`
+	case "tx":
+		return `sum by (node) (cluster_ext_ib_physical_tx_bytes_per_second{node!=""}) or sum by (node) (label_replace(node_ext_ib_port_xmit_bytes_per_second{site="$cluster"}, "node", "$1", "instance", "([^:]+).*") or label_replace(rate(node_ext_ib_port_xmit_bytes_total{site="$cluster"}[5m]), "node", "$1", "instance", "([^:]+).*"))`
+	default:
+		return ""
 	}
 }
 
@@ -697,6 +713,39 @@ func gpfsSeriesByNode(series []gpfsIOSeries) map[string][]gpfsIOPoint {
 	return index
 }
 
+func gpfsClusterNodeSet(clusterID uint) map[string]struct{} {
+	nodes := []models.Node{}
+	if err := database.DB.Select("hostname").Where("cluster_id = ?", clusterID).Find(&nodes).Error; err != nil {
+		return nil
+	}
+	allowed := make(map[string]struct{}, len(nodes))
+	for _, node := range nodes {
+		hostname := strings.TrimSpace(node.Hostname)
+		if hostname == "" {
+			continue
+		}
+		allowed[strings.Split(hostname, ":")[0]] = struct{}{}
+	}
+	if len(allowed) == 0 {
+		return nil
+	}
+	return allowed
+}
+
+func filterGPFSSeriesByAllowedNodes(series map[string][]gpfsIOPoint, allowed map[string]struct{}) map[string][]gpfsIOPoint {
+	if len(allowed) == 0 {
+		return series
+	}
+	filtered := map[string][]gpfsIOPoint{}
+	for node, points := range series {
+		if _, ok := allowed[node]; !ok {
+			continue
+		}
+		filtered[node] = points
+	}
+	return filtered
+}
+
 func gpfsSeriesNode(metric map[string]string) string {
 	for _, key := range []string{"node", "hostname", "host"} {
 		if value := strings.TrimSpace(metric[key]); value != "" {
@@ -712,32 +761,60 @@ func gpfsSeriesNode(metric map[string]string) string {
 func buildGPFSIOPeakNodes(peak GPFSIOPeak, nodeSeries map[string][]gpfsIOPoint, ibSeries map[string][]gpfsIOPoint, workloadJobSeries map[string][]gpfsIOPoint, workloadProcessSeries map[string][]gpfsIOPoint, parallelJobs []GPFSIOParallelJob, metricConfig gpfsAttributionMetric, topNodes int, step time.Duration) []GPFSIOPeakNode {
 	nodes := []GPFSIOPeakNode{}
 	seen := map[string]struct{}{}
+	parallelJobIDsByNode := parallelJobsByNode(parallelJobs)
+	nodeSampleTotal := 0.0
 	for node, points := range nodeSeries {
 		value, ok := nearestGPFSPointValue(points, peak.PeakTime, step)
 		if !ok || value <= 0 {
 			continue
 		}
+		nodeSampleTotal += value
 		ibValue, _ := nearestGPFSPointValue(ibSeries[node], peak.PeakTime, step)
+		activeJobs, _ := nearestGPFSPointValue(workloadJobSeries[node], peak.PeakTime, step)
+		activeProcesses, _ := nearestGPFSPointValue(workloadProcessSeries[node], peak.PeakTime, step)
+		parallelJobIDs := parallelJobIDsByNode[node]
 		item := GPFSIOPeakNode{
-			Node:        node,
-			Role:        "gpfs_reference",
-			GPFSValue:   value,
-			GPFSShare:   safeRatio(value, peak.PeakValue),
-			IBValue:     ibValue,
-			IBDirection: metricConfig.direction,
-			IBMatched:   false,
-			Jobs:        []GPFSIOPeakJob{},
+			Node:            node,
+			Role:            "compute_candidate",
+			GPFSValue:       value,
+			GPFSShare:       0,
+			IBValue:         ibValue,
+			IBDirection:     metricConfig.direction,
+			IBMatched:       ibValue > 0,
+			IBGPFSRatio:     plainRatio(ibValue, value),
+			ActiveJobs:      int(math.Round(activeJobs)),
+			ActiveProcesses: int(math.Round(activeProcesses)),
+			ParallelRisk:    len(parallelJobIDs) > 0,
+			ParallelJobIDs:  parallelJobIDs,
+			Jobs:            []GPFSIOPeakJob{},
 		}
-		item.Confidence, item.Reason = "info", "GPFS API 报告该节点流量较高，仅作为存储侧流量参考；IO 节点不分析本地任务或 exporter。"
+		item.Confidence, item.Reason = summarizeGPFSIOComputeNode(item)
 		nodes = append(nodes, item)
 		seen[node] = struct{}{}
+	}
+	for index := range nodes {
+		nodes[index].GPFSShare = safeRatio(nodes[index].GPFSValue, nodeSampleTotal)
+		nodes[index].Confidence, nodes[index].Reason = summarizeGPFSIOComputeNode(nodes[index])
 	}
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].GPFSValue > nodes[j].GPFSValue })
 	if len(nodes) > topNodes {
 		nodes = nodes[:topNodes]
 	}
-	nodes = append(nodes, buildGPFSIOIBCandidateNodes(peak, seen, ibSeries, workloadJobSeries, workloadProcessSeries, parallelJobsByNode(parallelJobs), metricConfig, topNodes, step)...)
+	nodes = append(nodes, buildGPFSIOIBCandidateNodes(peak, seen, ibSeries, workloadJobSeries, workloadProcessSeries, parallelJobIDsByNode, metricConfig, topNodes, step)...)
 	return nodes
+}
+
+func summarizeGPFSIOComputeNode(node GPFSIOPeakNode) (string, string) {
+	if node.ParallelRisk {
+		return "low", "该计算节点在峰值窗口内 GPFS 读写较高，但同时命中跨多个高 IB 节点的同一 Slurm 任务，需排除并行通信影响。"
+	}
+	if node.GPFSShare >= 0.3 {
+		return "medium", "该计算节点在 GPFS 峰值窗口内节点侧读写值较高，是主要候选来源。"
+	}
+	if node.GPFSValue > 0 {
+		return "info", "该计算节点在 GPFS 峰值窗口内存在节点侧 GPFS 读写。"
+	}
+	return "low", "该计算节点缺少 GPFS 读写贡献。"
 }
 
 func buildGPFSIOIBCandidateNodes(peak GPFSIOPeak, seen map[string]struct{}, ibSeries map[string][]gpfsIOPoint, workloadJobSeries map[string][]gpfsIOPoint, workloadProcessSeries map[string][]gpfsIOPoint, parallelJobIDsByNode map[string][]string, metricConfig gpfsAttributionMetric, topNodes int, step time.Duration) []GPFSIOPeakNode {
@@ -939,6 +1016,12 @@ func summarizeGPFSIOPeak(peak GPFSIOPeak) (string, string) {
 		if node.Role != "compute_candidate" {
 			continue
 		}
+		if node.GPFSValue > 0 && node.Confidence == "medium" {
+			return "medium", "GPFS 总吞吐出现峰值，计算节点 " + node.Node + " 在峰值窗口内节点侧 GPFS 读写值较高。"
+		}
+		if node.GPFSValue > 0 {
+			return "info", "GPFS 总吞吐出现峰值，计算节点 " + node.Node + " 在峰值窗口内存在节点侧 GPFS 读写。"
+		}
 		if node.Confidence == "medium" {
 			return "medium", "GPFS 总吞吐出现峰值，计算侧候选节点 " + node.Node + " 在峰值窗口存在同方向 IB 流量。"
 		}
@@ -1000,7 +1083,7 @@ func buildGPFSIOAnnotationTooltip(peak GPFSIOPeak, metricConfig gpfsAttributionM
 		}
 	}
 	if len(computeNodes) > 0 {
-		lines = append(lines, "疑似来源："+gpfsIOCandidateNodesText(computeNodes))
+		lines = append(lines, "疑似来源："+gpfsIOCandidateNodesText(computeNodes, metricConfig.unit))
 		if len(peak.ParallelJobs) > 0 {
 			lines = append(lines, "Slurm并行通信："+gpfsIOParallelJobsText(peak.ParallelJobs))
 		}
@@ -1010,7 +1093,7 @@ func buildGPFSIOAnnotationTooltip(peak GPFSIOPeak, metricConfig gpfsAttributionM
 	return strings.Join(lines, "\n")
 }
 
-func gpfsIOCandidateNodesText(nodes []GPFSIOPeakNode) string {
+func gpfsIOCandidateNodesText(nodes []GPFSIOPeakNode, unit string) string {
 	filtered := make([]GPFSIOPeakNode, 0, len(nodes))
 	for _, node := range nodes {
 		if !node.ParallelRisk {
@@ -1026,7 +1109,9 @@ func gpfsIOCandidateNodesText(nodes []GPFSIOPeakNode) string {
 	parts := make([]string, 0, len(filtered))
 	for _, node := range filtered {
 		text := node.Node
-		if node.IBValue > 0 {
+		if node.GPFSValue > 0 {
+			text += " " + formatGPFSIOTooltipValue(node.GPFSValue, unit)
+		} else if node.IBValue > 0 {
 			text += " " + formatGPFSIOTooltipValue(node.IBValue, "B/s")
 		}
 		if node.ParallelRisk && len(node.ParallelJobIDs) > 0 {
@@ -1038,24 +1123,9 @@ func gpfsIOCandidateNodesText(nodes []GPFSIOPeakNode) string {
 }
 
 func gpfsIOParallelJobsText(jobs []GPFSIOParallelJob) string {
-	limit := len(jobs)
-	if limit > 3 {
-		limit = 3
-	}
-	parts := make([]string, 0, limit+1)
-	for _, job := range jobs[:limit] {
-		nodes := job.Nodes
-		if len(nodes) > 4 {
-			nodes = nodes[:4]
-		}
-		suffix := ""
-		if job.NodeCount > len(nodes) {
-			suffix = "..."
-		}
-		parts = append(parts, job.JobID+" "+defaultString(job.User, "-")+" ["+strings.Join(nodes, ", ")+suffix+"]")
-	}
-	if len(jobs) > limit {
-		parts = append(parts, "另有"+strconv.Itoa(len(jobs)-limit)+"组")
+	parts := make([]string, 0, len(jobs))
+	for _, job := range jobs {
+		parts = append(parts, job.JobID+" "+defaultString(job.User, "-")+" ["+strings.Join(job.Nodes, ", ")+"]")
 	}
 	return strings.Join(parts, "；")
 }
