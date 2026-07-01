@@ -6009,7 +6009,7 @@
     "name": "程序信息",
     "config": {
       "kind": "program_info",
-      "query": "max by (job_id,array_display_id,array_job_id,array_task_id,user,state,program) (node_ext_slurm_program_job_info{$unified_node_selector})",
+      "query": "max by (job_id,array_display_id,array_job_id,array_task_id,user,state,program,instance,role,source) (node_ext_slurm_program_job_info{$unified_node_selector})",
       "display_order": 140,
       "preview_field": "job_name",
       "display_enabled": true,

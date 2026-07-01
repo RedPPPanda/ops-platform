@@ -393,13 +393,6 @@ func fillJobNodeDetailArchiveFallback(clusterID uint, jobID string, rows []JobNo
 		if strings.TrimSpace(sample.GRES) != "" && jobNodeDetailValueNeedsFallback(rows[row].Values["job_node_gres"]) {
 			rows[row].Values["job_node_gres"] = JobNodeDetailValue{Text: sample.GRES, Status: "normal", ObservedAt: &observedAt}
 		}
-		if jobNodeDetailValueNeedsFallback(rows[row].Values["job_node_allocation_estimated"]) {
-			value := 0.0
-			if sample.Estimated {
-				value = 1
-			}
-			rows[row].Values["job_node_allocation_estimated"] = JobNodeDetailValue{Value: &value, Status: "normal", ObservedAt: &observedAt}
-		}
 		seen[row] = true
 	}
 }

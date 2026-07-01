@@ -63,14 +63,6 @@
             "query": "(max by (node) (cluster_ext_slurm_job_node_memory_allocated_bytes{site=\"$cluster\",job_id=\"$job_id\"} > 0)) or max by (node) ((0 * cluster_ext_slurm_job_node_memory_allocated_bytes{site=\"$cluster\",job_id=\"$job_id\"}) + on(job_id) group_left() (max by (job_id) (cluster_ext_slurm_job_memory_requested_megabytes{site=\"$cluster\",job_id=\"$job_id\"}) * 1024 * 1024))"
           },
           {
-            "key": "job_node_allocation_estimated",
-            "title": "估算分配",
-            "type": "status",
-            "unit": "",
-            "node_label": "node",
-            "query": "max by (node) (cluster_ext_slurm_job_node_allocation_estimated{site=\"$cluster\",job_id=\"$job_id\"} or (cluster_ext_slurm_job_node_info{site=\"$cluster\",job_id=\"$job_id\"} * 0))"
-          },
-          {
             "key": "job_node_gres",
             "title": "GRES",
             "type": "text",
@@ -191,12 +183,6 @@
             "title": "GRES",
             "type": "text",
             "min_width": 110
-          },
-          {
-            "key": "job_node_allocation_estimated",
-            "title": "估算",
-            "type": "status",
-            "width": 80
           },
           {
             "key": "node_cpu_usage",

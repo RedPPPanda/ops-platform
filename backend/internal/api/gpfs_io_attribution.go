@@ -763,15 +763,16 @@ func buildGPFSIOPeakNodes(peak GPFSIOPeak, nodeSeries map[string][]gpfsIOPoint, 
 	seen := map[string]struct{}{}
 	parallelJobIDsByNode := parallelJobsByNode(parallelJobs)
 	nodeSampleTotal := 0.0
+	windowStart, windowEnd := gpfsIOAttributionWindow(peak, step)
 	for node, points := range nodeSeries {
-		value, ok := nearestGPFSPointValue(points, peak.PeakTime, step)
+		value, ok := maxGPFSPointValueInWindow(points, windowStart, windowEnd)
 		if !ok || value <= 0 {
 			continue
 		}
 		nodeSampleTotal += value
-		ibValue, _ := nearestGPFSPointValue(ibSeries[node], peak.PeakTime, step)
-		activeJobs, _ := nearestGPFSPointValue(workloadJobSeries[node], peak.PeakTime, step)
-		activeProcesses, _ := nearestGPFSPointValue(workloadProcessSeries[node], peak.PeakTime, step)
+		ibValue, _ := maxGPFSPointValueInWindow(ibSeries[node], windowStart, windowEnd)
+		activeJobs, _ := maxGPFSPointValueInWindow(workloadJobSeries[node], windowStart, windowEnd)
+		activeProcesses, _ := maxGPFSPointValueInWindow(workloadProcessSeries[node], windowStart, windowEnd)
 		parallelJobIDs := parallelJobIDsByNode[node]
 		item := GPFSIOPeakNode{
 			Node:            node,
@@ -819,10 +820,11 @@ func summarizeGPFSIOComputeNode(node GPFSIOPeakNode) (string, string) {
 
 func buildGPFSIOIBCandidateNodes(peak GPFSIOPeak, seen map[string]struct{}, ibSeries map[string][]gpfsIOPoint, workloadJobSeries map[string][]gpfsIOPoint, workloadProcessSeries map[string][]gpfsIOPoint, parallelJobIDsByNode map[string][]string, metricConfig gpfsAttributionMetric, topNodes int, step time.Duration) []GPFSIOPeakNode {
 	candidates := topGPFSIOIBNodes(peak, seen, ibSeries, topNodes, step)
+	windowStart, windowEnd := gpfsIOAttributionWindow(peak, step)
 	nodes := make([]GPFSIOPeakNode, 0, len(candidates))
 	for _, candidate := range candidates {
-		activeJobs, _ := nearestGPFSPointValue(workloadJobSeries[candidate.node], peak.PeakTime, step)
-		activeProcesses, _ := nearestGPFSPointValue(workloadProcessSeries[candidate.node], peak.PeakTime, step)
+		activeJobs, _ := maxGPFSPointValueInWindow(workloadJobSeries[candidate.node], windowStart, windowEnd)
+		activeProcesses, _ := maxGPFSPointValueInWindow(workloadProcessSeries[candidate.node], windowStart, windowEnd)
 		parallelJobIDs := parallelJobIDsByNode[candidate.node]
 		item := GPFSIOPeakNode{
 			Node:            candidate.node,
@@ -847,6 +849,7 @@ func buildGPFSIOIBCandidateNodes(peak GPFSIOPeak, seen map[string]struct{}, ibSe
 
 func topGPFSIOIBNodes(peak GPFSIOPeak, excluded map[string]struct{}, ibSeries map[string][]gpfsIOPoint, limit int, step time.Duration) []gpfsIONodeValue {
 	candidates := []gpfsIONodeValue{}
+	windowStart, windowEnd := gpfsIOAttributionWindow(peak, step)
 	for node, points := range ibSeries {
 		if node == "" {
 			continue
@@ -854,7 +857,7 @@ func topGPFSIOIBNodes(peak GPFSIOPeak, excluded map[string]struct{}, ibSeries ma
 		if _, ok := excluded[node]; ok {
 			continue
 		}
-		value, ok := nearestGPFSPointValue(points, peak.PeakTime, step)
+		value, ok := maxGPFSPointValueInWindow(points, windowStart, windowEnd)
 		if !ok || value <= 0 {
 			continue
 		}
@@ -908,6 +911,7 @@ func buildGPFSIOParallelJobs(peak GPFSIOPeak, ibSeries map[string][]gpfsIOPoint,
 	if len(topNodes) == 0 {
 		return []GPFSIOParallelJob{}
 	}
+	windowStart, windowEnd := gpfsIOAttributionWindow(peak, step)
 	nodeIB := map[string]float64{}
 	for _, item := range topNodes {
 		nodeIB[item.node] = item.value
@@ -925,7 +929,7 @@ func buildGPFSIOParallelJobs(peak GPFSIOPeak, ibSeries map[string][]gpfsIOPoint,
 		if jobID == "" {
 			continue
 		}
-		value, ok := nearestGPFSPointValue(series.Points, peak.PeakTime, step)
+		value, ok := maxGPFSPointValueInWindow(series.Points, windowStart, windowEnd)
 		if !ok || value <= 0 {
 			continue
 		}
@@ -985,24 +989,44 @@ func buildGPFSIOParallelJobs(peak GPFSIOPeak, ibSeries map[string][]gpfsIOPoint,
 	return parallelJobs
 }
 
-func nearestGPFSPointValue(points []gpfsIOPoint, target time.Time, step time.Duration) (float64, bool) {
-	if len(points) == 0 {
+func gpfsIOAttributionWindow(peak GPFSIOPeak, step time.Duration) (time.Time, time.Time) {
+	padding := step
+	if padding < time.Minute {
+		padding = time.Minute
+	}
+	start := peak.Start
+	if start.IsZero() {
+		start = peak.PeakTime
+	}
+	end := peak.End
+	if end.IsZero() {
+		end = peak.PeakTime
+	}
+	if end.Before(start) {
+		start, end = end, start
+	}
+	return start.Add(-padding), end.Add(padding)
+}
+
+func maxGPFSPointValueInWindow(points []gpfsIOPoint, start time.Time, end time.Time) (float64, bool) {
+	if len(points) == 0 || start.IsZero() || end.IsZero() {
 		return 0, false
 	}
-	tolerance := step + step/2
-	bestDistance := time.Duration(math.MaxInt64)
+	if end.Before(start) {
+		start, end = end, start
+	}
 	bestValue := 0.0
+	found := false
 	for _, point := range points {
-		distance := absDuration(point.Timestamp.Sub(target))
-		if distance < bestDistance {
-			bestDistance = distance
+		if point.Timestamp.Before(start) || point.Timestamp.After(end) {
+			continue
+		}
+		if !found || point.Value > bestValue {
 			bestValue = point.Value
+			found = true
 		}
 	}
-	if bestDistance > tolerance {
-		return 0, false
-	}
-	return bestValue, true
+	return bestValue, found
 }
 
 func summarizeGPFSIOPeak(peak GPFSIOPeak) (string, string) {

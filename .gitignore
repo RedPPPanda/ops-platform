@@ -29,6 +29,7 @@ frontend/.vite/
 # Docker
 *.pid
 deploy/data/
+dump.rdb
 
 # Release artifacts
 release/
