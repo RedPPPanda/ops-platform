@@ -16,6 +16,9 @@ func updateAlertRuleState(rule models.AlertRule, sample models.PlatformVariableS
 	if err != nil && err != gorm.ErrRecordNotFound {
 		return state, false, err
 	}
+	if err == gorm.ErrRecordNotFound && !matched {
+		return state, false, nil
+	}
 	if err == gorm.ErrRecordNotFound {
 		state = models.AlertRuleState{
 			AlertRuleID: rule.ID,

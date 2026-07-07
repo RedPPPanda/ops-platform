@@ -33,3 +33,10 @@ dump.rdb
 
 # Release artifacts
 release/
+
+# Local dev runtime
+.run/
+.cache/
+
+# Local code intelligence index
+.codegraph/

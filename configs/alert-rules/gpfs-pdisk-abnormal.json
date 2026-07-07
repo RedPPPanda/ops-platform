@@ -1,0 +1,16 @@
+{
+  "key": "gpfs-pdisk-abnormal",
+  "name": "GPFS 物理盘状态异常",
+  "rule_type": "variable",
+  "variable_key": "gpfs.pdisk.ok.alert",
+  "scope_type": "global",
+  "operator": "==",
+  "threshold": 0,
+  "for_seconds": 300,
+  "severity": "critical",
+  "unit": "",
+  "limit": 5000,
+  "priority": 80,
+  "enabled": true,
+  "description": "GPFS 物理盘 ok 指标持续为 0 超过 5 分钟时触发，按 recovery_group/pdisk 生成独立告警事件。"
+}

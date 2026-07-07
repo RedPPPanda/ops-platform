@@ -43,6 +43,7 @@
       v-model="recordDetailVisible"
       v-model:active-tab="recordDetailTab"
       :record="selectedRecord"
+      :cluster-id="clusterID"
       :config="jobConfig"
       :trend-loading="detailTrendLoading"
       :trend-message="detailTrendMessage"

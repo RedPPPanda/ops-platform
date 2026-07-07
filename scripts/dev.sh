@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+RUN_DIR="$ROOT_DIR/.run"
+LOG_DIR="$RUN_DIR/logs"
+CACHE_DIR="$ROOT_DIR/.cache"
+BACKEND_PID="$RUN_DIR/backend.pid"
+FRONTEND_PID="$RUN_DIR/frontend.pid"
+BACKEND_URL="${BACKEND_URL:-http://127.0.0.1:8080/health}"
+FRONTEND_URL="${FRONTEND_URL:-http://127.0.0.1:5173/}"
+PROMETHEUS_URL="${PROMETHEUS_URL:-http://127.0.0.1:19090/-/ready}"
+TUNNEL_SERVICE="${TUNNEL_SERVICE:-ops-prometheus-tunnel.service}"
+
+mkdir -p "$RUN_DIR" "$LOG_DIR" "$CACHE_DIR/go-build" "$CACHE_DIR/gomod" "$CACHE_DIR/gopath"
+
+log() {
+  printf '[ops-dev] %s\n' "$*"
+}
+
+need_command() {
+  if ! command -v "$1" >/dev/null 2>&1; then
+    log "missing command: $1"
+    exit 1
+  fi
+}
+
+url_ok() {
+  curl -fsS --max-time 2 "$1" >/dev/null 2>&1
+}
+
+pid_alive() {
+  local pid_file="$1"
+  test -f "$pid_file" && kill -0 "$(cat "$pid_file")" >/dev/null 2>&1
+}
+
+wait_url() {
+  local name="$1"
+  local url="$2"
+  local timeout="${3:-60}"
+  local start
+  start="$(date +%s)"
+  while true; do
+    if url_ok "$url"; then
+      log "$name ready: $url"
+      return 0
+    fi
+    if [ "$(($(date +%s) - start))" -ge "$timeout" ]; then
+      log "$name not ready after ${timeout}s: $url"
+      return 1
+    fi
+    sleep 1
+  done
+}
+
+start_deps() {
+  need_command docker
+  log "starting docker dependencies"
+  (cd "$ROOT_DIR/deploy" && docker compose up -d)
+}
+
+start_tunnel() {
+  need_command curl
+  if url_ok "$PROMETHEUS_URL"; then
+    log "prometheus tunnel already ready: $PROMETHEUS_URL"
+    return 0
+  fi
+
+  if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files "$TUNNEL_SERVICE" >/dev/null 2>&1; then
+    log "starting prometheus tunnel service: $TUNNEL_SERVICE"
+    systemctl enable --now "$TUNNEL_SERVICE"
+    wait_url "prometheus tunnel" "$PROMETHEUS_URL" 30 || {
+      log "check tunnel logs with: journalctl -u $TUNNEL_SERVICE -n 80 --no-pager"
+      return 1
+    }
+    return 0
+  fi
+
+  log "prometheus tunnel service not found; skip tunnel startup"
+  log "expected service: $TUNNEL_SERVICE"
+}
+
+start_backend() {
+  need_command go
+  need_command curl
+  if url_ok "$BACKEND_URL"; then
+    log "backend already ready: $BACKEND_URL"
+    return 0
+  fi
+  if pid_alive "$BACKEND_PID"; then
+    log "backend pid exists but health check failed; stop it first: ./scripts/dev.sh stop"
+    return 1
+  fi
+
+  log "starting backend"
+  (
+    cd "$ROOT_DIR/backend"
+    env \
+      GOCACHE="$CACHE_DIR/go-build" \
+      GOMODCACHE="$CACHE_DIR/gomod" \
+      GOPATH="$CACHE_DIR/gopath" \
+      go run cmd/server/main.go
+  ) >"$LOG_DIR/backend.log" 2>&1 &
+  echo $! >"$BACKEND_PID"
+  wait_url "backend" "$BACKEND_URL" 90 || {
+    log "backend log: $LOG_DIR/backend.log"
+    return 1
+  }
+}
+
+start_frontend() {
+  need_command pnpm
+  need_command curl
+  if url_ok "$FRONTEND_URL"; then
+    log "frontend already ready: $FRONTEND_URL"
+    return 0
+  fi
+  if pid_alive "$FRONTEND_PID"; then
+    log "frontend pid exists but health check failed; stop it first: ./scripts/dev.sh stop"
+    return 1
+  fi
+
+  if [ ! -d "$ROOT_DIR/frontend/node_modules" ]; then
+    log "installing frontend dependencies"
+    (cd "$ROOT_DIR/frontend" && pnpm install)
+  fi
+
+  log "starting frontend"
+  (
+    cd "$ROOT_DIR/frontend"
+    pnpm dev --host 0.0.0.0
+  ) >"$LOG_DIR/frontend.log" 2>&1 &
+  echo $! >"$FRONTEND_PID"
+  wait_url "frontend" "$FRONTEND_URL" 60 || {
+    log "frontend log: $LOG_DIR/frontend.log"
+    return 1
+  }
+}
+
+stop_pid() {
+  local name="$1"
+  local pid_file="$2"
+  if ! test -f "$pid_file"; then
+    log "$name pid file not found"
+    return 0
+  fi
+  local pid
+  pid="$(cat "$pid_file")"
+  if kill -0 "$pid" >/dev/null 2>&1; then
+    log "stopping $name pid $pid"
+    kill "$pid" >/dev/null 2>&1 || true
+  fi
+  rm -f "$pid_file"
+}
+
+status() {
+  log "docker dependencies:"
+  (cd "$ROOT_DIR/deploy" && docker compose ps) || true
+  if command -v systemctl >/dev/null 2>&1 && systemctl list-unit-files "$TUNNEL_SERVICE" >/dev/null 2>&1; then
+    log "tunnel: $(systemctl is-active "$TUNNEL_SERVICE" 2>/dev/null || true), $(systemctl is-enabled "$TUNNEL_SERVICE" 2>/dev/null || true)"
+  fi
+  url_ok "$PROMETHEUS_URL" && log "prometheus ready: $PROMETHEUS_URL" || log "prometheus not ready: $PROMETHEUS_URL"
+  url_ok "$BACKEND_URL" && log "backend ready: $BACKEND_URL" || log "backend not ready: $BACKEND_URL"
+  url_ok "$FRONTEND_URL" && log "frontend ready: $FRONTEND_URL" || log "frontend not ready: $FRONTEND_URL"
+  log "logs: $LOG_DIR"
+}
+
+start_all() {
+  start_deps
+  start_tunnel
+  start_backend
+  start_frontend
+  status
+}
+
+stop_all() {
+  stop_pid frontend "$FRONTEND_PID"
+  stop_pid backend "$BACKEND_PID"
+}
+
+case "${1:-start}" in
+  start)
+    start_all
+    ;;
+  stop)
+    stop_all
+    ;;
+  restart)
+    stop_all
+    start_all
+    ;;
+  status)
+    status
+    ;;
+  *)
+    printf 'Usage: %s [start|stop|restart|status]\n' "$0" >&2
+    exit 2
+    ;;
+esac

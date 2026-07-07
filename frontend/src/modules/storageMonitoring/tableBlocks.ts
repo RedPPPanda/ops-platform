@@ -32,9 +32,10 @@ export function buildTableBlockRows(block: MonitoringTemplateBlock, groups: Stor
       if (Number.isFinite(sample.value)) row[queryKey] = sample.value
     }
   }
+  for (const row of rows.values()) normalizeStorageTableBlockRow(block, row)
   for (const row of rows.values()) applyComputedColumns(row, block.columns || [])
-  return filterTableBlockRows(block, [...rows.values()])
-    .sort((left, right) => String(left.key || '').localeCompare(String(right.key || '')))
+  for (const row of rows.values()) normalizeStorageTableBlockRow(block, row)
+  return defaultSortTableBlockRows(block, filterTableBlockRows(block, [...rows.values()]))
 }
 
 export function filterTableBlockRows(block: MonitoringTemplateBlock, rows: StorageTableBlockRow[]) {
@@ -59,13 +60,27 @@ export function applyComputedColumns(row: StorageTableBlockRow, columns: Monitor
   }
 }
 
+function normalizeStorageTableBlockRow(block: MonitoringTemplateBlock, row: StorageTableBlockRow) {
+  if (block.key !== 'gpfs_quota_usage') return
+  clampRowNumberMin(row, 'block_usage_bytes', 0)
+  clampRowNumberMin(row, 'files_usage', 0)
+  clampRowNumberMin(row, 'block_usage_ratio', 0)
+  clampRowNumberMin(row, 'files_usage_ratio', 0)
+}
+
+function clampRowNumberMin(row: StorageTableBlockRow, key: string, min: number) {
+  const value = numberValue(row[key])
+  if (value !== undefined && value < min) row[key] = min
+}
+
 export function sortedTableBlockRows(
   block: MonitoringTemplateBlock,
   tableBlockRows: Record<string, StorageTableBlockRow[]>,
   tableBlockSorts: Record<string, StorageTableBlockSort>,
+  search = '',
 ) {
-  const rows = [...(tableBlockRows[block.key] || [])]
-  const sortState = tableBlockSorts[block.key]
+  const rows = filterTableBlockRowsBySearch(block, tableBlockRows[block.key] || [], search)
+  const sortState = tableBlockSorts[block.key] || defaultTableBlockSort(block)
   if (!sortState?.prop || !sortState.order) return rows
   const column = (block.columns || []).find((item) => item.key === sortState.prop)
   rows.sort((left, right) => {
@@ -75,14 +90,69 @@ export function sortedTableBlockRows(
   return rows
 }
 
+export function filterTableBlockRowsBySearch(block: MonitoringTemplateBlock, rows: StorageTableBlockRow[], search = '') {
+  const keyword = search.trim().toLowerCase()
+  if (!keyword) return [...rows]
+  const columns = block.columns || []
+  return rows.filter((row) => {
+    const values = columns.length
+      ? columns.map((column) => `${tableCellValue(row, column) ?? ''} ${formatSearchValue(tableCellValue(row, column))}`)
+      : Object.values(row).map((value) => String(value ?? ''))
+    return values.some((value) => value.toLowerCase().includes(keyword))
+  })
+}
+
+function formatSearchValue(value: string | number | undefined) {
+  return value === undefined ? '' : String(value)
+}
+
+function defaultTableBlockSort(block: MonitoringTemplateBlock): StorageTableBlockSort | undefined {
+  if (block.default_sort?.prop && block.default_sort?.order) {
+    return { prop: block.default_sort.prop, order: block.default_sort.order }
+  }
+  if (block.key === 'gpfs_quota_usage') return { prop: 'block_usage_ratio', order: 'descending' }
+  return undefined
+}
+
+export function defaultSortTableBlockRows(block: MonitoringTemplateBlock, rows: StorageTableBlockRow[]) {
+  const sorted = [...rows]
+  if (block.key === 'gpfs_pdisk_status') {
+    sorted.sort((left, right) => {
+      const statusResult = gpfsPdiskStatusRank(left) - gpfsPdiskStatusRank(right)
+      if (statusResult !== 0) return statusResult
+      return String(left.key || '').localeCompare(String(right.key || ''))
+    })
+    return sorted
+  }
+  return sorted.sort((left, right) => String(left.key || '').localeCompare(String(right.key || '')))
+}
+
+export function isAbnormalGPFSPdiskRow(block: MonitoringTemplateBlock | undefined, row: StorageTableBlockRow) {
+  if (block?.key !== 'gpfs_pdisk_status') return false
+  return gpfsPdiskStatusRank(row) === 0
+}
+
+function gpfsPdiskStatusRank(row: StorageTableBlockRow) {
+  const ok = numberValue(row.ok)
+  if (ok !== undefined) return ok > 0 ? 1 : 0
+  return isNormalGPFSPdiskText(row.state) && isNormalGPFSPdiskText(row.health_state) ? 1 : 0
+}
+
+function isNormalGPFSPdiskText(value: string | number | undefined) {
+  const text = String(value ?? '').trim().toLowerCase()
+  if (!text) return true
+  return ['ok', 'normal', 'healthy', 'ready', 'up', 'available'].includes(text)
+}
+
 export function pagedTableBlockRows(
   block: MonitoringTemplateBlock,
   tableBlockRows: Record<string, StorageTableBlockRow[]>,
   tableBlockSorts: Record<string, StorageTableBlockSort>,
   page: number,
   pageSize: number,
+  search = '',
 ) {
-  const rows = sortedTableBlockRows(block, tableBlockRows, tableBlockSorts)
+  const rows = sortedTableBlockRows(block, tableBlockRows, tableBlockSorts, search)
   return rows.slice((page - 1) * pageSize, page * pageSize)
 }
 

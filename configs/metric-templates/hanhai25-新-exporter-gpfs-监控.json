@@ -198,7 +198,7 @@
             "label": "filesystem",
             "format": "text",
             "sortable": true,
-            "min_width": 100
+            "min_width": 76
           },
           {
             "key": "fileset",
@@ -207,7 +207,7 @@
             "label": "fileset",
             "format": "text",
             "sortable": true,
-            "min_width": 100
+            "min_width": 92
           },
           {
             "key": "object_name",
@@ -216,7 +216,7 @@
             "label": "object_name",
             "format": "text",
             "sortable": true,
-            "min_width": 140
+            "min_width": 110
           },
           {
             "key": "object_id",
@@ -225,83 +225,83 @@
             "label": "object_id",
             "format": "text",
             "sortable": true,
-            "min_width": 100
+            "min_width": 72
           },
           {
             "key": "block_usage_bytes",
-            "title": "容量已用",
+            "title": "已用",
             "source": "metric",
             "query": "block_usage_bytes",
             "format": "bytes",
             "sortable": true,
-            "min_width": 120
+            "min_width": 92
           },
           {
             "key": "block_quota_bytes",
-            "title": "容量软配额",
+            "title": "软配额",
             "source": "metric",
             "query": "block_quota_bytes",
             "format": "bytes",
             "sortable": true,
-            "min_width": 120
+            "min_width": 92
           },
           {
             "key": "block_limit_bytes",
-            "title": "容量硬限额",
+            "title": "硬限额",
             "source": "metric",
             "query": "block_limit_bytes",
             "format": "bytes",
             "sortable": true,
-            "min_width": 120
+            "min_width": 92
           },
           {
             "key": "block_usage_ratio",
-            "title": "容量使用率",
+            "title": "容量率",
             "source": "computed",
             "compute": "ratio",
             "numerator": "block_usage_bytes",
             "denominator": "block_limit_bytes",
             "format": "ratio_percent",
             "sortable": true,
-            "min_width": 120
+            "min_width": 92
           },
           {
             "key": "files_usage",
-            "title": "文件数已用",
+            "title": "文件已用",
             "source": "metric",
             "query": "files_usage",
             "format": "integer",
             "sortable": true,
-            "min_width": 120
+            "min_width": 92
           },
           {
             "key": "files_quota",
-            "title": "文件数软配额",
+            "title": "文件软额",
             "source": "metric",
             "query": "files_quota",
             "format": "integer",
             "sortable": true,
-            "min_width": 130
+            "min_width": 92
           },
           {
             "key": "files_limit",
-            "title": "文件数硬限额",
+            "title": "文件硬额",
             "source": "metric",
             "query": "files_limit",
             "format": "integer",
             "sortable": true,
-            "min_width": 130
+            "min_width": 92
           },
           {
             "key": "files_usage_ratio",
-            "title": "文件数使用率",
+            "title": "文件率",
             "source": "computed",
             "compute": "ratio",
             "numerator": "files_usage",
             "denominator": "files_limit",
             "format": "ratio_percent",
             "sortable": true,
-            "min_width": 130
+            "min_width": 92
           }
         ]
       },
@@ -316,7 +316,8 @@
             "label": "recovery_group",
             "sortable": true,
             "source": "label",
-            "title": "Recovery Group"
+            "title": "RG",
+            "width": 90
           },
           {
             "format": "text",
@@ -324,7 +325,8 @@
             "label": "pdisk",
             "sortable": true,
             "source": "label",
-            "title": "Pdisk"
+            "title": "Pdisk",
+            "width": 96
           },
           {
             "format": "text",
@@ -332,7 +334,8 @@
             "label": "state",
             "sortable": true,
             "source": "label",
-            "title": "状态"
+            "title": "状态",
+            "width": 86
           },
           {
             "format": "text",
@@ -340,7 +343,8 @@
             "label": "health_state",
             "sortable": true,
             "source": "label",
-            "title": "健康"
+            "title": "健康",
+            "width": 86
           },
           {
             "format": "bytes",
@@ -348,7 +352,8 @@
             "query": "capacity_bytes",
             "sortable": true,
             "source": "metric",
-            "title": "容量"
+            "title": "容量",
+            "width": 98
           },
           {
             "format": "bytes",
@@ -356,22 +361,8 @@
             "query": "free_bytes",
             "sortable": true,
             "source": "metric",
-            "title": "可用"
-          },
-          {
-            "compute": "sum",
-            "fields": [
-              "io_errors",
-              "media_errors",
-              "checksum_errors",
-              "path_errors",
-              "timeout_errors"
-            ],
-            "format": "number",
-            "key": "errors_total",
-            "sortable": true,
-            "source": "computed",
-            "title": "错误"
+            "title": "可用",
+            "width": 98
           },
           {
             "format": "text",
@@ -379,12 +370,14 @@
             "label": "server",
             "sortable": true,
             "source": "label",
-            "title": "Server"
+            "title": "Server",
+            "width": 96
           },
           {
             "format": "text",
             "key": "location",
             "label": "location",
+            "min_width": 280,
             "sortable": true,
             "source": "label",
             "title": "Location"

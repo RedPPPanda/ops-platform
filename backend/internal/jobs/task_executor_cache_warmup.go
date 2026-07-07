@@ -68,6 +68,8 @@ func warmMonitoringCache(ctx context.Context, config models.JSONB) (taskRunResul
 		fallbackTTL = 30 * time.Second
 	}
 	var warmedClusterMonitoring int
+	var warmedTableMetrics int
+	var skippedTableMetrics int
 	for _, cluster := range clusters {
 		if taskSectionBool(policyConfig, "warm_cluster_monitoring", true) {
 			response, ttl, err := api.BuildClusterMonitoringSummary(ctx, cluster)
@@ -83,7 +85,15 @@ func warmMonitoringCache(ctx context.Context, config models.JSONB) (taskRunResul
 			_ = cache.SetJSON(ctx, cache.ClusterMonitoringKey(cluster.ID), response, ttl)
 			warmedClusterMonitoring++
 		}
+		if taskSectionBool(policyConfig, "warm_node_table_metrics", false) {
+			result, err := api.WarmMonitoringTableBlockCaches(ctx, cluster)
+			if err != nil {
+				return taskRunResult{}, err
+			}
+			warmedTableMetrics += result.Warmed
+			skippedTableMetrics += result.Skipped
+		}
 	}
 	_ = sinkConfig
-	return taskRunResult{Message: fmt.Sprintf("warmed cluster_monitoring=%d, node_table_metrics=%t", warmedClusterMonitoring, taskSectionBool(policyConfig, "warm_node_table_metrics", false))}, nil
+	return taskRunResult{Message: fmt.Sprintf("warmed cluster_monitoring=%d, table_metric_queries=%d, skipped_table_metric_queries=%d", warmedClusterMonitoring, warmedTableMetrics, skippedTableMetrics)}, nil
 }

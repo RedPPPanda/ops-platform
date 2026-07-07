@@ -42,10 +42,7 @@
               <el-table-column label="集群" min-width="140">
                 <template #default="{ row }">{{ row.cluster?.name || row.cluster_id }}</template>
               </el-table-column>
-              <el-table-column prop="hostname" label="节点" min-width="150" />
-              <el-table-column label="值" width="120">
-                <template #default="{ row }">{{ formatValue(row.value) }}{{ row.unit || '' }}</template>
-              </el-table-column>
+              <el-table-column prop="hostname" label="对象" min-width="150" />
               <el-table-column prop="severity" label="等级" width="100">
                 <template #default="{ row }">
                   <el-tag :type="row.severity === 'critical' ? 'danger' : 'warning'">{{ row.severity }}</el-tag>
@@ -62,10 +59,13 @@
               <el-table-column label="最近触发" min-width="170">
                 <template #default="{ row }">{{ formatTime(row.last_fired_at) }}</template>
               </el-table-column>
-              <el-table-column prop="message" label="说明" min-width="220" show-overflow-tooltip />
-              <el-table-column label="操作" width="110" fixed="right">
+              <el-table-column label="操作" width="250" fixed="right">
                 <template #default="{ row }">
-                  <el-button size="small" :disabled="row.status === 'resolved' || row.status === 'acknowledged'" @click="ack(row)">确认</el-button>
+                  <el-space>
+                    <el-button size="small" @click="openCurrentDetail(row)">详情</el-button>
+                    <el-button size="small" type="primary" plain :disabled="!eventTargetRoute(row)" @click="goEventTarget(row)">查看对象</el-button>
+                    <el-button size="small" :disabled="row.status === 'resolved' || row.status === 'acknowledged'" @click="ack(row)">确认</el-button>
+                  </el-space>
                 </template>
               </el-table-column>
             </el-table>
@@ -81,19 +81,22 @@
               <el-table-column label="状态变化" width="160">
                 <template #default="{ row }">{{ row.status_before || '-' }} -> {{ row.status_after || '-' }}</template>
               </el-table-column>
-              <el-table-column label="值" width="120">
-                <template #default="{ row }">{{ formatValue(row.value) }}{{ row.unit || '' }}</template>
-              </el-table-column>
               <el-table-column prop="severity" label="等级" width="100">
                 <template #default="{ row }">
                   <el-tag :type="row.severity === 'critical' ? 'danger' : 'warning'">{{ row.severity }}</el-tag>
                 </template>
               </el-table-column>
-              <el-table-column prop="actor" label="操作人" width="120" />
               <el-table-column label="发生时间" min-width="170">
                 <template #default="{ row }">{{ formatTime(row.occurred_at) }}</template>
               </el-table-column>
-              <el-table-column prop="message" label="说明" min-width="240" show-overflow-tooltip />
+              <el-table-column label="操作" width="190" fixed="right">
+                <template #default="{ row }">
+                  <el-space>
+                    <el-button size="small" @click="openHistoryDetail(row)">详情</el-button>
+                    <el-button size="small" type="primary" plain :disabled="!historyTargetRoute(row)" @click="goHistoryTarget(row)">查看对象</el-button>
+                  </el-space>
+                </template>
+              </el-table-column>
             </el-table>
           </el-tab-pane>
         </el-tabs>
@@ -109,6 +112,53 @@
         </div>
       </div>
     </section>
+
+    <el-drawer v-model="historyDetailVisible" title="历史流水详情" size="520px">
+      <el-descriptions v-if="selectedHistory" :column="1" border>
+        <el-descriptions-item label="告警">{{ selectedHistory.title }}</el-descriptions-item>
+        <el-descriptions-item label="集群">{{ selectedHistory.cluster?.name || selectedHistory.cluster_id }}</el-descriptions-item>
+        <el-descriptions-item label="对象">{{ selectedHistory.hostname || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="动作">{{ selectedHistory.action || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="状态变化">{{ selectedHistory.status_before || '-' }} -> {{ selectedHistory.status_after || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="等级">
+          <el-tag :type="selectedHistory.severity === 'critical' ? 'danger' : 'warning'">{{ selectedHistory.severity || '-' }}</el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="值">{{ formatValue(selectedHistory.value) }}{{ selectedHistory.unit || '' }}</el-descriptions-item>
+        <el-descriptions-item label="操作人">{{ selectedHistory.actor || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="发生时间">{{ formatTime(selectedHistory.occurred_at) }}</el-descriptions-item>
+        <el-descriptions-item label="说明">{{ selectedHistory.message || '-' }}</el-descriptions-item>
+      </el-descriptions>
+      <div class="history-detail-actions">
+        <el-button type="primary" :disabled="!selectedHistory || !historyTargetRoute(selectedHistory)" @click="selectedHistory && goHistoryTarget(selectedHistory)">
+          查看对象
+        </el-button>
+      </div>
+    </el-drawer>
+
+    <el-drawer v-model="currentDetailVisible" title="当前事件详情" size="520px">
+      <el-descriptions v-if="selectedEvent" :column="1" border>
+        <el-descriptions-item label="告警">{{ selectedEvent.title }}</el-descriptions-item>
+        <el-descriptions-item label="集群">{{ selectedEvent.cluster?.name || selectedEvent.cluster_id }}</el-descriptions-item>
+        <el-descriptions-item label="对象">{{ selectedEvent.hostname || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="等级">
+          <el-tag :type="selectedEvent.severity === 'critical' ? 'danger' : 'warning'">{{ selectedEvent.severity || '-' }}</el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="状态">
+          <el-tag :type="eventStatusType(selectedEvent.status)">{{ selectedEvent.status || '-' }}</el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="值">{{ formatValue(selectedEvent.value) }}{{ selectedEvent.unit || '' }}</el-descriptions-item>
+        <el-descriptions-item label="首次触发">{{ formatTime(selectedEvent.first_fired_at) }}</el-descriptions-item>
+        <el-descriptions-item label="最近触发">{{ formatTime(selectedEvent.last_fired_at) }}</el-descriptions-item>
+        <el-descriptions-item label="确认人">{{ selectedEvent.acknowledged_by || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="确认时间">{{ formatTime(selectedEvent.acknowledged_at) }}</el-descriptions-item>
+        <el-descriptions-item label="说明">{{ selectedEvent.message || '-' }}</el-descriptions-item>
+      </el-descriptions>
+      <div class="history-detail-actions">
+        <el-button type="primary" :disabled="!selectedEvent || !eventTargetRoute(selectedEvent)" @click="selectedEvent && goEventTarget(selectedEvent)">
+          查看对象
+        </el-button>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
@@ -116,6 +166,7 @@
 import { onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
+import { useRoute, useRouter } from 'vue-router'
 import { getClusters, type ClusterItem } from '../api/assets'
 import { formatNumber } from '../utils/format'
 import {
@@ -141,6 +192,13 @@ const historyItems = ref<AlertEventHistoryItem[]>([])
 const clusters = ref<ClusterItem[]>([])
 const total = ref(0)
 const page = ref(1)
+const router = useRouter()
+const route = useRoute()
+const historyDetailVisible = ref(false)
+const selectedHistory = ref<AlertEventHistoryItem | null>(null)
+const currentDetailVisible = ref(false)
+const selectedEvent = ref<AlertEventItem | null>(null)
+const alertEventID = ref<number | undefined>()
 
 async function loadData() {
   loading.value = true
@@ -149,6 +207,7 @@ async function loadData() {
       ? getAlertEventHistory({
           page: page.value,
           page_size: pageSize,
+          alert_event_id: alertEventID.value,
           keyword: keyword.value,
           status: status.value,
           action: action.value,
@@ -158,6 +217,7 @@ async function loadData() {
       : getAlertEvents({
           page: page.value,
           page_size: pageSize,
+          alert_event_id: alertEventID.value,
           keyword: keyword.value,
           status: status.value,
           severity: severity.value,
@@ -190,10 +250,19 @@ async function runEvaluate() {
     ElMessage.success(`评估完成：触发 ${result.firing}，恢复 ${result.resolved}，错误 ${result.errors}`)
     await loadData()
   } catch (error) {
-    ElMessage.error('评估告警失败')
+    ElMessage.error(evaluateErrorMessage(error))
   } finally {
     evaluating.value = false
   }
+}
+
+function evaluateErrorMessage(error: unknown) {
+  const value = error as { code?: string; response?: { status?: number; data?: { error?: string } }; message?: string }
+  if (value.code === 'ECONNABORTED') return '评估告警超时，请稍后查看事件结果'
+  if (value.response?.data?.error) return value.response.data.error
+  if (value.response?.status === 403) return '当前账号缺少告警评估权限'
+  if (value.response?.status === 401) return '登录已失效，请重新登录'
+  return value.message || '评估告警失败'
 }
 
 async function ack(item: AlertEventItem) {
@@ -222,12 +291,140 @@ function formatTime(value?: string | null) {
   return new Date(value).toLocaleString()
 }
 
+function openHistoryDetail(item: AlertEventHistoryItem) {
+  selectedHistory.value = item
+  historyDetailVisible.value = true
+}
+
+function openCurrentDetail(item: AlertEventItem) {
+  selectedEvent.value = item
+  currentDetailVisible.value = true
+}
+
+function goEventTarget(item: AlertEventItem) {
+  const historyLikeItem = alertEventToHistoryTarget(item)
+  goHistoryTarget(historyLikeItem)
+}
+
+function eventTargetRoute(item: AlertEventItem) {
+  return historyTargetRoute(alertEventToHistoryTarget(item))
+}
+
+function alertEventToHistoryTarget(item: AlertEventItem): AlertEventHistoryItem {
+  return {
+    id: item.id,
+    alert_event_id: item.id,
+    alert_rule_id: item.alert_rule_id,
+    alert_rule: item.alert_rule,
+    cluster_id: item.cluster_id,
+    cluster: item.cluster,
+    node_id: item.node_id,
+    node: item.node,
+    fingerprint: item.fingerprint,
+    hostname: item.hostname,
+    metric_key: item.metric_key,
+    title: item.title,
+    severity: item.severity,
+    action: item.status,
+    status_before: '',
+    status_after: item.status,
+    value: item.value,
+    value_text: item.value_text,
+    unit: item.unit,
+    labels: item.labels || {},
+    message: item.message,
+    actor: item.acknowledged_by,
+    occurred_at: item.last_fired_at,
+    created_at: item.created_at,
+  }
+}
+
+function goHistoryTarget(item: AlertEventHistoryItem) {
+  const target = historyTargetRoute(item)
+  if (!target) return
+  router.push(target)
+}
+
+function historyTargetRoute(item: AlertEventHistoryItem) {
+  const jobID = historyJobID(item)
+  if (jobID) {
+    const query = {
+      cluster_id: String(item.cluster_id),
+      job_id: jobID,
+    }
+    if (shouldOpenJobHistory(item)) {
+      return { path: '/jobs/history', query: { ...query, tab: 'history' } }
+    }
+    return { path: '/jobs', query }
+  }
+  return null
+}
+
+function shouldOpenJobHistory(item: AlertEventHistoryItem) {
+  if (jobStateLooksTerminal(item.labels || {})) return true
+  return item.status_after === 'resolved'
+}
+
+function jobStateLooksTerminal(labels: Record<string, unknown>) {
+  const state = firstLabelText(labels, ['state', 'job_state', 'final_state', 'status']).toUpperCase()
+  return ['COMPLETED', 'COMPLETING', 'CANCELLED', 'FAILED', 'TIMEOUT', 'ENDED', 'OUT_OF_MEMORY', 'NODE_FAIL', 'PREEMPTED', 'BOOT_FAIL', 'DEADLINE'].includes(state)
+}
+
+function historyJobID(item: AlertEventHistoryItem) {
+  const labels = item.labels || {}
+  const explicitJobID = firstLabelText(labels, ['job_id', 'jobid', 'job', 'internal_job_id', 'slurm_job_id'])
+  if (explicitJobID) return explicitJobID
+  if (!isJobAlertHistory(item)) return ''
+  return firstLabelText(labels, ['subject_key'])
+}
+
+function isJobAlertHistory(item: AlertEventHistoryItem) {
+  const metricKey = String(item.metric_key || '')
+  const ruleKey = String(item.alert_rule?.key || '')
+  return metricKey.startsWith('job.') || ruleKey.startsWith('job-') || ruleKey.startsWith('job.')
+}
+
+function firstLabelText(labels: Record<string, unknown>, keys: string[]) {
+  for (const key of keys) {
+    const value = labels[key]
+    if (typeof value === 'string' && value.trim()) return value.trim()
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+  }
+  return ''
+}
+
+function applyRouteFilters() {
+  const view = routeQueryString('view')
+  if (view === 'history' || view === 'current') activeView.value = view
+  const queryAlertEventID = Number(routeQueryString('alert_event_id'))
+  if (Number.isFinite(queryAlertEventID) && queryAlertEventID > 0) {
+    alertEventID.value = queryAlertEventID
+    status.value = ''
+    action.value = ''
+    page.value = 1
+  }
+}
+
+function routeQueryString(key: string) {
+  const value = route.query[key]
+  if (Array.isArray(value)) return value[0] || ''
+  return value ? String(value) : ''
+}
+
 watch([keyword, status, action, severity, clusterID], () => {
   page.value = 1
   loadData()
 })
 
-onMounted(loadData)
+watch(() => route.fullPath, () => {
+  applyRouteFilters()
+  loadData()
+})
+
+onMounted(() => {
+  applyRouteFilters()
+  loadData()
+})
 </script>
 
 <style scoped>
@@ -245,6 +442,12 @@ onMounted(loadData)
 }
 
 .pagination {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+.history-detail-actions {
   display: flex;
   justify-content: flex-end;
   margin-top: 16px;

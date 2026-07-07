@@ -44,17 +44,21 @@ func QueryMonitoringInstant(c *gin.Context) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "load monitoring instant cache failed"})
 			return
 		} else if ok {
-			cached.CacheKey = cacheKey
-			cached.CacheHit = true
-			cached.CacheStale = monitoringResponseStale(cached.FreshUntil)
-			if cached.CacheStale {
-				refreshMonitoringInstantCache(c.Request.Context(), dataSource, clusterID, nodeID, renderedQuery, unit, cacheKey, cachePolicy, 0)
+			if !monitoringInstantCacheUsable(cached) {
+				_ = cache.Delete(c.Request.Context(), cacheKey)
 			} else {
-				maybeRefreshMonitoringInstantAhead(c.Request.Context(), dataSource, config, clusterID, nodeID, renderedQuery, unit, cacheKey, false, cachePolicy)
-			}
-			if !cached.CacheStale || cachePolicy.Prefer {
-				c.JSON(http.StatusOK, cached)
-				return
+				cached.CacheKey = cacheKey
+				cached.CacheHit = true
+				cached.CacheStale = monitoringResponseStale(cached.FreshUntil)
+				if cached.CacheStale {
+					refreshMonitoringInstantCache(c.Request.Context(), dataSource, clusterID, nodeID, renderedQuery, unit, cacheKey, cachePolicy, 0)
+				} else {
+					maybeRefreshMonitoringInstantAhead(c.Request.Context(), dataSource, config, clusterID, nodeID, renderedQuery, unit, cacheKey, false, cachePolicy)
+				}
+				if !cached.CacheStale || cachePolicy.Prefer {
+					c.JSON(http.StatusOK, cached)
+					return
+				}
 			}
 		}
 		if cachePolicy.WarmOnlyMiss {
@@ -99,7 +103,7 @@ func QueryMonitoringInstant(c *gin.Context) {
 	freshUntil := cachedAt.Add(cachePolicy.FreshTTL)
 	response.FreshUntil = &freshUntil
 	if cachePolicy.Enabled {
-		if err := cache.SetJSON(c.Request.Context(), cacheKey, response, cachePolicy.StoreTTL); err != nil {
+		if err := storeMonitoringInstantCache(c.Request.Context(), cacheKey, response, cachePolicy.StoreTTL); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "cache monitoring instant failed"})
 			return
 		}

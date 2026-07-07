@@ -1,0 +1,35 @@
+{
+  "key": "platform-alerts",
+  "name": "平台内告警消息",
+  "type": "platform",
+  "enabled": true,
+  "config": {
+    "target_type": "event_and_fixed",
+    "roles": [
+      "admin",
+      "operator"
+    ],
+    "event_user_label_keys": [
+      "user",
+      "job_user",
+      "owner",
+      "username",
+      "account"
+    ],
+    "category": "alert",
+    "action_url": "/alert-events",
+    "template": "【{{severity}}】{{rule_name}}\n状态：{{status}}\n集群：{{cluster}}\n对象：{{hostname}}\n说明：{{message}}",
+    "context": {
+      "job_id": "event.labels.job_id",
+      "user": "event.labels.user",
+      "partition": "event.labels.partition",
+      "node": "event.hostname",
+      "subject": "event.labels.subject_key",
+      "recovery_group": "event.labels.recovery_group",
+      "pdisk": "event.labels.pdisk",
+      "state": "event.labels.state",
+      "health_state": "event.labels.health_state"
+    }
+  },
+  "description": "默认平台内告警通道。作业类告警会尝试通知事件用户，同时固定通知 admin/operator 角色。"
+}

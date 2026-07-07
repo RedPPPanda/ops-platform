@@ -146,17 +146,25 @@ func listUserStorageQuotasFromDB(username string, clusterID *uint) ([]UserStorag
 			Fileset:         item.Fileset,
 			ObjectName:      item.ObjectName,
 			ObjectID:        item.ObjectID,
-			BlockUsageBytes: item.BlockUsageBytes,
+			BlockUsageBytes: nonNegativeFloatPtr(item.BlockUsageBytes),
 			BlockQuotaBytes: item.BlockQuotaBytes,
 			BlockLimitBytes: item.BlockLimitBytes,
-			BlockUsageRatio: item.BlockUsageRatio,
-			FilesUsage:      item.FilesUsage,
+			BlockUsageRatio: nonNegativeFloatPtr(item.BlockUsageRatio),
+			FilesUsage:      nonNegativeFloatPtr(item.FilesUsage),
 			FilesQuota:      item.FilesQuota,
 			FilesLimit:      item.FilesLimit,
-			FilesUsageRatio: item.FilesUsageRatio,
+			FilesUsageRatio: nonNegativeFloatPtr(item.FilesUsageRatio),
 			ObservedAt:      &observedAt,
 		}
 		rows = append(rows, row)
 	}
 	return rows, nil
+}
+
+func nonNegativeFloatPtr(value *float64) *float64 {
+	if value == nil || *value >= 0 {
+		return value
+	}
+	zero := 0.0
+	return &zero
 }

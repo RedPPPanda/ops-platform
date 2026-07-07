@@ -136,7 +136,7 @@ func refreshMonitoringInstantCacheLocked(dataSource models.DataSource, clusterID
 		response.CachedAt = &cachedAt
 		freshUntil := cachedAt.Add(cachePolicy.FreshTTL)
 		response.FreshUntil = &freshUntil
-		_ = cache.SetJSON(ctx, cacheKey, response, cachePolicy.StoreTTL)
+		_ = storeMonitoringInstantCache(ctx, cacheKey, response, cachePolicy.StoreTTL)
 	})
 }
 

@@ -9,24 +9,37 @@
           </div>
         </div>
 
-        <div v-if="record" class="job-status-pills">
-          <span
-            class="job-status-pill job-status-pill--health"
-            :class="`job-status-pill--${String(jobStatus(record) || 'unknown').toLowerCase()}`"
+        <div v-if="record" class="job-drawer-actions">
+          <el-button
+            :icon="DataAnalysis"
+            size="small"
+            type="primary"
+            plain
+            :disabled="!historyDetailEnabled"
+            @click="openHistoryDetail"
           >
-            <i></i>
-            <em>健康</em>
-            <strong>{{ healthText(config, jobStatus(record)) }}</strong>
-          </span>
+            查看历史详情
+          </el-button>
 
-          <span
-            class="job-status-pill job-status-pill--state"
-            :class="`job-status-pill--${normalizeJobState(recordString(record, 'state')).toLowerCase()}`"
-          >
-            <i></i>
-            <em>状态</em>
-            <strong>{{ stateText(recordString(record, 'state')) }}</strong>
-          </span>
+          <div class="job-status-pills">
+            <span
+              class="job-status-pill job-status-pill--health"
+              :class="`job-status-pill--${String(jobStatus(record) || 'unknown').toLowerCase()}`"
+            >
+              <i></i>
+              <em>健康</em>
+              <strong>{{ healthText(config, jobStatus(record)) }}</strong>
+            </span>
+
+            <span
+              class="job-status-pill job-status-pill--state"
+              :class="`job-status-pill--${normalizeJobState(recordString(record, 'state')).toLowerCase()}`"
+            >
+              <i></i>
+              <em>状态</em>
+              <strong>{{ stateText(recordString(record, 'state')) }}</strong>
+            </span>
+          </div>
         </div>
       </div>
     </template>
@@ -158,6 +171,8 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useRouter } from 'vue-router'
+import { DataAnalysis } from '@element-plus/icons-vue'
 import type { JobArchiveSample } from '../../api/jobArchive'
 import type { JobMonitoringConfig, JobMonitoringRecord } from '../../api/jobs'
 import JobArchiveTrendChart from '../jobArchive/JobArchiveTrendChart.vue'
@@ -184,6 +199,7 @@ import {
 const props = withDefaults(defineProps<{
   modelValue: boolean
   record: JobMonitoringRecord | null
+  clusterId?: number
   config?: JobMonitoringConfig
   activeTab: string
   trendLoading: boolean
@@ -197,6 +213,8 @@ const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   'update:activeTab': [value: string]
 }>()
+
+const router = useRouter()
 
 const visibleModel = computed({
   get: () => props.modelValue,
@@ -215,6 +233,24 @@ const selectedRecordJSON = computed(() => JSON.stringify(props.record, null, 2))
 const executionInfoRows = computed(() => buildExecutionInfoRows(props.record))
 const jobDetailGroups = computed(() => buildJobDetailGroups(props.record, props.config))
 const trendPoints = computed(() => props.trendSamples.map((item) => ({ ...item } as Record<string, unknown>)))
+const historyJobID = computed(() => {
+  if (!props.record) return ''
+  return String(recordString(props.record, 'job_id') || props.record.id || '').trim()
+})
+const historyDetailEnabled = computed(() => Boolean(props.clusterId && historyJobID.value))
+
+function openHistoryDetail() {
+  if (!props.clusterId || !historyJobID.value) return
+  router.push({
+    path: '/jobs/history',
+    query: {
+      tab: 'current',
+      cluster_id: String(props.clusterId),
+      job_id: historyJobID.value,
+      open_detail: '1',
+    },
+  })
+}
 </script>
 
 <style scoped>
@@ -274,6 +310,14 @@ const trendPoints = computed(() => props.trendSamples.map((item) => ({ ...item }
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+  flex-wrap: wrap;
+}
+
+.job-drawer-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
   flex-wrap: wrap;
 }
 

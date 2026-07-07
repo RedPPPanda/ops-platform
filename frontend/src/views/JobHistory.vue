@@ -70,7 +70,8 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { Refresh } from '@element-plus/icons-vue'
 import JobArchiveDetailDrawer from '../components/jobArchive/JobArchiveDetailDrawer.vue'
 import JobHistoryListPanel from '../components/jobArchive/JobHistoryListPanel.vue'
@@ -89,6 +90,7 @@ import {
 } from '../modules/jobArchive/display'
 import { useJobArchiveAnalysis } from '../modules/jobArchive/useJobArchiveAnalysis'
 import { useJobHistoryData } from '../modules/jobArchive/useJobHistoryData'
+import type { ArchiveJob } from '../modules/jobArchive/types'
 
 const {
   activeTab,
@@ -139,5 +141,42 @@ const {
   trendSamples,
 } = useJobArchiveAnalysis()
 
-onMounted(initialize)
+const route = useRoute()
+const openedRouteDetailKey = ref('')
+const routeDetailKey = computed(() => route.fullPath)
+const shouldOpenRouteDetail = computed(() => routeQueryString('open_detail') === '1' || routeQueryString('detail') === '1')
+
+function routeQueryString(key: string) {
+  const value = route.query[key]
+  if (Array.isArray(value)) return value[0] || ''
+  return value ? String(value) : ''
+}
+
+function routeJobRow() {
+  const targetJobID = routeQueryString('job_id').trim()
+  if (!targetJobID) return null
+  const targetClusterID = Number(routeQueryString('cluster_id'))
+  const matches = (row: ArchiveJob) => {
+    if (String(row.job_id) !== targetJobID) return false
+    return !Number.isFinite(targetClusterID) || targetClusterID <= 0 || row.cluster_id === targetClusterID
+  }
+  if (activeTab.value === 'history') return historyItems.value.find(matches) || null
+  return currentItems.value.find(matches) || historyItems.value.find(matches) || null
+}
+
+async function openRouteJobDetail() {
+  if (!shouldOpenRouteDetail.value || loading.value || openedRouteDetailKey.value === routeDetailKey.value) return
+  const row = routeJobRow()
+  if (!row) return
+  openedRouteDetailKey.value = routeDetailKey.value
+  await nextTick()
+  openJobAnalysis(row)
+}
+
+watch([currentItems, historyItems, loading, routeDetailKey], openRouteJobDetail, { flush: 'post' })
+
+onMounted(async () => {
+  await initialize()
+  openRouteJobDetail()
+})
 </script>

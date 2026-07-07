@@ -64,7 +64,20 @@
       </el-header>
 
       <el-main class="main">
-        <router-view />
+        <router-view v-slot="{ Component, route: viewRoute }">
+          <keep-alive :max="maxCachedRoutes">
+            <component
+              :is="Component"
+              v-if="isRouteCacheable(viewRoute)"
+              :key="routeCacheKey(viewRoute)"
+            />
+          </keep-alive>
+          <component
+            :is="Component"
+            v-if="!isRouteCacheable(viewRoute)"
+            :key="viewRoute.fullPath"
+          />
+        </router-view>
       </el-main>
     </el-container>
   </el-container>
@@ -72,18 +85,22 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, type RouteLocationNormalizedLoaded } from 'vue-router'
 import { Bell, Coin, Connection, DataAnalysis, FolderOpened, List, Lock, Message, Monitor, Operation, Share, SwitchButton, Tickets, Timer, TrendCharts, User, Warning } from '@element-plus/icons-vue'
 import { getNavigation, type NavigationItem } from '../api/navigation'
 import { useAuthStore } from '../stores/auth'
 import { getMyMessageSummary } from '../api/messages'
 
+const routeCacheTtlMs = 3 * 60 * 1000
+const maxCachedRoutes = 24
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 const navigationItems = ref<NavigationItem[]>([])
 const unreadMessages = ref(0)
 const menuRef = ref()
+const routeCacheVersions = ref<Record<string, number>>({})
+const routeInactiveAt = new Map<string, number>()
 
 const navigationIconMap = {
   Bell,
@@ -140,9 +157,26 @@ function navigationIcon(icon?: string) {
 
 const defaultOpeneds = computed(() => activeMenuParents(route.path, navigationItems.value))
 
-watch(() => route.path, () => {
+watch(() => route.fullPath, (next, previous) => {
+  const now = Date.now()
+  if (previous) routeInactiveAt.set(previous, now)
+  const inactiveAt = routeInactiveAt.get(next)
+  if (inactiveAt && now - inactiveAt > routeCacheTtlMs) {
+    routeCacheVersions.value = {
+      ...routeCacheVersions.value,
+      [next]: (routeCacheVersions.value[next] || 0) + 1,
+    }
+  }
   nextTick(openActiveMenu)
 })
+
+function isRouteCacheable(target: RouteLocationNormalizedLoaded) {
+  return target.meta.keepAlive !== false
+}
+
+function routeCacheKey(target: RouteLocationNormalizedLoaded) {
+  return `${target.fullPath}:${routeCacheVersions.value[target.fullPath] || 0}`
+}
 
 function openActiveMenu() {
   for (const key of defaultOpeneds.value) {

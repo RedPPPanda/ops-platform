@@ -48,6 +48,7 @@
           :paged-table-block-rows="pagedTableBlockRows"
           :set-table-block-page="setTableBlockPage"
           :set-table-block-page-size="setTableBlockPageSize"
+          :set-table-block-search="setTableBlockSearch"
           :status-cell-type="statusCellType"
           :table-block-empty-text="tableBlockEmptyText"
           :table-block-loading="tableBlockLoading"
@@ -55,7 +56,10 @@
           :table-block-page-size="tableBlockPageSize"
           :table-block-page-sizes-options="tableBlockPageSizesOptions"
           :table-block-rows="tableBlockRows"
+          :table-block-search="tableBlockSearch"
+          :table-block-search-enabled="tableBlockSearchEnabled"
           :table-block-tab-label="tableBlockTabLabel"
+          :table-block-visible-row-count="tableBlockVisibleRowCount"
           :table-cell-value="tableCellValue"
         />
       </template>
@@ -64,7 +68,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { onActivated, onMounted } from 'vue'
 import MetricLineChart from '../components/MetricLineChart.vue'
 import StorageMonitoringHeader from '../components/storageMonitoring/StorageMonitoringHeader.vue'
 import StorageTableBlocks from '../components/storageMonitoring/StorageTableBlocks.vue'
@@ -75,7 +79,10 @@ import {
 } from '../modules/storageMonitoring/display'
 import { useStorageMonitoringPage } from '../modules/storageMonitoring/useStorageMonitoringPage'
 
+defineOptions({ name: 'StorageMonitoring' })
+
 const {
+  activateStorageMonitoringPage,
   activeGroup,
   activeTableBlock,
   activeTableBlockKey,
@@ -94,6 +101,7 @@ const {
   selectedClusterID,
   setTableBlockPage,
   setTableBlockPageSize,
+  setTableBlockSearch,
   storageStatus,
   tableBlockEmptyText,
   tableBlockLoading,
@@ -101,7 +109,10 @@ const {
   tableBlockPageSize,
   tableBlockPageSizesOptions,
   tableBlockRows,
+  tableBlockSearch,
+  tableBlockSearchEnabled,
   tableBlockTabLabel,
+  tableBlockVisibleRowCount,
   trendCards,
   trendLegend,
   trendRange,
@@ -109,6 +120,7 @@ const {
 } = useStorageMonitoringPage()
 
 onMounted(loadClusters)
+onActivated(activateStorageMonitoringPage)
 </script>
 
 <style scoped>

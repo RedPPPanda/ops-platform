@@ -1,0 +1,44 @@
+{
+  "key": "slurm.node.abnormal.alert",
+  "name": "Slurm 节点异常状态告警",
+  "source_type": "prometheus",
+  "value_type": "number",
+  "scope_type": "cluster",
+  "unit": "",
+  "managed_by": "config",
+  "category": "node",
+  "visibility": "normal",
+  "config": {
+    "query": "(max by (site,node,state) ((cluster_ext_slurm_node_state{site=\"$cluster\",state=~\"down|drain|drained|draining|fail|failing|unknown|node_fail\"} == 1) or (cluster_ext_slurm_node_info{site=\"$cluster\",state=~\"down|drain|drained|draining|fail|failing|unknown|node_fail\"} == 1))) or (0 * max by (site,node,state) ((cluster_ext_slurm_node_state{site=\"$cluster\",state!~\"down|drain|drained|draining|fail|failing|unknown|node_fail\"} == 1) or (cluster_ext_slurm_node_info{site=\"$cluster\",state!~\"down|drain|drained|draining|fail|failing|unknown|node_fail\"} == 1)))",
+    "display_type": "metric",
+    "extract_rule": {
+      "value": "{{value}}",
+      "subject_key": "{{labels.node}}",
+      "subject_type": "slurm_node",
+      "include_raw_labels": true
+    },
+    "source_kind": "prometheus",
+    "subject_type": "slurm_node",
+    "parameter_kind": "metric_query",
+    "parameter_role": "field",
+    "availability": {
+      "scope": "subject",
+      "callable": true,
+      "contexts": [
+        "alert"
+      ],
+      "visibility": "normal"
+    },
+    "runtime_type": "promql",
+    "sample_policy": {
+      "history_enabled": true,
+      "history_interval_seconds": 60,
+      "cache_only": false
+    }
+  },
+  "refresh_seconds": 60,
+  "retention_seconds": 604800,
+  "priority": 720,
+  "enabled": true,
+  "description": "用于 Slurm 节点异常状态告警的专用变量，按 node 生成独立告警对象。"
+}

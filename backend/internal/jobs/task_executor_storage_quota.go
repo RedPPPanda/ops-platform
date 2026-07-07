@@ -105,12 +105,16 @@ func collectStorageQuotaSamples(ctx context.Context, dataSource models.DataSourc
 			row.Values[key] = value
 			switch key {
 			case "block_usage_bytes":
+				value = nonNegativeStorageQuotaValue(value)
+				row.Values[key] = value
 				row.BlockUsageBytes = &value
 			case "block_quota_bytes":
 				row.BlockQuotaBytes = &value
 			case "block_limit_bytes":
 				row.BlockLimitBytes = &value
 			case "files_usage":
+				value = nonNegativeStorageQuotaValue(value)
+				row.Values[key] = value
 				row.FilesUsage = &value
 			case "files_quota":
 				row.FilesQuota = &value
@@ -127,6 +131,13 @@ func collectStorageQuotaSamples(ctx context.Context, dataSource models.DataSourc
 		items = append(items, *row)
 	}
 	return items, nil
+}
+
+func nonNegativeStorageQuotaValue(value float64) float64 {
+	if value < 0 {
+		return 0
+	}
+	return value
 }
 
 func storageQuotaMetricQuery(config models.JSONB, key string, fallback string, selector string) string {
@@ -244,14 +255,14 @@ func storageQuotaCacheResponse(items []models.StorageQuotaSample, source string,
 			"fileset":           item.Fileset,
 			"object_name":       item.ObjectName,
 			"object_id":         item.ObjectID,
-			"block_usage_bytes": item.BlockUsageBytes,
+			"block_usage_bytes": storageQuotaNonNegativePtr(item.BlockUsageBytes),
 			"block_quota_bytes": item.BlockQuotaBytes,
 			"block_limit_bytes": item.BlockLimitBytes,
-			"block_usage_ratio": item.BlockUsageRatio,
-			"files_usage":       item.FilesUsage,
+			"block_usage_ratio": storageQuotaNonNegativePtr(item.BlockUsageRatio),
+			"files_usage":       storageQuotaNonNegativePtr(item.FilesUsage),
 			"files_quota":       item.FilesQuota,
 			"files_limit":       item.FilesLimit,
-			"files_usage_ratio": item.FilesUsageRatio,
+			"files_usage_ratio": storageQuotaNonNegativePtr(item.FilesUsageRatio),
 			"observed_at":       item.ObservedAt,
 			"last_collected_at": item.LastCollectedAt,
 		})
@@ -266,6 +277,14 @@ func storageQuotaCacheResponse(items []models.StorageQuotaSample, source string,
 		"cache_hit": cacheHit,
 		"cached_at": cachedAt,
 	}
+}
+
+func storageQuotaNonNegativePtr(value *float64) *float64 {
+	if value == nil || *value >= 0 {
+		return value
+	}
+	zero := 0.0
+	return &zero
 }
 
 func storageQuotaStatus(rows []map[string]any) string {

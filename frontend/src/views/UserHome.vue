@@ -331,7 +331,7 @@ async function loadQuotas() {
   loadingQuotas.value = true
   try {
     const res = await getMyStorageQuotas()
-    quotas.value = res.items || []
+    quotas.value = (res.items || []).map(normalizeQuotaItem)
   } finally {
     loadingQuotas.value = false
   }
@@ -595,6 +595,23 @@ function ratioPercent(value?: number | null) {
   const numeric = Number(value)
   if (!Number.isFinite(numeric) || numeric < 0) return 0
   return Math.min(100, Math.round(numeric * 1000) / 10)
+}
+
+function normalizeQuotaItem(item: UserStorageQuotaItem): UserStorageQuotaItem {
+  return {
+    ...item,
+    block_usage_bytes: nonNegativeValue(item.block_usage_bytes),
+    files_usage: nonNegativeValue(item.files_usage),
+    block_usage_ratio: nonNegativeValue(item.block_usage_ratio),
+    files_usage_ratio: nonNegativeValue(item.files_usage_ratio),
+  }
+}
+
+function nonNegativeValue(value?: number | null) {
+  if (value === null || value === undefined) return value
+  const numeric = Number(value)
+  if (!Number.isFinite(numeric)) return value
+  return numeric < 0 ? 0 : numeric
 }
 
 function quotaKey(row: UserStorageQuotaItem) {

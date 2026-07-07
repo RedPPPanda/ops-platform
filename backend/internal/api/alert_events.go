@@ -18,6 +18,9 @@ func ListAlertEvents(c *gin.Context) {
 	if status := strings.TrimSpace(c.Query("status")); status != "" {
 		query = query.Where("status = ?", status)
 	}
+	if alertEventID := strings.TrimSpace(c.Query("alert_event_id")); alertEventID != "" {
+		query = query.Where("id = ?", alertEventID)
+	}
 	if severity := strings.TrimSpace(c.Query("severity")); severity != "" {
 		query = query.Where("severity = ?", severity)
 	}
@@ -50,6 +53,9 @@ func ListAlertEventHistory(c *gin.Context) {
 
 	if status := strings.TrimSpace(c.Query("status")); status != "" {
 		query = query.Where("status_after = ?", status)
+	}
+	if alertEventID := strings.TrimSpace(c.Query("alert_event_id")); alertEventID != "" {
+		query = query.Where("alert_event_id = ?", alertEventID)
 	}
 	if action := strings.TrimSpace(c.Query("action")); action != "" {
 		query = query.Where("action = ?", action)

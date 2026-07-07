@@ -1,0 +1,16 @@
+{
+  "key": "slurm-node-abnormal-sustained",
+  "name": "Slurm 节点状态持续异常",
+  "rule_type": "variable",
+  "variable_key": "slurm.node.abnormal.alert",
+  "scope_type": "global",
+  "operator": "==",
+  "threshold": 1,
+  "for_seconds": 600,
+  "severity": "warning",
+  "unit": "",
+  "limit": 1000,
+  "priority": 90,
+  "enabled": true,
+  "description": "Slurm 节点状态为 down、drain、drained、draining、fail、failing、unknown 或 node_fail 并持续超过 10 分钟时触发，按节点生成独立告警事件。"
+}

@@ -17,22 +17,92 @@
           </template>
         </el-table-column>
         <el-table-column
-          v-for="column in tableColumns"
-          :key="column.key"
-          :prop="jobColumnProp(column)"
-          :label="jobColumnLabel(column)"
-          :min-width="jobColumnMinWidth(column)"
-          :width="jobColumnWidth(column)"
-          :fixed="jobColumnFixed(column)"
-          :sortable="jobColumnSortable(column)"
-          :sort-method="jobColumnSortMethod(column)"
+          prop="job_id"
+          label="作业ID"
+          min-width="130"
+          fixed="left"
         >
           <template #default="{ row }">
-            <el-tooltip :content="columnTooltip(column.key, row, jobColumnFallbackTooltip(column, row))" placement="top" :disabled="!shouldShowColumnTooltip(column, row)">
-              <el-tag v-if="column.key === 'health'" size="small" :type="healthTagType(config, jobStatus(row))">{{ healthText(config, jobStatus(row)) }}</el-tag>
-              <el-tag v-else-if="column.key === 'state'" size="small" :type="stateTagType(recordString(row, 'state'))">{{ stateText(recordString(row, 'state')) }}</el-tag>
-              <span v-else class="list-value">{{ formatJobCell(row, column, config, showGpuUuid) }}</span>
+            <span class="job-id">{{ row.id }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="user" label="用户" min-width="120">
+          <template #default="{ row }">
+            {{ displayValue(row, 'user') }}
+          </template>
+        </el-table-column>
+        <el-table-column prop="job_name" label="作业名" min-width="180" show-overflow-tooltip>
+          <template #default="{ row }">
+            {{ displayValue(row, 'job_name') }}
+          </template>
+        </el-table-column>
+        <el-table-column prop="state" label="状态" width="150">
+          <template #default="{ row }">
+            <el-popover
+              :disabled="!hasStatusDetails(row)"
+              placement="top"
+              trigger="hover"
+              width="320"
+            >
+              <template #reference>
+                <el-tag size="small" :type="statusTagType(row)">
+                  {{ statusSummary(row) }}
+                </el-tag>
+              </template>
+              <div class="popover-block">
+                <div v-for="item in statusDetailRows(row)" :key="item.label" class="popover-row">
+                  <span>{{ item.label }}</span>
+                  <strong>{{ item.value }}</strong>
+                </div>
+              </div>
+            </el-popover>
+          </template>
+        </el-table-column>
+        <el-table-column prop="nodes" label="节点" min-width="150">
+          <template #default="{ row }">
+            <el-tooltip :content="nodeTooltip(row)" placement="top" :disabled="!hasNodeTooltip(row)">
+              <span class="list-value">{{ nodeSummary(row) }}</span>
             </el-tooltip>
+          </template>
+        </el-table-column>
+        <el-table-column prop="duration" label="时长" width="130" sortable="custom">
+          <template #default="{ row }">
+            <div class="duration-cell">
+              <span>{{ durationSummary(row) }}</span>
+              <span v-if="isPending(row) && pendingReason(row)" class="cell-subtext">有调度原因</span>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column prop="resource" label="当前资源" min-width="230" sortable="custom">
+          <template #default="{ row }">
+            <el-popover placement="top" trigger="hover" width="340">
+              <template #reference>
+                <div class="resource-summary">
+                  <span v-for="item in resourceSummaryRows(row)" :key="item.key">{{ item.text }}</span>
+                </div>
+              </template>
+              <div class="popover-block">
+                <div v-if="resourceCurrentRows(row).length" class="popover-title">当前使用</div>
+                <div v-for="item in resourceCurrentRows(row)" :key="item.label" class="popover-row">
+                  <span>{{ item.label }}</span>
+                  <strong>{{ item.value }}</strong>
+                </div>
+                <div v-if="!resourceCurrentRows(row).length" class="popover-row">
+                  <span>当前使用</span>
+                  <strong>未开始</strong>
+                </div>
+                <div v-if="resourceAllocationRows(row).length" class="popover-title">申请资源</div>
+                <div v-for="item in resourceAllocationRows(row)" :key="item.label" class="popover-row">
+                  <span>{{ item.label }}</span>
+                  <strong>{{ item.value }}</strong>
+                </div>
+                <div v-if="resourceUsageRows(row).length" class="popover-title">使用率</div>
+                <div v-for="item in resourceUsageRows(row)" :key="item.label" class="popover-row">
+                  <span>{{ item.label }}</span>
+                  <strong>{{ item.value }}</strong>
+                </div>
+              </div>
+            </el-popover>
           </template>
         </el-table-column>
         <el-table-column label="" width="56" fixed="right" align="center">
@@ -69,38 +139,25 @@
 import { computed } from 'vue'
 import { View } from '@element-plus/icons-vue'
 import type {
-  JobMonitoringColumn,
   JobMonitoringConfig,
   JobMonitoringRecord,
   JobMonitoringResponse,
 } from '../../api/jobs'
 import JobNodeContext from './JobNodeContext.vue'
 import {
-  allocationHelp,
-  compareJobColumnValues,
+  compactList,
   defaultJobMonitoringConfig,
-  formatJobCell,
+  formatConfiguredValue,
   formatTime,
   fullList,
-  hasHiddenListItems,
   healthTagType,
   healthText,
-  hiddenJobTableColumnKeys,
-  hiddenJobTableVariableKeys,
-  jobColumnFixed,
-  jobColumnFormatter,
-  jobColumnLabel,
-  jobColumnMinWidth,
-  jobColumnProp,
-  jobColumnRawValue,
-  jobColumnSortable,
-  jobColumnWidth,
   jobStateFilterOptions,
   jobStatus,
-  jobTableColumnOrder,
-  jobTableSortField,
+  normalizeJobState,
+  recordList,
   recordString,
-  renderJobTemplate,
+  recordValue,
   stateTagType,
   stateText,
 } from '../../modules/jobMonitoring/display'
@@ -143,18 +200,8 @@ const stateFilterModel = computed({
   set: (value: string) => emit('update:stateFilter', value),
 })
 
-const columnMap = computed(() => {
-  const entries = (props.config.columns || []).map((item) => [item.key, item])
-  return Object.fromEntries(entries)
-})
-const tableColumns = computed(() => (props.config.columns || [])
-  .filter((item) => item.enabled !== false)
-  .filter((item) => !hiddenJobTableColumnKeys.has(item.key) && !hiddenJobTableVariableKeys.has(item.variable_key || ''))
-  .sort((left, right) => jobTableColumnOrder(left) - jobTableColumnOrder(right))
-)
-
 function handleTableSort(event: { prop?: string; order?: 'ascending' | 'descending' | null }) {
-  const nextSort = jobTableSortField(event.prop, tableColumns.value, props.showGpuUuid)
+  const nextSort = summarySortField(event.prop)
   if (!nextSort || !event.order) return
   emit('sort-change', {
     sort: nextSort,
@@ -162,33 +209,143 @@ function handleTableSort(event: { prop?: string; order?: 'ascending' | 'descendi
   })
 }
 
-function jobColumnSortMethod(column: JobMonitoringColumn) {
-  if (column.sort_key || jobColumnSortable(column) === 'custom') return undefined
-  return (left: JobMonitoringRecord, right: JobMonitoringRecord) => compareJobColumnValues(
-    jobColumnRawValue(left, column, props.showGpuUuid),
-    jobColumnRawValue(right, column, props.showGpuUuid),
-  )
+function summarySortField(prop?: string) {
+  const map: Record<string, string> = {
+    duration: props.stateFilter === 'pending' ? 'queue_seconds' : 'elapsed_seconds',
+    resource: 'cpu',
+  }
+  return prop ? map[prop] : undefined
 }
 
-function jobColumnFallbackTooltip(column: JobMonitoringColumn, row: JobMonitoringRecord) {
-  const formatter = jobColumnFormatter(column)
-  if (formatter === 'list' || formatter === 'gpu_identity') return fullList(jobColumnRawValue(row, column, props.showGpuUuid) as string[] | undefined)
-  if (column.key === 'allocated_cpu') return allocationHelp(props.config, recordString(row, 'allocation_accuracy'))
-  if (column.key === 'health') return recordString(row, 'health_message') || '-'
-  return formatJobCell(row, column, props.config, props.showGpuUuid)
+function displayValue(row: JobMonitoringRecord, key: string) {
+  const value = recordValue(row, key)
+  if (value === undefined || value === null || value === '') return '-'
+  return String(value)
 }
 
-function shouldShowColumnTooltip(column: JobMonitoringColumn, row: JobMonitoringRecord) {
-  const tooltip = columnTooltip(column.key, row, jobColumnFallbackTooltip(column, row))
-  const raw = jobColumnRawValue(row, column, props.showGpuUuid)
-  return Boolean(tooltip && (Array.isArray(raw) ? hasHiddenListItems(raw) : tooltip !== formatJobCell(row, column, props.config, props.showGpuUuid)))
+function isPending(row: JobMonitoringRecord) {
+  return normalizeJobState(recordString(row, 'state')) === 'PENDING'
 }
 
-function columnTooltip(key: string, row: JobMonitoringRecord, fallback = '') {
-  const template = columnMap.value[key]?.tooltip_template || ''
-  const variables = columnMap.value[key]?.tooltip_variables || []
-  const rendered = template ? renderJobTemplate(template, row, variables) : fallback
-  return rendered || fallback
+function isHealthAttention(row: JobMonitoringRecord) {
+  const value = String(jobStatus(row) || '').trim().toLowerCase()
+  return Boolean(value && !['normal', 'healthy', 'ok', 'waiting'].includes(value))
+}
+
+function statusSummary(row: JobMonitoringRecord) {
+  const base = stateText(recordString(row, 'state'))
+  if (!isHealthAttention(row)) return base
+  return `${base} · ${healthText(props.config, jobStatus(row))}`
+}
+
+function statusTagType(row: JobMonitoringRecord) {
+  return isHealthAttention(row) ? healthTagType(props.config, jobStatus(row)) : stateTagType(recordString(row, 'state'))
+}
+
+function pendingReason(row: JobMonitoringRecord) {
+  return isPending(row) ? recordString(row, 'reason') : ''
+}
+
+function statusDetailRows(row: JobMonitoringRecord) {
+  const rows = [
+    { label: '状态', value: stateText(recordString(row, 'state')) },
+  ]
+  if (isHealthAttention(row)) {
+    rows.push({ label: '健康', value: healthText(props.config, jobStatus(row)) })
+  }
+  const message = recordString(row, 'health_message')
+  if (message && isHealthAttention(row)) {
+    rows.push({ label: '异常说明', value: message })
+  }
+  const reason = pendingReason(row)
+  if (reason) {
+    rows.push({ label: '排队/调度原因', value: reason })
+  }
+  return rows
+}
+
+function hasStatusDetails(row: JobMonitoringRecord) {
+  return statusDetailRows(row).length > 1
+}
+
+function nodeValues(row: JobMonitoringRecord) {
+  const nodes = recordList(row, 'nodes')
+  return nodes.length ? nodes : recordList(row, 'job.nodes')
+}
+
+function nodeSummary(row: JobMonitoringRecord) {
+  const nodes = nodeValues(row)
+  if (!nodes.length) return '-'
+  if (nodes.length === 1) return nodes[0]
+  return `${nodes[0]} 等 ${nodes.length} 个`
+}
+
+function nodeTooltip(row: JobMonitoringRecord) {
+  return fullList(nodeValues(row))
+}
+
+function hasNodeTooltip(row: JobMonitoringRecord) {
+  return nodeValues(row).length > 1
+}
+
+function durationSummary(row: JobMonitoringRecord) {
+  if (isPending(row)) return formatConfiguredValue(recordValue(row, 'queue_seconds'), 'duration')
+  return formatConfiguredValue(recordValue(row, 'elapsed_seconds'), 'duration')
+}
+
+function resourceSummaryRows(row: JobMonitoringRecord) {
+  if (isPending(row)) return [{ key: 'pending', text: '未开始' }]
+  const rows = [
+    { key: 'cpu', text: `CPU ${formatConfiguredValue(recordValue(row, 'cpu'), 'cores')}` },
+    { key: 'memory', text: `内存 ${formatConfiguredValue(recordValue(row, 'memory'), 'bytes')}` },
+  ]
+  const gpuText = gpuSummary(row)
+  if (gpuText !== '-') rows.push({ key: 'gpu', text: gpuText })
+  return rows
+}
+
+function gpuSummary(row: JobMonitoringRecord) {
+  const allocated = formatConfiguredValue(recordValue(row, 'allocated_gpu'), 'gpu_optional')
+  const usage = formatConfiguredValue(recordValue(row, 'gpu_usage_percent'), 'percent')
+  const memory = formatConfiguredValue(recordValue(row, 'gpu_memory'), 'bytes')
+  if (allocated === '-' && usage === '-' && memory === '-') return '-'
+  const parts = []
+  if (allocated !== '-') parts.push(allocated)
+  if (usage !== '-') parts.push(usage)
+  if (memory !== '-') parts.push(memory)
+  return `GPU ${parts.join(' / ')}`
+}
+
+function resourceCurrentRows(row: JobMonitoringRecord) {
+  return compactRows([
+    { label: 'CPU 使用', value: formatConfiguredValue(recordValue(row, 'cpu'), 'cores') },
+    { label: '内存使用', value: formatConfiguredValue(recordValue(row, 'memory'), 'bytes') },
+    { label: 'GPU 利用率', value: formatConfiguredValue(recordValue(row, 'gpu_usage_percent'), 'percent') },
+    { label: 'GPU 显存', value: formatConfiguredValue(recordValue(row, 'gpu_memory'), 'bytes') },
+    { label: '进程数', value: formatConfiguredValue(recordValue(row, 'processes'), 'integer') },
+  ])
+}
+
+function resourceAllocationRows(row: JobMonitoringRecord) {
+  return compactRows([
+    { label: '申请 CPU', value: formatConfiguredValue(recordValue(row, 'allocated_cpu'), 'cores_optional') },
+    { label: '申请内存', value: formatConfiguredValue(recordValue(row, 'allocated_memory'), 'bytes_optional') },
+    { label: '申请 GPU', value: formatConfiguredValue(recordValue(row, 'allocated_gpu'), 'gpu_optional') },
+  ])
+}
+
+function resourceUsageRows(row: JobMonitoringRecord) {
+  return compactRows([
+    { label: 'CPU 使用率', value: formatConfiguredValue(recordValue(row, 'cpu_usage_percent'), 'percent') },
+    { label: 'GPU 进程', value: formatConfiguredValue(recordValue(row, 'gpu_processes'), 'integer_positive_optional') },
+    { label: '读取速率', value: formatConfiguredValue(recordValue(row, 'read_bps'), 'rate') },
+    { label: '写入速率', value: formatConfiguredValue(recordValue(row, 'write_bps'), 'rate') },
+    { label: 'GPU 标识', value: compactList(recordList(row, props.showGpuUuid ? 'gpu_uuids' : 'gpu_indexes')) },
+  ])
+}
+
+function compactRows(rows: Array<{ label: string; value: string }>) {
+  return rows.filter((item) => item.value !== '-')
 }
 </script>
 
@@ -237,6 +394,60 @@ function columnTooltip(key: string, row: JobMonitoringRecord, fallback = '') {
   display: inline-block;
   max-width: 100%;
   vertical-align: top;
+}
+
+.job-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  font-weight: 600;
+}
+
+.duration-cell,
+.resource-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  line-height: 1.35;
+}
+
+.cell-subtext {
+  color: var(--ops-text-muted);
+  font-size: 12px;
+}
+
+.popover-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.popover-title {
+  color: var(--ops-text-muted);
+  font-size: 12px;
+  font-weight: 700;
+  margin-top: 4px;
+}
+
+.popover-title:first-child {
+  margin-top: 0;
+}
+
+.popover-row {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+  font-size: 12px;
+}
+
+.popover-row span {
+  color: var(--ops-text-muted);
+}
+
+.popover-row strong {
+  min-width: 0;
+  color: var(--ops-text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .meta-line {

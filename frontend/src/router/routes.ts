@@ -76,8 +76,9 @@ export const routes: RouteRecordRaw[] = [
       },
       {
         path: '/storage-monitoring',
+        name: 'StorageMonitoring',
         component: () => import('../views/StorageMonitoring.vue'),
-        meta: { permissions: ['asset_read_cluster', 'monitoring_read_query'] },
+        meta: { permissions: ['asset_read_cluster', 'monitoring_read_query'], keepAlive: true },
       },
       {
         path: '/analysis',

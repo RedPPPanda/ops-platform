@@ -507,6 +507,16 @@ func TestApplyJobDerivedFieldsUsesGPUHealthBeforeCPUHealth(t *testing.T) {
 							Result:   "idle",
 							Conditions: []JobMonitoringDerivedCondition{
 								{Field: "allocated_gpu", Operator: "gt", Value: "0"},
+								{Field: "cpu_usage_percent", Operator: "lt", Value: "$idle_cpu_usage_percent"},
+							},
+						},
+						{
+							Field:    "gpu_usage_percent",
+							Operator: "lt",
+							Value:    "$idle_gpu_usage_percent",
+							Result:   "gpu_low",
+							Conditions: []JobMonitoringDerivedCondition{
+								{Field: "allocated_gpu", Operator: "gt", Value: "0"},
 							},
 						},
 						{
@@ -538,9 +548,16 @@ func TestApplyJobDerivedFieldsUsesGPUHealthBeforeCPUHealth(t *testing.T) {
 	}
 
 	gpuUsagePercent = 1.0
+	cpuUsagePercent = 50.0
+	applyJobDerivedFields(&item, config)
+	if item.Health != "gpu_low" {
+		t.Fatalf("expected GPU job with low GPU utilization but active CPU to be gpu_low, got %q", item.Health)
+	}
+
+	cpuUsagePercent = 2.0
 	applyJobDerivedFields(&item, config)
 	if item.Health != "idle" {
-		t.Fatalf("expected GPU job with low GPU utilization to be idle, got %q", item.Health)
+		t.Fatalf("expected GPU job with low GPU and low CPU utilization to be idle, got %q", item.Health)
 	}
 }
 

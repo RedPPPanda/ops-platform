@@ -2,7 +2,7 @@
   "key": "alert_notification_dispatch",
   "name": "告警通知分发",
   "type": "alert_notification_dispatch",
-  "enabled": false,
+  "enabled": true,
   "interval_seconds": 60,
   "config": {
     "source": {

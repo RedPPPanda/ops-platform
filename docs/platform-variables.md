@@ -137,6 +137,8 @@ cache:
 - 字段变量：说明某个作业对象字段如何作为变量被展示或引用。
 - 派生变量：从作业对象或其他变量计算新值，例如 CPU 利用率、健康状态、健康说明。
 
+现行作业健康仍由配置里的派生变量规则计算。CPU 作业按 `cpu_usage_percent = cpu / allocated_cpu * 100` 判断，低于 `idle_cpu_usage_percent` 标记为疑似闲置，高于 `overloaded_cpu_usage_percent` 标记为疑似超额。GPU 作业不再只用 GPU 利用率判断闲置：`allocated_gpu > 0` 且 GPU 利用率缺失时标记未知；GPU 和 CPU 同时低于各自闲置阈值时才标记疑似闲置；GPU 低于阈值但 CPU 仍在使用时标记为 `gpu_low`（GPU 低利用）。
+
 以 `job.id` 为例，它最终不应只是一个 `job_table` 显示字段。它应该表达：
 
 - 变量语义：作业 ID。

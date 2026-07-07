@@ -974,6 +974,24 @@
                   "field": "allocated_gpu",
                   "value": "0",
                   "operator": "gt"
+                },
+                {
+                  "field": "cpu_usage_percent",
+                  "value": "$idle_cpu_usage_percent",
+                  "operator": "lt"
+                }
+              ]
+            },
+            {
+              "field": "gpu_usage_percent",
+              "value": "$idle_gpu_usage_percent",
+              "result": "gpu_low",
+              "operator": "lt",
+              "conditions": [
+                {
+                  "field": "allocated_gpu",
+                  "value": "0",
+                  "operator": "gt"
                 }
               ]
             },
@@ -1082,7 +1100,25 @@
               "field": "gpu_usage_percent",
               "value": "$idle_gpu_usage_percent",
               "operator": "lt",
-              "template": "GPU 利用率低于 {{idle_gpu_usage_percent|percent}}；申请 {{allocated_gpu|count}} 张 GPU，当前约 {{gpu_usage_percent|percent}}",
+              "template": "GPU 与 CPU 同时低利用：GPU 低于 {{idle_gpu_usage_percent|percent}}，CPU 低于 {{idle_cpu_usage_percent|percent}}；申请 {{allocated_gpu|count}} 张 GPU，GPU 当前约 {{gpu_usage_percent|percent}}，CPU 约 {{cpu_usage_percent|percent}}",
+              "conditions": [
+                {
+                  "field": "allocated_gpu",
+                  "value": "0",
+                  "operator": "gt"
+                },
+                {
+                  "field": "cpu_usage_percent",
+                  "value": "$idle_cpu_usage_percent",
+                  "operator": "lt"
+                }
+              ]
+            },
+            {
+              "field": "gpu_usage_percent",
+              "value": "$idle_gpu_usage_percent",
+              "operator": "lt",
+              "template": "GPU 利用率低于 {{idle_gpu_usage_percent|percent}}，但 CPU 仍在使用；申请 {{allocated_gpu|count}} 张 GPU，GPU 当前约 {{gpu_usage_percent|percent}}，CPU 约 {{cpu_usage_percent|percent}}",
               "conditions": [
                 {
                   "field": "allocated_gpu",
@@ -3947,6 +3983,11 @@
         {
           "value": "idle",
           "label": "疑似闲置",
+          "type": "warning"
+        },
+        {
+          "value": "gpu_low",
+          "label": "GPU 低利用",
           "type": "warning"
         },
         {

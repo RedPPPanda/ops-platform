@@ -1,5 +1,6 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useRoute } from 'vue-router'
 import { getClusters, type ClusterItem } from '../../api/assets'
 import {
   getJobArchiveCurrent,
@@ -36,6 +37,7 @@ export function useJobHistoryData() {
   const currentItems = ref<JobArchiveCurrent[]>([])
   const historyItems = ref<JobArchiveHistory[]>([])
   const eventItems = ref<JobArchiveEvent[]>([])
+  const route = useRoute()
 
   const defaultTableSort = computed<{ prop: string; order: 'ascending' | 'descending' }>(() => ({
     prop: sortBy.value,
@@ -45,6 +47,7 @@ export function useJobHistoryData() {
   async function loadClusters() {
     const res = await getClusters({ page: 1, page_size: 200 })
     clusters.value = res.items
+    applyRouteFilters()
     const selectedExists = clusters.value.some((cluster) => cluster.id === clusterID.value)
     if (!selectedExists && clusters.value.length) {
       clusterID.value = clusters.value[0].id
@@ -107,15 +110,52 @@ export function useJobHistoryData() {
     loadData()
   })
 
+  watch(() => route.fullPath, () => {
+    applyRouteFilters()
+    loadData()
+  })
+
   async function initialize() {
+    applyRouteFilters()
     try {
       await loadClusters()
     } catch {
       ElMessage.error('加载集群失败')
     }
-    if (!clusterID.value) {
-      await loadData()
+    await loadData()
+  }
+
+  function applyRouteFilters() {
+    const queryTab = routeQueryString('tab')
+    if (queryTab === 'current' || queryTab === 'history' || queryTab === 'events') {
+      activeTab.value = queryTab
+      resetSortForTab(queryTab)
     }
+    const queryClusterID = Number(routeQueryString('cluster_id'))
+    if (Number.isFinite(queryClusterID) && queryClusterID > 0) {
+      if (!clusters.value.length || clusters.value.some((cluster) => cluster.id === queryClusterID)) {
+        clusterID.value = queryClusterID
+      }
+    }
+    const queryJobID = routeQueryString('job_id').trim()
+    if (queryJobID) jobID.value = queryJobID
+    const queryUser = routeQueryString('user').trim()
+    if (queryUser) user.value = queryUser
+    const queryPartition = routeQueryString('partition').trim()
+    if (queryPartition) partition.value = queryPartition
+    const queryState = routeQueryString('state').trim()
+    if (queryState) state.value = queryState
+    const queryEventType = routeQueryString('event_type').trim()
+    if (queryEventType) eventType.value = queryEventType
+    if (queryTab || queryClusterID || queryJobID || queryUser || queryPartition || queryState || queryEventType) {
+      page.value = 1
+    }
+  }
+
+  function routeQueryString(key: string) {
+    const value = route.query[key]
+    if (Array.isArray(value)) return value[0] || ''
+    return value ? String(value) : ''
   }
 
   return {

@@ -604,9 +604,7 @@ export function detailTrendRange(row: JobMonitoringRecord) {
   const now = new Date()
   const observed = validDate(recordString(row, 'observed_at')) || validDate(row.observed_at) || now
   const end = observed.getTime() > now.getTime() ? observed : now
-  const startTime = validDate(recordString(row, 'start_time')) || validUnixSeconds(recordValue(row, 'start_time')) || validDate(recordString(row, 'job.start_time'))
-  const fallbackStart = new Date(end.getTime() - 6 * 60 * 60 * 1000)
-  const start = startTime && startTime.getTime() < end.getTime() ? startTime : fallbackStart
+  const start = new Date(end.getTime() - 24 * 60 * 60 * 1000)
   return {
     from: start.toISOString(),
     to: new Date(end.getTime() + 60 * 1000).toISOString(),

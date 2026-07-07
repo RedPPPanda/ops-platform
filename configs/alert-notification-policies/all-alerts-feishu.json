@@ -1,0 +1,29 @@
+{
+  "key": "all-alerts-feishu",
+  "name": "全部告警飞书通知",
+  "enabled": true,
+  "match": {
+    "status": [
+      "firing",
+      "acknowledged",
+      "resolved"
+    ]
+  },
+  "routes": {
+    "items": [
+      {
+        "channel_key": "feishu-webhook",
+        "on": [
+          "firing",
+          "acknowledged",
+          "resolved"
+        ],
+        "repeat_interval_seconds": 1800,
+        "template": "【{{severity}}】{{rule_name}}\n状态：{{status}}\n集群：{{cluster}}\n对象：{{subject}}\n用户：{{user}}\n作业：{{job_id}}\n分区：{{partition}}\n节点：{{node}}\n说明：{{message}}"
+      }
+    ]
+  },
+  "priority": 20,
+  "repeat_interval_seconds": 1800,
+  "description": "所有告警事件同步推送到飞书机器人；resolved/acknowledged 只在已有对应 firing 通知链路后发送一次。"
+}

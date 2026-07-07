@@ -219,6 +219,12 @@ func shouldSendAlertNotification(event models.AlertEvent, policy models.AlertNot
 		"alert_event_id = ? AND policy_id = ? AND channel_id = ? AND event_status = ? AND status = ?",
 		event.ID, policy.ID, channel.ID, event.Status, "success",
 	).Order("sent_at DESC, id DESC").First(&delivery).Error
+	if event.Status != "firing" {
+		if err == nil {
+			return false
+		}
+		return alertNotificationHasSuccessfulStatus(event, policy, channel, "firing")
+	}
 	if err != nil {
 		return true
 	}
@@ -226,6 +232,17 @@ func shouldSendAlertNotification(event models.AlertEvent, policy models.AlertNot
 		return true
 	}
 	return now.Sub(*delivery.SentAt) >= time.Duration(route.RepeatIntervalSeconds)*time.Second
+}
+
+func alertNotificationHasSuccessfulStatus(event models.AlertEvent, policy models.AlertNotificationPolicy, channel models.AlertNotificationChannel, status string) bool {
+	var count int64
+	if err := database.DB.Model(&models.AlertNotificationDelivery{}).Where(
+		"alert_event_id = ? AND policy_id = ? AND channel_id = ? AND event_status = ? AND status = ?",
+		event.ID, policy.ID, channel.ID, status, "success",
+	).Count(&count).Error; err != nil {
+		return false
+	}
+	return count > 0
 }
 
 func sendAlertNotification(ctx context.Context, event models.AlertEvent, policy models.AlertNotificationPolicy, channel models.AlertNotificationChannel, route alertNotificationRoute, now time.Time) error {

@@ -1,0 +1,24 @@
+{
+  "key": "feishu-webhook",
+  "name": "飞书告警 Webhook",
+  "type": "webhook",
+  "enabled": true,
+  "config": {
+    "content_type": "application/json",
+    "headers": {},
+    "method": "POST",
+    "template": "{\"msg_type\":\"text\",\"content\":{\"text\":\"【{{severity}}】{{rule_name}}\\n状态：{{status}}\\n集群：{{cluster}}\\n对象：{{subject}}\\n用户：{{user}}\\n作业：{{job_id}}\\n分区：{{partition}}\\n节点：{{node}}\\n说明：{{message}}\"}}",
+    "context": {
+      "job_id": "event.labels.job_id",
+      "user": "event.labels.user",
+      "partition": "event.labels.partition",
+      "node": "event.hostname",
+      "subject": "event.labels.subject_key",
+      "recovery_group": "event.labels.recovery_group",
+      "pdisk": "event.labels.pdisk"
+    },
+    "timeout_seconds": 8,
+    "url": "https://open.feishu.cn/open-apis/bot/v2/hook/6e9e3cb7-835b-4004-a95d-c908631c233b"
+  },
+  "description": "飞书机器人告警 webhook 通道。"
+}

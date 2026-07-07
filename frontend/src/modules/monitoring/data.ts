@@ -99,6 +99,7 @@ export function buildTableBlockRows(block: MonitoringTemplateBlock, groups: Reco
   }
   for (const row of rows.values()) {
     applyComputedColumns(row, block.columns || [])
+    normalizeTableBlockRow(row, block)
   }
   return [...rows.values()].sort((left, right) => String(left.key || '').localeCompare(String(right.key || '')))
 }
@@ -160,6 +161,20 @@ function applyComputedColumns(row: MonitoringTableRow, columns: MonitoringTableC
       row[column.key] = (column.fields || []).reduce((sum, field) => sum + (numberValue(row[field]) || 0), 0)
     }
   }
+}
+
+function normalizeTableBlockRow(row: MonitoringTableRow, block: MonitoringTemplateBlock) {
+  if (block.key !== 'gpfs_quota_usage') return
+  clampRowNumberMin(row, 'block_usage_bytes', 0)
+  clampRowNumberMin(row, 'files_usage', 0)
+  clampRowNumberMin(row, 'block_usage_ratio', 0)
+  clampRowNumberMin(row, 'files_usage_ratio', 0)
+}
+
+function clampRowNumberMin(row: MonitoringTableRow, key: string, min: number) {
+  const numeric = numberValue(row[key])
+  if (numeric === undefined || numeric >= min) return
+  row[key] = min
 }
 
 interface TrendGroupSource {

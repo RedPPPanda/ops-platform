@@ -81,7 +81,7 @@
           <span>时间</span><strong>{{ timeText(selected.created_at) }}</strong>
         </div>
         <pre class="content">{{ selected.content || '-' }}</pre>
-        <el-button v-if="selected.action_url" type="primary" @click="goAction(selected.action_url)">跳转关联对象</el-button>
+        <el-button v-if="messageActionTarget(selected)" type="primary" @click="goAction(selected)">跳转关联对象</el-button>
       </div>
     </el-drawer>
 
@@ -267,8 +267,23 @@ async function markAllRead() {
   await loadMessages()
 }
 
-function goAction(url: string) {
-  router.push(url)
+function goAction(message: UserMessageItem) {
+  const target = messageActionTarget(message)
+  if (!target) return
+  router.push(target)
+}
+
+function messageActionTarget(message: UserMessageItem) {
+  if (message.source_type === 'alert' && message.alert_event_id) {
+    return {
+      path: '/alert-events',
+      query: {
+        view: 'history',
+        alert_event_id: String(message.alert_event_id),
+      },
+    }
+  }
+  return message.action_url || ''
 }
 
 function severityTag(value: string) {

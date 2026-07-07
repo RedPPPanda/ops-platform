@@ -221,6 +221,8 @@ Redis 缓存适合做前端可视化观测，但不建议做成可随意编辑�
 - `cache_ttl_seconds`: 数据新鲜期。超过该时间会标记为 `cache_stale` 并触发后台刷新。
 - `stale_ttl_seconds`: Redis 保留旧值的时间。旧值可用于刷新期间继续展示上一次结果。
 
+平台管理端在主布局内使用前端 `keep-alive` 缓存页面实例。用户在菜单间切换后返回原页面时，页面保留已加载的数据、筛选、分页、排序和选中状态；离开 3 分钟内直接复用页面实例，超过 3 分钟后再次进入会重新挂载页面。Redis 仍负责后端 Prometheus 查询缓存，`keep-alive` 只负责避免前端路由切换导致的整页重建。
+
 `node_health_table.columns` 的 PromQL 应返回多个带 `instance` 标签的样本，平台会按 `instance` 去掉端口后的 hostname 回填到节点。例如 `ce_node_load1` 来自 ce_node_exporter 的 `:9199`，适合配置为：
 
 ```json

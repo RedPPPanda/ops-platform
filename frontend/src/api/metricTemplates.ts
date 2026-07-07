@@ -84,6 +84,10 @@ export interface MonitoringTemplateBlock {
   height?: number | string
   page_size?: number
   page_sizes?: number[]
+  default_sort?: {
+    prop?: string
+    order?: 'ascending' | 'descending'
+  }
   cache_enabled?: boolean
   cache_mode?: 'prefer_cache' | 'cache_first'
   cache_ttl_seconds?: number

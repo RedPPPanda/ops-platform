@@ -10,12 +10,12 @@
         <el-option v-for="cluster in clusters" :key="cluster.id" :label="cluster.name" :value="cluster.id" />
       </el-select>
       <span>时间范围</span>
-      <el-select v-model="trendRange" class="range-select" @change="loadStorageData">
+      <el-select v-model="trendRange" class="range-select" @change="() => loadStorageData()">
         <el-option label="1 小时" value="1h" />
         <el-option label="6 小时" value="6h" />
         <el-option label="24 小时" value="24h" />
       </el-select>
-      <el-button :icon="Refresh" :loading="loading" @click="loadStorageData">刷新</el-button>
+      <el-button :icon="Refresh" :loading="loading" @click="() => loadStorageData()">刷新</el-button>
     </div>
   </div>
 </template>

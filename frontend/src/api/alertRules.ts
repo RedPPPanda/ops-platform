@@ -74,6 +74,7 @@ export interface AlertEventItem {
   value: number
   value_text: string
   unit: string
+  labels: Record<string, unknown>
   message: string
   first_fired_at: string
   last_fired_at: string
@@ -104,6 +105,7 @@ export interface AlertEventHistoryItem {
   value: number
   value_text: string
   unit: string
+  labels: Record<string, unknown>
   message: string
   actor: string
   occurred_at: string
@@ -140,12 +142,13 @@ export async function deleteAlertRule(id: number): Promise<{ deleted: boolean }>
 }
 
 export async function evaluateAlertRules(): Promise<AlertEvaluationResult> {
-  return request.post('/api/v1/alert-rules/evaluate')
+  return request.post('/api/v1/alert-rules/evaluate', undefined, { timeout: 120000 })
 }
 
 export async function getAlertEvents(params: {
   page: number
   page_size: number
+  alert_event_id?: number
   status?: string
   severity?: string
   cluster_id?: number
@@ -157,6 +160,7 @@ export async function getAlertEvents(params: {
 export async function getAlertEventHistory(params: {
   page: number
   page_size: number
+  alert_event_id?: number
   status?: string
   action?: string
   severity?: string

@@ -1,0 +1,44 @@
+{
+  "key": "gpfs.pdisk.ok.alert",
+  "name": "GPFS 物理盘告警状态",
+  "source_type": "prometheus",
+  "value_type": "number",
+  "scope_type": "cluster",
+  "unit": "",
+  "managed_by": "config",
+  "category": "storage",
+  "visibility": "normal",
+  "config": {
+    "query": "cluster_ext_gpfs_api_pdisk_ok{site=\"$cluster\"}",
+    "display_type": "metric",
+    "extract_rule": {
+      "value": "{{value}}",
+      "subject_key": "{{labels.recovery_group}}/{{labels.pdisk}}",
+      "subject_type": "gpfs_pdisk",
+      "include_raw_labels": true
+    },
+    "source_kind": "prometheus",
+    "subject_type": "gpfs_pdisk",
+    "parameter_kind": "metric_query",
+    "parameter_role": "field",
+    "availability": {
+      "scope": "subject",
+      "callable": true,
+      "contexts": [
+        "alert"
+      ],
+      "visibility": "normal"
+    },
+    "runtime_type": "promql",
+    "sample_policy": {
+      "history_enabled": true,
+      "history_interval_seconds": 300,
+      "cache_only": false
+    }
+  },
+  "refresh_seconds": 300,
+  "retention_seconds": 604800,
+  "priority": 730,
+  "enabled": true,
+  "description": "用于 GPFS 物理盘异常告警的专用变量，按 recovery_group/pdisk 生成独立告警对象。"
+}
