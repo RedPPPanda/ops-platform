@@ -5,7 +5,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"ops-platform/backend/internal/models"
 
@@ -561,6 +564,131 @@ func TestApplyJobDerivedFieldsUsesGPUHealthBeforeCPUHealth(t *testing.T) {
 	}
 }
 
+func TestApplyJobDerivedFieldsTreatsNilGPUAllocationAsMissing(t *testing.T) {
+	allocatedCPU := 80.0
+	cpuUsagePercent := 1.25
+	item := JobMonitoringItem{
+		State:           "running",
+		AllocatedCPU:    &allocatedCPU,
+		CPUUsagePercent: &cpuUsagePercent,
+		Values: models.JSONB{
+			"allocated_gpu":           nil,
+			"job.allocated_gpu_count": nil,
+		},
+	}
+	config := jobMetricConfig{
+		View: JobMonitoringViewConfig{
+			IdleCPUUsagePercent: 10,
+			IdleGPUUsagePercent: 10,
+			DerivedFields: []JobMonitoringDerivedField{
+				{
+					Key:          "health",
+					Type:         "condition",
+					DefaultValue: "normal",
+					Rules: []JobMonitoringDerivedRule{
+						{
+							Field:    "cpu_usage_percent",
+							Operator: "lt",
+							Value:    "$idle_cpu_usage_percent",
+							Result:   "idle",
+							Conditions: []JobMonitoringDerivedCondition{
+								{Field: "allocated_gpu", Operator: "missing"},
+							},
+						},
+					},
+				},
+			},
+		},
+		Fields: map[string]JobMonitoringFieldDefinition{
+			"allocated_gpu":     {Key: "allocated_gpu", VariableKey: "job.allocated_gpu_count", Field: "allocated_gpu"},
+			"cpu_usage_percent": {Key: "cpu_usage_percent", VariableKey: "job.cpu_usage_percent", Field: "cpu_usage_percent"},
+			"health":            {Key: "health", VariableKey: "job.health", Field: "health"},
+		},
+	}
+	config.FieldCandidates = jobMonitoringFieldCandidateMap(config.Fields)
+
+	applyJobDerivedFields(&item, config)
+	if item.Health != "idle" {
+		t.Fatalf("expected CPU-only job with nil GPU allocation to be idle, got %q", item.Health)
+	}
+}
+
+func TestJobIdleWindowJobIDsFiltersNonRunningAndOverloadedJobs(t *testing.T) {
+	items := []JobMonitoringItem{
+		{JobID: "1001", State: "running", Health: "normal"},
+		{JobID: "1001", State: "RUNNING", Health: "idle"},
+		{JobID: "1002", State: "pending", Health: "normal"},
+		{JobID: "1003", State: "completing", Health: "overloaded"},
+		{JobID: "1004", State: "COMPLETING", Health: "gpu_low"},
+		{JobID: "", State: "running", Health: "normal"},
+	}
+	got := jobIdleWindowJobIDs(items)
+	want := []string{"1001", "1004"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("unexpected idle window job ids: got %#v want %#v", got, want)
+	}
+}
+
+func TestApplyJobIdleWindowHealthRowUpdatesHealthAndValues(t *testing.T) {
+	first := time.Date(2026, 7, 7, 14, 0, 0, 0, time.UTC)
+	last := first.Add(time.Hour)
+	item := JobMonitoringItem{
+		JobID:         "1001",
+		State:         "running",
+		Health:        "normal",
+		HealthMessage: "ok",
+		Values:        models.JSONB{"job_id": "1001"},
+	}
+	applyJobIdleWindowHealthRow(&item, jobIdleWindowHealthRow{
+		JobID:           "1001",
+		Samples:         10,
+		IdleSamples:     8,
+		IdleRatio:       0.8,
+		FirstObservedAt: first,
+		LastObservedAt:  last,
+	})
+	if item.Health != "idle" {
+		t.Fatalf("expected health to be idle, got %q", item.Health)
+	}
+	if item.Values["job.health"] != "idle" || item.Values["health"] != "idle" {
+		t.Fatalf("expected health values to be synced, got %#v", item.Values)
+	}
+	if item.Values["job.idle_window_samples"] != 10 || item.Values["job.idle_window_idle_samples"] != 8 {
+		t.Fatalf("expected idle window samples in values, got %#v", item.Values)
+	}
+	if !strings.Contains(item.HealthMessage, "80.0%") {
+		t.Fatalf("expected health message to include idle ratio, got %q", item.HealthMessage)
+	}
+}
+
+func TestJobMonitoringAttentionFilterRequiresThirtyMinutesRuntime(t *testing.T) {
+	filter := JobMonitoringAttentionFilter{HealthValues: []string{"idle", "gpu_low", "overloaded", "unknown"}}
+	shortRuntime := 29.0 * 60
+	item := JobMonitoringItem{State: "running", Health: "idle", ElapsedSeconds: &shortRuntime}
+	if jobMonitoringAttentionFilterMatches(item, filter) {
+		t.Fatal("expected short-runtime idle job to be excluded from attention filter")
+	}
+
+	longRuntime := 30.0 * 60
+	item.ElapsedSeconds = &longRuntime
+	if !jobMonitoringAttentionFilterMatches(item, filter) {
+		t.Fatal("expected 30-minute idle job to match attention filter")
+	}
+}
+
+func TestJobMonitoringAttentionFilterUsesStartTimeWhenElapsedMissing(t *testing.T) {
+	filter := JobMonitoringAttentionFilter{HealthValues: []string{"idle"}}
+	startedRecently := time.Now().Add(-29 * time.Minute)
+	if jobMonitoringAttentionFilterMatches(JobMonitoringItem{State: "running", Health: "idle", StartTime: &startedRecently}, filter) {
+		t.Fatal("expected recently started job to be excluded from attention filter")
+	}
+
+	startedEarlier := time.Now().Add(-31 * time.Minute)
+	if !jobMonitoringAttentionFilterMatches(JobMonitoringItem{State: "running", Health: "idle", StartTime: &startedEarlier}, filter) {
+		t.Fatal("expected job started over 30 minutes ago to match attention filter")
+	}
+}
+
 func TestApplyJobDerivedFieldsPreservesConfiguredAllocationConfig(t *testing.T) {
 	item := JobMonitoringItem{
 		AllocationAccuracy: "job",
@@ -594,6 +722,43 @@ func TestApplyJobDerivedFieldsPreservesConfiguredAllocationConfig(t *testing.T) 
 	}
 	if item.AllocationSource != "cluster_ext_slurm_job_cpus_requested" {
 		t.Fatalf("expected configured allocation source to be preserved, got %q", item.AllocationSource)
+	}
+}
+
+func TestJobMonitoringResidualNodeProgramItemFiltersCgroupResidue(t *testing.T) {
+	item := JobMonitoringItem{
+		JobID:            "1030628",
+		State:            "RUNNING",
+		Health:           "unknown",
+		AllocationSource: "none",
+		Sources:          []string{"node_ext_slurm_program", "process:exact"},
+		Programs:         []string{"julia"},
+		Nodes:            []string{"anode32"},
+		Values: models.JSONB{
+			"sources": []any{"node_ext_slurm_program", "process:exact"},
+		},
+	}
+	if !jobMonitoringResidualNodeProgramItem(item) {
+		t.Fatal("expected node-side program residue to be filtered")
+	}
+}
+
+func TestJobMonitoringResidualNodeProgramItemKeepsSchedulerJobs(t *testing.T) {
+	allocatedCPU := 4.0
+	item := JobMonitoringItem{
+		JobID:            "1030628",
+		User:             "user-a",
+		State:            "RUNNING",
+		Health:           "unknown",
+		AllocationSource: "cluster_ext_slurm_job_cpus_requested_or_node_allocation",
+		AllocatedCPU:     &allocatedCPU,
+		Sources:          []string{"cluster_ext_slurm", "node_ext_slurm_program"},
+		Values: models.JSONB{
+			"sources": []any{"cluster_ext_slurm", "node_ext_slurm_program"},
+		},
+	}
+	if jobMonitoringResidualNodeProgramItem(item) {
+		t.Fatal("expected scheduler-backed job to be kept")
 	}
 }
 

@@ -51,7 +51,7 @@
             <el-option v-if="form.rule_type === 'variable'" label="正则不匹配" value="!regex" />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="selectedVariableValueType === 'number' || form.rule_type === 'promql'" label="阈值">
+        <el-form-item v-if="selectedVariableValueType === 'number' || form.rule_type === 'promql' || form.rule_type === 'job_idle_window'" label="阈值">
           <el-input-number v-model="form.threshold" controls-position="right" class="full-width" />
         </el-form-item>
         <el-form-item v-else label="匹配值">
@@ -81,6 +81,9 @@
       </el-form-item>
       <el-form-item v-if="form.rule_type === 'variable'" label="分组配置">
         <el-input v-model="groupByText" type="textarea" :rows="3" placeholder='{"fields":["user","state"]}' />
+      </el-form-item>
+      <el-form-item v-if="form.rule_type === 'job_idle_window'" label="窗口配置">
+        <el-input v-model="selectorText" type="textarea" :rows="4" placeholder='{"window_seconds":3600,"idle_ratio_threshold":0.8,"min_samples":6}' />
       </el-form-item>
       <el-form-item v-if="form.rule_type === 'variable' && selectedVariable" label="变量说明">
         <div class="variable-meta">

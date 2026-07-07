@@ -59,6 +59,18 @@
       "limit": 10
     },
     {
+      "key": "running_program_distribution",
+      "title": "运行作业程序分布",
+      "description": "统计所选时间范围内处于运行态的作业，优先使用节点侧 node_ext_slurm_program_job_info 识别出的程序；每个作业只计一次。",
+      "visualization": "pie",
+      "dataset": "job_running_program_window",
+      "group_by": "program",
+      "metric": "job_id",
+      "op": "count",
+      "unit": "count",
+      "limit": 15
+    },
+    {
       "key": "pending_reason_distribution",
       "title": "排队原因分布",
       "description": "只统计当前排队作业，按 Slurm reason 归类。",

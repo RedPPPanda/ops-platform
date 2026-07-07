@@ -178,7 +178,7 @@ func defaultJobArchivePolicy() models.JSONB {
 		"archive_samples":                      true,
 		"archive_node_samples":                 true,
 		"history_sample_interval_seconds":      300,
-		"node_history_sample_interval_seconds": 300,
+		"node_history_sample_interval_seconds": 900,
 		"run_backfill_inline":                  false,
 		"missing_history_grace_seconds":        120,
 		"missing_final_state":                  "ENDED",

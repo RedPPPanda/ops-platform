@@ -100,22 +100,12 @@
 
 ## 本地开发
 
+推荐使用一键脚本启动本地开发环境：
+
 ```bash
-# 1. 启动依赖
-cd deploy
-docker compose up -d
-
-# 2. 配置后端环境
-cd ../backend
-cp .env.example .env
-
-# 3. 启动后端
-go run cmd/server/main.go
-
-# 4. 启动前端
-cd ../frontend
-pnpm install
-pnpm dev
+cp backend/.env.example backend/.env  # 首次启动时执行，已有 .env 不要覆盖
+./scripts/dev.sh start
+./scripts/dev.sh status
 ```
 
 默认访问：
@@ -123,6 +113,10 @@ pnpm dev
 - 前端：http://127.0.0.1:5173
 - 后端：http://127.0.0.1:8080
 - 健康检查：http://127.0.0.1:8080/health
+
+本地后端重启、重新编译、transient systemd service、Redis 清缓存和排错步骤见
+[Local Development Operations](docs/local-dev-operations.md)。修改后端代码后不要只改
+`.run/backend.pid` 或手动 `nohup`；应确认 `ss -ltnp` 中 `:8080` 的实际监听进程。
 
 ## 近期开发顺序
 

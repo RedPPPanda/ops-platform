@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -143,6 +144,9 @@ func jobMonitoringAttentionFilterKey(config jobMetricConfig) string {
 }
 
 func jobMonitoringAttentionFilterMatches(item JobMonitoringItem, filter JobMonitoringAttentionFilter) bool {
+	if !jobMonitoringAttentionRuntimeEligible(item) {
+		return false
+	}
 	state := strings.ToUpper(strings.TrimSpace(item.State))
 	for _, group := range filter.StateGroups {
 		if jobMonitoringStateFilterMatches(state, group) {
@@ -159,6 +163,17 @@ func jobMonitoringAttentionFilterMatches(item JobMonitoringItem, filter JobMonit
 		if strings.EqualFold(health, strings.TrimSpace(candidate)) {
 			return true
 		}
+	}
+	return false
+}
+
+func jobMonitoringAttentionRuntimeEligible(item JobMonitoringItem) bool {
+	const minRuntimeSeconds = 30 * 60
+	if item.ElapsedSeconds != nil {
+		return *item.ElapsedSeconds >= minRuntimeSeconds
+	}
+	if item.StartTime != nil {
+		return time.Since(*item.StartTime) >= minRuntimeSeconds*time.Second
 	}
 	return false
 }

@@ -117,6 +117,58 @@ func updateMetricAlertRuleState(rule models.AlertRule, clusterID uint, nodeID *u
 	return state, rule.ForSeconds <= 0 || now.Sub(*state.PendingSince) >= time.Duration(rule.ForSeconds)*time.Second, nil
 }
 
+func updateGenericAlertRuleState(rule models.AlertRule, clusterID *uint, nodeID *uint, subjectType string, subjectKey string, labels models.JSONB, fingerprint string, matched bool, now time.Time) (models.AlertRuleState, bool, error) {
+	var state models.AlertRuleState
+	err := database.DB.Where("fingerprint = ?", fingerprint).First(&state).Error
+	if err != nil && err != gorm.ErrRecordNotFound {
+		return state, false, err
+	}
+	if err == gorm.ErrRecordNotFound && !matched {
+		return state, false, nil
+	}
+	if err == gorm.ErrRecordNotFound {
+		state = models.AlertRuleState{
+			AlertRuleID: rule.ID,
+			Fingerprint: fingerprint,
+		}
+	}
+	state.ClusterID = clusterID
+	state.NodeID = nodeID
+	state.SubjectType = subjectType
+	state.SubjectKey = subjectKey
+	state.Labels = ensureJSONB(labels)
+	state.LastEvaluatedAt = &now
+	if matched {
+		if !state.ConditionMet || state.PendingSince == nil {
+			pendingSince := now
+			state.PendingSince = &pendingSince
+		}
+		if state.FirstMatchedAt == nil {
+			firstMatchedAt := now
+			state.FirstMatchedAt = &firstMatchedAt
+		}
+		state.ConditionMet = true
+		state.LastMatchedAt = &now
+		state.ResolvedAt = nil
+	} else {
+		state.ConditionMet = false
+		state.PendingSince = nil
+		state.FiredAt = nil
+		state.ResolvedAt = &now
+	}
+	if state.ID == 0 {
+		if err := database.DB.Create(&state).Error; err != nil {
+			return state, false, err
+		}
+	} else if err := database.DB.Save(&state).Error; err != nil {
+		return state, false, err
+	}
+	if !matched || state.PendingSince == nil {
+		return state, false, nil
+	}
+	return state, rule.ForSeconds <= 0 || now.Sub(*state.PendingSince) >= time.Duration(rule.ForSeconds)*time.Second, nil
+}
+
 func resetInactiveAlertRuleStates(evaluatedRuleIDs map[uint]struct{}, matchedFingerprints map[string]struct{}, now time.Time) {
 	if len(evaluatedRuleIDs) == 0 {
 		return

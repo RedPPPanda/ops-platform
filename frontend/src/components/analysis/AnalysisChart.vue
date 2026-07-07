@@ -25,13 +25,20 @@ const option = computed(() => {
   const unit = props.panel.unit || ''
   if (props.panel.visualization === 'pie') {
     return {
-      tooltip: { trigger: 'item', valueFormatter: (value: number) => formatValue(value, unit) },
+      tooltip: {
+        trigger: 'item',
+        formatter: (params: { marker?: string; name?: string; value?: number; percent?: number }) => {
+          const percent = typeof params.percent === 'number' ? ` (${formatNumber(params.percent, 1)}%)` : ''
+          return `${params.marker || ''}${params.name || '-'}：${formatValue(Number(params.value || 0), unit)}${percent}`
+        },
+      },
       legend: { bottom: 0, type: 'scroll' },
       series: [
         {
           type: 'pie',
           radius: ['44%', '70%'],
           center: ['50%', '42%'],
+          label: { formatter: '{b}: {d}%' },
           data: rows.map((row) => ({ name: row.label, value: row.value })),
         },
       ],
@@ -57,7 +64,9 @@ function resizeChart() {
 }
 
 function formatValue(value: number, unit: string) {
-  return `${formatNumber(value, unit === 's' ? 0 : 1)}${unit || ''}`
+  const digits = unit === 's' || unit === 'count' ? 0 : 1
+  const suffix = unit === 'count' ? '' : unit
+  return `${formatNumber(value, digits)}${suffix}`
 }
 
 onMounted(() => {

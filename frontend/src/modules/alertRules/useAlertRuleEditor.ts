@@ -173,6 +173,12 @@ export function useAlertRuleEditor(options: AlertRuleEditorOptions) {
       payload.variable_key = undefined
       payload.value_string = ''
       payload.group_by = {}
+    } else if (payload.rule_type === 'job_idle_window') {
+      payload.data_source_key = undefined
+      payload.variable_key = undefined
+      payload.query = ''
+      payload.value_string = ''
+      payload.group_by = {}
     } else {
       payload.data_source_key = undefined
       payload.query = ''

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"ops-platform/backend/internal/database"
 	"ops-platform/backend/internal/models"
@@ -146,6 +147,87 @@ func platformMessageContext(delivery models.AlertNotificationDelivery) models.JS
 		"alert_event_id": delivery.AlertEventID,
 		"alert_rule_id":  delivery.AlertRuleID,
 	}
+}
+
+func updatePlatformMessagesForResolvedAlert(event models.AlertEvent, now time.Time) (int, error) {
+	var messages []models.UserMessage
+	if err := database.DB.Where(
+		"alert_event_id = ? AND source_type = ? AND source_key LIKE ?",
+		event.ID, "alert", "%:firing:%",
+	).Find(&messages).Error; err != nil {
+		return 0, err
+	}
+
+	resolvedAt := now
+	if event.ResolvedAt != nil {
+		resolvedAt = *event.ResolvedAt
+	}
+	updated := 0
+	for _, message := range messages {
+		context := ensureJSONB(message.Context)
+		context["event_status"] = "resolved"
+		context["notify_action"] = "resolved"
+		context["recovered"] = true
+		context["resolved_at"] = resolvedAt.Format(time.RFC3339)
+
+		title := platformRecoveredMessageTitle(message.Title)
+		content := platformRecoveredMessageContent(message.Content, resolvedAt)
+		if err := database.DB.Model(&models.UserMessage{}).Where("id = ?", message.ID).Updates(map[string]any{
+			"title":   title,
+			"content": content,
+			"context": context,
+		}).Error; err != nil {
+			return updated, err
+		}
+		updated++
+	}
+	return updated, nil
+}
+
+func platformRecoveredMessageTitle(title string) string {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		title = "告警通知"
+	}
+	if strings.Contains(title, "已恢复") {
+		return truncateRunes(title, 160)
+	}
+	return truncateRunes(title+"（已恢复）", 160)
+}
+
+func platformRecoveredMessageContent(content string, resolvedAt time.Time) string {
+	content = strings.TrimSpace(content)
+	if content == "" {
+		content = "告警通知"
+	}
+	lines := strings.Split(content, "\n")
+	replaced := false
+	for i, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "状态：") {
+			lines[i] = "状态：已恢复"
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		lines = append(lines, "状态：已恢复")
+	}
+	resolvedText := "恢复时间：" + resolvedAt.Format("2006-01-02 15:04:05")
+	for _, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "恢复时间：") {
+			return strings.Join(lines, "\n")
+		}
+	}
+	lines = append(lines, resolvedText)
+	return strings.Join(lines, "\n")
+}
+
+func truncateRunes(value string, limit int) string {
+	runes := []rune(value)
+	if limit <= 0 || len(runes) <= limit {
+		return value
+	}
+	return string(runes[:limit])
 }
 
 func alertDeliverySeverity(delivery models.AlertNotificationDelivery) string {

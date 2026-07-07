@@ -78,7 +78,7 @@ func DispatchAlertNotificationsNow(ctx context.Context, options AlertNotificatio
 	var events []models.AlertEvent
 	if err := database.DB.Preload("AlertRule").Preload("Cluster").Preload("Node").
 		Where("status IN ?", statuses).
-		Order("last_fired_at DESC, id DESC").
+		Order("updated_at DESC, last_fired_at DESC, id DESC").
 		Limit(limit).
 		Find(&events).Error; err != nil {
 		return result, err
@@ -87,6 +87,14 @@ func DispatchAlertNotificationsNow(ctx context.Context, options AlertNotificatio
 
 	now := time.Now()
 	for _, event := range events {
+		if event.Status != "firing" {
+			if event.Status == "resolved" {
+				if _, err := updatePlatformMessagesForResolvedAlert(event, now); err != nil {
+					result.Failed++
+				}
+			}
+			continue
+		}
 		for _, policy := range policies {
 			if !alertNotificationPolicyAllowed(policy, options.PolicyKeys) || !alertNotificationPolicyMatches(policy, event) {
 				continue
@@ -187,8 +195,11 @@ func alertNotificationPolicyRoutes(policy models.AlertNotificationPolicy) []aler
 		if !ok {
 			continue
 		}
-		repeat := intFromAny(routeConfig["repeat_interval_seconds"], policy.RepeatIntervalSeconds)
-		if repeat <= 0 {
+		repeat := policy.RepeatIntervalSeconds
+		if rawRepeat, ok := routeConfig["repeat_interval_seconds"]; ok {
+			repeat = intFromAny(rawRepeat, policy.RepeatIntervalSeconds)
+		}
+		if repeat < 0 {
 			repeat = policy.RepeatIntervalSeconds
 		}
 		routes = append(routes, alertNotificationRoute{
@@ -214,24 +225,21 @@ func alertNotificationActionAllowed(route alertNotificationRoute, status string)
 }
 
 func shouldSendAlertNotification(event models.AlertEvent, policy models.AlertNotificationPolicy, channel models.AlertNotificationChannel, route alertNotificationRoute, now time.Time) bool {
+	if event.Status != "firing" {
+		return false
+	}
 	var delivery models.AlertNotificationDelivery
 	err := database.DB.Where(
-		"alert_event_id = ? AND policy_id = ? AND channel_id = ? AND event_status = ? AND status = ?",
-		event.ID, policy.ID, channel.ID, event.Status, "success",
-	).Order("sent_at DESC, id DESC").First(&delivery).Error
-	if event.Status != "firing" {
-		if err == nil {
-			return false
-		}
-		return alertNotificationHasSuccessfulStatus(event, policy, channel, "firing")
-	}
+		"alert_event_id = ? AND policy_id = ? AND channel_id = ? AND event_status = ?",
+		event.ID, policy.ID, channel.ID, event.Status,
+	).Order("sent_at DESC NULLS LAST, id DESC").First(&delivery).Error
 	if err != nil {
 		return true
 	}
 	if delivery.SentAt == nil {
-		return true
+		return false
 	}
-	return now.Sub(*delivery.SentAt) >= time.Duration(route.RepeatIntervalSeconds)*time.Second
+	return route.RepeatIntervalSeconds > 0 && now.Sub(*delivery.SentAt) >= time.Duration(route.RepeatIntervalSeconds)*time.Second
 }
 
 func alertNotificationHasSuccessfulStatus(event models.AlertEvent, policy models.AlertNotificationPolicy, channel models.AlertNotificationChannel, status string) bool {

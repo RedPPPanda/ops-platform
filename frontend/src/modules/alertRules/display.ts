@@ -7,6 +7,7 @@ import type {
 
 export const alertRuleTypeOptions = [
   { label: '平台变量', value: 'variable' },
+  { label: '作业窗口', value: 'job_idle_window' },
   { label: '原始 PromQL', value: 'promql' },
 ]
 
@@ -30,10 +31,17 @@ export function bindText(item: AlertRuleItem) {
 
 export function sourceText(item: AlertRuleItem) {
   if (item.rule_type === 'variable') return item.variable ? `${item.variable.name}（${item.variable.key}）` : item.variable_id || '-'
+  if (item.rule_type === 'job_idle_window') return '作业历史采样'
   return item.data_source?.name || item.data_source_id || '-'
 }
 
 export function conditionText(item: AlertRuleItem) {
+  if (item.rule_type === 'job_idle_window') {
+    const selector = item.selector || {}
+    const windowMinutes = Math.round(Number(selector.window_seconds || 3600) / 60)
+    const ratio = Number(selector.idle_ratio_threshold || item.threshold || 0.8)
+    return `最近 ${windowMinutes} 分钟低利用占比 >= ${(ratio > 1 ? ratio : ratio * 100).toFixed(0)}%`
+  }
   const variableValueType = item.variable?.value_type
   if (item.rule_type === 'variable' && variableValueType && variableValueType !== 'number') {
     return `${item.operator || '=='} ${item.value_string || '-'}`

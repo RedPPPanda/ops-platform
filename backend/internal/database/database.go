@@ -168,6 +168,7 @@ func ensurePlatformVariableSampleIndexes() error {
 	statements := []string{
 		`CREATE INDEX IF NOT EXISTS idx_platform_variable_samples_variable_observed_at ON platform_variable_samples (variable_id, observed_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_platform_variable_samples_metric_window ON platform_variable_samples (variable_id, cluster_id, subject_type, observed_at DESC, subject_key) INCLUDE (value_number) WHERE value_number IS NOT NULL`,
+		`CREATE INDEX IF NOT EXISTS idx_platform_variable_samples_subject_window ON platform_variable_samples (variable_id, cluster_id, subject_type, subject_key, observed_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_platform_variable_samples_expires_at ON platform_variable_samples (expires_at) WHERE expires_at IS NOT NULL`,
 	}
 	for _, statement := range statements {

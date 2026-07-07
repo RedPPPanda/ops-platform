@@ -177,6 +177,7 @@ import {
   type AlertEventItem,
   type AlertEventHistoryItem,
 } from '../api/alertRules'
+import { getJobArchiveCurrent } from '../api/jobArchive'
 
 const pageSize = 50
 const loading = ref(false)
@@ -301,9 +302,9 @@ function openCurrentDetail(item: AlertEventItem) {
   currentDetailVisible.value = true
 }
 
-function goEventTarget(item: AlertEventItem) {
+async function goEventTarget(item: AlertEventItem) {
   const historyLikeItem = alertEventToHistoryTarget(item)
-  goHistoryTarget(historyLikeItem)
+  await goHistoryTarget(historyLikeItem)
 }
 
 function eventTargetRoute(item: AlertEventItem) {
@@ -339,8 +340,8 @@ function alertEventToHistoryTarget(item: AlertEventItem): AlertEventHistoryItem 
   }
 }
 
-function goHistoryTarget(item: AlertEventHistoryItem) {
-  const target = historyTargetRoute(item)
+async function goHistoryTarget(item: AlertEventHistoryItem) {
+  const target = await resolveHistoryTargetRoute(item)
   if (!target) return
   router.push(target)
 }
@@ -348,21 +349,50 @@ function goHistoryTarget(item: AlertEventHistoryItem) {
 function historyTargetRoute(item: AlertEventHistoryItem) {
   const jobID = historyJobID(item)
   if (jobID) {
-    const query = {
-      cluster_id: String(item.cluster_id),
-      job_id: jobID,
-    }
-    if (shouldOpenJobHistory(item)) {
-      return { path: '/jobs/history', query: { ...query, tab: 'history' } }
-    }
-    return { path: '/jobs', query }
+    return jobArchiveRoute(item, jobStateLooksTerminal(item.labels || {}) ? 'history' : 'current')
   }
   return null
 }
 
-function shouldOpenJobHistory(item: AlertEventHistoryItem) {
-  if (jobStateLooksTerminal(item.labels || {})) return true
-  return item.status_after === 'resolved'
+async function resolveHistoryTargetRoute(item: AlertEventHistoryItem) {
+  const jobID = historyJobID(item)
+  if (!jobID) return null
+  if (jobStateLooksTerminal(item.labels || {})) {
+    return jobArchiveRoute(item, 'history')
+  }
+  if (await jobArchiveCurrentExists(item, jobID)) {
+    return jobArchiveRoute(item, 'current')
+  }
+  return jobArchiveRoute(item, 'history')
+}
+
+function jobArchiveRoute(item: AlertEventHistoryItem, tab: 'current' | 'history') {
+  const jobID = historyJobID(item)
+  if (!jobID) return null
+  return {
+    path: '/jobs/history',
+    query: {
+      cluster_id: String(item.cluster_id),
+      job_id: jobID,
+      tab,
+      open_detail: '1',
+    },
+  }
+}
+
+async function jobArchiveCurrentExists(item: AlertEventHistoryItem, jobID: string) {
+  try {
+    const res = await getJobArchiveCurrent({
+      page: 1,
+      page_size: 1,
+      cluster_id: item.cluster_id,
+      job_id: jobID,
+      active: true,
+    })
+    return res.total > 0 || res.items.length > 0
+  } catch {
+    return false
+  }
 }
 
 function jobStateLooksTerminal(labels: Record<string, unknown>) {

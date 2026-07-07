@@ -48,7 +48,7 @@ export function healthText(value?: string) {
   const map: Record<string, string> = {
     healthy: '正常',
     normal: '正常',
-    idle: '疑似闲置',
+    idle: '低利用',
     overloaded: '疑似超额',
     over_allocated: '疑似超额',
     waiting: '等待',
@@ -188,7 +188,7 @@ export function maximum(values: Array<number | undefined>) {
 }
 
 export function defaultAnalysisTimeRange(row: ArchiveJob): [string, string] | null {
-  return rangeForMode(row, 'job_lifecycle')
+  return rangeForMode(row, '24h')
 }
 
 export function rangeForMode(row: ArchiveJob, mode: string): [string, string] | null {

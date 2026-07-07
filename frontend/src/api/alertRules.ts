@@ -9,7 +9,7 @@ export interface AlertRuleItem {
   definition_key?: string
   name: string
   key: string
-  rule_type: 'promql' | 'variable'
+  rule_type: 'promql' | 'variable' | 'job_idle_window'
   data_source_id?: number
   data_source_key?: string
   data_source?: DataSourceItem

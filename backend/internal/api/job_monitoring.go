@@ -119,6 +119,9 @@ func fillJobMonitoringResponseFromArchive(cluster models.Cluster, config jobMetr
 	items := make([]JobMonitoringItem, 0, len(rows))
 	for _, row := range rows {
 		item := jobMonitoringItemFromArchive(row, config)
+		if jobMonitoringResidualNodeProgramItem(item) {
+			continue
+		}
 		if !jobArchiveTextFilterMatches(item.JobID, jobID) {
 			continue
 		}
@@ -135,10 +138,19 @@ func fillJobMonitoringResponseFromArchive(cluster models.Cluster, config jobMetr
 			continue
 		}
 		items = append(items, item)
+	}
+	applyJobIdleWindowHealth(cluster.ID, items)
+	filtered := make([]JobMonitoringItem, 0, len(items))
+	for _, item := range items {
+		if !jobMonitoringItemFilterMatches(item, state, config) {
+			continue
+		}
+		filtered = append(filtered, item)
 		if item.ObservedAt != nil && (response.ObservedAt == nil || item.ObservedAt.After(*response.ObservedAt)) {
 			response.ObservedAt = item.ObservedAt
 		}
 	}
+	items = filtered
 
 	applyJobSummaryConfigs(&response.Summary, items, config)
 	response.Total = len(items)
@@ -312,7 +324,7 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 		group.item.Values = mergeJobMonitoringValues(jobMonitoringItemValues(group.item, config), group.variableValues)
 		normalizeJobItemNodes(&group.item, config.View.NodeRelation)
 		clearJobReasonIfItIsNodeList(&group.item, config)
-		if !jobMonitoringItemFilterMatches(group.item, state, config) {
+		if jobMonitoringResidualNodeProgramItem(group.item) {
 			continue
 		}
 		if !jobArchiveTextFilterMatches(group.item.JobID, jobID) {
@@ -320,6 +332,15 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 		}
 		items = append(items, group.item)
 	}
+	applyJobIdleWindowHealth(cluster.ID, items)
+	filtered := make([]JobMonitoringItem, 0, len(items))
+	for _, item := range items {
+		if !jobMonitoringItemFilterMatches(item, state, config) {
+			continue
+		}
+		filtered = append(filtered, item)
+	}
+	items = filtered
 	applyJobSummaryConfigs(&response.Summary, items, config)
 	response.Total = len(items)
 	response.SummaryValues = jobMonitoringSummaryValues(items, config)
@@ -327,4 +348,62 @@ func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, clu
 	response.Items = pageJobs(sortJobs(items, sortBy, sortOrder, config), page, pageSize)
 	response.Records = jobMonitoringRecords(response.Items, config)
 	return nil
+}
+
+func jobMonitoringResidualNodeProgramItem(item JobMonitoringItem) bool {
+	if !strings.EqualFold(strings.TrimSpace(item.State), "running") {
+		return false
+	}
+	if !strings.EqualFold(strings.TrimSpace(item.Health), "unknown") {
+		return false
+	}
+	if strings.TrimSpace(item.User) != "" || len(item.Users) > 0 || strings.TrimSpace(item.JobName) != "" {
+		return false
+	}
+	if strings.TrimSpace(item.AllocationSource) != "" && !strings.EqualFold(strings.TrimSpace(item.AllocationSource), "none") {
+		return false
+	}
+	if item.AllocatedCPU != nil || item.AllocatedMemory != nil || item.AllocatedGPU != nil {
+		return false
+	}
+	sources := jobMonitoringSourceSet(item)
+	if !sources["node_ext_slurm_program"] {
+		return false
+	}
+	for source := range sources {
+		if strings.HasPrefix(source, "cluster_ext_slurm") {
+			return false
+		}
+	}
+	return true
+}
+
+func jobMonitoringSourceSet(item JobMonitoringItem) map[string]bool {
+	values := map[string]bool{}
+	add := func(source string) {
+		source = strings.TrimSpace(source)
+		if source != "" {
+			values[source] = true
+		}
+	}
+	for _, source := range item.Sources {
+		add(source)
+	}
+	for _, key := range []string{"sources", "job.sources"} {
+		switch typed := item.Values[key].(type) {
+		case string:
+			for _, source := range strings.Split(typed, ",") {
+				add(source)
+			}
+		case []string:
+			for _, source := range typed {
+				add(source)
+			}
+		case []any:
+			for _, source := range typed {
+				add(valueToString(source))
+			}
+		}
+	}
+	return values
 }

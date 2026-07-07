@@ -4,9 +4,7 @@
   "enabled": true,
   "match": {
     "status": [
-      "firing",
-      "acknowledged",
-      "resolved"
+      "firing"
     ]
   },
   "routes": {
@@ -14,16 +12,14 @@
       {
         "channel_key": "platform-alerts",
         "on": [
-          "firing",
-          "acknowledged",
-          "resolved"
+          "firing"
         ],
-        "repeat_interval_seconds": 1800,
+        "repeat_interval_seconds": 0,
         "template": "【{{severity}}】{{rule_name}}\n状态：{{status}}\n集群：{{cluster}}\n对象：{{hostname}}\n说明：{{message}}"
       }
     ]
   },
   "priority": 10,
-  "repeat_interval_seconds": 1800,
-  "description": "所有告警事件默认发送到平台消息中心；真实 webhook/email 渠道未启用时作为主通知渠道。"
+  "repeat_interval_seconds": 0,
+  "description": "所有告警事件 firing 时发送到平台消息中心；恢复时由后端回写原消息为已恢复，不再创建二次通知。"
 }

@@ -1332,6 +1332,33 @@
         },
         {
           "field": "gpu_usage_percent",
+          "result": "idle",
+          "operator": "missing",
+          "conditions": [
+            {
+              "field": "allocated_gpu",
+              "value": "0",
+              "operator": "gt"
+            },
+            {
+              "field": "gpu_memory",
+              "value": "0",
+              "operator": "lte"
+            },
+            {
+              "field": "gpu_processes",
+              "value": "0",
+              "operator": "lte"
+            },
+            {
+              "field": "cpu_usage_percent",
+              "value": "$idle_cpu_usage_percent",
+              "operator": "lt"
+            }
+          ]
+        },
+        {
+          "field": "gpu_usage_percent",
           "result": "unknown",
           "operator": "missing",
           "conditions": [
@@ -1474,6 +1501,33 @@
                 "field": "allocated_gpu",
                 "value": "0",
                 "operator": "lte"
+              }
+            ]
+          },
+          {
+            "field": "gpu_usage_percent",
+            "result": "idle",
+            "operator": "missing",
+            "conditions": [
+              {
+                "field": "allocated_gpu",
+                "value": "0",
+                "operator": "gt"
+              },
+              {
+                "field": "gpu_memory",
+                "value": "0",
+                "operator": "lte"
+              },
+              {
+                "field": "gpu_processes",
+                "value": "0",
+                "operator": "lte"
+              },
+              {
+                "field": "cpu_usage_percent",
+                "value": "$idle_cpu_usage_percent",
+                "operator": "lt"
               }
             ]
           },
@@ -1697,6 +1751,33 @@
               "field": "allocated_gpu",
               "value": "0",
               "operator": "lte"
+            }
+          ]
+        },
+        {
+          "field": "gpu_usage_percent",
+          "operator": "missing",
+          "template": "未采到 GPU 利用率，但 GPU 显存/进程为 0 且 CPU 低利用；申请 {{allocated_gpu|count}} 张 GPU，CPU 约 {{cpu_usage_percent|percent}}",
+          "conditions": [
+            {
+              "field": "allocated_gpu",
+              "value": "0",
+              "operator": "gt"
+            },
+            {
+              "field": "gpu_memory",
+              "value": "0",
+              "operator": "lte"
+            },
+            {
+              "field": "gpu_processes",
+              "value": "0",
+              "operator": "lte"
+            },
+            {
+              "field": "cpu_usage_percent",
+              "value": "$idle_cpu_usage_percent",
+              "operator": "lt"
             }
           ]
         },
@@ -6074,8 +6155,10 @@
       },
       "runtime_type": "job_monitoring",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "cache_only": false,
+        "history_interval_seconds": 60,
+        "range_lookback_seconds": 300
       }
     },
     "priority": 140,
@@ -10595,7 +10678,7 @@
   },
   {
     "key": "job.summary.idle_jobs",
-    "name": "疑似闲置作业数",
+    "name": "低利用作业数",
     "unit": "count",
     "config": {
       "op": "count_eq",
@@ -10625,7 +10708,7 @@
     "priority": 361,
     "scope_type": "job",
     "value_type": "number",
-    "description": "健康状态为 idle 的作业数。",
+    "description": "健康状态为 idle 的低利用作业数；持续疑似闲置由告警规则按 30 分钟窗口判断。",
     "source_type": "variable",
     "refresh_seconds": 60,
     "retention_seconds": 604800,

@@ -39,14 +39,15 @@ func collectJobMonitoringVariablesSamples(ctx context.Context, variables []model
 	}
 	templateConfig, _ := jobMonitoringTemplateConfig(cluster)
 	jobConfig := parseJobMetricConfig(config, templateConfig)
+	directSamples, deferredVariables, directErr := collectJobMonitoringMetricQuerySamples(ctx, variables, cluster, dataSource, jobConfig, limit)
 	response := JobMonitoringResponse{Records: []JobMonitoringRecord{}}
 	ginCtx := &gin.Context{Request: &http.Request{}}
 	if err := fillJobMonitoringResponse(ginCtx, dataSource, cluster, jobConfig, "", "", "", "", "cpu", "desc", 1, limit, &response); err != nil {
 		return nil, err
 	}
 	clusterIDValue := cluster.ID
-	samples := []models.PlatformVariableSample{}
-	for _, variable := range variables {
+	samples := directSamples
+	for _, variable := range deferredVariables {
 		if jobMonitoringVariableIsSummary(variable) {
 			previewSample, ok := jobMonitoringSummaryVariableSample(variable, cluster, response)
 			if !ok {
@@ -74,7 +75,107 @@ func collectJobMonitoringVariablesSamples(ctx context.Context, variables []model
 		}
 		samples = append(samples, platformVariablePreviewSamplesToModels(variable, previewSamples)...)
 	}
-	return samples, nil
+	return samples, directErr
+}
+
+func collectJobMonitoringMetricQuerySamples(ctx context.Context, variables []models.PlatformVariable, cluster models.Cluster, dataSource models.DataSource, jobConfig jobMetricConfig, limit int) ([]models.PlatformVariableSample, []models.PlatformVariable, error) {
+	samples := []models.PlatformVariableSample{}
+	deferred := make([]models.PlatformVariable, 0, len(variables))
+	var firstErr error
+	for _, variable := range variables {
+		if !jobMonitoringVariableShouldCollectDirectly(variable) {
+			deferred = append(deferred, variable)
+			continue
+		}
+		collected, err := collectJobMonitoringMetricQueryVariableSamples(ctx, variable, cluster, dataSource, jobConfig, limit)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		samples = append(samples, collected...)
+	}
+	return samples, deferred, firstErr
+}
+
+func jobMonitoringVariableShouldCollectDirectly(variable models.PlatformVariable) bool {
+	if strings.TrimSpace(variable.Key) != "job.query.program_info" && strings.TrimSpace(configString(variable.Config, "kind", "")) != "program_info" {
+		return false
+	}
+	if strings.TrimSpace(configString(variable.Config, "parameter_kind", "")) != "metric_query" {
+		return false
+	}
+	return strings.TrimSpace(configString(variable.Config, "query", "")) != "" && len(jobMonitoringIdentityConfigFromConfig(variable.Config["identity"]).Labels) > 0
+}
+
+func collectJobMonitoringMetricQueryVariableSamples(ctx context.Context, variable models.PlatformVariable, cluster models.Cluster, dataSource models.DataSource, jobConfig jobMetricConfig, limit int) ([]models.PlatformVariableSample, error) {
+	query := renderJobMonitoringQuery(configString(variable.Config, "query", ""), cluster.Code, jobConfig, "", "")
+	now := time.Now()
+	window := jobMonitoringMetricQuerySampleWindow(variable)
+	result, err := queryPrometheusRange(ctx, dataSource, query, now.Add(-window).Format(time.RFC3339), now.Format(time.RFC3339), "30s")
+	if err != nil {
+		return nil, err
+	}
+	identity := jobMonitoringIdentityConfigFromConfig(variable.Config["identity"])
+	clusterID := cluster.ID
+	previewSamples := make([]PlatformVariablePreviewSample, 0, len(result.Data.Result))
+	for _, item := range result.Data.Result {
+		subjectKey := jobMonitoringSampleIdentity(jobConfig, configString(variable.Config, "kind", ""), item)
+		if subjectKey == "" {
+			for _, label := range identity.Labels {
+				if value := strings.TrimSpace(item.Metric[resolveJobAggregationLabel(label, jobConfig)]); value != "" {
+					subjectKey = value
+					break
+				}
+			}
+		}
+		if subjectKey == "" {
+			continue
+		}
+		labels := models.JSONB{}
+		for key, labelValue := range item.Metric {
+			labels[key] = labelValue
+		}
+		text := strings.TrimSpace(item.Metric["program"])
+		if text == "" {
+			text = strings.TrimSpace(item.Metric["process"])
+		}
+		value, observedAt, ok := latestPrometheusRangePoint(item)
+		if !ok {
+			continue
+		}
+		normalizedValue := normalizeMetricValue(variable.Unit, value)
+		previewSamples = append(previewSamples, platformVariableSample(variable, &clusterID, nil, defaultString(identity.SubjectType, "job"), subjectKey, labels, &normalizedValue, text, nil, observedAt))
+	}
+	if limit > 0 && len(previewSamples) > limit {
+		previewSamples = previewSamples[:limit]
+	}
+	return platformVariablePreviewSamplesToModels(variable, previewSamples), nil
+}
+
+func jobMonitoringMetricQuerySampleWindow(variable models.PlatformVariable) time.Duration {
+	policy, _ := configMap(variable.Config, "sample_policy")
+	seconds := configInt(policy, "range_lookback_seconds", 0)
+	if seconds <= 0 {
+		seconds = variable.RefreshSeconds * 3
+	}
+	if seconds < 300 {
+		seconds = 300
+	}
+	if seconds > 1800 {
+		seconds = 1800
+	}
+	return time.Duration(seconds) * time.Second
+}
+
+func latestPrometheusRangePoint(item PrometheusQueryResult) (float64, time.Time, bool) {
+	points := prometheusBackfillPoints(item)
+	if len(points) == 0 {
+		return 0, time.Time{}, false
+	}
+	point := points[len(points)-1]
+	return point.value, point.timestamp, true
 }
 
 func jobMonitoringVariableIsSummary(variable models.PlatformVariable) bool {

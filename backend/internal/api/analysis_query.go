@@ -32,6 +32,7 @@ func analysisDatasets() map[string]analysisDataset {
 				"partition": "partition",
 				"health":    "health",
 				"reason":    "reason",
+				"program":   analysisProgramGroupExpression("job_currents", false),
 			},
 			Metrics: map[string]string{
 				"job_id":        "job_id",
@@ -64,6 +65,7 @@ func analysisDatasets() map[string]analysisDataset {
 				"final_state": "final_state",
 				"partition":   "partition",
 				"health":      "health",
+				"program":     analysisProgramGroupExpression("job_histories", true),
 			},
 			Metrics: map[string]string{
 				"job_id": "job_id",
@@ -87,6 +89,88 @@ func analysisDatasets() map[string]analysisDataset {
 	}
 }
 
+func analysisProgramGroupExpression(tableName string, includeSampleFallback bool) string {
+	rowRef := strings.TrimSpace(tableName)
+	valuesRef := "values"
+	if rowRef != "" {
+		valuesRef = rowRef + ".values"
+	}
+	programsExpr := fmt.Sprintf("COALESCE(%s->'programs', %s->'job.programs', '[]'::jsonb)", valuesRef, valuesRef)
+	knownProgramExpr := analysisKnownProgramArrayExpression(programsExpr)
+	firstProgramExpr := analysisFirstProgramArrayExpression(programsExpr)
+	commandExpr := fmt.Sprintf("COALESCE(NULLIF(%s->>'job.command', ''), NULLIF(%s->>'command', ''))", valuesRef, valuesRef)
+	rawProgramExpr := fmt.Sprintf("regexp_replace(split_part(trim(%s), ' ', 1), '^.*/', '')", commandExpr)
+	programExpr := fmt.Sprintf("regexp_replace(%s, '^[\"'']|[\"'']$', '', 'g')", rawProgramExpr)
+	nodeProgramExpr := analysisNodeProgramSampleExpression(rowRef, includeSampleFallback)
+	if !includeSampleFallback || rowRef == "" {
+		return fmt.Sprintf("COALESCE(%s, NULLIF(%s, ''), NULLIF(%s, ''), NULLIF(%s, ''), '未知程序')", nodeProgramExpr, knownProgramExpr, firstProgramExpr, programExpr)
+	}
+	sampleProgramsExpr := "COALESCE(s.values->'programs', s.values->'job.programs', '[]'::jsonb)"
+	sampleKnownProgramExpr := analysisKnownProgramArrayExpression(sampleProgramsExpr)
+	sampleFirstProgramExpr := analysisFirstProgramArrayExpression(sampleProgramsExpr)
+	sampleProgramExpr := fmt.Sprintf(`
+		(
+			SELECT COALESCE(NULLIF(%s, ''), NULLIF(%s, ''))
+			FROM job_history_samples s
+			WHERE s.cluster_id = %s.cluster_id
+				AND s.job_id = %s.job_id
+				AND (
+					jsonb_array_length(COALESCE(s.values->'programs', s.values->'job.programs', '[]'::jsonb)) > 0
+				)
+			ORDER BY s.observed_at DESC
+			LIMIT 1
+		)`, sampleKnownProgramExpr, sampleFirstProgramExpr, tableName, tableName)
+	return fmt.Sprintf("COALESCE(%s, NULLIF(%s, ''), NULLIF(%s, ''), NULLIF(%s, ''), %s, '未知程序')", nodeProgramExpr, knownProgramExpr, firstProgramExpr, programExpr, sampleProgramExpr)
+}
+
+func analysisKnownProgramArrayExpression(programsExpr string) string {
+	return fmt.Sprintf(`(
+		SELECT elem
+		FROM jsonb_array_elements_text(%s) AS elem
+		WHERE elem <> '' AND lower(elem) NOT IN ('unknown', 'other')
+		LIMIT 1
+	)`, programsExpr)
+}
+
+func analysisFirstProgramArrayExpression(programsExpr string) string {
+	return fmt.Sprintf(`(
+		SELECT elem
+		FROM jsonb_array_elements_text(%s) AS elem
+		WHERE elem <> ''
+		LIMIT 1
+	)`, programsExpr)
+}
+
+func analysisNodeProgramSampleExpression(tableName string, boundedByJobWindow bool) string {
+	if strings.TrimSpace(tableName) == "" {
+		return "NULL"
+	}
+	windowFilter := ""
+	if boundedByJobWindow {
+		windowFilter = fmt.Sprintf(`
+				AND p.observed_at >= %s.first_observed_at - interval '10 minutes'
+				AND p.observed_at <= %s.end_observed_at + interval '10 minutes'`, tableName, tableName)
+	}
+	return fmt.Sprintf(`
+		(
+			SELECT NULLIF(p.labels->>'program', '')
+			FROM platform_variable_samples p
+			JOIN platform_variables v ON v.id = p.variable_id
+			WHERE v.key = 'job.query.program_info'
+				AND p.cluster_id = %s.cluster_id
+				AND p.subject_type = 'job'
+				AND (
+					p.subject_key = %s.job_id
+					OR p.labels->>'job_id' = %s.job_id
+					OR p.labels->>'array_display_id' = %s.job_id
+				)
+				AND NULLIF(p.labels->>'program', '') IS NOT NULL
+				AND lower(p.labels->>'program') NOT IN ('unknown', 'other')%s
+			ORDER BY p.observed_at DESC
+			LIMIT 1
+		)`, tableName, tableName, tableName, tableName, windowFilter)
+}
+
 func runAnalysisPanelQuery(panel AnalysisPanelConfig, clusterID uint, analysisRange string, from time.Time, to time.Time) AnalysisPanelResult {
 	result := AnalysisPanelResult{
 		AnalysisPanelConfig: panel,
@@ -95,6 +179,9 @@ func runAnalysisPanelQuery(panel AnalysisPanelConfig, clusterID uint, analysisRa
 	}
 	if panel.Dataset == "job_sample_window" {
 		return runJobSampleWindowAnalysis(panel, clusterID, analysisRange, from, to)
+	}
+	if panel.Dataset == "job_running_program_window" {
+		return runJobRunningProgramWindowAnalysis(panel, clusterID, from, to)
 	}
 	dataset, ok := analysisDatasets()[panel.Dataset]
 	if !ok {
@@ -159,6 +246,113 @@ func runAnalysisPanelQuery(panel AnalysisPanelConfig, clusterID uint, analysisRa
 	if len(result.Rows) == 0 {
 		result.Status = "no_data"
 		result.Message = "no analysis data found"
+	}
+	return result
+}
+
+func runJobRunningProgramWindowAnalysis(panel AnalysisPanelConfig, clusterID uint, from time.Time, to time.Time) AnalysisPanelResult {
+	result := AnalysisPanelResult{
+		AnalysisPanelConfig: panel,
+		Status:              "normal",
+		Rows:                []AnalysisDataRow{},
+	}
+	limit := panel.Limit
+	if limit <= 0 {
+		limit = 15
+	}
+	type row struct {
+		Label string
+		Value float64
+	}
+	rows := []row{}
+	query := `
+WITH base_jobs AS (
+	SELECT
+		job_id,
+		COALESCE(start_time, first_observed_at) AS run_start,
+		end_observed_at AS run_end,
+		values,
+		1 AS rank
+	FROM job_histories
+	WHERE cluster_id = ?
+		AND COALESCE(start_time, first_observed_at) <= ?
+		AND end_observed_at >= ?
+	UNION ALL
+	SELECT
+		job_id,
+		COALESCE(start_time, first_observed_at) AS run_start,
+		last_seen_at AS run_end,
+		values,
+		0 AS rank
+	FROM job_currents
+	WHERE cluster_id = ?
+		AND active = true
+		AND state = 'RUNNING'
+		AND COALESCE(start_time, first_observed_at) <= ?
+		AND last_seen_at >= ?
+),
+jobs AS (
+	SELECT DISTINCT ON (job_id)
+		job_id,
+		run_start,
+		run_end,
+		values
+	FROM base_jobs
+	ORDER BY job_id, rank ASC, run_end DESC
+),
+node_programs AS (
+	SELECT DISTINCT ON (j.job_id)
+		j.job_id,
+		NULLIF(p.labels->>'program', '') AS program
+	FROM jobs j
+	JOIN platform_variable_samples p
+		ON p.cluster_id = ?
+		AND p.subject_type = 'job'
+		AND p.subject_key = j.job_id
+	JOIN platform_variables v ON v.id = p.variable_id AND v.key = 'job.query.program_info'
+	WHERE p.observed_at >= ?
+		AND p.observed_at <= ?
+		AND p.observed_at >= j.run_start - interval '10 minutes'
+		AND p.observed_at <= j.run_end + interval '10 minutes'
+		AND NULLIF(p.labels->>'program', '') IS NOT NULL
+		AND lower(p.labels->>'program') NOT IN ('unknown', 'other')
+	ORDER BY j.job_id, p.observed_at DESC
+),
+classified AS (
+	SELECT
+		j.job_id,
+		COALESCE(
+			np.program,
+			NULLIF((
+				SELECT elem
+				FROM jsonb_array_elements_text(COALESCE(j.values->'programs', j.values->'job.programs', '[]'::jsonb)) AS elem
+				WHERE elem <> '' AND lower(elem) NOT IN ('unknown', 'other')
+				LIMIT 1
+			), ''),
+			'未知程序'
+		) AS program
+	FROM jobs j
+	LEFT JOIN node_programs np ON np.job_id = j.job_id
+)
+SELECT program AS label, COUNT(DISTINCT job_id) AS value
+FROM classified
+GROUP BY program
+ORDER BY value DESC
+LIMIT ?`
+	args := []any{clusterID, to, from, clusterID, to, from, clusterID, from, to, limit}
+	if err := database.DB.Raw(query, args...).Scan(&rows).Error; err != nil {
+		result.Status = "error"
+		result.Message = err.Error()
+		return result
+	}
+	for _, item := range rows {
+		result.Rows = append(result.Rows, AnalysisDataRow{Label: item.Label, Value: item.Value})
+		result.Summary.Total += item.Value
+	}
+	result.Summary.Count = len(result.Rows)
+	if len(result.Rows) == 0 {
+		result.Status = "no_data"
+		result.Message = "no running jobs found in selected range"
 	}
 	return result
 }
@@ -382,7 +576,7 @@ func analysisWindowCondition(condition string) (string, string, bool) {
 func analysisAggregateExpression(op string, metricField string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(op)) {
 	case "count":
-		return fmt.Sprintf("COUNT(%s)", metricField), true
+		return fmt.Sprintf("COUNT(DISTINCT %s)", metricField), true
 	case "sum":
 		return fmt.Sprintf("COALESCE(SUM(%s), 0)", metricField), true
 	case "avg":

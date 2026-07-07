@@ -954,6 +954,33 @@
             },
             {
               "field": "gpu_usage_percent",
+              "result": "idle",
+              "operator": "missing",
+              "conditions": [
+                {
+                  "field": "allocated_gpu",
+                  "value": "0",
+                  "operator": "gt"
+                },
+                {
+                  "field": "gpu_memory",
+                  "value": "0",
+                  "operator": "lte"
+                },
+                {
+                  "field": "gpu_processes",
+                  "value": "0",
+                  "operator": "lte"
+                },
+                {
+                  "field": "cpu_usage_percent",
+                  "value": "$idle_cpu_usage_percent",
+                  "operator": "lt"
+                }
+              ]
+            },
+            {
+              "field": "gpu_usage_percent",
               "result": "unknown",
               "operator": "missing",
               "conditions": [
@@ -1081,6 +1108,33 @@
                   "field": "allocated_gpu",
                   "value": "0",
                   "operator": "lte"
+                }
+              ]
+            },
+            {
+              "field": "gpu_usage_percent",
+              "operator": "missing",
+              "template": "未采到 GPU 利用率，但 GPU 显存/进程为 0 且 CPU 低利用；申请 {{allocated_gpu|count}} 张 GPU，CPU 约 {{cpu_usage_percent|percent}}",
+              "conditions": [
+                {
+                  "field": "allocated_gpu",
+                  "value": "0",
+                  "operator": "gt"
+                },
+                {
+                  "field": "gpu_memory",
+                  "value": "0",
+                  "operator": "lte"
+                },
+                {
+                  "field": "gpu_processes",
+                  "value": "0",
+                  "operator": "lte"
+                },
+                {
+                  "field": "cpu_usage_percent",
+                  "value": "$idle_cpu_usage_percent",
+                  "operator": "lt"
                 }
               ]
             },
@@ -2370,7 +2424,7 @@
         {
           "key": "job.summary.idle_jobs",
           "variable_key": "job.summary.idle_jobs",
-          "title": "疑似闲置作业数",
+          "title": "低利用作业数",
           "target": "idle_jobs",
           "op": "count_eq",
           "field": "health",
@@ -3982,7 +4036,7 @@
       "health_labels": [
         {
           "value": "idle",
-          "label": "疑似闲置",
+          "label": "低利用",
           "type": "warning"
         },
         {
@@ -4019,6 +4073,7 @@
         ],
         "health_values": [
           "idle",
+          "gpu_low",
           "overloaded",
           "unknown"
         ]

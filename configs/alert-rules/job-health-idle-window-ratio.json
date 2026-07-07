@@ -1,0 +1,21 @@
+{
+  "key": "job-health-idle-window-ratio",
+  "name": "作业窗口期疑似闲置",
+  "rule_type": "job_idle_window",
+  "scope_type": "cluster",
+  "cluster_code": "hanhai22",
+  "operator": ">=",
+  "threshold": 0.8,
+  "for_seconds": 0,
+  "selector": {
+    "window_seconds": 3600,
+    "idle_ratio_threshold": 0.8,
+    "min_samples": 6
+  },
+  "severity": "warning",
+  "unit": "%",
+  "limit": 100,
+  "priority": 105,
+  "enabled": false,
+  "description": "作业最近 60 分钟内低利用采样占比达到 80% 且至少有 6 个采样点时触发。默认关闭，避免与现有作业持续疑似闲置告警重复；作业监控疑似异常展示已在健康状态层应用同类窗口判断。"
+}

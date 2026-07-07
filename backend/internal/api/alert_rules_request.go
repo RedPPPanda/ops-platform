@@ -9,7 +9,7 @@ import (
 
 func alertRuleFromRequest(req AlertRuleRequest) (models.AlertRule, error) {
 	ruleType := defaultString(strings.TrimSpace(req.RuleType), "promql")
-	if ruleType != "promql" && ruleType != "variable" {
+	if ruleType != "promql" && ruleType != "variable" && ruleType != "job_idle_window" {
 		return models.AlertRule{}, fmt.Errorf("invalid rule type")
 	}
 	scopeType := defaultString(req.ScopeType, "global")

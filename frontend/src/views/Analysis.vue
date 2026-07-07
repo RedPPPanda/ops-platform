@@ -158,7 +158,9 @@ function handleTemplateChange() {
 
 function formatPanelSummary(panel: AnalysisPanelResult) {
   if (!panel.rows.length) return '-'
-  return `${panel.summary.count} 项 / ${formatNumber(panel.summary.total, panel.unit === 's' ? 0 : 1)}${panel.unit || ''}`
+  const digits = panel.unit === 's' || panel.unit === 'count' || panel.op === 'count' ? 0 : 1
+  const unit = panel.unit === 'count' ? '' : panel.unit || ''
+  return `${panel.summary.count} 项 / ${formatNumber(panel.summary.total, digits)}${unit}`
 }
 
 function averageColumnTitle(panel: AnalysisPanelResult) {
@@ -200,7 +202,9 @@ function numberField(row: { fields?: Record<string, unknown> }, key: string) {
 
 function formatAnalysisValue(value: number | undefined, unit: string) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return '-'
-  return `${formatNumber(value, unit === 's' ? 0 : 1)}${unit || ''}`
+  const digits = unit === 's' || unit === 'count' ? 0 : 1
+  const suffix = unit === 'count' ? '' : unit
+  return `${formatNumber(value, digits)}${suffix || ''}`
 }
 
 function formatDuration(value?: number) {

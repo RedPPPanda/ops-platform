@@ -51,6 +51,10 @@ func EvaluateAlertRulesNow(ctx context.Context, options AlertEvaluationOptions) 
 		result.Evaluated += variableResult.Evaluated
 		result.Firing += variableResult.Firing
 		result.Errors += variableResult.Errors
+		jobWindowResult := evaluateJobIdleWindowAlertRules(now, activeFingerprints, matchedFingerprints, evaluatedRuleIDs, options)
+		result.Evaluated += jobWindowResult.Evaluated
+		result.Firing += jobWindowResult.Firing
+		result.Errors += jobWindowResult.Errors
 	}
 
 	var activeEvents []models.AlertEvent

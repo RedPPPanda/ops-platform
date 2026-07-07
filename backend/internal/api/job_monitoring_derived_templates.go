@@ -102,6 +102,8 @@ func jobDerivedFieldValue(item *JobMonitoringItem, config jobMetricConfig, key s
 
 func jobDerivedValueText(value any) (string, bool) {
 	switch typed := value.(type) {
+	case nil:
+		return "", false
 	case string:
 		value := strings.TrimSpace(typed)
 		return value, value != ""
