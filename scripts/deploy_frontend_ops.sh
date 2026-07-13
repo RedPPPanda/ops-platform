@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 FRONTEND_DIR="${FRONTEND_DIR:-$ROOT_DIR/frontend}"
 VITE_BASE="${VITE_BASE:-/ops/}"
-SSH_KEY="${SSH_KEY:-/root/.ssh/tunnel_9090_ed25519}"
+SSH_KEY="${SSH_KEY:-/root/.ssh/id_ed25519_ops_tunnel}"
 JUMP_HOST="${JUMP_HOST:-root@47.109.177.47}"
 JUMP_PORT="${JUMP_PORT:-32133}"
 DEPLOY_HOST="${DEPLOY_HOST:-root@114.214.240.90}"

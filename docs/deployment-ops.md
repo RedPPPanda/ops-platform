@@ -11,10 +11,20 @@ pitfalls that should be checked before updating the deployment host.
 - Backend binary: `/prometheus/ops-platform/ops-platform-main/backend/ops-platform-server`
 - Frontend dist: `/prometheus/ops-platform/ops-platform-main/frontend/dist`
 - Public entry: `http://114.214.240.90:9094/ops/admin/login`
+- Local SSH config: `/root/ops/ssh_config.ops-platform`
+- Current SSH key: `/root/.ssh/id_ed25519_ops_tunnel`
 
 The jump host starts an interactive shell and may ignore ordinary non-TTY
 remote commands. Use `ssh -tt` or the existing deployment script pattern when
 running commands through it.
+
+When the local `ssh_config.ops-platform` file is present, direct ProxyJump
+commands to the deploy host are preferred:
+
+```bash
+ssh -F /root/ops/ssh_config.ops-platform ops-prometheus-c 'hostname'
+scp -F /root/ops/ssh_config.ops-platform /tmp/ops-platform-server ops-prometheus-c:/tmp/
+```
 
 ## Required Frontend Base Path
 
@@ -63,14 +73,14 @@ cd frontend
 VITE_BASE=/ops/ pnpm build
 tar -czf /tmp/ops-frontend-dist.tgz -C dist .
 
-scp -i /root/.ssh/tunnel_9090_ed25519 \
+scp -i /root/.ssh/id_ed25519_ops_tunnel \
   -o IdentitiesOnly=yes \
   -o StrictHostKeyChecking=accept-new \
   -P 32133 \
   /tmp/ops-frontend-dist.tgz \
   root@47.109.177.47:/tmp/ops-frontend-dist.tgz
 
-ssh -tt -i /root/.ssh/tunnel_9090_ed25519 \
+ssh -tt -i /root/.ssh/id_ed25519_ops_tunnel \
   -o IdentitiesOnly=yes \
   -o StrictHostKeyChecking=accept-new \
   -p 32133 \
@@ -109,7 +119,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOCACHE=/tmp/go-build \
 Copy it to the jump host:
 
 ```bash
-scp -i /root/.ssh/tunnel_9090_ed25519 \
+scp -i /root/.ssh/id_ed25519_ops_tunnel \
   -o IdentitiesOnly=yes \
   -o StrictHostKeyChecking=accept-new \
   -P 32133 \
@@ -238,4 +248,3 @@ If a browser reports an asset 404:
    `VITE_BASE=/ops/`.
 3. If the URL starts with `/ops/assets/`, check whether the file exists under
    `frontend/dist/assets` and inspect Caddy/Nginx logs.
-
