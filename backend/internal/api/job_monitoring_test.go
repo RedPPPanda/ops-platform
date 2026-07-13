@@ -642,8 +642,8 @@ func TestApplyJobIdleWindowHealthRowUpdatesHealthAndValues(t *testing.T) {
 	applyJobIdleWindowHealthRow(&item, jobIdleWindowHealthRow{
 		JobID:           "1001",
 		Samples:         10,
-		IdleSamples:     8,
-		IdleRatio:       0.8,
+		IdleSamples:     6,
+		IdleRatio:       0.6,
 		FirstObservedAt: first,
 		LastObservedAt:  last,
 	})
@@ -653,10 +653,10 @@ func TestApplyJobIdleWindowHealthRowUpdatesHealthAndValues(t *testing.T) {
 	if item.Values["job.health"] != "idle" || item.Values["health"] != "idle" {
 		t.Fatalf("expected health values to be synced, got %#v", item.Values)
 	}
-	if item.Values["job.idle_window_samples"] != 10 || item.Values["job.idle_window_idle_samples"] != 8 {
+	if item.Values["job.idle_window_samples"] != 10 || item.Values["job.idle_window_idle_samples"] != 6 {
 		t.Fatalf("expected idle window samples in values, got %#v", item.Values)
 	}
-	if !strings.Contains(item.HealthMessage, "80.0%") {
+	if !strings.Contains(item.HealthMessage, "60.0%") {
 		t.Fatalf("expected health message to include idle ratio, got %q", item.HealthMessage)
 	}
 }

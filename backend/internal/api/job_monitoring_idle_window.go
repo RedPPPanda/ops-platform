@@ -12,7 +12,7 @@ import (
 const (
 	jobIdleWindowSeconds      = 3600
 	jobIdleWindowMinSamples   = 6
-	jobIdleWindowRatio        = 0.8
+	jobIdleWindowRatio        = 0.6
 	jobIdleWindowHistoryState = "idle"
 )
 

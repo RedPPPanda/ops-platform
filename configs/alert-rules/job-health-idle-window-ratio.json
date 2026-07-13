@@ -5,11 +5,11 @@
   "scope_type": "cluster",
   "cluster_code": "hanhai22",
   "operator": ">=",
-  "threshold": 0.8,
+  "threshold": 0.6,
   "for_seconds": 0,
   "selector": {
     "window_seconds": 10800,
-    "idle_ratio_threshold": 0.8,
+    "idle_ratio_threshold": 0.6,
     "min_samples": 60,
     "min_coverage_ratio": 0.8
   },
@@ -18,5 +18,5 @@
   "limit": 100,
   "priority": 105,
   "enabled": true,
-  "description": "作业最近 3 小时内低利用采样占比达到 80%，至少有 60 个采样点，且采样时间跨度覆盖窗口 80% 以上时触发。"
+  "description": "作业最近 3 小时内低利用采样占比达到 60%，至少有 60 个采样点，且采样时间跨度覆盖窗口 80% 以上时触发。"
 }
