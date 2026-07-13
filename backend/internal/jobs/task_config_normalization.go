@@ -27,9 +27,25 @@ func normalizeTaskConfig(taskType string, config models.JSONB) (models.JSONB, er
 		return normalizeAlertRuleEvaluationConfig(config)
 	case TaskAlertNotification:
 		return normalizeAlertNotificationConfig(config)
+	case TaskUserEmailSync:
+		return normalizeUserEmailSyncConfig(config)
 	default:
 		return config, fmt.Errorf("unsupported task type")
 	}
+}
+
+func normalizeUserEmailSyncConfig(config models.JSONB) (models.JSONB, error) {
+	source, query, transform, sink, policy, err := requireTaskConfigSections(config)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireTaskString(query, "mode"); err != nil {
+		return nil, err
+	}
+	if err := requireTaskBool(policy, "enabled"); err != nil {
+		return nil, err
+	}
+	return models.JSONB{"source": source, "query": query, "transform": transform, "sink": sink, "policy": policy}, nil
 }
 
 func normalizeUserLoginArchiveConfig(config models.JSONB) (models.JSONB, error) {

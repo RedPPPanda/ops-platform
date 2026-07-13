@@ -1,0 +1,24 @@
+{
+  "key": "user-email-alerts",
+  "name": "用户邮件告警",
+  "type": "user_email",
+  "enabled": false,
+  "config": {
+    "smtp_channel_key": "ops-email",
+    "recipient_user_fields": [
+      "user",
+      "job_user",
+      "owner",
+      "username",
+      "account"
+    ],
+    "missing_recipient_action": "skip",
+    "fallback_channel_key": "",
+    "retry_attempts": 1,
+    "retry_delay_seconds": 2,
+    "respect_user_preferences": true,
+    "subject": "运维平台用户告警通知",
+    "content_type": "text/plain; charset=UTF-8"
+  },
+  "description": "按告警事件中的用户字段解析平台内 user -> email 映射后发送邮件。默认禁用，配置邮箱映射和 SMTP 通道后再启用。"
+}

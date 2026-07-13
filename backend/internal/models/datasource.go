@@ -305,6 +305,13 @@ type AlertNotificationDelivery struct {
 	ChannelID      uint                     `gorm:"index;not null" json:"channel_id"`
 	Channel        AlertNotificationChannel `json:"channel,omitempty"`
 	ChannelKey     string                   `gorm:"size:128;index" json:"channel_key"`
+	ChannelType    string                   `gorm:"size:32;index" json:"channel_type"`
+	RecipientType  string                   `gorm:"size:32;index" json:"recipient_type"`
+	RecipientKey   string                   `gorm:"size:512;index" json:"recipient_key"`
+	RecipientAddr  string                   `gorm:"size:1024" json:"recipient_address"`
+	AlertCount     int                      `gorm:"default:1" json:"alert_count"`
+	Subject        string                   `gorm:"size:512" json:"subject"`
+	ContentPreview string                   `gorm:"type:text" json:"content_preview"`
 	Fingerprint    string                   `gorm:"size:255;index" json:"fingerprint"`
 	EventStatus    string                   `gorm:"size:32;index" json:"event_status"`
 	NotifyAction   string                   `gorm:"size:32;index" json:"notify_action"`

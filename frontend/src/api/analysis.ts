@@ -63,10 +63,29 @@ export interface AnalysisDashboard {
   cached_at?: string
 }
 
+export interface AlertEffectDetailResponse<T = Record<string, unknown>> {
+  items: T[]
+  total: number
+  page: number
+  page_size: number
+  from: string
+  to: string
+}
+
 export async function getAnalysisTemplates(): Promise<{ items: AnalysisTemplate[]; total: number }> {
   return request.get('/api/v1/analysis/templates')
 }
 
 export async function getAnalysisDashboard(key: string, params: { cluster_id: number; range?: string; from?: string; to?: string }): Promise<AnalysisDashboard> {
   return request.get(`/api/v1/analysis/dashboards/${key}`, { params })
+}
+
+export async function getAlertEffectDetails(kind: string, params: {
+  cluster_id: number
+  range?: string
+  page: number
+  page_size: number
+  user?: string
+}): Promise<AlertEffectDetailResponse> {
+  return request.get(`/api/v1/analysis/alert-effect/${kind}`, { params })
 }

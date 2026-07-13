@@ -28,6 +28,12 @@ export interface AlertNotificationChannelConfigForm {
   method: string
   password: string
   security: string
+  missing_recipient_action: string
+  fallback_channel_key: string
+  retry_attempts: number
+  retry_delay_seconds: number
+  respect_user_preferences: boolean
+  smtp_channel_key: string
   smtp_host: string
   smtp_port: number
   subject: string
@@ -82,6 +88,12 @@ export function useAlertNotificationChannelEditor(options: AlertNotificationChan
     target_type: 'event_user',
     category: 'alert',
     action_url: '/alert-events',
+    smtp_channel_key: 'ops-email',
+    missing_recipient_action: 'skip',
+    fallback_channel_key: '',
+    retry_attempts: 1,
+    retry_delay_seconds: 2,
+    respect_user_preferences: true,
   })
 
   function openCreateChannel() {
@@ -116,7 +128,7 @@ export function useAlertNotificationChannelEditor(options: AlertNotificationChan
     channelCcText.value = configListText(config.cc)
     channelUsernamesText.value = configListText(config.usernames)
     channelRolesText.value = configListText(config.roles)
-    channelUserLabelKeysText.value = configListText(config.event_user_label_keys) || 'user, job_user, owner, username, account'
+    channelUserLabelKeysText.value = configListText(config.event_user_label_keys || config.recipient_user_fields) || 'user, job_user, owner, username, account'
     channelDialogVisible.value = true
   }
 
@@ -188,6 +200,12 @@ export function useAlertNotificationChannelEditor(options: AlertNotificationChan
       target_type: String(config.target_type || 'event_user'),
       category: String(config.category || 'alert'),
       action_url: String(config.action_url || '/alert-events'),
+      smtp_channel_key: String(config.smtp_channel_key || 'ops-email'),
+      missing_recipient_action: String(config.missing_recipient_action || 'skip'),
+      fallback_channel_key: String(config.fallback_channel_key || ''),
+      retry_attempts: Number(config.retry_attempts || 1),
+      retry_delay_seconds: Number(config.retry_delay_seconds || 2),
+      respect_user_preferences: typeof config.respect_user_preferences === 'boolean' ? config.respect_user_preferences : true,
     })
   }
 
@@ -198,6 +216,17 @@ export function useAlertNotificationChannelEditor(options: AlertNotificationChan
       channelConfig.target_type = 'event_user'
       channelConfig.category = 'alert'
       channelConfig.action_url = '/alert-events'
+      return
+    }
+    if (channelForm.type === 'user_email') {
+      channelConfig.content_type = 'text/plain; charset=UTF-8'
+      channelConfig.timeout_seconds = 10
+      channelConfig.smtp_channel_key = channelConfig.smtp_channel_key || 'ops-email'
+      channelConfig.missing_recipient_action = channelConfig.missing_recipient_action || 'skip'
+      channelConfig.retry_attempts = channelConfig.retry_attempts || 1
+      channelConfig.retry_delay_seconds = channelConfig.retry_delay_seconds || 2
+      channelConfig.subject = '运维平台用户告警通知'
+      channelConfig.template = '【{{severity}}】{{rule_name}}\n状态：{{status}}\n用户：{{user}}\n对象：{{subject}}\n说明：{{message}}'
       return
     }
     if (channelForm.type === 'email') {
@@ -242,6 +271,22 @@ export function useAlertNotificationChannelEditor(options: AlertNotificationChan
         context,
       }
     }
+    if (channelForm.type === 'user_email') {
+      return {
+        smtp_channel_key: channelConfig.smtp_channel_key || 'ops-email',
+        recipient_user_fields: csvList(channelUserLabelKeysText.value),
+        missing_recipient_action: channelConfig.missing_recipient_action || 'skip',
+        fallback_channel_key: channelConfig.fallback_channel_key || '',
+        retry_attempts: channelConfig.retry_attempts || 1,
+        retry_delay_seconds: channelConfig.retry_delay_seconds || 2,
+        respect_user_preferences: channelConfig.respect_user_preferences,
+        subject: channelConfig.subject || '运维平台用户告警通知',
+        content_type: channelConfig.content_type || 'text/plain; charset=UTF-8',
+        timeout_seconds: channelConfig.timeout_seconds || 10,
+        template: channelConfig.template,
+        context,
+      }
+    }
     return {
       url: channelConfig.url,
       method: channelConfig.method,
@@ -265,6 +310,11 @@ export function useAlertNotificationChannelEditor(options: AlertNotificationChan
       const to = configListText(item.config?.to)
       const host = String(item.config?.smtp_host || '')
       return to ? `${to}${host ? ` / ${host}` : ''}` : host || '未配置'
+    }
+    if (item.type === 'user_email') {
+      const smtp = String(item.config?.smtp_channel_key || '')
+      const fields = configListText(item.config?.recipient_user_fields)
+      return `${smtp || '未配置 SMTP'}${fields ? ` / 字段 ${fields}` : ''}`
     }
     const url = String(item.config?.url || '')
     return url || '未配置'

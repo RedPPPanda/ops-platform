@@ -21,7 +21,7 @@ func backfillJobHistory(ctx context.Context, config models.JSONB) (taskRunResult
 	if err != nil {
 		return taskRunResult{}, err
 	}
-	return taskRunResult{Message: fmt.Sprintf("backfilled clusters=%d jobs=%d samples=%d node_samples=%d errors=%d skipped=%d", result.Clusters, result.BackfilledJobs, result.BackfilledSamples, result.BackfilledNodeSamples, result.BackfillErrors, result.Skipped)}, nil
+	return taskRunResult{Message: fmt.Sprintf("backfilled clusters=%d jobs=%d samples=%d node_samples=%d errors=%d missing_current_jobs=%d missing_current_skipped=%d missing_current_errors=%d skipped=%d", result.Clusters, result.BackfilledJobs, result.BackfilledSamples, result.BackfilledNodeSamples, result.BackfillErrors, result.MissingCurrentJobs, result.MissingCurrentSkipped, result.MissingCurrentErrors, result.Skipped)}, nil
 }
 
 func archiveJobAccounting(ctx context.Context, config models.JSONB) (taskRunResult, error) {

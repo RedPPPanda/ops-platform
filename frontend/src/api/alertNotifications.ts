@@ -44,6 +44,13 @@ export interface AlertNotificationDeliveryItem {
   channel_id: number
   channel?: AlertNotificationChannelItem
   channel_key: string
+  channel_type: string
+  recipient_type: string
+  recipient_key: string
+  recipient_address: string
+  alert_count: number
+  subject: string
+  content_preview: string
   fingerprint: string
   event_status: string
   notify_action: string
@@ -82,6 +89,69 @@ export interface AlertNotificationChannelTestResult {
   response_status: number
   response_body: string
   error: string
+}
+
+export interface UserEmailMappingItem {
+  id: number
+  username: string
+  email: string
+  source: string
+  last_synced_at?: string | null
+  enabled: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface UserEmailMappingPayload {
+  username: string
+  email: string
+  source: string
+  enabled: boolean
+  last_synced_at?: string
+}
+
+export interface UserEmailSyncConfigItem {
+  id: number
+  key: string
+  name: string
+  enabled: boolean
+  url: string
+  method: string
+  headers: Record<string, unknown>
+  request_body: string
+  user_query_param: string
+  timeout_seconds: number
+  items_path: string
+  username_path: string
+  email_path: string
+  disable_missing: boolean
+  created_at: string
+  updated_at: string
+}
+
+export type UserEmailSyncConfigPayload = Omit<UserEmailSyncConfigItem, 'id' | 'key' | 'created_at' | 'updated_at'>
+
+export interface UserEmailSyncRunItem {
+  id: number
+  config_key: string
+  status: string
+  total_count: number
+  created_count: number
+  updated_count: number
+  disabled_count: number
+  error_message: string
+  started_at: string
+  finished_at?: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface UserEmailSyncResult {
+  total_count: number
+  created_count: number
+  updated_count: number
+  disabled_count: number
+  message: string
 }
 
 export async function getAlertNotificationChannels(params?: { enabled?: string }): Promise<{ items: AlertNotificationChannelItem[]; total: number }> {
@@ -133,4 +203,53 @@ export async function getAlertNotificationDeliveries(params: {
 
 export async function dispatchAlertNotifications(): Promise<AlertNotificationDispatchResult> {
   return request.post('/api/v1/alert-notifications/dispatch')
+}
+
+export async function getUserEmailMappings(params: {
+  page: number
+  page_size: number
+  q?: string
+  enabled?: string
+  source?: string
+}): Promise<PageResponse<UserEmailMappingItem>> {
+  return request.get('/api/v1/alert-notifications/user-email-mappings', { params })
+}
+
+export async function createUserEmailMapping(data: UserEmailMappingPayload): Promise<UserEmailMappingItem> {
+  return request.post('/api/v1/alert-notifications/user-email-mappings', data)
+}
+
+export async function updateUserEmailMapping(id: number, data: UserEmailMappingPayload): Promise<UserEmailMappingItem> {
+  return request.put(`/api/v1/alert-notifications/user-email-mappings/${id}`, data)
+}
+
+export async function deleteUserEmailMapping(id: number): Promise<{ deleted: boolean }> {
+  return request.delete(`/api/v1/alert-notifications/user-email-mappings/${id}`)
+}
+
+export async function enableUserEmailMapping(id: number): Promise<UserEmailMappingItem> {
+  return request.post(`/api/v1/alert-notifications/user-email-mappings/${id}/enable`)
+}
+
+export async function disableUserEmailMapping(id: number): Promise<UserEmailMappingItem> {
+  return request.post(`/api/v1/alert-notifications/user-email-mappings/${id}/disable`)
+}
+
+export async function getUserEmailSyncConfig(): Promise<UserEmailSyncConfigItem> {
+  return request.get('/api/v1/alert-notifications/user-email-sync/config')
+}
+
+export async function updateUserEmailSyncConfig(data: UserEmailSyncConfigPayload): Promise<UserEmailSyncConfigItem> {
+  return request.put('/api/v1/alert-notifications/user-email-sync/config', data)
+}
+
+export async function runUserEmailSync(): Promise<UserEmailSyncResult> {
+  return request.post('/api/v1/alert-notifications/user-email-sync/run')
+}
+
+export async function getUserEmailSyncRuns(params: {
+  page: number
+  page_size: number
+}): Promise<PageResponse<UserEmailSyncRunItem>> {
+  return request.get('/api/v1/alert-notifications/user-email-sync/runs', { params })
 }

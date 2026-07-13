@@ -23,5 +23,11 @@ func registerAnalysisRoutes(apiV1 *gin.RouterGroup) {
 			middleware.Audit("analysis.dashboard", "analysis"),
 			api.GetAnalysisDashboard,
 		)
+		analysisRoutes.GET(
+			"/alert-effect/:kind",
+			middleware.RequirePermission("analysis_read_dashboard"),
+			middleware.Audit("analysis.alert_effect", "analysis"),
+			api.GetAlertEffectDetails,
+		)
 	}
 }

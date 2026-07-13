@@ -38,6 +38,7 @@ var taskTypeDefinitions = []taskTypeDefinition{
 	{Type: TaskUserLoginArchive, Label: "用户登录审计归档", DefaultIntervalSeconds: 300, DefaultConfig: defaultUserLoginArchiveConfig, Dependencies: []string{"datasources"}},
 	{Type: TaskAlertRuleEvaluation, Label: "告警规则评估", DefaultIntervalSeconds: 60, DefaultConfig: defaultAlertRuleEvaluationConfig, Dependencies: []string{"datasources", "platform_variables", "alert_rules"}},
 	{Type: TaskAlertNotification, Label: "告警通知分发", DefaultIntervalSeconds: 60, DefaultConfig: defaultAlertNotificationConfig, Dependencies: []string{"alert_notifications"}},
+	{Type: TaskUserEmailSync, Label: "用户邮箱同步", DefaultIntervalSeconds: 21600, DefaultConfig: defaultUserEmailSyncTaskConfig},
 }
 
 func ListTaskTypes(c *gin.Context) {

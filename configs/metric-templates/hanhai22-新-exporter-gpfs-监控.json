@@ -8,13 +8,43 @@
     "blocks": [
       {
         "display_type": "line_chart",
+        "extra_queries": [
+          {
+            "key": "gpfs_client_read_bps",
+            "label": "计算节点侧",
+            "query": "sum by (site) (node_ext_gpfs_fs_read_bytes_per_second{site=\"$cluster\",filesystem=\"gpfs\",instance!~\"io[0-9]+(:.*)?\",hostname!~\"io[0-9]+\",role!~\"io|storage|mgmt\"})",
+            "unit": "B/s"
+          },
+          {
+            "key": "gpfs_storage_read_bps_estimated",
+            "label": "存储侧估算",
+            "query": "clamp_min(sum by (site) (cluster_ext_gpfs_api_cluster_read_bps{site=\"$cluster\"}) - (sum by (site) (node_ext_gpfs_fs_read_bytes_per_second{site=\"$cluster\",filesystem=\"gpfs\",instance!~\"io[0-9]+(:.*)?\",hostname!~\"io[0-9]+\",role!~\"io|storage|mgmt\"}) or on(site) (sum by (site) (cluster_ext_gpfs_api_cluster_read_bps{site=\"$cluster\"}) * 0)), 0)",
+            "unit": "B/s"
+          }
+        ],
         "key": "gpfs_read_bps",
+        "series_label": "服务端总量",
         "type": "line_chart",
         "variable_key": "gpfs.cluster.read_bps"
       },
       {
         "display_type": "line_chart",
+        "extra_queries": [
+          {
+            "key": "gpfs_client_write_bps",
+            "label": "计算节点侧",
+            "query": "sum by (site) (node_ext_gpfs_fs_write_bytes_per_second{site=\"$cluster\",filesystem=\"gpfs\",instance!~\"io[0-9]+(:.*)?\",hostname!~\"io[0-9]+\",role!~\"io|storage|mgmt\"})",
+            "unit": "B/s"
+          },
+          {
+            "key": "gpfs_storage_write_bps_estimated",
+            "label": "存储侧估算",
+            "query": "clamp_min(sum by (site) (cluster_ext_gpfs_api_cluster_write_bps{site=\"$cluster\"}) - (sum by (site) (node_ext_gpfs_fs_write_bytes_per_second{site=\"$cluster\",filesystem=\"gpfs\",instance!~\"io[0-9]+(:.*)?\",hostname!~\"io[0-9]+\",role!~\"io|storage|mgmt\"}) or on(site) (sum by (site) (cluster_ext_gpfs_api_cluster_write_bps{site=\"$cluster\"}) * 0)), 0)",
+            "unit": "B/s"
+          }
+        ],
         "key": "gpfs_write_bps",
+        "series_label": "服务端总量",
         "type": "line_chart",
         "variable_key": "gpfs.cluster.write_bps"
       },

@@ -16,6 +16,7 @@ type jobHistoryBackfillResult struct {
 	Samples     int
 	NodeSamples int
 	Errors      int
+	Skipped     int
 }
 
 type jobBackfillMetric struct {
@@ -45,6 +46,16 @@ type activeJobInternalGapCandidate struct {
 	models.JobCurrent
 	PreviousSampleAt time.Time
 	NextSampleAt     time.Time
+}
+
+type missingRunningJobCandidate struct {
+	JobID      string
+	User       string
+	State      string
+	Program    string
+	Source     string
+	Instance   string
+	ObservedAt time.Time
 }
 
 func backfillJobHistorySamples(ctx context.Context, dataSource models.DataSource, cluster models.Cluster, config models.JSONB) (jobHistoryBackfillResult, error) {
@@ -128,6 +139,226 @@ func backfillJobHistorySamples(ctx context.Context, dataSource models.DataSource
 		result.Errors += internalGapResult.Errors
 	}
 	return result, nil
+}
+
+func backfillMissingRunningJobCurrents(ctx context.Context, dataSource models.DataSource, cluster models.Cluster, config models.JSONB) (jobHistoryBackfillResult, error) {
+	section := configObjectFromJSONB(config, "missing_current")
+	if !configBool(section, "enabled", false) {
+		return jobHistoryBackfillResult{}, nil
+	}
+	limit := configInt(section, "max_jobs_per_run", 20)
+	if limit <= 0 {
+		limit = 20
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	lookbackSeconds := configInt(section, "lookback_seconds", 3600)
+	if lookbackSeconds <= 0 {
+		lookbackSeconds = 3600
+	}
+	minAgeSeconds := configInt(section, "min_age_seconds", 60)
+	if minAgeSeconds < 0 {
+		minAgeSeconds = 0
+	}
+	cutoff := time.Now().Add(-time.Duration(lookbackSeconds) * time.Second)
+	notAfter := time.Now().Add(-time.Duration(minAgeSeconds) * time.Second)
+
+	var candidates []missingRunningJobCandidate
+	err := database.DB.Raw(`
+WITH program_variable AS (
+	SELECT id
+	FROM platform_variables
+	WHERE key = 'job.query.program_info'
+	LIMIT 1
+),
+latest_program AS (
+	SELECT DISTINCT ON (p.subject_key)
+		p.subject_key AS job_id,
+		COALESCE(NULLIF(p.labels->>'user', ''), '-') AS "user",
+		COALESCE(NULLIF(p.labels->>'state', ''), '') AS state,
+		COALESCE(NULLIF(p.labels->>'program', ''), '') AS program,
+		COALESCE(NULLIF(p.labels->>'source', ''), '') AS source,
+		COALESCE(NULLIF(p.labels->>'instance', ''), '') AS instance,
+		p.observed_at
+	FROM platform_variable_samples p
+	JOIN program_variable v ON v.id = p.variable_id
+	WHERE p.cluster_id = ?
+		AND p.subject_type = 'job'
+		AND p.subject_key <> ''
+		AND p.observed_at >= ?
+		AND p.observed_at <= ?
+		AND lower(COALESCE(p.labels->>'state', '')) = 'running'
+	ORDER BY p.subject_key, p.observed_at DESC
+)
+SELECT latest_program.*
+FROM latest_program
+LEFT JOIN job_currents jc ON jc.cluster_id = ? AND jc.job_id = latest_program.job_id
+LEFT JOIN job_histories jh ON jh.cluster_id = ? AND jh.job_id = latest_program.job_id
+WHERE jc.id IS NULL
+	AND jh.id IS NULL
+ORDER BY latest_program.observed_at DESC
+LIMIT ?`, cluster.ID, cutoff, notAfter, cluster.ID, cluster.ID, limit).Scan(&candidates).Error
+	if err != nil {
+		return jobHistoryBackfillResult{}, err
+	}
+	if len(candidates) == 0 {
+		return jobHistoryBackfillResult{}, nil
+	}
+
+	result := jobHistoryBackfillResult{}
+	currents := make([]models.JobCurrent, 0, len(candidates))
+	for _, candidate := range candidates {
+		if strings.TrimSpace(candidate.JobID) == "" {
+			result.Skipped++
+			continue
+		}
+		current, ok, err := missingRunningJobCurrentFromPrometheus(ctx, dataSource, cluster, candidate)
+		if err != nil {
+			result.Errors++
+			continue
+		}
+		if !ok {
+			result.Skipped++
+			continue
+		}
+		currents = append(currents, current)
+	}
+	if len(currents) == 0 {
+		return result, nil
+	}
+	if err := upsertJobCurrents(database.DB, currents); err != nil {
+		return jobHistoryBackfillResult{}, err
+	}
+	result.Jobs = len(currents)
+	return result, nil
+}
+
+func missingRunningJobCurrentFromPrometheus(ctx context.Context, dataSource models.DataSource, cluster models.Cluster, candidate missingRunningJobCandidate) (models.JobCurrent, bool, error) {
+	jobID := strings.TrimSpace(candidate.JobID)
+	infoResult, err := queryPrometheus(ctx, dataSource, fmt.Sprintf(`cluster_ext_slurm_job_info{site=%q,job_id=%q,state="running"}`, cluster.Code, jobID))
+	if err != nil {
+		return models.JobCurrent{}, false, err
+	}
+	if len(infoResult.Data.Result) == 0 {
+		return models.JobCurrent{}, false, nil
+	}
+	info := infoResult.Data.Result[0]
+	labels := info.Metric
+	observedAt := prometheusSampleTimestamp(info)
+	if observedAt == nil || observedAt.IsZero() {
+		observedAt = &candidate.ObservedAt
+	}
+	now := time.Now()
+	startTime := missingCurrentTimestampMetric(ctx, dataSource, cluster.Code, jobID, "cluster_ext_slurm_job_start_timestamp_seconds")
+	submitTime := missingCurrentTimestampMetric(ctx, dataSource, cluster.Code, jobID, "cluster_ext_slurm_job_submit_timestamp_seconds")
+	elapsed := missingCurrentNumberMetric(ctx, dataSource, cluster.Code, jobID, `cluster_ext_slurm_job_elapsed_seconds`)
+	queueSeconds := missingCurrentNumberMetric(ctx, dataSource, cluster.Code, jobID, `cluster_ext_slurm_job_queue_duration_seconds`)
+	allocatedCPU := missingCurrentNumberMetric(ctx, dataSource, cluster.Code, jobID, `cluster_ext_slurm_job_cpus_requested`)
+	allocatedMemoryMiB := missingCurrentNumberMetric(ctx, dataSource, cluster.Code, jobID, `cluster_ext_slurm_job_memory_requested_megabytes`)
+	allocatedGPU := missingCurrentNumberMetric(ctx, dataSource, cluster.Code, jobID, `cluster_ext_slurm_job_gpus_requested`)
+	allocatedMemory := optionalScaledFloat(allocatedMemoryMiB, 1024*1024)
+	nodeList := missingCurrentNodeList(ctx, dataSource, cluster.Code, jobID)
+	user := defaultString(labels["user"], candidate.User)
+	state := strings.ToUpper(defaultString(labels["state"], "RUNNING"))
+	partition := labels["partition"]
+	jobName := labels["job_name"]
+	reason := labels["reason"]
+	values := models.JSONB{
+		"backfill.source":            "prometheus_missing_current",
+		"backfill.reason":            "node_program_without_current",
+		"backfill.node_program":      candidate.Program,
+		"backfill.node_source":       candidate.Source,
+		"backfill.node_instance":     candidate.Instance,
+		"backfill.candidate_seen_at": candidate.ObservedAt.Format(time.RFC3339),
+		"record_type":                "backfilled_current",
+		"record_note":                "由运行中节点侧程序样本发现，并由 Prometheus Slurm 主指标确认后补入。",
+	}
+	if len(nodeList) > 0 {
+		values["nodes"] = nodeList
+	}
+	current := models.JobCurrent{
+		ClusterID:       cluster.ID,
+		JobID:           jobID,
+		User:            user,
+		JobName:         jobName,
+		State:           state,
+		Reason:          reason,
+		Partition:       partition,
+		Health:          "unknown",
+		HealthMessage:   "missing current backfilled from Prometheus Slurm metrics",
+		AllocatedCPU:    allocatedCPU,
+		AllocatedMemory: allocatedMemory,
+		AllocatedGPU:    allocatedGPU,
+		SubmitTime:      submitTime,
+		StartTime:       startTime,
+		ElapsedSeconds:  elapsed,
+		QueueSeconds:    queueSeconds,
+		Labels: models.JSONB{
+			"job_id":    jobID,
+			"user":      user,
+			"state":     state,
+			"partition": partition,
+			"job_name":  jobName,
+			"source":    "prometheus_missing_current",
+		},
+		Values:          values,
+		FirstObservedAt: *observedAt,
+		LastObservedAt:  *observedAt,
+		LastSeenAt:      now,
+		Active:          true,
+		Terminal:        false,
+	}
+	return current, true, nil
+}
+
+func missingCurrentNumberMetric(ctx context.Context, dataSource models.DataSource, clusterCode string, jobID string, metric string) *float64 {
+	query := fmt.Sprintf(`max by (job_id) (%s{site=%q,job_id=%q})`, metric, clusterCode, jobID)
+	response, err := queryPrometheus(ctx, dataSource, query)
+	if err != nil || len(response.Data.Result) == 0 {
+		return nil
+	}
+	value := prometheusSampleValue(response.Data.Result[0])
+	return &value
+}
+
+func missingCurrentTimestampMetric(ctx context.Context, dataSource models.DataSource, clusterCode string, jobID string, metric string) *time.Time {
+	value := missingCurrentNumberMetric(ctx, dataSource, clusterCode, jobID, metric)
+	if value == nil || *value <= 0 {
+		return nil
+	}
+	timestamp := time.Unix(int64(*value), int64((*value-float64(int64(*value)))*1e9))
+	return &timestamp
+}
+
+func missingCurrentNodeList(ctx context.Context, dataSource models.DataSource, clusterCode string, jobID string) []string {
+	query := fmt.Sprintf(`max by (node) (cluster_ext_slurm_job_node_info{site=%q,job_id=%q})`, clusterCode, jobID)
+	response, err := queryPrometheus(ctx, dataSource, query)
+	if err != nil || len(response.Data.Result) == 0 {
+		return nil
+	}
+	nodes := make([]string, 0, len(response.Data.Result))
+	seen := map[string]struct{}{}
+	for _, item := range response.Data.Result {
+		node := strings.TrimSpace(item.Metric["node"])
+		if node == "" {
+			continue
+		}
+		if _, ok := seen[node]; ok {
+			continue
+		}
+		seen[node] = struct{}{}
+		nodes = append(nodes, node)
+	}
+	return nodes
+}
+
+func optionalScaledFloat(value *float64, scale float64) *float64 {
+	if value == nil {
+		return nil
+	}
+	scaled := *value * scale
+	return &scaled
 }
 
 func backfillSingleJobHistory(ctx context.Context, dataSource models.DataSource, cluster models.Cluster, history models.JobHistory, jobMetrics []jobBackfillMetric, nodeMetrics []jobBackfillMetric, stepSeconds int, rateWindow string) (jobHistoryBackfillResult, error) {

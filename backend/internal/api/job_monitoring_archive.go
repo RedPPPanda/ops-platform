@@ -29,6 +29,9 @@ type JobMonitoringArchiveResult struct {
 	BackfilledSamples     int
 	BackfilledNodeSamples int
 	BackfillErrors        int
+	MissingCurrentJobs    int
+	MissingCurrentSkipped int
+	MissingCurrentErrors  int
 	Cleaned               int64
 	Skipped               int
 	QueryDurationMS       int64
@@ -160,11 +163,18 @@ func BackfillJobHistory(ctx context.Context, taskConfig models.JSONB) (JobMonito
 		if err != nil {
 			return result, err
 		}
+		missingCurrentResult, err := backfillMissingRunningJobCurrents(ctx, dataSource, cluster, backfillConfig)
+		if err != nil {
+			return result, err
+		}
 		result.Clusters++
 		result.BackfilledJobs += backfillResult.Jobs
 		result.BackfilledSamples += backfillResult.Samples
 		result.BackfilledNodeSamples += backfillResult.NodeSamples
 		result.BackfillErrors += backfillResult.Errors
+		result.MissingCurrentJobs += missingCurrentResult.Jobs
+		result.MissingCurrentSkipped += missingCurrentResult.Skipped
+		result.MissingCurrentErrors += missingCurrentResult.Errors
 	}
 	return result, nil
 }
@@ -387,6 +397,7 @@ func archiveJobMonitoringItems(cluster models.Cluster, config jobMetricConfig, i
 			if len(seen) > 0 {
 				query = query.Where("job_id NOT IN ?", seen)
 			}
+			query = query.Where("NOT (values->>'backfill.source' = ? AND last_seen_at >= ?)", "prometheus_missing_current", now.Add(-10*time.Minute))
 			if err := query.Updates(map[string]any{"active": false, "updated_at": now}).Error; err != nil {
 				return err
 			}

@@ -98,7 +98,7 @@ func normalizeAnalysisTemplate(template *AnalysisTemplate) {
 			if panel.RangeStepSeconds == nil {
 				panel.RangeStepSeconds = map[string]int{}
 			}
-			defaults := map[string]int{"1h": 60, "6h": 120, "24h": 300, "7d": 900, "30d": 3600}
+			defaults := map[string]int{"1h": 60, "6h": 120, "24h": 300, "7d": 900, "30d": 3600, "90d": 10800, "180d": 21600, "365d": 43200}
 			for key, value := range defaults {
 				if panel.RangeStepSeconds[key] <= 0 {
 					panel.RangeStepSeconds[key] = value
@@ -110,6 +110,10 @@ func normalizeAnalysisTemplate(template *AnalysisTemplate) {
 			continue
 		}
 		if panel.Key != "" && panel.Dataset == "job_running_program_window" {
+			panels = append(panels, panel)
+			continue
+		}
+		if panel.Key != "" && strings.HasPrefix(panel.Dataset, "alert_") {
 			panels = append(panels, panel)
 			continue
 		}
@@ -131,7 +135,7 @@ func normalizeAnalysisCacheConfig(config *AnalysisCacheConfig) {
 	if config.TTLSeconds <= 0 {
 		config.TTLSeconds = 3600
 	}
-	defaults := map[string]int{"1h": 300, "6h": 600, "24h": 1800, "7d": 3600, "30d": 86400}
+	defaults := map[string]int{"1h": 300, "6h": 600, "24h": 1800, "7d": 3600, "30d": 86400, "90d": 86400, "180d": 86400, "365d": 86400, "all": 86400}
 	for key, value := range defaults {
 		if config.RangeTTLSeconds[key] <= 0 {
 			config.RangeTTLSeconds[key] = value

@@ -92,11 +92,30 @@ func syncAlertNotificationChannelsLocked() error {
 		if _, ok := desired[item.DefinitionKey]; ok {
 			continue
 		}
+		if alertNotificationChannelHasDeliveries(item.ID) {
+			if err := database.DB.Model(&item).Updates(map[string]any{
+				"definition_source": "orphaned_config_file",
+				"enabled":           false,
+				"config":            models.JSONB{},
+				"description":       "disabled because config file was removed but delivery history still references this channel",
+			}).Error; err != nil {
+				return err
+			}
+			continue
+		}
 		if err := database.DB.Delete(&item).Error; err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func alertNotificationChannelHasDeliveries(channelID uint) bool {
+	var count int64
+	if err := database.DB.Model(&models.AlertNotificationDelivery{}).Where("channel_id = ?", channelID).Count(&count).Error; err != nil {
+		return false
+	}
+	return count > 0
 }
 
 func syncAlertNotificationPoliciesLocked() error {

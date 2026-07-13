@@ -40,6 +40,10 @@
           />
         </el-tab-pane>
 
+        <el-tab-pane label="用户邮箱" name="user-emails">
+          <UserEmailMappingList />
+        </el-tab-pane>
+
         <el-tab-pane label="投递记录" name="deliveries">
           <AlertNotificationDeliveryList
             v-model:delivery-channel-key="deliveryChannelKey"
@@ -108,6 +112,7 @@ import AlertNotificationChannelList from '../components/alertNotifications/Alert
 import AlertNotificationDeliveryList from '../components/alertNotifications/AlertNotificationDeliveryList.vue'
 import AlertNotificationPolicyDialog from '../components/alertNotifications/AlertNotificationPolicyDialog.vue'
 import AlertNotificationPolicyList from '../components/alertNotifications/AlertNotificationPolicyList.vue'
+import UserEmailMappingList from '../components/alertNotifications/UserEmailMappingList.vue'
 import {
   deliveryStatusText,
   deliveryStatusType,

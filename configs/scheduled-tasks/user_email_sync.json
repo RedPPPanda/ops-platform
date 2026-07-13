@@ -1,0 +1,29 @@
+{
+  "key": "user_email_sync",
+  "name": "用户邮箱同步",
+  "type": "user_email_sync",
+  "enabled": false,
+  "interval_seconds": 21600,
+  "config": {
+    "source": {
+      "kind": "database",
+      "cluster_codes": [],
+      "data_source_keys": []
+    },
+    "query": {
+      "mode": "user_email_sync",
+      "template": ""
+    },
+    "transform": {
+      "mode": "map"
+    },
+    "sink": {
+      "kind": "database",
+      "target": "user_email_mappings",
+      "ttl_seconds": 0
+    },
+    "policy": {
+      "enabled": true
+    }
+  }
+}

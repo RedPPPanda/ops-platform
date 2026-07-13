@@ -7,14 +7,14 @@
       </div>
       <div class="metric-chart__value">{{ latestText }}</div>
     </div>
-    <div class="metric-chart__legend" v-if="values.length">
-      <span><i></i>{{ legendLabel }}</span>
+    <div class="metric-chart__legend" v-if="seriesList.length">
+      <span v-for="item in seriesList" :key="item.name"><i :style="{ background: item.color }"></i>{{ item.name }}</span>
       <span>最小 {{ minText }}</span>
       <span>最大 {{ maxText }}</span>
     </div>
     <div class="metric-chart__body">
       <div ref="chartRef" class="metric-chart__canvas"></div>
-      <div v-if="!values.length || loading || status === 'error'" class="metric-chart__empty">{{ emptyText }}</div>
+      <div v-if="!hasChartData || loading || status === 'error'" class="metric-chart__empty">{{ emptyText }}</div>
     </div>
   </div>
 </template>
@@ -43,10 +43,16 @@ export interface MetricChartAnnotation {
   tooltip?: string
 }
 
+export interface MetricChartSeries {
+  name: string
+  points: MonitoringRangePoint[]
+}
+
 const props = defineProps<{
   title: string
   unit?: string
   points: MonitoringRangePoint[]
+  series?: MetricChartSeries[]
   loading?: boolean
   status?: string
   message?: string
@@ -62,18 +68,27 @@ const chartRef = ref<HTMLDivElement>()
 let chart: echarts.ECharts | undefined
 let resizeObserver: ResizeObserver | undefined
 let renderFrame = 0
+const chartColors = ['#2563eb', '#059669', '#f59e0b', '#7c3aed', '#dc2626', '#0891b2']
 
-const values = computed(() =>
-  props.points
-    .map((point) => ({ ...point, value: Number(point.value) }))
-    .filter((point) => Number.isFinite(point.value) && Number.isFinite(new Date(point.timestamp).getTime())),
-)
-
+const legendLabel = computed(() => props.legend || props.title)
+const seriesList = computed(() => {
+  const source = props.series?.length ? props.series : [{ name: legendLabel.value, points: props.points }]
+  return source
+    .map((item, index) => ({
+      name: item.name || legendLabel.value,
+      color: chartColors[index % chartColors.length],
+      values: item.points
+        .map((point) => ({ ...point, value: Number(point.value) }))
+        .filter((point) => Number.isFinite(point.value) && Number.isFinite(new Date(point.timestamp).getTime())),
+    }))
+    .filter((item) => item.values.length)
+})
+const values = computed(() => seriesList.value[0]?.values || [])
+const hasChartData = computed(() => seriesList.value.some((item) => item.values.length))
 const latest = computed(() => values.value[values.value.length - 1])
 const minValue = computed(() => (values.value.length ? Math.min(...values.value.map((point) => point.value)) : undefined))
 const maxValue = computed(() => (values.value.length ? Math.max(...values.value.map((point) => point.value)) : undefined))
 const percentFractionDigits = computed(() => percentDigitsForRange(minValue.value, maxValue.value))
-const legendLabel = computed(() => props.legend || props.title)
 const minText = computed(() => (typeof minValue.value === 'number' ? formatValueWithUnit(minValue.value, props.unit || '') : '-'))
 const maxText = computed(() => (typeof maxValue.value === 'number' ? formatValueWithUnit(maxValue.value, props.unit || '') : '-'))
 const subtitleText = computed(() => {
@@ -95,7 +110,7 @@ const emptyText = computed(() => {
 const chartOption = computed(() => ({
   animation: true,
   animationDuration: 260,
-  color: ['#2563eb'],
+  color: chartColors,
   tooltip: {
     trigger: 'axis',
     confine: true,
@@ -137,42 +152,46 @@ const chartOption = computed(() => ({
     },
     splitLine: { lineStyle: { color: '#e5eaf2', type: 'dashed' } },
   },
-  series: [
-    {
-      name: legendLabel.value,
-      type: 'line',
-      data: values.value.map((point) => [new Date(point.timestamp).getTime(), point.value]),
+  series: seriesList.value.map((item, index) => ({
+    name: item.name,
+    type: 'line',
+    data: item.values.map((point) => [new Date(point.timestamp).getTime(), point.value]),
       smooth: 0.25,
       showSymbol: false,
-      symbol: 'circle',
-      symbolSize: 6,
-      lineStyle: { width: 2.2, color: '#2563eb' },
-      areaStyle: {
-        color: {
-          type: 'linear',
-          x: 0,
-          y: 0,
-          x2: 0,
-          y2: 1,
-          colorStops: [
-            { offset: 0, color: 'rgba(37, 99, 235, 0.22)' },
-            { offset: 1, color: 'rgba(37, 99, 235, 0.02)' },
-          ],
-        },
-      },
+    symbol: 'circle',
+    symbolSize: 6,
+    lineStyle: { width: index === 0 ? 2.2 : 1.8, color: item.color },
+    areaStyle:
+      index === 0
+        ? {
+            color: {
+              type: 'linear',
+              x: 0,
+              y: 0,
+              x2: 0,
+              y2: 1,
+              colorStops: [
+                { offset: 0, color: 'rgba(37, 99, 235, 0.22)' },
+                { offset: 1, color: 'rgba(37, 99, 235, 0.02)' },
+              ],
+            },
+          }
+        : undefined,
       emphasis: {
         focus: 'series',
         showSymbol: true,
       },
-      markArea: {
-        silent: false,
-        itemStyle: { color: 'rgba(245, 158, 11, 0.12)' },
-        label: { show: false },
-        emphasis: { itemStyle: { color: 'rgba(245, 158, 11, 0.2)' } },
-        data: areaAnnotations.value,
-      },
-    },
-  ],
+    markArea:
+      index === 0
+        ? {
+            silent: false,
+            itemStyle: { color: 'rgba(245, 158, 11, 0.12)' },
+            label: { show: false },
+            emphasis: { itemStyle: { color: 'rgba(245, 158, 11, 0.2)' } },
+            data: areaAnnotations.value,
+          }
+        : undefined,
+  })),
 }))
 
 const areaAnnotations = computed(() =>

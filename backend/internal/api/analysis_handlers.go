@@ -48,6 +48,9 @@ func GetAnalysisDashboard(c *gin.Context) {
 	analysisRange := defaultString(c.Query("range"), template.DefaultRange)
 	to := time.Now()
 	from := to.Add(-analysisRangeDuration(analysisRange))
+	if strings.TrimSpace(analysisRange) == "all" {
+		from = time.Date(2000, 1, 1, 0, 0, 0, 0, time.Local)
+	}
 	customTimeRange := false
 	if parsed, ok := parseAnalysisTime(c.Query("to")); ok {
 		to = parsed
@@ -192,6 +195,14 @@ func analysisRangeDuration(value string) time.Duration {
 		return 7 * 24 * time.Hour
 	case "30d":
 		return 30 * 24 * time.Hour
+	case "90d", "3m":
+		return 90 * 24 * time.Hour
+	case "180d", "6m":
+		return 180 * 24 * time.Hour
+	case "365d", "1y":
+		return 365 * 24 * time.Hour
+	case "all":
+		return 3650 * 24 * time.Hour
 	default:
 		return 7 * 24 * time.Hour
 	}

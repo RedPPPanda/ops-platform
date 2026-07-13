@@ -21,6 +21,7 @@ const (
 	TaskUserLoginArchive       = "user_login_archive"
 	TaskAlertRuleEvaluation    = "alert_rule_evaluation"
 	TaskAlertNotification      = "alert_notification_dispatch"
+	TaskUserEmailSync          = "user_email_sync"
 )
 
 var runningTasks sync.Map

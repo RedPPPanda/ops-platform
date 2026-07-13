@@ -8,6 +8,7 @@
           <el-select v-model="channelForm.type" class="full-width" @change="onChannelTypeChange">
             <el-option label="Webhook" value="webhook" />
             <el-option label="邮件" value="email" />
+            <el-option label="用户邮件" value="user_email" />
             <el-option label="站内消息" value="platform" />
           </el-select>
         </el-form-item>
@@ -37,6 +38,21 @@
           <el-form-item label="发件人"><el-input v-model="channelConfig.from" /></el-form-item>
           <el-form-item label="收件人" class="wide"><el-input v-model="channelToText" placeholder="多个邮箱用英文逗号分隔" /></el-form-item>
           <el-form-item label="抄送" class="wide"><el-input v-model="channelCcText" placeholder="可选，多个邮箱用英文逗号分隔" /></el-form-item>
+          <el-form-item label="邮件主题" class="wide"><el-input v-model="channelConfig.subject" /></el-form-item>
+        </template>
+        <template v-else-if="channelForm.type === 'user_email'">
+          <el-form-item label="SMTP 通道"><el-input v-model="channelConfig.smtp_channel_key" placeholder="例如 ops-email" /></el-form-item>
+          <el-form-item label="缺失邮箱">
+            <el-select v-model="channelConfig.missing_recipient_action" class="full-width">
+              <el-option label="跳过" value="skip" />
+              <el-option label="失败" value="fail" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="兜底通道"><el-input v-model="channelConfig.fallback_channel_key" placeholder="可选，例如 ops-email" /></el-form-item>
+          <el-form-item label="遵守偏好"><el-switch v-model="channelConfig.respect_user_preferences" /></el-form-item>
+          <el-form-item label="用户字段" class="wide"><el-input v-model="channelUserLabelKeysText" placeholder="例如 user, job_user, owner" /></el-form-item>
+          <el-form-item label="重试次数"><el-input-number v-model="channelConfig.retry_attempts" :min="1" :max="5" class="full-width" /></el-form-item>
+          <el-form-item label="重试间隔"><el-input-number v-model="channelConfig.retry_delay_seconds" :min="0" :max="60" class="full-width" /></el-form-item>
           <el-form-item label="邮件主题" class="wide"><el-input v-model="channelConfig.subject" /></el-form-item>
         </template>
         <template v-else-if="channelForm.type === 'platform'">

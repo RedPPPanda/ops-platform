@@ -54,6 +54,7 @@ export function useStorageMonitoringPage() {
   const storageGroups = ref<StorageTrendGroup[]>([])
   const trendCards = ref<StorageTrendCard[]>([])
   const tableBlockRows = ref<Record<string, StorageTableBlockRow[]>>({})
+  const tableBlockRowClusterIDs = ref<Record<string, number>>({})
   const tableBlockLoading = ref<Record<string, boolean>>({})
   const tableBlockPages = ref<Record<string, number>>({})
   const tableBlockPageSizes = ref<Record<string, number>>({})
@@ -79,6 +80,8 @@ export function useStorageMonitoringPage() {
         title: block.title || block.key,
         unit: block.unit || '',
         query: block.query || '',
+        series_label: typeof block.series_label === 'string' ? block.series_label : undefined,
+        extra_queries: normalizeTrendExtraQueries(block.extra_queries),
         cache_enabled: block.cache_enabled,
         cache_mode: block.cache_mode,
         cache_ttl_seconds: block.cache_ttl_seconds,
@@ -157,7 +160,7 @@ export function useStorageMonitoringPage() {
       lastLoadedAt = 0
       storageGroups.value = []
       trendCards.value = []
-      tableBlockRows.value = {}
+      clearTableBlockRows()
       resetTableBlockPagination()
       return
     }
@@ -213,6 +216,7 @@ export function useStorageMonitoringPage() {
             return {
               ...definition,
               points: response.series[0]?.points || [],
+              series: await loadExtraTrendSeries(definition, response.series[0]?.points || [], { clusterID, start, end, step }),
               status: response.status,
               message: shortTrendMessage(response.message),
             }
@@ -231,7 +235,7 @@ export function useStorageMonitoringPage() {
 
   async function loadTableBlocks(currentSeq = requestSeq, clusterID = selectedClusterID.value, options: LoadStorageDataOptions = {}) {
     if (!clusterID || !activeGroup.value) {
-      tableBlockRows.value = {}
+      clearTableBlockRows()
       resetTableBlockPagination()
       return
     }
@@ -271,18 +275,20 @@ export function useStorageMonitoringPage() {
             loadTableBlock(block, { silent: true }, currentSeq, clusterID)
           }
         }, 2000)
-        return tableBlockRows.value[block.key] || []
+        return tableBlockRowClusterIDs.value[block.key] === clusterID ? tableBlockRows.value[block.key] || [] : []
       }
       const rows = buildTableBlockRows(block, Object.fromEntries(entries))
       const previousRows = tableBlockRows.value[block.key]
-      if (rows.length === 0 && previousRows?.length) return previousRows
+      if (rows.length === 0 && previousRows?.length && tableBlockRowClusterIDs.value[block.key] === clusterID) return previousRows
       tableBlockRows.value = { ...tableBlockRows.value, [block.key]: rows }
+      tableBlockRowClusterIDs.value = { ...tableBlockRowClusterIDs.value, [block.key]: clusterID }
       if (!tableBlockPages.value[block.key]) tableBlockPages.value = { ...tableBlockPages.value, [block.key]: 1 }
       return rows
     } catch {
       if (selectedClusterID.value === clusterID) {
         if (tableBlockRows.value[block.key] === undefined) {
           tableBlockRows.value = { ...tableBlockRows.value, [block.key]: [] }
+          tableBlockRowClusterIDs.value = { ...tableBlockRowClusterIDs.value, [block.key]: clusterID }
         }
         ElMessage.error(`加载${block.title || block.key}失败`)
       }
@@ -297,6 +303,7 @@ export function useStorageMonitoringPage() {
   function handleClusterChange() {
     if (selectedClusterID.value) storeNumber(storageClusterStorageKey, selectedClusterID.value)
     lastLoadedAt = 0
+    clearTableBlockRows()
     resetTableBlockPagination()
     clearGPFSAttribution()
     loadStorageData()
@@ -378,6 +385,51 @@ export function useStorageMonitoringPage() {
       }))
   }
 
+  function normalizeTrendExtraQueries(value: MonitoringTemplateBlock['extra_queries']) {
+    return Array.isArray(value)
+      ? value
+          .map((item) => ({
+            key: String(item?.key || ''),
+            label: String(item?.label || item?.key || ''),
+            query: String(item?.query || ''),
+            unit: typeof item?.unit === 'string' ? item.unit : undefined,
+          }))
+          .filter((item) => item.key && item.label && item.query)
+      : []
+  }
+
+  async function loadExtraTrendSeries(
+    definition: StorageTrendDefinition,
+    points: StorageTrendCard['points'],
+    range: { clusterID: number; start: string; end: string; step: string },
+  ) {
+    const baseSeries = [{ name: definition.series_label || trendLegend.value || definition.title, points }]
+    const extraQueries = definition.extra_queries || []
+    if (!extraQueries.length) return baseSeries
+    const extraSeries = await Promise.all(
+      extraQueries.map(async (item) => {
+        try {
+          const response = await queryMonitoringRange({
+            cluster_id: range.clusterID,
+            query: item.query,
+            start: range.start,
+            end: range.end,
+            step: range.step,
+            unit: item.unit || definition.unit,
+            cache_enabled: definition.cache_enabled,
+            cache_mode: definition.cache_mode,
+            cache_ttl_seconds: definition.cache_ttl_seconds,
+            stale_ttl_seconds: definition.stale_ttl_seconds,
+          })
+          return { name: item.label, points: response.series[0]?.points || [] }
+        } catch {
+          return { name: item.label, points: [] }
+        }
+      }),
+    )
+    return [...baseSeries, ...extraSeries]
+  }
+
   function defaultTrendCards(status = 'normal', message = ''): StorageTrendCard[] {
     return activeTrendDefinitions.value.map((definition) => ({ ...definition, points: [], status, message }))
   }
@@ -387,6 +439,12 @@ export function useStorageMonitoringPage() {
     tableBlockPageSizes.value = {}
     tableBlockSorts.value = {}
     tableBlockSearches.value = {}
+  }
+
+  function clearTableBlockRows() {
+    tableBlockRows.value = {}
+    tableBlockRowClusterIDs.value = {}
+    tableBlockLoading.value = {}
   }
 
   function tableBlockPage(block: MonitoringTemplateBlock) {

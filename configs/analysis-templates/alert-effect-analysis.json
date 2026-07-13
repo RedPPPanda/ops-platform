@@ -1,0 +1,74 @@
+{
+  "key": "alert-effect-analysis",
+  "title": "告警效果分析",
+  "description": "统计节点异常率、告警通知触达、通知后恢复率、恢复耗时、用户作业异常率和异常时间占比。",
+  "default_range": "30d",
+  "cache": {
+    "enabled": true,
+    "range_ttl_seconds": {
+      "24h": 1800,
+      "7d": 3600,
+      "30d": 7200,
+      "90d": 86400,
+      "180d": 86400,
+      "365d": 86400,
+      "all": 86400
+    }
+  },
+  "panels": [
+    {
+      "key": "node_abnormal_rate",
+      "title": "异常节点率",
+      "description": "所选时间范围内发生过节点类告警的去重节点数 / 当前纳入平台资产的节点数。",
+      "visualization": "bar",
+      "dataset": "alert_node_abnormal_rate",
+      "unit": "%",
+      "limit": 1
+    },
+    {
+      "key": "notification_delivery_count",
+      "title": "通知发送量",
+      "description": "按通知通道统计实际投递记录数量；详情字段包含通知中承载的告警条数、成功数和失败数。",
+      "visualization": "bar",
+      "dataset": "alert_notification_delivery_count",
+      "unit": "count",
+      "limit": 10
+    },
+    {
+      "key": "notification_recovery_rate",
+      "title": "通知后恢复率",
+      "description": "成功通知后在 24h、72h、7d 内恢复的去重告警事件占比。",
+      "visualization": "bar",
+      "dataset": "alert_notification_recovery_rate",
+      "unit": "%",
+      "limit": 3
+    },
+    {
+      "key": "notification_recovery_duration",
+      "title": "平均恢复耗时",
+      "description": "按告警类型统计 successful firing/digest 通知后到 resolved 的平均耗时。",
+      "visualization": "bar",
+      "dataset": "alert_notification_recovery_duration",
+      "unit": "s",
+      "limit": 10
+    },
+    {
+      "key": "user_job_abnormal_rate",
+      "title": "用户作业异常率排行",
+      "description": "用户在所选时间范围内触发作业类告警的去重作业数 / 该用户运行过的去重作业数。",
+      "visualization": "bar",
+      "dataset": "alert_user_job_abnormal_rate",
+      "unit": "%",
+      "limit": 15
+    },
+    {
+      "key": "user_job_abnormal_time_ratio",
+      "title": "用户作业异常时间占比排行",
+      "description": "用户作业类告警累计异常时长 / 该用户作业在所选时间范围内的累计运行时长；用于降低长作业短暂异常对统计的影响。",
+      "visualization": "bar",
+      "dataset": "alert_user_job_abnormal_time_ratio",
+      "unit": "%",
+      "limit": 15
+    }
+  ]
+}

@@ -10,6 +10,7 @@ export type ScheduledTaskType =
   | 'storage_quota_archive'
   | 'alert_rule_evaluation'
   | 'alert_notification_dispatch'
+  | 'user_email_sync'
 
 export interface TaskDraft {
   source: {
@@ -75,6 +76,7 @@ export const staticTaskTypeOptions = [
   { label: '存储配额归档', value: 'storage_quota_archive' },
   { label: '告警规则评估', value: 'alert_rule_evaluation' },
   { label: '告警通知分发', value: 'alert_notification_dispatch' },
+  { label: '用户邮箱同步', value: 'user_email_sync' },
 ]
 
 export const sourceTypeOptions = [

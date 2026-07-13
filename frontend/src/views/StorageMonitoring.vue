@@ -31,6 +31,7 @@
             :legend="trendLegend"
             :unit="item.unit"
             :points="item.points"
+            :series="item.series"
             :loading="trendsLoading"
             :status="item.status"
             :message="item.message"

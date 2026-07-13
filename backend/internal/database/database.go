@@ -85,6 +85,10 @@ func InitRedis(cfg *config.Config) error {
 func migrateSchema() error {
 	if err := DB.AutoMigrate(
 		&models.User{},
+		&models.UserEmailMapping{},
+		&models.UserEmailSyncConfig{},
+		&models.UserEmailSyncRun{},
+		&models.UserNotificationPreference{},
 		&models.UserMessage{},
 		&models.Role{},
 		&models.RolePermission{},
@@ -129,6 +133,12 @@ func migrateSchema() error {
 	if err := ensureUserMessageIndexes(); err != nil {
 		return err
 	}
+	if err := ensureUserEmailMappingIndexes(); err != nil {
+		return err
+	}
+	if err := ensureDefaultUserEmailSyncConfig(); err != nil {
+		return err
+	}
 	if err := ensureJobArchiveIndexes(); err != nil {
 		return err
 	}
@@ -136,6 +146,42 @@ func migrateSchema() error {
 		return err
 	}
 	return ensureAlertNotificationDeliveryTestSupport()
+}
+
+func ensureDefaultUserEmailSyncConfig() error {
+	var count int64
+	if err := DB.Model(&models.UserEmailSyncConfig{}).Where("key = ?", "default").Count(&count).Error; err != nil {
+		return err
+	}
+	if count > 0 {
+		return nil
+	}
+	item := models.UserEmailSyncConfig{
+		Key:            "default",
+		Name:           "默认用户邮箱同步",
+		Enabled:        false,
+		Method:         "GET",
+		Headers:        models.JSONB{},
+		TimeoutSeconds: 10,
+		ItemsPath:      "data.items",
+		UsernamePath:   "username",
+		EmailPath:      "email",
+		DisableMissing: false,
+	}
+	return DB.Create(&item).Error
+}
+
+func ensureUserEmailMappingIndexes() error {
+	statements := []string{
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_user_email_mappings_username_lower ON user_email_mappings (LOWER(username))`,
+		`CREATE INDEX IF NOT EXISTS idx_user_email_mappings_enabled_username ON user_email_mappings (enabled, username)`,
+	}
+	for _, statement := range statements {
+		if err := DB.Exec(statement).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func ensureConfigProjectionIndexes() error {

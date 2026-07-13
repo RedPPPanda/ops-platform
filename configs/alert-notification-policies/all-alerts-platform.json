@@ -10,6 +10,19 @@
   "routes": {
     "items": [
       {
+        "aggregation": {
+          "delay_seconds": 300,
+          "enabled": true,
+          "group_by": [
+            "cluster",
+            "user",
+            "rule_key"
+          ],
+          "rule_keys": [
+            "job-health-idle-window-ratio",
+            "job-health-overloaded-sustained"
+          ]
+        },
         "channel_key": "platform-alerts",
         "on": [
           "firing"

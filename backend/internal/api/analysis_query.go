@@ -183,6 +183,20 @@ func runAnalysisPanelQuery(panel AnalysisPanelConfig, clusterID uint, analysisRa
 	if panel.Dataset == "job_running_program_window" {
 		return runJobRunningProgramWindowAnalysis(panel, clusterID, from, to)
 	}
+	switch panel.Dataset {
+	case "alert_node_abnormal_rate":
+		return runAlertNodeAbnormalRateAnalysis(panel, clusterID, from, to)
+	case "alert_notification_delivery_count":
+		return runAlertNotificationDeliveryCountAnalysis(panel, clusterID, from, to)
+	case "alert_notification_recovery_rate":
+		return runAlertNotificationRecoveryRateAnalysis(panel, clusterID, from, to)
+	case "alert_notification_recovery_duration":
+		return runAlertNotificationRecoveryDurationAnalysis(panel, clusterID, from, to)
+	case "alert_user_job_abnormal_rate":
+		return runAlertUserJobAbnormalRateAnalysis(panel, clusterID, from, to)
+	case "alert_user_job_abnormal_time_ratio":
+		return runAlertUserJobAbnormalTimeRatioAnalysis(panel, clusterID, from, to)
+	}
 	dataset, ok := analysisDatasets()[panel.Dataset]
 	if !ok {
 		result.Status = "error"
@@ -529,6 +543,452 @@ LIMIT ?`, conditionSQL, conditionSQL, elapsedFilter, valueOrderSQL, valueOrderSQ
 	return result
 }
 
+func runAlertNodeAbnormalRateAnalysis(panel AnalysisPanelConfig, clusterID uint, from time.Time, to time.Time) AnalysisPanelResult {
+	result := newAnalysisPanelResult(panel)
+	type row struct {
+		AbnormalNodes float64
+		TotalNodes    float64
+		Rate          float64
+	}
+	item := row{}
+	query := `
+WITH node_total AS (
+	SELECT COUNT(*)::float AS total_nodes
+	FROM nodes
+	WHERE cluster_id = ?
+),
+abnormal AS (
+	SELECT COUNT(DISTINCT COALESCE(NULLIF(hostname, ''), node_id::text))::float AS abnormal_nodes
+	FROM alert_events
+	WHERE cluster_id = ?
+		AND (
+			node_id IS NOT NULL
+			OR metric_key ILIKE '%node%'
+			OR title ILIKE '%节点%'
+			OR title ILIKE '%Slurm%'
+		)
+		AND COALESCE(first_fired_at, created_at) <= ?
+		AND COALESCE(resolved_at, last_fired_at, updated_at) >= ?
+)
+SELECT
+	COALESCE(a.abnormal_nodes, 0) AS abnormal_nodes,
+	COALESCE(t.total_nodes, 0) AS total_nodes,
+	CASE WHEN COALESCE(t.total_nodes, 0) > 0 THEN COALESCE(a.abnormal_nodes, 0) / t.total_nodes * 100 ELSE 0 END AS rate
+FROM node_total t CROSS JOIN abnormal a`
+	if err := database.DB.Raw(query, clusterID, clusterID, to, from).Scan(&item).Error; err != nil {
+		return analysisPanelError(panel, err.Error())
+	}
+	result.Rows = append(result.Rows, AnalysisDataRow{
+		Label: "异常节点率",
+		Value: item.Rate,
+		Fields: map[string]any{
+			"abnormal_nodes": item.AbnormalNodes,
+			"total_nodes":    item.TotalNodes,
+		},
+	})
+	result.Summary.Total = item.Rate
+	result.Summary.Count = 1
+	return result
+}
+
+func runAlertNotificationDeliveryCountAnalysis(panel AnalysisPanelConfig, clusterID uint, from time.Time, to time.Time) AnalysisPanelResult {
+	result := newAnalysisPanelResult(panel)
+	type row struct {
+		Label      string
+		Value      float64
+		AlertCount float64
+		Success    float64
+		Failed     float64
+	}
+	rows := []row{}
+	query := `
+SELECT
+	COALESCE(NULLIF(d.channel_type, ''), NULLIF(c.type, ''), d.channel_key, '-') AS label,
+	COUNT(*)::float AS value,
+	COALESCE(SUM(GREATEST(d.alert_count, 1)), 0)::float AS alert_count,
+	COUNT(*) FILTER (WHERE d.status = 'success')::float AS success,
+	COUNT(*) FILTER (WHERE d.status = 'failed')::float AS failed
+FROM alert_notification_deliveries d
+LEFT JOIN alert_notification_channels c ON c.id = d.channel_id
+LEFT JOIN alert_events e ON e.id = d.alert_event_id
+WHERE d.created_at >= ? AND d.created_at <= ?
+	AND (e.cluster_id = ? OR e.cluster_id IS NULL)
+GROUP BY label
+ORDER BY value DESC
+LIMIT ?`
+	if err := database.DB.Raw(query, from, to, clusterID, analysisLimit(panel, 20)).Scan(&rows).Error; err != nil {
+		return analysisPanelError(panel, err.Error())
+	}
+	for _, item := range rows {
+		result.Rows = append(result.Rows, AnalysisDataRow{
+			Label: channelTypeDisplayName(item.Label),
+			Value: item.Value,
+			Fields: map[string]any{
+				"alert_count": item.AlertCount,
+				"success":     item.Success,
+				"failed":      item.Failed,
+			},
+		})
+		result.Summary.Total += item.Value
+	}
+	result.Summary.Count = len(result.Rows)
+	return finishAnalysisPanelNoData(result, "no notification deliveries found")
+}
+
+func runAlertNotificationRecoveryRateAnalysis(panel AnalysisPanelConfig, clusterID uint, from time.Time, to time.Time) AnalysisPanelResult {
+	result := newAnalysisPanelResult(panel)
+	type row struct {
+		Label     string
+		Hours     float64
+		Notified  float64
+		Recovered float64
+		Rate      float64
+	}
+	rows := []row{}
+	query := `
+WITH first_notice AS (
+	SELECT
+		d.alert_event_id,
+		MIN(d.sent_at) AS first_notified_at
+	FROM alert_notification_deliveries d
+	JOIN alert_events e ON e.id = d.alert_event_id
+	WHERE e.cluster_id = ?
+		AND d.status = 'success'
+		AND d.sent_at IS NOT NULL
+		AND d.sent_at >= ? AND d.sent_at <= ?
+		AND d.notify_action IN ('firing', 'digest', 'digest_member')
+	GROUP BY d.alert_event_id
+),
+windows(label, hours) AS (
+	VALUES ('24h', 24::float), ('72h', 72::float), ('7d', 168::float)
+)
+SELECT
+	w.label,
+	w.hours,
+	COUNT(fn.alert_event_id)::float AS notified,
+	COUNT(fn.alert_event_id) FILTER (
+		WHERE e.resolved_at IS NOT NULL
+			AND e.resolved_at >= fn.first_notified_at
+			AND e.resolved_at <= fn.first_notified_at + (w.hours || ' hours')::interval
+	)::float AS recovered,
+	CASE WHEN COUNT(fn.alert_event_id) > 0
+		THEN COUNT(fn.alert_event_id) FILTER (
+			WHERE e.resolved_at IS NOT NULL
+				AND e.resolved_at >= fn.first_notified_at
+				AND e.resolved_at <= fn.first_notified_at + (w.hours || ' hours')::interval
+		)::float / COUNT(fn.alert_event_id)::float * 100
+		ELSE 0
+	END AS rate
+FROM windows w
+CROSS JOIN first_notice fn
+JOIN alert_events e ON e.id = fn.alert_event_id
+GROUP BY w.label, w.hours
+ORDER BY w.hours`
+	if err := database.DB.Raw(query, clusterID, from, to).Scan(&rows).Error; err != nil {
+		return analysisPanelError(panel, err.Error())
+	}
+	for _, item := range rows {
+		result.Rows = append(result.Rows, AnalysisDataRow{
+			Label: item.Label,
+			Value: item.Rate,
+			Fields: map[string]any{
+				"notified":  item.Notified,
+				"recovered": item.Recovered,
+				"hours":     item.Hours,
+			},
+		})
+		result.Summary.Total += item.Rate
+	}
+	result.Summary.Count = len(result.Rows)
+	return finishAnalysisPanelNoData(result, "no successful alert notifications found")
+}
+
+func runAlertNotificationRecoveryDurationAnalysis(panel AnalysisPanelConfig, clusterID uint, from time.Time, to time.Time) AnalysisPanelResult {
+	result := newAnalysisPanelResult(panel)
+	type row struct {
+		Label string
+		Value float64
+		Count float64
+	}
+	rows := []row{}
+	query := `
+WITH first_notice AS (
+	SELECT
+		d.alert_event_id,
+		MIN(d.sent_at) AS first_notified_at
+	FROM alert_notification_deliveries d
+	JOIN alert_events e ON e.id = d.alert_event_id
+	WHERE e.cluster_id = ?
+		AND d.status = 'success'
+		AND d.sent_at IS NOT NULL
+		AND d.sent_at >= ? AND d.sent_at <= ?
+		AND d.notify_action IN ('firing', 'digest', 'digest_member')
+	GROUP BY d.alert_event_id
+)
+SELECT
+	COALESCE(NULLIF(ar.name, ''), NULLIF(ar.key, ''), e.metric_key, '-') AS label,
+	AVG(EXTRACT(EPOCH FROM (e.resolved_at - fn.first_notified_at))) AS value,
+	COUNT(*)::float AS count
+FROM first_notice fn
+JOIN alert_events e ON e.id = fn.alert_event_id
+LEFT JOIN alert_rules ar ON ar.id = e.alert_rule_id
+WHERE e.resolved_at IS NOT NULL
+	AND e.resolved_at >= fn.first_notified_at
+GROUP BY label
+ORDER BY value DESC
+LIMIT ?`
+	if err := database.DB.Raw(query, clusterID, from, to, analysisLimit(panel, 10)).Scan(&rows).Error; err != nil {
+		return analysisPanelError(panel, err.Error())
+	}
+	for _, item := range rows {
+		result.Rows = append(result.Rows, AnalysisDataRow{
+			Label: item.Label,
+			Value: item.Value,
+			Fields: map[string]any{
+				"resolved_events": item.Count,
+			},
+		})
+		result.Summary.Total += item.Value
+	}
+	result.Summary.Count = len(result.Rows)
+	return finishAnalysisPanelNoData(result, "no recovered notified alerts found")
+}
+
+func runAlertUserJobAbnormalRateAnalysis(panel AnalysisPanelConfig, clusterID uint, from time.Time, to time.Time) AnalysisPanelResult {
+	result := newAnalysisPanelResult(panel)
+	type row struct {
+		Label        string
+		Value        float64
+		AbnormalJobs float64
+		TotalJobs    float64
+	}
+	rows := []row{}
+	query := `
+WITH jobs AS (
+	SELECT DISTINCT
+		COALESCE(NULLIF("user", ''), NULLIF(labels->>'user', ''), NULLIF(values->>'job.user', ''), '-') AS username,
+		job_id
+	FROM job_currents
+	WHERE cluster_id = ?
+		AND COALESCE(first_observed_at, created_at) <= ?
+		AND last_seen_at >= ?
+	UNION
+	SELECT DISTINCT
+		COALESCE(NULLIF("user", ''), NULLIF(labels->>'user', ''), NULLIF(values->>'job.user', ''), '-') AS username,
+		job_id
+	FROM job_histories
+	WHERE cluster_id = ?
+		AND COALESCE(first_observed_at, created_at) <= ?
+		AND end_observed_at >= ?
+),
+abnormal AS (
+	SELECT DISTINCT
+		COALESCE(NULLIF(labels->>'user', ''), NULLIF(labels->>'job_user', ''), NULLIF(labels->>'owner', ''), '-') AS username,
+		COALESCE(NULLIF(labels->>'job_id', ''), hostname) AS job_id
+	FROM alert_events
+	WHERE cluster_id = ?
+		AND COALESCE(first_fired_at, created_at) <= ?
+		AND COALESCE(resolved_at, last_fired_at, updated_at) >= ?
+		AND COALESCE(NULLIF(labels->>'job_id', ''), hostname, '') <> ''
+		AND (
+			labels->>'job_id' IS NOT NULL
+			OR metric_key ILIKE '%job%'
+			OR title ILIKE '%作业%'
+		)
+),
+totals AS (
+	SELECT username, COUNT(DISTINCT job_id)::float AS total_jobs
+	FROM jobs
+	GROUP BY username
+),
+abnormal_totals AS (
+	SELECT username, COUNT(DISTINCT job_id)::float AS abnormal_jobs
+	FROM abnormal
+	GROUP BY username
+)
+SELECT
+	t.username AS label,
+	CASE WHEN t.total_jobs > 0 THEN COALESCE(a.abnormal_jobs, 0) / t.total_jobs * 100 ELSE 0 END AS value,
+	COALESCE(a.abnormal_jobs, 0) AS abnormal_jobs,
+	t.total_jobs
+FROM totals t
+LEFT JOIN abnormal_totals a ON a.username = t.username
+WHERE COALESCE(a.abnormal_jobs, 0) > 0
+ORDER BY value DESC, abnormal_jobs DESC
+LIMIT ?`
+	if err := database.DB.Raw(query, clusterID, to, from, clusterID, to, from, clusterID, to, from, analysisLimit(panel, 15)).Scan(&rows).Error; err != nil {
+		return analysisPanelError(panel, err.Error())
+	}
+	for _, item := range rows {
+		result.Rows = append(result.Rows, AnalysisDataRow{
+			Label: item.Label,
+			Value: item.Value,
+			Fields: map[string]any{
+				"abnormal_jobs": item.AbnormalJobs,
+				"total_jobs":    item.TotalJobs,
+			},
+		})
+		result.Summary.Total += item.Value
+	}
+	result.Summary.Count = len(result.Rows)
+	return finishAnalysisPanelNoData(result, "no user job alert data found")
+}
+
+func runAlertUserJobAbnormalTimeRatioAnalysis(panel AnalysisPanelConfig, clusterID uint, from time.Time, to time.Time) AnalysisPanelResult {
+	result := newAnalysisPanelResult(panel)
+	type row struct {
+		Label           string
+		Value           float64
+		AbnormalSeconds float64
+		RuntimeSeconds  float64
+		AbnormalJobs    float64
+		TotalJobs       float64
+	}
+	rows := []row{}
+	query := `
+WITH jobs AS (
+	SELECT DISTINCT
+		COALESCE(NULLIF("user", ''), NULLIF(labels->>'user', ''), NULLIF(values->>'job.user', ''), '-') AS username,
+		job_id,
+		GREATEST(COALESCE(start_time, first_observed_at, created_at), ?::timestamptz) AS run_start,
+		LEAST(last_seen_at, ?::timestamptz) AS run_end
+	FROM job_currents
+	WHERE cluster_id = ?
+		AND COALESCE(first_observed_at, created_at) <= ?
+		AND last_seen_at >= ?
+	UNION
+	SELECT DISTINCT
+		COALESCE(NULLIF("user", ''), NULLIF(labels->>'user', ''), NULLIF(values->>'job.user', ''), '-') AS username,
+		job_id,
+		GREATEST(COALESCE(start_time, first_observed_at, created_at), ?::timestamptz) AS run_start,
+		LEAST(end_observed_at, ?::timestamptz) AS run_end
+	FROM job_histories
+	WHERE cluster_id = ?
+		AND COALESCE(first_observed_at, created_at) <= ?
+		AND end_observed_at >= ?
+),
+alerts AS (
+	SELECT
+		COALESCE(NULLIF(labels->>'user', ''), NULLIF(labels->>'job_user', ''), NULLIF(labels->>'owner', ''), '-') AS username,
+		COALESCE(NULLIF(labels->>'job_id', ''), hostname) AS job_id,
+		GREATEST(COALESCE(first_fired_at, created_at), ?::timestamptz) AS alert_start,
+		LEAST(COALESCE(resolved_at, last_fired_at, updated_at), ?::timestamptz) AS alert_end
+	FROM alert_events
+	WHERE cluster_id = ?
+		AND COALESCE(first_fired_at, created_at) <= ?
+		AND COALESCE(resolved_at, last_fired_at, updated_at) >= ?
+		AND COALESCE(NULLIF(labels->>'job_id', ''), hostname, '') <> ''
+		AND (
+			labels->>'job_id' IS NOT NULL
+			OR metric_key ILIKE '%job%'
+			OR title ILIKE '%作业%'
+		)
+),
+runtime AS (
+	SELECT
+		username,
+		COUNT(DISTINCT job_id)::float AS total_jobs,
+		SUM(GREATEST(EXTRACT(EPOCH FROM (run_end - run_start)), 0)) AS runtime_seconds
+	FROM jobs
+	GROUP BY username
+),
+job_runtime AS (
+	SELECT
+		job_id,
+		SUM(GREATEST(EXTRACT(EPOCH FROM (run_end - run_start)), 0)) AS runtime_seconds
+	FROM jobs
+	GROUP BY job_id
+),
+abnormal AS (
+	SELECT
+		a.username,
+		COUNT(DISTINCT a.job_id)::float AS abnormal_jobs,
+		SUM(GREATEST(EXTRACT(EPOCH FROM (a.alert_end - a.alert_start)), 0)) FILTER (WHERE COALESCE(jr.runtime_seconds, 0) > 0) AS abnormal_seconds
+	FROM alerts a
+	LEFT JOIN job_runtime jr ON jr.job_id = a.job_id
+	GROUP BY a.username
+)
+SELECT
+	r.username AS label,
+	CASE WHEN COALESCE(r.runtime_seconds, 0) > 0 THEN COALESCE(a.abnormal_seconds, 0) / r.runtime_seconds * 100 ELSE 0 END AS value,
+	COALESCE(a.abnormal_seconds, 0) AS abnormal_seconds,
+	COALESCE(r.runtime_seconds, 0) AS runtime_seconds,
+	COALESCE(a.abnormal_jobs, 0) AS abnormal_jobs,
+	r.total_jobs
+FROM runtime r
+LEFT JOIN abnormal a ON a.username = r.username
+WHERE COALESCE(a.abnormal_seconds, 0) > 0
+ORDER BY value DESC, abnormal_seconds DESC
+LIMIT ?`
+	args := []any{from, to, clusterID, to, from, from, to, clusterID, to, from, from, to, clusterID, to, from, analysisLimit(panel, 15)}
+	if err := database.DB.Raw(query, args...).Scan(&rows).Error; err != nil {
+		return analysisPanelError(panel, err.Error())
+	}
+	for _, item := range rows {
+		result.Rows = append(result.Rows, AnalysisDataRow{
+			Label: item.Label,
+			Value: item.Value,
+			Fields: map[string]any{
+				"abnormal_seconds": item.AbnormalSeconds,
+				"runtime_seconds":  item.RuntimeSeconds,
+				"abnormal_jobs":    item.AbnormalJobs,
+				"total_jobs":       item.TotalJobs,
+			},
+		})
+		result.Summary.Total += item.Value
+	}
+	result.Summary.Count = len(result.Rows)
+	return finishAnalysisPanelNoData(result, "no user job alert duration data found")
+}
+
+func newAnalysisPanelResult(panel AnalysisPanelConfig) AnalysisPanelResult {
+	return AnalysisPanelResult{
+		AnalysisPanelConfig: panel,
+		Status:              "normal",
+		Rows:                []AnalysisDataRow{},
+	}
+}
+
+func analysisPanelError(panel AnalysisPanelConfig, message string) AnalysisPanelResult {
+	result := newAnalysisPanelResult(panel)
+	result.Status = "error"
+	result.Message = message
+	return result
+}
+
+func finishAnalysisPanelNoData(result AnalysisPanelResult, message string) AnalysisPanelResult {
+	if len(result.Rows) == 0 {
+		result.Status = "no_data"
+		result.Message = message
+	}
+	return result
+}
+
+func analysisLimit(panel AnalysisPanelConfig, fallback int) int {
+	if panel.Limit > 0 {
+		return panel.Limit
+	}
+	return fallback
+}
+
+func channelTypeDisplayName(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "platform":
+		return "平台消息"
+	case "email":
+		return "邮件"
+	case "user_email":
+		return "用户邮件"
+	case "webhook":
+		return "Webhook"
+	default:
+		if strings.TrimSpace(value) == "" {
+			return "-"
+		}
+		return value
+	}
+}
+
 func analysisSampleStepSeconds(panel AnalysisPanelConfig, analysisRange string) int {
 	if panel.RangeStepSeconds != nil && panel.RangeStepSeconds[analysisRange] > 0 {
 		return panel.RangeStepSeconds[analysisRange]
@@ -537,6 +997,10 @@ func analysisSampleStepSeconds(panel AnalysisPanelConfig, analysisRange string) 
 		return panel.SampleStepSeconds
 	}
 	switch analysisRange {
+	case "365d":
+		return 43200
+	case "180d":
+		return 21600
 	case "30d":
 		return 3600
 	case "7d":

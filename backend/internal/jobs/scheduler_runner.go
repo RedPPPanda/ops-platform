@@ -144,6 +144,8 @@ func executeTask(ctx context.Context, task ScheduledTaskView) (taskRunResult, er
 		return evaluateAlertRules(ctx, task.Config)
 	case TaskAlertNotification:
 		return dispatchAlertNotifications(ctx, task.Config)
+	case TaskUserEmailSync:
+		return syncUserEmails(ctx, task.Config)
 	default:
 		return taskRunResult{}, fmt.Errorf("unsupported task type: %s", task.Type)
 	}

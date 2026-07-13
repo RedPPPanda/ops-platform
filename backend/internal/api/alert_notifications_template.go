@@ -17,6 +17,32 @@ type alertNotificationTemplateContextItem struct {
 }
 
 func renderAlertNotificationPayload(event models.AlertEvent, policy models.AlertNotificationPolicy, channel models.AlertNotificationChannel, route alertNotificationRoute) string {
+	if strings.EqualFold(channel.Type, "user_email") {
+		digest := AlertNotificationDigestPayload{
+			DigestID:    event.Fingerprint,
+			PolicyKey:   policy.Key,
+			ChannelKey:  channel.Key,
+			Cluster:     alertNotificationDigestGroupValue(event, "cluster"),
+			User:        alertNotificationDigestGroupValue(event, "user"),
+			RuleKey:     defaultString(event.AlertRule.Key, defaultString(event.AlertRule.DefinitionKey, event.MetricKey)),
+			RuleName:    defaultString(event.AlertRule.Name, event.Title),
+			Severity:    event.Severity,
+			EventCount:  1,
+			GeneratedAt: time.Now(),
+			EventIDs:    []uint{event.ID},
+			Events:      []AlertNotificationDigestEvent{alertNotificationDigestEvent(event)},
+		}
+		body, err := json.Marshal(map[string]any{
+			"text":        alertNotificationUserEmailDigestText(digest),
+			"policy_key":  policy.Key,
+			"channel_key": channel.Key,
+			"event":       event,
+			"digest":      digest,
+		})
+		if err == nil {
+			return string(body)
+		}
+	}
 	text := route.Template
 	if text == "" {
 		text = configString(channel.Config, "template", "{{severity}} {{title}} {{status}}: {{message}}")

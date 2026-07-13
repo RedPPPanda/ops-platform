@@ -441,9 +441,20 @@ func renderJobNodeDetailQuery(query string, clusterCode string, config jobMetric
 		"unified_selector":      unifiedExporterJobMetricSelector(clusterCode, ""),
 		"unified_node_selector": unifiedExporterNodeJobMetricSelector(clusterCode, "", ""),
 		"node_regex":            jobNodeDetailRegex(rows),
+		"single_node":           escapePrometheusLabelValue(jobNodeDetailSingleNode(rows)),
 	}
 	variables["job_id_matcher"] = variables["job_id_label"] + `="` + escapePrometheusLabelValue(jobID) + `"`
 	return renderMetricQueryWithVariables(query, variables)
+}
+
+func jobNodeDetailSingleNode(rows []JobNodeDetailRow) string {
+	if len(rows) != 1 {
+		return ""
+	}
+	if strings.TrimSpace(rows[0].Node.Hostname) != "" {
+		return strings.TrimSpace(rows[0].Node.Hostname)
+	}
+	return strings.TrimSpace(rows[0].Name)
 }
 
 func jobNodeDetailRegex(rows []JobNodeDetailRow) string {

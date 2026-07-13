@@ -173,9 +173,12 @@ type jobIdleWindowCandidate struct {
 	User              string
 	JobName           string
 	Partition         string
+	State             string
+	ElapsedSeconds    *float64
 	Samples           int
 	IdleSamples       int
 	IdleRatio         float64
+	CoverageSeconds   float64
 	FirstObservedAt   time.Time
 	LastObservedAt    time.Time
 	LastHealth        string
@@ -213,8 +216,19 @@ func evaluateJobIdleWindowAlertRules(now time.Time, activeFingerprints map[strin
 		if ratioThreshold > 1 {
 			ratioThreshold = ratioThreshold / 100
 		}
+		minCoverageRatio := configFloat(rule.Selector, "min_coverage_ratio", 0.8)
+		if minCoverageRatio > 1 {
+			minCoverageRatio = minCoverageRatio / 100
+		}
+		if minCoverageRatio < 0 {
+			minCoverageRatio = 0
+		}
+		if minCoverageRatio > 1 {
+			minCoverageRatio = 1
+		}
+		minCoverageSeconds := float64(windowSeconds) * minCoverageRatio
 
-		candidates, err := jobIdleWindowCandidates(rule, now.Add(-time.Duration(windowSeconds)*time.Second), minSamples, ratioThreshold)
+		candidates, err := jobIdleWindowCandidates(rule, now.Add(-time.Duration(windowSeconds)*time.Second), minSamples, ratioThreshold, minCoverageSeconds)
 		if err != nil {
 			result.Errors++
 			continue
@@ -227,14 +241,20 @@ func evaluateJobIdleWindowAlertRules(now time.Time, activeFingerprints map[strin
 				"user":                item.User,
 				"job_name":            item.JobName,
 				"partition":           item.Partition,
+				"state":               item.State,
 				"samples":             item.Samples,
 				"idle_samples":        item.IdleSamples,
 				"idle_ratio":          item.IdleRatio,
+				"coverage_seconds":    item.CoverageSeconds,
+				"min_coverage_ratio":  minCoverageRatio,
 				"window_seconds":      windowSeconds,
 				"first_observed_at":   item.FirstObservedAt.Format(time.RFC3339),
 				"last_observed_at":    item.LastObservedAt.Format(time.RFC3339),
 				"last_health":         item.LastHealth,
 				"last_health_message": item.LastHealthMessage,
+			}
+			if item.ElapsedSeconds != nil {
+				labels["elapsed_seconds"] = *item.ElapsedSeconds
 			}
 			clusterID := item.ClusterID
 			state, firing, err := updateGenericAlertRuleState(rule, &clusterID, nil, "job", item.JobID, labels, fingerprint, true, now)
@@ -262,12 +282,13 @@ func evaluateJobIdleWindowAlertRules(now time.Time, activeFingerprints map[strin
 	return result
 }
 
-func jobIdleWindowCandidates(rule models.AlertRule, cutoff time.Time, minSamples int, ratioThreshold float64) ([]jobIdleWindowCandidate, error) {
+func jobIdleWindowCandidates(rule models.AlertRule, cutoff time.Time, minSamples int, ratioThreshold float64, minCoverageSeconds float64) ([]jobIdleWindowCandidate, error) {
 	query := database.DB.Table("job_currents AS c").
-		Select(`c.cluster_id, c.job_id, c."user", c.job_name, c.partition,
+		Select(`c.cluster_id, c.job_id, c."user", c.job_name, c.partition, c.state, c.elapsed_seconds,
 			COUNT(s.id) AS samples,
 			COUNT(s.id) FILTER (WHERE lower(s.health) = 'idle') AS idle_samples,
 			(COUNT(s.id) FILTER (WHERE lower(s.health) = 'idle')::float / NULLIF(COUNT(s.id), 0)) AS idle_ratio,
+			EXTRACT(EPOCH FROM (MAX(s.observed_at) - MIN(s.observed_at))) AS coverage_seconds,
 			MIN(s.observed_at) AS first_observed_at,
 			MAX(s.observed_at) AS last_observed_at,
 			MAX(c.health) AS last_health,
@@ -275,8 +296,10 @@ func jobIdleWindowCandidates(rule models.AlertRule, cutoff time.Time, minSamples
 		Joins("JOIN job_history_samples AS s ON s.cluster_id = c.cluster_id AND s.job_id = c.job_id").
 		Where("c.active = ? AND upper(c.state) IN ? AND s.observed_at >= ?", true, []string{"RUNNING", "COMPLETING"}, cutoff).
 		Where(`coalesce(c."user", '') <> ''`).
-		Group(`c.cluster_id, c.job_id, c."user", c.job_name, c.partition`).
-		Having("COUNT(s.id) >= ? AND (COUNT(s.id) FILTER (WHERE lower(s.health) = 'idle')::float / NULLIF(COUNT(s.id), 0)) >= ?", minSamples, ratioThreshold).
+		Group(`c.cluster_id, c.job_id, c."user", c.job_name, c.partition, c.state, c.elapsed_seconds`).
+		Having(`COUNT(s.id) >= ?
+			AND (COUNT(s.id) FILTER (WHERE lower(s.health) = 'idle')::float / NULLIF(COUNT(s.id), 0)) >= ?
+			AND EXTRACT(EPOCH FROM (MAX(s.observed_at) - MIN(s.observed_at))) >= ?`, minSamples, ratioThreshold, minCoverageSeconds).
 		Order("idle_ratio DESC, idle_samples DESC").
 		Limit(rule.Limit)
 	if rule.ClusterID != nil {

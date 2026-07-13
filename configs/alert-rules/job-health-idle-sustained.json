@@ -12,6 +12,6 @@
   "unit": "",
   "limit": 100,
   "priority": 100,
-  "enabled": true,
-  "description": "作业健康状态持续为 idle 超过 30 分钟时触发。"
+  "enabled": false,
+  "description": "已停用：改用 job-health-idle-window-ratio 通过窗口期低利用占比判断疑似闲置。"
 }

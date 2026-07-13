@@ -270,3 +270,13 @@ func defaultAlertNotificationConfig() models.JSONB {
 		"policy":    models.JSONB{"enabled": true, "limit": 200},
 	}
 }
+
+func defaultUserEmailSyncTaskConfig() models.JSONB {
+	return models.JSONB{
+		"source":    defaultSourceConfig("database"),
+		"query":     models.JSONB{"mode": "user_email_sync", "template": ""},
+		"transform": models.JSONB{"mode": "map"},
+		"sink":      defaultSinkConfig("database", "user_email_mappings", 0),
+		"policy":    models.JSONB{"enabled": true},
+	}
+}

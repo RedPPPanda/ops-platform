@@ -73,9 +73,16 @@ export interface MonitoringTemplateBlock {
   type: string
   display_type?: string
   variable_key?: string
+  series_label?: string
   unit?: string
   query?: string
   node_query?: string
+  extra_queries?: Array<{
+    key?: string
+    label?: string
+    query?: string
+    unit?: string
+  }>
   row_key?: string[]
   min_uid?: number
   uid_field?: string

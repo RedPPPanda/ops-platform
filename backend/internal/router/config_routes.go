@@ -252,6 +252,132 @@ func registerAlertRuleRoutes(apiV1 *gin.RouterGroup) {
 			middleware.Audit("alert_notification_delivery.read", "alert_notification_delivery"),
 			api.ListAlertNotificationDeliveries,
 		)
+		alertNotificationRoutes.GET(
+			"/digests",
+			middleware.RequirePermission("alert_notification_read_delivery"),
+			middleware.Audit("alert_notification_digest.read", "alert_notification_digest"),
+			api.ListAlertNotificationDigests,
+		)
+		alertNotificationRoutes.GET(
+			"/digests/:id",
+			middleware.RequirePermission("alert_notification_read_delivery"),
+			middleware.Audit("alert_notification_digest.detail", "alert_notification_digest"),
+			api.GetAlertNotificationDigest,
+		)
+		alertNotificationRoutes.GET(
+			"/user-email-mappings",
+			middleware.RequirePermission("alert_notification_read_channel"),
+			middleware.Audit("user_email_mapping.read", "user_email_mapping"),
+			api.ListUserEmailMappings,
+		)
+		alertNotificationRoutes.POST(
+			"/user-email-mappings",
+			middleware.RequirePermission("alert_notification_write_channel"),
+			middleware.Audit("user_email_mapping.create", "user_email_mapping"),
+			api.CreateUserEmailMapping,
+		)
+		alertNotificationRoutes.PUT(
+			"/user-email-mappings/:id",
+			middleware.RequirePermission("alert_notification_write_channel"),
+			middleware.Audit("user_email_mapping.update", "user_email_mapping"),
+			api.UpdateUserEmailMapping,
+		)
+		alertNotificationRoutes.DELETE(
+			"/user-email-mappings/:id",
+			middleware.RequirePermission("alert_notification_write_channel"),
+			middleware.Audit("user_email_mapping.delete", "user_email_mapping"),
+			api.DeleteUserEmailMapping,
+		)
+		alertNotificationRoutes.POST(
+			"/user-email-mappings/:id/enable",
+			middleware.RequirePermission("alert_notification_write_channel"),
+			middleware.Audit("user_email_mapping.enable", "user_email_mapping"),
+			api.EnableUserEmailMapping,
+		)
+		alertNotificationRoutes.POST(
+			"/user-email-mappings/:id/disable",
+			middleware.RequirePermission("alert_notification_write_channel"),
+			middleware.Audit("user_email_mapping.disable", "user_email_mapping"),
+			api.DisableUserEmailMapping,
+		)
+		alertNotificationRoutes.POST(
+			"/user-email-mappings/resolve",
+			middleware.RequirePermission("alert_notification_read_channel"),
+			middleware.Audit("user_email_mapping.resolve", "user_email_mapping"),
+			api.ResolveUserEmailMapping,
+		)
+		alertNotificationRoutes.GET(
+			"/user-email-sync/config",
+			middleware.RequirePermission("alert_notification_read_channel"),
+			middleware.Audit("user_email_sync_config.read", "user_email_sync_config"),
+			api.GetUserEmailSyncConfig,
+		)
+		alertNotificationRoutes.GET(
+			"/user-email-sync/configs",
+			middleware.RequirePermission("alert_notification_read_channel"),
+			middleware.Audit("user_email_sync_config.list", "user_email_sync_config"),
+			api.ListUserEmailSyncConfigs,
+		)
+		alertNotificationRoutes.POST(
+			"/user-email-sync/configs",
+			middleware.RequirePermission("alert_notification_write_channel"),
+			middleware.Audit("user_email_sync_config.create", "user_email_sync_config"),
+			api.CreateUserEmailSyncConfig,
+		)
+		alertNotificationRoutes.PUT(
+			"/user-email-sync/configs/:id",
+			middleware.RequirePermission("alert_notification_write_channel"),
+			middleware.Audit("user_email_sync_config.update", "user_email_sync_config"),
+			api.UpdateUserEmailSyncConfigByID,
+		)
+		alertNotificationRoutes.DELETE(
+			"/user-email-sync/configs/:id",
+			middleware.RequirePermission("alert_notification_write_channel"),
+			middleware.Audit("user_email_sync_config.delete", "user_email_sync_config"),
+			api.DeleteUserEmailSyncConfig,
+		)
+		alertNotificationRoutes.PUT(
+			"/user-email-sync/config",
+			middleware.RequirePermission("alert_notification_write_channel"),
+			middleware.Audit("user_email_sync_config.update", "user_email_sync_config"),
+			api.UpdateUserEmailSyncConfig,
+		)
+		alertNotificationRoutes.POST(
+			"/user-email-sync/run",
+			middleware.RequirePermission("alert_notification_write_channel"),
+			middleware.Audit("user_email_sync.run", "user_email_sync"),
+			api.RunUserEmailSync,
+		)
+		alertNotificationRoutes.POST(
+			"/user-email-sync/run-one",
+			middleware.RequirePermission("alert_notification_write_channel"),
+			middleware.Audit("user_email_sync.run_one", "user_email_sync"),
+			api.RunUserEmailSyncOne,
+		)
+		alertNotificationRoutes.GET(
+			"/user-email-sync/runs",
+			middleware.RequirePermission("alert_notification_read_channel"),
+			middleware.Audit("user_email_sync_run.read", "user_email_sync_run"),
+			api.ListUserEmailSyncRuns,
+		)
+		alertNotificationRoutes.GET(
+			"/user-notification-preferences",
+			middleware.RequirePermission("alert_notification_read_channel"),
+			middleware.Audit("user_notification_preference.read", "user_notification_preference"),
+			api.ListUserNotificationPreferences,
+		)
+		alertNotificationRoutes.POST(
+			"/user-notification-preferences",
+			middleware.RequirePermission("alert_notification_write_channel"),
+			middleware.Audit("user_notification_preference.upsert", "user_notification_preference"),
+			api.UpsertUserNotificationPreference,
+		)
+		alertNotificationRoutes.DELETE(
+			"/user-notification-preferences/:id",
+			middleware.RequirePermission("alert_notification_write_channel"),
+			middleware.Audit("user_notification_preference.delete", "user_notification_preference"),
+			api.DeleteUserNotificationPreference,
+		)
 		alertNotificationRoutes.POST(
 			"/dispatch",
 			middleware.RequirePermission("alert_notification_write_dispatch"),

@@ -68,6 +68,9 @@ export function scopeSummary(type: string, config: Record<string, unknown>) {
     const query = section(config, 'query')
     return `策略：${scopeText(query.policy_keys, '全部通知策略')}；通道：${scopeText(query.channel_keys, '全部通知通道')}；状态：${scopeText(query.statuses, '默认状态')}`
   }
+  if (type === 'user_email_sync') {
+    return '外部用户接口 -> 用户邮箱映射'
+  }
   return JSON.stringify(config)
 }
 
@@ -111,6 +114,9 @@ export function configSummaryFrom(type: string, config: Record<string, unknown>)
   }
   if (type === 'alert_notification_dispatch') {
     return `策略：${scopeText(query.policy_keys, '全部通知策略')}；通道：${scopeText(query.channel_keys, '全部通知通道')}；状态：${scopeText(query.statuses, '默认状态')}；目标：${stringText(sink.target, 'alert_notification_deliveries')}；上限：${numberText(policy.limit, 200)}；启用：${booleanText(policy.enabled, true)}`
+  }
+  if (type === 'user_email_sync') {
+    return `目标：${stringText(sink.target, 'user_email_mappings')}；启用：${booleanText(policy.enabled, true)}`
   }
   return JSON.stringify(config)
 }

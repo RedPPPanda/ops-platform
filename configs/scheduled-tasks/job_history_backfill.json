@@ -41,6 +41,12 @@
       "max_active_gap_jobs_per_run": 10,
       "active_gap_min_seconds": 900,
       "active_gap_lookback_seconds": 21600,
+      "missing_current": {
+        "enabled": true,
+        "max_jobs_per_run": 20,
+        "lookback_seconds": 3600,
+        "min_age_seconds": 60
+      },
       "job_metrics": [
         {
           "key": "cpu",
