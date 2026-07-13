@@ -209,15 +209,16 @@ notice AS (
 	),
 	job_runtime AS (
 		SELECT
+			username,
 			job_id,
 			SUM(GREATEST(EXTRACT(EPOCH FROM (run_end - run_start)), 0)) AS runtime_seconds
 		FROM jobs
-		GROUP BY job_id
+		GROUP BY username, job_id
 	),
 	agg AS (
 		SELECT
 			a.username,
-			COUNT(DISTINCT a.job_id) AS abnormal_jobs,
+			COUNT(DISTINCT a.job_id) FILTER (WHERE j.job_id IS NOT NULL) AS abnormal_jobs,
 			COUNT(*) FILTER (WHERE a.resolved_at IS NOT NULL OR a.status = 'resolved') AS resolved_alerts,
 			COUNT(*) FILTER (WHERE a.resolved_at IS NULL AND a.status <> 'resolved') AS unresolved_alerts,
 			SUM(GREATEST(EXTRACT(EPOCH FROM (a.alert_end - a.alert_start)), 0)) FILTER (WHERE COALESCE(jr.runtime_seconds, 0) > 0) AS abnormal_seconds,
@@ -227,7 +228,8 @@ notice AS (
 			MAX(a.last_fired_at) AS last_fired_at
 		FROM alerts a
 		LEFT JOIN notice n ON n.alert_event_id = a.id
-		LEFT JOIN job_runtime jr ON jr.job_id = a.job_id
+		LEFT JOIN jobs j ON j.username = a.username AND j.job_id = a.job_id
+		LEFT JOIN job_runtime jr ON jr.username = a.username AND jr.job_id = a.job_id
 		GROUP BY a.username
 		)
 	`
@@ -329,9 +331,9 @@ notice AS (
 	GROUP BY alert_event_id
 ),
 job_runtime AS (
-	SELECT job_id, SUM(GREATEST(EXTRACT(EPOCH FROM (run_end - run_start)), 0)) AS runtime_seconds
+	SELECT username, job_id, SUM(GREATEST(EXTRACT(EPOCH FROM (run_end - run_start)), 0)) AS runtime_seconds
 	FROM jobs
-	GROUP BY job_id
+	GROUP BY username, job_id
 )
 `
 	filterSQL := ""
@@ -366,7 +368,7 @@ SELECT
 	CASE WHEN COALESCE(MAX(jr.runtime_seconds), 0) > 0 THEN COALESCE(SUM(GREATEST(EXTRACT(EPOCH FROM (a.alert_end - a.alert_start)), 0)) FILTER (WHERE COALESCE(jr.runtime_seconds, 0) > 0), 0) / MAX(jr.runtime_seconds) * 100 ELSE 0 END AS abnormal_time_ratio
 FROM alerts a
 LEFT JOIN notice n ON n.alert_event_id = a.id
-LEFT JOIN job_runtime jr ON jr.job_id = a.job_id
+LEFT JOIN job_runtime jr ON jr.username = a.username AND jr.job_id = a.job_id
 ` + strings.Replace(filterSQL, "username", "a.username", 1) + `
 GROUP BY a.job_id
 ORDER BY abnormal_time_ratio DESC, alert_count DESC, last_fired_at DESC

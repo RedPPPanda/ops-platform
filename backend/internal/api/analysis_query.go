@@ -279,58 +279,25 @@ func runJobRunningProgramWindowAnalysis(panel AnalysisPanelConfig, clusterID uin
 		Value float64
 	}
 	rows := []row{}
+	programVariableID, ok := analysisVariableID("job.query.program_info")
+	if !ok {
+		result.Status = "no_data"
+		result.Message = "program metric variable not found"
+		return result
+	}
 	query := `
-WITH base_jobs AS (
-	SELECT
-		job_id,
-		COALESCE(start_time, first_observed_at) AS run_start,
-		end_observed_at AS run_end,
-		values,
-		1 AS rank
-	FROM job_histories
-	WHERE cluster_id = ?
-		AND COALESCE(start_time, first_observed_at) <= ?
-		AND end_observed_at >= ?
-	UNION ALL
+WITH jobs AS (
 	SELECT
 		job_id,
 		COALESCE(start_time, first_observed_at) AS run_start,
 		last_seen_at AS run_end,
-		values,
-		0 AS rank
+		values
 	FROM job_currents
 	WHERE cluster_id = ?
 		AND active = true
 		AND state = 'RUNNING'
 		AND COALESCE(start_time, first_observed_at) <= ?
 		AND last_seen_at >= ?
-),
-jobs AS (
-	SELECT DISTINCT ON (job_id)
-		job_id,
-		run_start,
-		run_end,
-		values
-	FROM base_jobs
-	ORDER BY job_id, rank ASC, run_end DESC
-),
-node_programs AS (
-	SELECT DISTINCT ON (j.job_id)
-		j.job_id,
-		NULLIF(p.labels->>'program', '') AS program
-	FROM jobs j
-	JOIN platform_variable_samples p
-		ON p.cluster_id = ?
-		AND p.subject_type = 'job'
-		AND p.subject_key = j.job_id
-	JOIN platform_variables v ON v.id = p.variable_id AND v.key = 'job.query.program_info'
-	WHERE p.observed_at >= ?
-		AND p.observed_at <= ?
-		AND p.observed_at >= j.run_start - interval '10 minutes'
-		AND p.observed_at <= j.run_end + interval '10 minutes'
-		AND NULLIF(p.labels->>'program', '') IS NOT NULL
-		AND lower(p.labels->>'program') NOT IN ('unknown', 'other')
-	ORDER BY j.job_id, p.observed_at DESC
 ),
 classified AS (
 	SELECT
@@ -346,14 +313,27 @@ classified AS (
 			'未知程序'
 		) AS program
 	FROM jobs j
-	LEFT JOIN node_programs np ON np.job_id = j.job_id
+	LEFT JOIN LATERAL (
+		SELECT NULLIF(p.labels->>'program', '') AS program
+		FROM platform_variable_samples p
+		WHERE p.variable_id = ?
+			AND p.cluster_id = ?
+			AND p.subject_type = 'job'
+			AND p.subject_key = j.job_id
+			AND p.observed_at >= GREATEST(?::timestamptz, j.run_start - interval '10 minutes')
+			AND p.observed_at <= LEAST(?::timestamptz, j.run_end + interval '10 minutes')
+			AND NULLIF(p.labels->>'program', '') IS NOT NULL
+			AND lower(p.labels->>'program') NOT IN ('unknown', 'other')
+		ORDER BY p.observed_at DESC
+		LIMIT 1
+	) np ON true
 )
 SELECT program AS label, COUNT(DISTINCT job_id) AS value
 FROM classified
 GROUP BY program
 ORDER BY value DESC
 LIMIT ?`
-	args := []any{clusterID, to, from, clusterID, to, from, clusterID, from, to, limit}
+	args := []any{clusterID, to, from, programVariableID, clusterID, from, to, limit}
 	if err := database.DB.Raw(query, args...).Scan(&rows).Error; err != nil {
 		result.Status = "error"
 		result.Message = err.Error()
@@ -372,6 +352,9 @@ LIMIT ?`
 }
 
 func runJobSampleWindowAnalysis(panel AnalysisPanelConfig, clusterID uint, analysisRange string, from time.Time, to time.Time) AnalysisPanelResult {
+	if strings.TrimSpace(panel.MetricVariable) == "job.cpu_usage_percent" {
+		return runJobCPUUsageWindowAnalysis(panel, clusterID, analysisRange, from, to)
+	}
 	result := AnalysisPanelResult{
 		AnalysisPanelConfig: panel,
 		Status:              "normal",
@@ -541,6 +524,162 @@ LIMIT ?`, conditionSQL, conditionSQL, elapsedFilter, valueOrderSQL, valueOrderSQ
 		result.Message = "no matching jobs in selected window"
 	}
 	return result
+}
+
+func runJobCPUUsageWindowAnalysis(panel AnalysisPanelConfig, clusterID uint, analysisRange string, from time.Time, to time.Time) AnalysisPanelResult {
+	result := newAnalysisPanelResult(panel)
+	conditionSQL, valueOrderSQL, ok := analysisWindowCondition(panel.Condition)
+	if !ok {
+		result.Status = "error"
+		result.Message = "unsupported window condition"
+		return result
+	}
+	threshold := panel.Threshold
+	minSamples := panel.MinSamples
+	if minSamples <= 0 {
+		minSamples = 5
+	}
+	minSustainedSeconds := panel.MinSustainedSeconds
+	if minSustainedSeconds <= 0 {
+		minSustainedSeconds = 1800
+	}
+	sampleStepSeconds := analysisSampleStepSeconds(panel, analysisRange)
+	if sampleStepSeconds > 0 {
+		result.SampleStepSeconds = sampleStepSeconds
+	}
+	type row struct {
+		Label            string
+		Value            float64
+		MinValue         float64
+		MaxValue         float64
+		LatestValue      float64
+		Samples          int
+		User             string
+		Partition        string
+		State            string
+		Elapsed          float64
+		FirstSeen        time.Time
+		LastSeen         time.Time
+		SustainedSeconds float64
+	}
+	rows := []row{}
+	elapsedFilter := ""
+	args := []any{
+		sampleStepSeconds,
+		sampleStepSeconds,
+		clusterID,
+		from,
+		to,
+		threshold,
+		threshold,
+		clusterID,
+		true,
+		"RUNNING",
+	}
+	if panel.MinElapsedSeconds > 0 {
+		elapsedFilter = "AND COALESCE(j.elapsed_seconds, 0) >= ?"
+		args = append(args, panel.MinElapsedSeconds)
+	}
+	args = append(args, minSamples, minSustainedSeconds, analysisLimit(panel, 20))
+	query := fmt.Sprintf(`
+WITH raw_points AS (
+	SELECT
+		s.job_id AS label,
+		FLOOR(EXTRACT(EPOCH FROM s.observed_at) / NULLIF(?, 0)) * NULLIF(?, 0) AS bucket_epoch,
+		AVG(s.cpu / NULLIF(s.allocated_cpu, 0) * 100) AS value_number,
+		MAX(NULLIF(s."user", '')) AS sample_user,
+		MAX(NULLIF(s.partition, '')) AS sample_partition
+	FROM job_history_samples AS s
+	WHERE s.cluster_id = ?
+		AND s.observed_at >= ? AND s.observed_at <= ?
+		AND s.cpu IS NOT NULL
+		AND s.allocated_cpu IS NOT NULL
+		AND s.allocated_cpu > 0
+		AND s.state = 'RUNNING'
+	GROUP BY s.job_id, bucket_epoch
+),
+sample_points AS (
+	SELECT
+		label,
+		to_timestamp(bucket_epoch) AS observed_at,
+		AVG(value_number) AS value_number,
+		MAX(sample_user) AS sample_user,
+		MAX(sample_partition) AS sample_partition
+	FROM raw_points
+	GROUP BY label, bucket_epoch
+),
+raw_samples AS (
+	SELECT
+		s.label,
+		s.value_number,
+		s.observed_at,
+		COALESCE(NULLIF(s.sample_user, ''), NULLIF(j.values->>'job.user', ''), NULLIF(j.labels->>'user', ''), NULLIF(j.user, ''), '-') AS "user",
+		COALESCE(NULLIF(s.sample_partition, ''), NULLIF(j.partition, ''), '-') AS partition,
+		j.state,
+		COALESCE(j.elapsed_seconds, 0) AS elapsed,
+		CASE WHEN s.value_number %s ? THEN 1 ELSE 0 END AS matched,
+		SUM(CASE WHEN s.value_number %s ? THEN 0 ELSE 1 END) OVER (PARTITION BY s.label ORDER BY s.observed_at) AS streak_group
+	FROM sample_points AS s
+	JOIN job_currents j ON j.cluster_id = ? AND j.job_id = s.label AND j.active = ? AND j.state = ?
+	WHERE 1 = 1
+		%s
+),
+streaks AS (
+	SELECT
+		label,
+		AVG(value_number) AS value,
+		MIN(value_number) AS min_value,
+		MAX(value_number) AS max_value,
+		COUNT(*) AS samples,
+		MAX("user") AS "user",
+		MAX(partition) AS partition,
+		MAX(state) AS state,
+		MAX(elapsed) AS elapsed,
+		MIN(observed_at) AS first_seen,
+		MAX(observed_at) AS last_seen,
+		EXTRACT(EPOCH FROM MAX(observed_at) - MIN(observed_at)) AS sustained_seconds,
+		(ARRAY_AGG(value_number ORDER BY observed_at DESC))[1] AS latest_value
+	FROM raw_samples
+	WHERE matched = 1
+	GROUP BY label, streak_group
+	HAVING COUNT(*) >= ? AND EXTRACT(EPOCH FROM MAX(observed_at) - MIN(observed_at)) >= ?
+),
+ranked AS (
+	SELECT *, ROW_NUMBER() OVER (PARTITION BY label ORDER BY sustained_seconds DESC, %s) AS rank
+	FROM streaks
+)
+SELECT label, value, min_value, max_value, latest_value, samples, "user", partition, state, elapsed, first_seen, last_seen, sustained_seconds
+FROM ranked
+WHERE rank = 1
+ORDER BY sustained_seconds DESC, %s
+LIMIT ?`, conditionSQL, conditionSQL, elapsedFilter, valueOrderSQL, valueOrderSQL)
+	if err := database.DB.Raw(query, args...).Scan(&rows).Error; err != nil {
+		return analysisPanelError(panel, err.Error())
+	}
+	for _, item := range rows {
+		result.Rows = append(result.Rows, AnalysisDataRow{
+			Label: item.Label,
+			Value: item.Value,
+			Fields: map[string]any{
+				"user":              item.User,
+				"partition":         item.Partition,
+				"state":             item.State,
+				"samples":           item.Samples,
+				"min":               item.MinValue,
+				"max":               item.MaxValue,
+				"latest":            item.LatestValue,
+				"elapsed":           item.Elapsed,
+				"first_seen":        item.FirstSeen,
+				"last_seen":         item.LastSeen,
+				"sustained_seconds": item.SustainedSeconds,
+				"threshold":         threshold,
+				"metric":            panel.MetricVariable,
+			},
+		})
+		result.Summary.Total += item.Value
+	}
+	result.Summary.Count = len(result.Rows)
+	return finishAnalysisPanelNoData(result, "no matching jobs in selected window")
 }
 
 func runAlertNodeAbnormalRateAnalysis(panel AnalysisPanelConfig, clusterID uint, from time.Time, to time.Time) AnalysisPanelResult {
@@ -802,9 +941,10 @@ totals AS (
 	GROUP BY username
 ),
 abnormal_totals AS (
-	SELECT username, COUNT(DISTINCT job_id)::float AS abnormal_jobs
-	FROM abnormal
-	GROUP BY username
+	SELECT j.username, COUNT(DISTINCT j.job_id)::float AS abnormal_jobs
+	FROM jobs j
+	JOIN abnormal a ON a.username = j.username AND a.job_id = j.job_id
+	GROUP BY j.username
 )
 SELECT
 	t.username AS label,
@@ -894,18 +1034,19 @@ runtime AS (
 ),
 job_runtime AS (
 	SELECT
+		username,
 		job_id,
 		SUM(GREATEST(EXTRACT(EPOCH FROM (run_end - run_start)), 0)) AS runtime_seconds
 	FROM jobs
-	GROUP BY job_id
+	GROUP BY username, job_id
 ),
 abnormal AS (
 	SELECT
 		a.username,
-		COUNT(DISTINCT a.job_id)::float AS abnormal_jobs,
+		COUNT(DISTINCT a.job_id) FILTER (WHERE COALESCE(jr.runtime_seconds, 0) > 0)::float AS abnormal_jobs,
 		SUM(GREATEST(EXTRACT(EPOCH FROM (a.alert_end - a.alert_start)), 0)) FILTER (WHERE COALESCE(jr.runtime_seconds, 0) > 0) AS abnormal_seconds
 	FROM alerts a
-	LEFT JOIN job_runtime jr ON jr.job_id = a.job_id
+	LEFT JOIN job_runtime jr ON jr.username = a.username AND jr.job_id = a.job_id
 	GROUP BY a.username
 )
 SELECT

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"ops-platform/backend/internal/cache"
@@ -109,9 +110,26 @@ func buildAnalysisDashboardResponse(template AnalysisTemplate, clusterID uint, a
 		CacheKey:    cacheKey,
 		Panels:      make([]AnalysisPanelResult, 0, len(template.Panels)),
 	}
-	for _, panel := range template.Panels {
-		response.Panels = append(response.Panels, runAnalysisPanelQuery(panel, clusterID, analysisRange, from, to))
+	if len(template.Panels) == 0 {
+		return response
 	}
+	response.Panels = make([]AnalysisPanelResult, len(template.Panels))
+	parallelism := len(template.Panels)
+	if parallelism > 4 {
+		parallelism = 4
+	}
+	sem := make(chan struct{}, parallelism)
+	var wg sync.WaitGroup
+	for index, panel := range template.Panels {
+		wg.Add(1)
+		go func(index int, panel AnalysisPanelConfig) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			response.Panels[index] = runAnalysisPanelQuery(panel, clusterID, analysisRange, from, to)
+		}(index, panel)
+	}
+	wg.Wait()
 	return response
 }
 

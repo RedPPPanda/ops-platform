@@ -77,7 +77,7 @@ export async function getAnalysisTemplates(): Promise<{ items: AnalysisTemplate[
 }
 
 export async function getAnalysisDashboard(key: string, params: { cluster_id: number; range?: string; from?: string; to?: string }): Promise<AnalysisDashboard> {
-  return request.get(`/api/v1/analysis/dashboards/${key}`, { params })
+  return request.get(`/api/v1/analysis/dashboards/${key}`, { params, timeout: 120000 })
 }
 
 export async function getAlertEffectDetails(kind: string, params: {
