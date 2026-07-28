@@ -13,7 +13,7 @@ import (
 type NodeDetailStore interface {
 	FindClusterNodes(clusterID uint) ([]models.Node, error)
 	FindNodeVariableSamples(query NodeVariableSampleQuery) ([]models.PlatformVariableSample, error)
-	FindJobNodeHistorySamples(clusterID uint, jobID string, limit int) ([]models.JobNodeHistorySample, error)
+	FindJobNodeHistorySamples(query JobNodeHistorySampleQuery) ([]models.JobNodeHistorySample, error)
 }
 
 type NodeVariableSampleQuery struct {
@@ -23,6 +23,13 @@ type NodeVariableSampleQuery struct {
 	SubjectKeys []string
 	MaxAge      time.Duration
 	Limit       int
+}
+
+type JobNodeHistorySampleQuery struct {
+	ClusterID uint
+	JobID     string
+	NotAfter  *time.Time
+	Limit     int
 }
 
 func (repository *Repository) FindNodeVariableSamples(query NodeVariableSampleQuery) ([]models.PlatformVariableSample, error) {
@@ -60,17 +67,20 @@ func (repository *Repository) FindNodeVariableSamples(query NodeVariableSampleQu
 	return samples, nil
 }
 
-func (repository *Repository) FindJobNodeHistorySamples(clusterID uint, jobID string, limit int) ([]models.JobNodeHistorySample, error) {
-	jobID = strings.TrimSpace(jobID)
-	if clusterID == 0 || jobID == "" || limit <= 0 {
+func (repository *Repository) FindJobNodeHistorySamples(query JobNodeHistorySampleQuery) ([]models.JobNodeHistorySample, error) {
+	jobID := strings.TrimSpace(query.JobID)
+	if query.ClusterID == 0 || jobID == "" || query.Limit <= 0 {
 		return nil, nil
 	}
-	var samples []models.JobNodeHistorySample
-	if err := repository.db.
-		Where("cluster_id = ? AND job_id = ?", clusterID, jobID).
+	dbQuery := repository.db.
+		Where("cluster_id = ? AND job_id = ?", query.ClusterID, jobID).
 		Order("observed_at DESC, id DESC").
-		Limit(limit).
-		Find(&samples).Error; err != nil {
+		Limit(query.Limit)
+	if query.NotAfter != nil && !query.NotAfter.IsZero() {
+		dbQuery = dbQuery.Where("observed_at <= ?", *query.NotAfter)
+	}
+	var samples []models.JobNodeHistorySample
+	if err := dbQuery.Find(&samples).Error; err != nil {
 		return nil, err
 	}
 	return samples, nil

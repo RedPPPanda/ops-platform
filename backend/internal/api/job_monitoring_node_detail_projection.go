@@ -117,7 +117,7 @@ func rowsHaveJobNodeDetailValue(rows []JobNodeDetailRow, key string) bool {
 	return true
 }
 
-func fillJobNodeDetailArchiveFallback(store jobmonitoring.NodeDetailStore, clusterID uint, jobID string, rows []JobNodeDetailRow, relation JobMonitoringNodeRelationConfig) {
+func fillJobNodeDetailArchiveFallback(store jobmonitoring.NodeDetailStore, clusterID uint, jobID string, rows []JobNodeDetailRow, relation JobMonitoringNodeRelationConfig, observedAt *time.Time) {
 	if clusterID == 0 || strings.TrimSpace(jobID) == "" || len(rows) == 0 {
 		return
 	}
@@ -125,7 +125,12 @@ func fillJobNodeDetailArchiveFallback(store jobmonitoring.NodeDetailStore, clust
 	if limit < 20 {
 		limit = 20
 	}
-	samples, err := store.FindJobNodeHistorySamples(clusterID, jobID, limit)
+	samples, err := store.FindJobNodeHistorySamples(jobmonitoring.JobNodeHistorySampleQuery{
+		ClusterID: clusterID,
+		JobID:     jobID,
+		NotAfter:  observedAt,
+		Limit:     limit,
+	})
 	if err != nil || len(samples) == 0 {
 		return
 	}

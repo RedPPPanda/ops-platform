@@ -11,6 +11,7 @@ import (
 type fakeNodeDetailStore struct {
 	variableQuery   jobmonitoring.NodeVariableSampleQuery
 	variableSamples []models.PlatformVariableSample
+	historyQuery    jobmonitoring.JobNodeHistorySampleQuery
 	historySamples  []models.JobNodeHistorySample
 }
 
@@ -23,7 +24,8 @@ func (store *fakeNodeDetailStore) FindNodeVariableSamples(query jobmonitoring.No
 	return store.variableSamples, nil
 }
 
-func (store *fakeNodeDetailStore) FindJobNodeHistorySamples(uint, string, int) ([]models.JobNodeHistorySample, error) {
+func (store *fakeNodeDetailStore) FindJobNodeHistorySamples(query jobmonitoring.JobNodeHistorySampleQuery) ([]models.JobNodeHistorySample, error) {
+	store.historyQuery = query
 	return store.historySamples, nil
 }
 
@@ -80,7 +82,10 @@ func TestFillJobNodeDetailArchiveFallbackPreservesExistingValues(t *testing.T) {
 		},
 	}}
 
-	fillJobNodeDetailArchiveFallback(store, 3, "123", rows, JobMonitoringNodeRelationConfig{})
+	fillJobNodeDetailArchiveFallback(store, 3, "123", rows, JobMonitoringNodeRelationConfig{}, nil)
+	if store.historyQuery.NotAfter != nil {
+		t.Fatalf("live fallback should query latest history: %#v", store.historyQuery.NotAfter)
+	}
 
 	if got := rows[0].Values["job_node_cpu_cores"].Value; got == nil || *got != existing {
 		t.Fatalf("archive fallback overwrote existing value: %#v", got)
@@ -90,6 +95,21 @@ func TestFillJobNodeDetailArchiveFallbackPreservesExistingValues(t *testing.T) {
 	}
 	if got := rows[0].Values["job_node_gres"].Text; got != "gpu:2" {
 		t.Fatalf("archive fallback did not fill GRES: %q", got)
+	}
+}
+
+func TestFillJobNodeDetailArchiveFallbackPassesHistoricalCutoff(t *testing.T) {
+	cutoff := time.Now().UTC().Add(-time.Hour)
+	store := &fakeNodeDetailStore{}
+	rows := []JobNodeDetailRow{{Name: "node-7", Node: models.Node{ID: 7, Hostname: "node-7"}, Values: map[string]JobNodeDetailValue{}}}
+
+	fillJobNodeDetailArchiveFallback(store, 3, "123", rows, JobMonitoringNodeRelationConfig{}, &cutoff)
+
+	if store.historyQuery.ClusterID != 3 || store.historyQuery.JobID != "123" || store.historyQuery.Limit != 20 {
+		t.Fatalf("unexpected history query: %#v", store.historyQuery)
+	}
+	if store.historyQuery.NotAfter == nil || !store.historyQuery.NotAfter.Equal(cutoff) {
+		t.Fatalf("historical cutoff was not forwarded: %#v", store.historyQuery.NotAfter)
 	}
 }
 

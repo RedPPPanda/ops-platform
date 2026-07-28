@@ -43,6 +43,10 @@ func TestRepositoryEmptyLookupsDoNotRequireDatabase(t *testing.T) {
 	if err != nil || len(nodeNames) != 0 {
 		t.Fatalf("FindRecentJobNodeNames(empty) = (%#v, %v)", nodeNames, err)
 	}
+	nodeHistory, err := repository.FindJobNodeHistorySamples(JobNodeHistorySampleQuery{ClusterID: 1, Limit: 20})
+	if err != nil || len(nodeHistory) != 0 {
+		t.Fatalf("FindJobNodeHistorySamples(empty) = (%#v, %v)", nodeHistory, err)
+	}
 	cluster, err := repository.FindCluster(0)
 	if err != nil || cluster != nil {
 		t.Fatalf("FindCluster(0) = (%#v, %v)", cluster, err)

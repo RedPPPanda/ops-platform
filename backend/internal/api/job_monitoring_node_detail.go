@@ -131,7 +131,7 @@ func GetJobNodeDetails(c *gin.Context) {
 		}
 	}
 	fillJobNodeDetailValues(c.Request.Context(), repository, jobNodeDetailPrometheusClient{}, dataSource, cluster, config, jobID, rows, observedAt)
-	fillJobNodeDetailArchiveFallback(repository, cluster.ID, jobID, rows, config.View.NodeRelation)
+	fillJobNodeDetailArchiveFallback(repository, cluster.ID, jobID, rows, config.View.NodeRelation, observedAt)
 	applyJobNodeDetailDerivedFields(config, rows)
 	response.Rows = rows
 	cachedAt := time.Now()
