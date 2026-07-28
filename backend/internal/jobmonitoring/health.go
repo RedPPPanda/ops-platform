@@ -2,11 +2,28 @@ package jobmonitoring
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	"ops-platform/backend/internal/models"
 )
+
+const idleWindowHistoryState = "idle"
+
+type IdleWindowStore interface {
+	FindIdleWindowRules(clusterID uint) ([]models.AlertRule, error)
+	FindIdleWindowEvidence(clusterID uint, jobIDs []string, cutoff time.Time, rule IdleWindowRule) ([]IdleWindowEvidence, error)
+}
+
+type IdleWindowHealthService struct {
+	store IdleWindowStore
+	now   func() time.Time
+}
+
+func NewIdleWindowHealthService(store IdleWindowStore) *IdleWindowHealthService {
+	return &IdleWindowHealthService{store: store, now: time.Now}
+}
 
 // IdleWindowRule describes the evidence window required to classify a running job as idle.
 type IdleWindowRule struct {
@@ -61,6 +78,116 @@ func IdleWindowJobIDs(items []Item) []string {
 		result = append(result, jobID)
 	}
 	return result
+}
+
+func (service *IdleWindowHealthService) Apply(clusterID uint, items []Item) error {
+	jobIDs := IdleWindowJobIDs(items)
+	if len(jobIDs) == 0 {
+		return nil
+	}
+	rules, err := service.store.FindIdleWindowRules(clusterID)
+	if err != nil || len(rules) == 0 {
+		return err
+	}
+	byJobID := map[string]IdleWindowEvidence{}
+	now := service.now()
+	for _, storedRule := range rules {
+		rule := IdleWindowRuleFromAlertRule(storedRule)
+		rows, queryErr := service.store.FindIdleWindowEvidence(clusterID, jobIDs, now.Add(-time.Duration(rule.WindowSeconds)*time.Second), rule)
+		if queryErr != nil {
+			continue
+		}
+		for _, row := range rows {
+			if _, exists := byJobID[row.JobID]; exists {
+				continue
+			}
+			row.Rule = rule
+			byJobID[row.JobID] = row
+		}
+	}
+	for index := range items {
+		if evidence, ok := byJobID[items[index].JobID]; ok {
+			ApplyIdleWindowHealth(&items[index], evidence)
+		}
+	}
+	return nil
+}
+
+func IdleWindowRuleFromAlertRule(rule models.AlertRule) IdleWindowRule {
+	windowSeconds := healthConfigInt(rule.Selector, "window_seconds", 3600)
+	if windowSeconds <= 0 {
+		windowSeconds = 3600
+	}
+	minSamples := healthConfigInt(rule.Selector, "min_samples", 6)
+	if minSamples <= 0 {
+		minSamples = 1
+	}
+	ratioThreshold := healthConfigFloat(rule.Selector, "idle_ratio_threshold", rule.Threshold)
+	if ratioThreshold <= 0 {
+		ratioThreshold = 0.8
+	}
+	if ratioThreshold > 1 {
+		ratioThreshold /= 100
+	}
+	minCoverageRatio := healthConfigFloat(rule.Selector, "min_coverage_ratio", 0.8)
+	if minCoverageRatio > 1 {
+		minCoverageRatio /= 100
+	}
+	if minCoverageRatio < 0 {
+		minCoverageRatio = 0
+	}
+	if minCoverageRatio > 1 {
+		minCoverageRatio = 1
+	}
+	return IdleWindowRule{
+		WindowSeconds:    windowSeconds,
+		MinSamples:       minSamples,
+		RatioThreshold:   ratioThreshold,
+		MinCoverageRatio: minCoverageRatio,
+		MinCoverageSecs:  float64(windowSeconds) * minCoverageRatio,
+	}
+}
+
+func healthConfigInt(config models.JSONB, key string, fallback int) int {
+	value, ok := config[key]
+	if !ok {
+		return fallback
+	}
+	switch typed := value.(type) {
+	case int:
+		return typed
+	case int64:
+		return int(typed)
+	case float64:
+		return int(typed)
+	case string:
+		parsed, err := strconv.Atoi(strings.TrimSpace(typed))
+		if err == nil {
+			return parsed
+		}
+	}
+	return fallback
+}
+
+func healthConfigFloat(config models.JSONB, key string, fallback float64) float64 {
+	value, ok := config[key]
+	if !ok {
+		return fallback
+	}
+	switch typed := value.(type) {
+	case float64:
+		return typed
+	case int:
+		return float64(typed)
+	case int64:
+		return float64(typed)
+	case string:
+		parsed, err := strconv.ParseFloat(strings.TrimSpace(typed), 64)
+		if err == nil {
+			return parsed
+		}
+	}
+	return fallback
 }
 
 func ApplyIdleWindowHealth(item *Item, evidence IdleWindowEvidence) {

@@ -1,6 +1,7 @@
 package jobmonitoring
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -8,6 +9,32 @@ import (
 
 	"ops-platform/backend/internal/models"
 )
+
+type fakeIdleWindowStore struct {
+	rules         []models.AlertRule
+	ruleErr       error
+	evidence      [][]IdleWindowEvidence
+	evidenceErrs  []error
+	cutoffs       []time.Time
+	observedRules []IdleWindowRule
+}
+
+func (store *fakeIdleWindowStore) FindIdleWindowRules(uint) ([]models.AlertRule, error) {
+	return store.rules, store.ruleErr
+}
+
+func (store *fakeIdleWindowStore) FindIdleWindowEvidence(_ uint, _ []string, cutoff time.Time, rule IdleWindowRule) ([]IdleWindowEvidence, error) {
+	index := len(store.cutoffs)
+	store.cutoffs = append(store.cutoffs, cutoff)
+	store.observedRules = append(store.observedRules, rule)
+	if index < len(store.evidenceErrs) && store.evidenceErrs[index] != nil {
+		return nil, store.evidenceErrs[index]
+	}
+	if index < len(store.evidence) {
+		return store.evidence[index], nil
+	}
+	return nil, nil
+}
 
 func TestIdleWindowJobIDsSelectsEligibleRunningJobs(t *testing.T) {
 	items := []Item{
@@ -55,4 +82,59 @@ func TestApplyIdleWindowHealthProjectsEvidence(t *testing.T) {
 
 func TestApplyIdleWindowHealthAcceptsNilItem(t *testing.T) {
 	ApplyIdleWindowHealth(nil, IdleWindowEvidence{})
+}
+
+func TestIdleWindowHealthServiceUsesFirstMatchingRule(t *testing.T) {
+	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
+	store := &fakeIdleWindowStore{
+		rules: []models.AlertRule{
+			{Selector: models.JSONB{"window_seconds": 1800, "min_samples": 3, "idle_ratio_threshold": 70}},
+			{Selector: models.JSONB{"window_seconds": 3600, "min_samples": 6, "idle_ratio_threshold": 80}},
+		},
+		evidence: [][]IdleWindowEvidence{
+			{{JobID: "42", Samples: 4, IdleSamples: 3, IdleRatio: 0.75}},
+			{{JobID: "42", Samples: 8, IdleSamples: 7, IdleRatio: 0.875}},
+		},
+	}
+	service := NewIdleWindowHealthService(store)
+	service.now = func() time.Time { return now }
+	items := []Item{{JobID: "42", State: "RUNNING", Health: "normal"}}
+
+	if err := service.Apply(7, items); err != nil {
+		t.Fatalf("Apply() error = %v", err)
+	}
+	if items[0].Values["job.idle_window_seconds"] != 1800 {
+		t.Fatalf("first matching rule did not win: %#v", items[0].Values)
+	}
+	if len(store.cutoffs) != 2 || !store.cutoffs[0].Equal(now.Add(-30*time.Minute)) || !store.cutoffs[1].Equal(now.Add(-time.Hour)) {
+		t.Fatalf("unexpected rule cutoffs: %#v", store.cutoffs)
+	}
+}
+
+func TestIdleWindowHealthServiceContinuesAfterRuleQueryError(t *testing.T) {
+	store := &fakeIdleWindowStore{
+		rules:        []models.AlertRule{{}, {}},
+		evidenceErrs: []error{errors.New("history unavailable")},
+		evidence:     [][]IdleWindowEvidence{nil, {{JobID: "42", Samples: 6, IdleSamples: 5, IdleRatio: 0.83}}},
+	}
+	items := []Item{{JobID: "42", State: "RUNNING"}}
+
+	if err := NewIdleWindowHealthService(store).Apply(7, items); err != nil {
+		t.Fatalf("Apply() error = %v", err)
+	}
+	if items[0].Health != "idle" {
+		t.Fatalf("later rule did not provide fallback evidence: %#v", items[0])
+	}
+}
+
+func TestIdleWindowRuleFromAlertRuleNormalizesPercentages(t *testing.T) {
+	rule := IdleWindowRuleFromAlertRule(models.AlertRule{Selector: models.JSONB{
+		"window_seconds":       "1800",
+		"min_samples":          float64(4),
+		"idle_ratio_threshold": 75,
+		"min_coverage_ratio":   50,
+	}})
+	if rule.WindowSeconds != 1800 || rule.MinSamples != 4 || rule.RatioThreshold != 0.75 || rule.MinCoverageRatio != 0.5 || rule.MinCoverageSecs != 900 {
+		t.Fatalf("normalized rule = %#v", rule)
+	}
 }

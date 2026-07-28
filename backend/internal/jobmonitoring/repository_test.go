@@ -27,6 +27,10 @@ func TestRepositoryEmptyLookupsDoNotRequireDatabase(t *testing.T) {
 	if err := repository.SaveBackfillSamples(nil, nil); err != nil {
 		t.Fatalf("SaveBackfillSamples(nil, nil) error = %v", err)
 	}
+	evidence, err := repository.FindIdleWindowEvidence(1, nil, time.Now(), IdleWindowRule{})
+	if err != nil || len(evidence) != 0 {
+		t.Fatalf("FindIdleWindowEvidence() = (%#v, %v)", evidence, err)
+	}
 }
 
 func TestNodeSampleKeySeparatesJobAndNode(t *testing.T) {
