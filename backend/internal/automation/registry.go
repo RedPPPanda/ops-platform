@@ -10,17 +10,29 @@ type ConfigField struct {
 	Description string   `json:"description,omitempty"`
 }
 
+type OutputField struct {
+	Path        string `json:"path"`
+	Label       string `json:"label"`
+	Type        string `json:"type"`
+	Example     any    `json:"example,omitempty"`
+	Description string `json:"description,omitempty"`
+	Sensitive   bool   `json:"sensitive,omitempty"`
+	Optional    bool   `json:"optional,omitempty"`
+}
+
 type NodeType struct {
-	Type        string        `json:"type"`
-	Title       string        `json:"title"`
-	Category    string        `json:"category"`
-	Description string        `json:"description"`
-	Inputs      []string      `json:"inputs"`
-	Outputs     []string      `json:"outputs"`
-	Routes      []string      `json:"routes"`
-	Config      []ConfigField `json:"config_schema"`
-	Trigger     bool          `json:"trigger"`
-	Waitable    bool          `json:"waitable"`
+	Type           string        `json:"type"`
+	Title          string        `json:"title"`
+	Category       string        `json:"category"`
+	Description    string        `json:"description"`
+	Inputs         []string      `json:"inputs"`
+	Outputs        []string      `json:"outputs"`
+	OutputSchema   []OutputField `json:"output_schema"`
+	Routes         []string      `json:"routes"`
+	Config         []ConfigField `json:"config_schema"`
+	Trigger        bool          `json:"trigger"`
+	Waitable       bool          `json:"waitable"`
+	DynamicOutputs bool          `json:"dynamic_outputs,omitempty"`
 }
 
 type Registry struct {
@@ -59,15 +71,38 @@ var builtinNodeTypeOrder = []string{
 
 func BuiltinRegistry() *Registry {
 	return NewRegistry([]NodeType{
-		{Type: "manual_trigger", Title: "手动触发", Category: "trigger", Description: "由管理员或测试请求启动流程。", Outputs: []string{"input", "actor"}, Routes: []string{"success", "failure"}, Trigger: true},
-		{Type: "job_health_trigger", Title: "作业健康触发", Category: "trigger", Description: "作业超额、持续空闲或健康状态变化时启动。", Outputs: []string{"job", "cluster", "health"}, Routes: []string{"success", "failure"}, Trigger: true, Config: []ConfigField{
+		{Type: "manual_trigger", Title: "手动触发", Category: "trigger", Description: "由管理员或测试请求启动流程。", Outputs: []string{"input"}, DynamicOutputs: true, Routes: []string{"success", "failure"}, Trigger: true},
+		{Type: "job_health_trigger", Title: "作业健康触发", Category: "trigger", Description: "作业超额、持续空闲或健康状态变化时启动。", Outputs: []string{"job_id", "cluster_id", "health"}, OutputSchema: []OutputField{
+			{Path: "job_id", Label: "作业 ID", Type: "string", Example: "192849", Description: "调度系统中的作业编号"},
+			{Path: "cluster_id", Label: "集群 ID", Type: "number", Example: 2},
+			{Path: "from_health", Label: "原健康状态", Type: "string", Example: "normal"},
+			{Path: "to_health", Label: "当前健康状态", Type: "string", Example: "idle"},
+			{Path: "reason", Label: "触发原因", Type: "string", Example: "持续低利用率"},
+			{Path: "message", Label: "事件说明", Type: "string", Example: "作业健康状态变化"},
+			{Path: "observed_at", Label: "发现时间", Type: "datetime", Example: "2026-07-29 10:30:00"},
+		}, Routes: []string{"success", "failure"}, Trigger: true, Config: []ConfigField{
 			{Key: "conditions", Title: "触发条件", Type: "multi_select", Required: true, Options: []string{"idle", "overrun", "unhealthy"}},
 		}},
-		{Type: "load_job_context", Title: "加载作业上下文", Category: "data", Description: "加载作业、用户和集群信息。", Inputs: []string{"job_id", "cluster_id"}, Outputs: []string{"job", "user", "cluster"}, Routes: []string{"success", "not_found", "failure"}, Config: []ConfigField{
+		{Type: "load_job_context", Title: "加载作业上下文", Category: "data", Description: "加载作业、用户和集群信息。", Inputs: []string{"job_id", "cluster_id"}, Outputs: []string{"job", "user", "cluster"}, OutputSchema: []OutputField{
+			{Path: "job.job_id", Label: "作业 ID", Type: "string", Example: "192849"},
+			{Path: "job.job_name", Label: "作业名称", Type: "string", Example: "vasp-chain"},
+			{Path: "job.state", Label: "作业状态", Type: "string", Example: "RUNNING"},
+			{Path: "job.health", Label: "健康状态", Type: "string", Example: "idle"},
+			{Path: "job.health_message", Label: "健康说明", Type: "string", Example: "最近 60 分钟持续低利用率"},
+			{Path: "job.partition", Label: "分区", Type: "string", Example: "compute"},
+			{Path: "job.elapsed_seconds", Label: "运行秒数", Type: "number", Example: 66900, Optional: true},
+			{Path: "user", Label: "所属用户", Type: "string", Example: "ops"},
+			{Path: "cluster.name", Label: "集群名称", Type: "string", Example: "瀚海25"},
+			{Path: "cluster.code", Label: "集群标识", Type: "string", Example: "hanhai25"},
+		}, Routes: []string{"success", "not_found", "failure"}, Config: []ConfigField{
 			{Key: "job_id", Title: "作业 ID", Type: "expression", Required: true},
 			{Key: "cluster_id", Title: "集群 ID", Type: "expression", Required: true},
 		}},
-		{Type: "resolve_user_email", Title: "获取用户邮箱", Category: "integration", Description: "从本地映射或受控 Connector 获取邮箱。", Inputs: []string{"username"}, Outputs: []string{"username", "email", "source"}, Routes: []string{"success", "not_found", "failure"}, Config: []ConfigField{
+		{Type: "resolve_user_email", Title: "获取用户邮箱", Category: "integration", Description: "从本地映射或受控 Connector 获取邮箱。", Inputs: []string{"username"}, Outputs: []string{"username", "email", "source"}, OutputSchema: []OutputField{
+			{Path: "username", Label: "用户名", Type: "string", Example: "ops"},
+			{Path: "email", Label: "邮箱地址", Type: "string", Example: "ops@example.com", Sensitive: true},
+			{Path: "source", Label: "邮箱来源", Type: "string", Example: "local_mapping"},
+		}, Routes: []string{"success", "not_found", "failure"}, Config: []ConfigField{
 			{Key: "source", Title: "邮箱来源", Type: "select", Required: true, Default: "local_mapping", Options: []string{"local_mapping", "connector"}},
 			{Key: "username", Title: "用户名", Type: "expression", Required: true},
 			{Key: "connector", Title: "Connector", Type: "connector"},
@@ -77,14 +112,20 @@ func BuiltinRegistry() *Registry {
 			{Key: "operation", Title: "操作", Type: "text", Required: true},
 			{Key: "timeout_seconds", Title: "超时秒数", Type: "number", Default: 10},
 		}},
-		{Type: "condition", Title: "条件判断", Category: "control", Description: "使用受控表达式选择 true 或 false 分支。", Inputs: []string{"context"}, Routes: []string{"true", "false", "failure"}, Config: []ConfigField{
+		{Type: "condition", Title: "条件判断", Category: "control", Description: "使用受控表达式选择 true 或 false 分支。", Inputs: []string{"context"}, Outputs: []string{"matched"}, OutputSchema: []OutputField{{Path: "matched", Label: "判断结果", Type: "boolean", Example: true}}, Routes: []string{"true", "false", "failure"}, Config: []ConfigField{
 			{Key: "expression", Title: "条件表达式", Type: "expression", Required: true},
 		}},
-		{Type: "render_template", Title: "渲染模板", Category: "transform", Description: "将上下文渲染为邮件或通知内容。", Inputs: []string{"context"}, Outputs: []string{"subject", "content"}, Routes: []string{"success", "failure"}, Config: []ConfigField{
+		{Type: "render_template", Title: "渲染模板", Category: "transform", Description: "将上下文渲染为邮件或通知内容。", Inputs: []string{"context"}, Outputs: []string{"subject", "content"}, OutputSchema: []OutputField{
+			{Path: "subject", Label: "通知标题", Type: "string", Example: "作业资源使用提醒"},
+			{Path: "content", Label: "通知正文", Type: "string", Example: "请及时检查作业资源使用情况"},
+		}, Routes: []string{"success", "failure"}, Config: []ConfigField{
 			{Key: "subject_template", Title: "标题模板", Type: "template", Required: true},
 			{Key: "content_template", Title: "内容模板", Type: "textarea", Required: true},
 		}},
-		{Type: "send_notification", Title: "发送通知", Category: "action", Description: "复用平台已有邮件、Webhook 或站内信通道。", Inputs: []string{"recipient", "subject", "content"}, Outputs: []string{"delivery_id", "status"}, Routes: []string{"success", "failure"}, Config: []ConfigField{
+		{Type: "send_notification", Title: "发送通知", Category: "action", Description: "复用平台已有邮件、Webhook 或站内信通道。", Inputs: []string{"recipient", "subject", "content"}, Outputs: []string{"delivery_id", "status"}, OutputSchema: []OutputField{
+			{Path: "delivery_id", Label: "投递记录 ID", Type: "number", Example: 3210},
+			{Path: "status", Label: "投递状态", Type: "string", Example: "success"},
+		}, Routes: []string{"success", "failure"}, Config: []ConfigField{
 			{Key: "channel_key", Title: "通知通道", Type: "notification_channel", Required: true},
 			{Key: "recipient", Title: "接收人", Type: "expression", Required: true},
 			{Key: "subject", Title: "通知标题", Type: "expression", Required: true},

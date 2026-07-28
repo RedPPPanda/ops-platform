@@ -9,6 +9,7 @@ import (
 )
 
 var identifierPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,127}$`)
+var templateReferencePattern = regexp.MustCompile(`\{\{\s*([A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)+)\s*\}\}`)
 
 func ValidateDefinition(definition Definition, registry *Registry) ValidationResult {
 	issues := []ValidationIssue{}
@@ -98,7 +99,67 @@ func ValidateDefinition(definition Definition, registry *Registry) ValidationRes
 	if len(visited) != len(nodes) {
 		add("edges", "cycle_or_unreachable_nodes", "workflow contains a cycle or unreachable nodes")
 	}
+	validateTemplateReferences(definition, nodes, registry, add)
 	return ValidationResult{Valid: len(issues) == 0, Issues: issues}
+}
+
+func validateTemplateReferences(definition Definition, nodes map[string]Node, registry *Registry, add func(string, string, string)) {
+	parents := map[string][]string{}
+	for _, edge := range definition.Edges {
+		parents[edge.To] = append(parents[edge.To], edge.From)
+	}
+	for nodeIndex, node := range definition.Nodes {
+		ancestors := ancestorNodeIDs(node.ID, parents)
+		for key, raw := range node.Config {
+			text, ok := raw.(string)
+			if !ok {
+				continue
+			}
+			for _, match := range templateReferencePattern.FindAllStringSubmatch(text, -1) {
+				path := match[1]
+				parts := strings.SplitN(path, ".", 2)
+				source, exists := nodes[parts[0]]
+				issuePath := fmt.Sprintf("nodes[%d].config.%s", nodeIndex, key)
+				if !exists {
+					add(issuePath, "unknown_context_node", "referenced node does not exist: "+parts[0])
+					continue
+				}
+				if _, upstream := ancestors[source.ID]; !upstream {
+					add(issuePath, "context_node_not_upstream", "referenced node is not upstream: "+source.ID)
+					continue
+				}
+				nodeType, found := registry.Find(source.Type)
+				if found && !nodeType.DynamicOutputs && !nodeTypeHasOutput(nodeType, parts[1]) {
+					add(issuePath, "unknown_context_field", "referenced field is not declared by node: "+path)
+				}
+			}
+		}
+	}
+}
+
+func ancestorNodeIDs(nodeID string, parents map[string][]string) map[string]struct{} {
+	result := map[string]struct{}{}
+	queue := append([]string(nil), parents[nodeID]...)
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		if _, exists := result[current]; exists {
+			continue
+		}
+		result[current] = struct{}{}
+		queue = append(queue, parents[current]...)
+	}
+	return result
+}
+
+func nodeTypeHasOutput(nodeType NodeType, path string) bool {
+	for _, field := range nodeType.OutputSchema {
+		if field.Path == path {
+			return true
+		}
+	}
+	topLevel := strings.SplitN(path, ".", 2)[0]
+	return contains(nodeType.Outputs, topLevel)
 }
 
 func configValueMissing(config models.JSONB, key string) bool {

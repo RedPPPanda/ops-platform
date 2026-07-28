@@ -116,9 +116,28 @@
                 <el-select v-else-if="field.type === 'notification_channel'" v-model="selectedNode.config[field.key]" filterable class="full-width">
                   <el-option v-for="channel in channels" :key="channel.key" :label="`${channel.name}（${channel.key}）`" :value="channel.key" />
                 </el-select>
-                <el-input v-else v-model="textConfig[field.key]" :type="field.type === 'textarea' ? 'textarea' : 'text'" :rows="field.type === 'textarea' ? 6 : undefined" @input="syncTextConfig(field.key)" />
+                <el-input v-else v-model="textConfig[field.key]" :type="field.type === 'textarea' ? 'textarea' : 'text'" :rows="field.type === 'textarea' ? 6 : undefined" @focus="activeConfigKey = field.key" @input="syncTextConfig(field.key)" />
                 <small v-if="field.description" class="field-help">{{ field.description }}</small>
               </el-form-item>
+              <section v-if="availableFields.length" class="available-fields">
+                <div class="available-fields-title">
+                  <strong>可插入字段</strong>
+                  <span>点击后插入当前输入框</span>
+                </div>
+                <div v-for="group in availableFieldGroups" :key="group.nodeId" class="field-group">
+                  <div class="field-group-name">{{ group.nodeName }}</div>
+                  <el-tooltip v-for="field in group.fields" :key="field.token" placement="top" :content="fieldHelp(field)">
+                    <el-button size="small" plain class="field-chip" @click="insertAvailableField(field.token)">
+                      {{ field.label }}<span v-if="field.sensitive"> · 敏感</span>
+                    </el-button>
+                  </el-tooltip>
+                </div>
+              </section>
+              <section v-if="selectedNode.type === 'render_template'" class="template-preview">
+                <strong>示例预览</strong>
+                <div class="preview-subject">{{ templatePreview.subject || '尚未填写标题' }}</div>
+                <pre>{{ templatePreview.content || '尚未填写正文' }}</pre>
+              </section>
               <div v-if="!selectedNodeType?.trigger && selectedNode.type !== 'end'" class="retry-grid">
                 <el-form-item label="最大尝试次数"><el-input-number v-model="selectedNode.retry!.max_attempts" :min="1" :max="20" /></el-form-item>
                 <el-form-item label="退避秒数"><el-input-number v-model="selectedNode.retry!.backoff_seconds" :min="0" /></el-form-item>
@@ -209,6 +228,7 @@ import type {
   AutomationEdge,
   AutomationNode,
   AutomationNodeType,
+  AutomationOutputField,
   AutomationRun,
   AutomationStepRun,
   AutomationValidation,
@@ -237,6 +257,7 @@ const runDetail = ref<{ run: AutomationRun; steps: AutomationStepRun[] } | null>
 const definition = reactive<AutomationDefinition>({ schema_version: 1, nodes: [], edges: [] })
 const textConfig = reactive<Record<string, string>>({})
 const numberConfig = reactive<Record<string, number>>({})
+const activeConfigKey = ref('')
 const createForm = reactive({ key: '', name: '', category: 'notification', description: '' })
 const workflowKeyPattern = /^[A-Za-z][A-Za-z0-9_-]{0,127}$/
 const workflowKeyError = computed(() => {
@@ -249,6 +270,35 @@ const filteredWorkflows = computed(() => {
   return query ? workflows.value.filter((item) => `${item.name} ${item.key} ${item.category}`.toLowerCase().includes(query)) : workflows.value
 })
 const selectedNodeType = computed(() => selectedNode.value ? nodeType(selectedNode.value.type) : undefined)
+interface AvailableField extends AutomationOutputField { token: string; nodeId: string; nodeName: string }
+const availableFields = computed<AvailableField[]>(() => {
+  if (!selectedNode.value) return []
+  const upstream = upstreamNodeIDs(selectedNode.value.id)
+  const result: AvailableField[] = []
+  for (const node of definition.nodes) {
+    if (!upstream.has(node.id)) continue
+    for (const field of nodeType(node.type)?.output_schema || []) {
+      result.push({ ...field, token: `{{ ${node.id}.${field.path} }}`, nodeId: node.id, nodeName: node.name })
+    }
+  }
+  return result
+})
+const availableFieldGroups = computed(() => {
+  const groups: Array<{ nodeId: string; nodeName: string; fields: AvailableField[] }> = []
+  for (const field of availableFields.value) {
+    let group = groups.find((item) => item.nodeId === field.nodeId)
+    if (!group) {
+      group = { nodeId: field.nodeId, nodeName: field.nodeName, fields: [] }
+      groups.push(group)
+    }
+    group.fields.push(field)
+  }
+  return groups
+})
+const templatePreview = computed(() => ({
+  subject: renderExample(String(selectedNode.value?.config.subject_template || '')),
+  content: renderExample(String(selectedNode.value?.config.content_template || '')),
+}))
 
 async function loadWorkflows() {
   loading.value = true
@@ -345,10 +395,42 @@ function selectNode(node: AutomationNode) {
     if (field.type === 'number') numberConfig[field.key] = Number(node.config[field.key] || 0)
     else if (!['select', 'multi_select', 'notification_channel'].includes(field.type)) textConfig[field.key] = String(node.config[field.key] ?? '')
   }
+  activeConfigKey.value = (nodeType(node.type)?.config_schema || []).find((field) => ['expression', 'template', 'textarea', 'text'].includes(field.type))?.key || ''
 }
 
 function syncTextConfig(key: string) { if (selectedNode.value) selectedNode.value.config[key] = textConfig[key] }
 function syncNumberConfig(key: string) { if (selectedNode.value) selectedNode.value.config[key] = numberConfig[key] }
+
+function upstreamNodeIDs(nodeId: string) {
+  const result = new Set<string>()
+  const queue = definition.edges.filter((edge) => edge.to === nodeId).map((edge) => edge.from)
+  while (queue.length) {
+    const current = queue.shift()!
+    if (result.has(current)) continue
+    result.add(current)
+    queue.push(...definition.edges.filter((edge) => edge.to === current).map((edge) => edge.from))
+  }
+  return result
+}
+
+function insertAvailableField(token: string) {
+  if (!selectedNode.value || !activeConfigKey.value) return ElMessage.warning('请先点击要填写的标题、正文或表达式输入框')
+  const current = String(selectedNode.value.config[activeConfigKey.value] || '')
+  const separator = current && !current.endsWith(' ') && !current.endsWith('\n') ? ' ' : ''
+  const next = `${current}${separator}${token}`
+  selectedNode.value.config[activeConfigKey.value] = next
+  textConfig[activeConfigKey.value] = next
+}
+
+function fieldHelp(field: AvailableField) {
+  const parts = [field.description, `字段：${field.token}`, field.example !== undefined ? `示例：${String(field.example)}` : '', field.optional ? '可能为空' : '']
+  return parts.filter(Boolean).join('；')
+}
+
+function renderExample(source: string) {
+  const examples = new Map(availableFields.value.map((field) => [field.token.replace(/\s/g, ''), field.sensitive ? 'o***@example.com' : String(field.example ?? `[${field.label}]`)]))
+  return source.replace(/\{\{\s*([A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*)+)\s*\}\}/g, (_match, path) => examples.get(`{{${path}}}`) || `[未知字段：${path}]`)
+}
 
 function removeSelectedNode() {
   if (!selectedNode.value) return
@@ -483,6 +565,15 @@ onMounted(loadWorkflows)
 .property-title { display: flex; justify-content: space-between; align-items: center; }
 .full-width { width: 100%; }
 .field-help { color: var(--el-text-color-secondary); }
+.available-fields, .template-preview { margin: 10px 0 16px; padding: 10px; border: 1px solid var(--el-border-color); border-radius: 7px; background: var(--el-bg-color); }
+.available-fields-title { display: flex; justify-content: space-between; margin-bottom: 8px; }
+.available-fields-title span, .field-group-name { color: var(--el-text-color-secondary); font-size: 12px; }
+.field-group { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.field-group-name { width: 100%; }
+.field-chip { margin: 0; }
+.template-preview { display: grid; gap: 8px; }
+.preview-subject { padding: 8px; border-radius: 5px; background: var(--el-fill-color-light); font-weight: 600; }
+.template-preview pre { margin: 0; padding: 8px; max-height: 180px; overflow: auto; white-space: pre-wrap; background: var(--el-fill-color-light); border-radius: 5px; font-family: inherit; }
 .retry-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .edge-editor { margin-top: 14px; }
 .edge-header { margin-bottom: 8px; }

@@ -17,10 +17,22 @@ export interface AutomationNodeType {
   description: string
   inputs: string[]
   outputs: string[]
+  output_schema: AutomationOutputField[]
   routes: string[]
   config_schema: AutomationConfigField[]
   trigger: boolean
   waitable: boolean
+  dynamic_outputs?: boolean
+}
+
+export interface AutomationOutputField {
+  path: string
+  label: string
+  type: string
+  example?: unknown
+  description?: string
+  sensitive?: boolean
+  optional?: boolean
 }
 
 export interface AutomationNode {

@@ -68,3 +68,22 @@ func TestBuiltinRegistryExposesSchemasForFrontend(t *testing.T) {
 		t.Fatalf("resolve_user_email metadata is incomplete: %#v", resolveEmail)
 	}
 }
+
+func TestValidateDefinitionRejectsUnknownOrDownstreamContextFields(t *testing.T) {
+	definition := Definition{SchemaVersion: 1, Nodes: []Node{
+		{ID: "trigger", Type: "job_health_trigger", Config: models.JSONB{"conditions": []any{"idle"}}},
+		{ID: "message", Type: "render_template", Config: models.JSONB{"subject_template": "{{ trigger.missing }}", "content_template": "{{ done.status }}"}},
+		{ID: "done", Type: "end", Config: models.JSONB{"status": "succeeded"}},
+	}, Edges: []Edge{{ID: "e1", From: "trigger", To: "message", Route: "success"}, {ID: "e2", From: "message", To: "done", Route: "success"}}}
+	result := ValidateDefinition(definition, BuiltinRegistry())
+	if result.Valid {
+		t.Fatalf("expected invalid context references")
+	}
+	codes := map[string]bool{}
+	for _, issue := range result.Issues {
+		codes[issue.Code] = true
+	}
+	if !codes["unknown_context_field"] || !codes["context_node_not_upstream"] {
+		t.Fatalf("unexpected validation issues: %#v", result.Issues)
+	}
+}
