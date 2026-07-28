@@ -70,6 +70,24 @@ func TestUniqueJobNodeStringsFiltersBlankSentinels(t *testing.T) {
 	}
 }
 
+func TestNormalizeJobNodeCandidatesPreservesLowercaseMatchCandidate(t *testing.T) {
+	candidates := normalizeJobNodeCandidates("NODE-1.EXAMPLE:9100", []string{"trim_instance_port", "short_hostname", "lowercase"})
+	wanted := map[string]bool{
+		"NODE-1.EXAMPLE:9100": true,
+		"NODE-1.EXAMPLE":      true,
+		"NODE-1":              true,
+		"node-1.example:9100": true,
+		"node-1.example":      true,
+		"node-1":              true,
+	}
+	for _, candidate := range candidates {
+		delete(wanted, candidate)
+	}
+	if len(wanted) != 0 {
+		t.Fatalf("missing normalized candidates: %#v (all=%#v)", wanted, candidates)
+	}
+}
+
 func TestClearJobReasonIfItIsNodeList(t *testing.T) {
 	config := jobMetricConfig{View: JobMonitoringViewConfig{NodeRelation: JobMonitoringNodeRelationConfig{Normalizers: []string{"trim_instance_port", "short_hostname", "lowercase"}}}}
 	item := JobMonitoringItem{State: "running", Reason: "gnode12:9108", Nodes: []string{"gnode12"}}

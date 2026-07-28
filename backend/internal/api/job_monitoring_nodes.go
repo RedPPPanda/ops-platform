@@ -398,7 +398,20 @@ func normalizeJobNodeCandidates(value string, normalizers []string) []string {
 	for _, candidate := range append([]string{}, candidates...) {
 		candidates = append(candidates, strings.ToLower(strings.TrimSpace(candidate)))
 	}
-	return uniqueJobNodeStrings(candidates)
+	seen := map[string]struct{}{}
+	result := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
+		candidate = strings.TrimSpace(candidate)
+		if candidate == "" {
+			continue
+		}
+		if _, exists := seen[candidate]; exists {
+			continue
+		}
+		seen[candidate] = struct{}{}
+		result = append(result, candidate)
+	}
+	return result
 }
 
 func splitNodeNames(raw string) []string {
