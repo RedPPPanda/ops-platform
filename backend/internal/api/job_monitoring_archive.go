@@ -2,16 +2,12 @@ package api
 
 import (
 	"fmt"
-	"reflect"
 	"strings"
 	"time"
 
 	"ops-platform/backend/internal/database"
 	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
-
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 type jobArchiveClusterResult struct {
@@ -139,46 +135,26 @@ func archiveJobMonitoringItems(repository *jobmonitoring.Repository, cluster mod
 		}
 	}
 
-	err := database.DB.Transaction(func(tx *gorm.DB) error {
-		if archiveCurrent && len(currents) > 0 {
-			if err := upsertJobCurrents(tx, currents); err != nil {
-				return err
-			}
+	for index := range histories {
+		prepared, err := prepareJobHistory(histories[index])
+		if err != nil {
+			return result, err
 		}
-		if len(events) > 0 {
-			if err := tx.CreateInBatches(&events, 500).Error; err != nil {
-				return err
-			}
-		}
-		if len(histories) > 0 {
-			for _, history := range histories {
-				if err := upsertJobHistoryWithDB(tx, history); err != nil {
-					return err
-				}
-			}
-		}
-		if len(samples) > 0 {
-			if err := tx.CreateInBatches(&samples, 1000).Error; err != nil {
-				return err
-			}
-		}
-		if len(nodeSamples) > 0 {
-			if err := tx.CreateInBatches(&nodeSamples, 1000).Error; err != nil {
-				return err
-			}
-		}
-		if archiveCurrent {
-			query := tx.Model(&models.JobCurrent{}).Where("cluster_id = ? AND active = ?", cluster.ID, true)
-			if len(seen) > 0 {
-				query = query.Where("job_id NOT IN ?", seen)
-			}
-			query = query.Where("NOT (values->>'backfill.source' = ? AND last_seen_at >= ?)", "prometheus_missing_current", now.Add(-10*time.Minute))
-			if err := query.Updates(map[string]any{"active": false, "updated_at": now}).Error; err != nil {
-				return err
-			}
-		}
+		histories[index] = prepared
+	}
+	err := repository.SaveArchiveBatch(jobmonitoring.ArchiveBatch{
+		ClusterID:      cluster.ID,
+		SeenJobIDs:     seen,
+		ObservedAt:     now,
+		ArchiveCurrent: archiveCurrent,
+		Currents:       currents,
+		Events:         events,
+		Histories:      histories,
+		Samples:        samples,
+		NodeSamples:    nodeSamples,
+	}, func(transaction *jobmonitoring.Repository) error {
 		if archiveHistory {
-			missingHistories, err := archiveMissingJobHistoriesWithDB(tx, cluster.ID, seen, policyConfig, now)
+			missingHistories, err := archiveMissingJobHistoriesWithRepository(transaction, cluster.ID, seen, policyConfig, now)
 			if err != nil {
 				return err
 			}
@@ -190,46 +166,6 @@ func archiveJobMonitoringItems(repository *jobmonitoring.Repository, cluster mod
 		return result, err
 	}
 	return result, nil
-}
-
-func upsertJobCurrents(db *gorm.DB, items []models.JobCurrent) error {
-	return db.Clauses(clause.OnConflict{
-		Columns: []clause.Column{
-			{Name: "cluster_id"},
-			{Name: "job_id"},
-		},
-		DoUpdates: clause.AssignmentColumns([]string{
-			"user",
-			"job_name",
-			"state",
-			"reason",
-			"partition",
-			"health",
-			"health_message",
-			"cpu",
-			"allocated_cpu",
-			"memory",
-			"allocated_memory",
-			"read_bps",
-			"write_bps",
-			"processes",
-			"allocated_gpu",
-			"gpu_memory",
-			"gpu_processes",
-			"gpu_usage_percent",
-			"submit_time",
-			"start_time",
-			"elapsed_seconds",
-			"queue_seconds",
-			"values",
-			"first_observed_at",
-			"last_observed_at",
-			"last_seen_at",
-			"active",
-			"terminal",
-			"updated_at",
-		}),
-	}).CreateInBatches(&items, 500).Error
 }
 
 func shouldSkipPostTerminalJobArchive(existing models.JobCurrent, isNew bool, item JobMonitoringItem) bool {
@@ -507,56 +443,19 @@ func jsonString(values models.JSONB, keys ...string) string {
 }
 
 func upsertJobHistory(history models.JobHistory) error {
-	return upsertJobHistoryWithDB(database.DB, history)
+	prepared, err := prepareJobHistory(history)
+	if err != nil {
+		return err
+	}
+	return jobmonitoring.NewRepository(database.DB).UpsertHistory(prepared)
 }
 
-func upsertJobHistoryWithDB(db *gorm.DB, history models.JobHistory) error {
+func prepareJobHistory(history models.JobHistory) (models.JobHistory, error) {
 	if !terminalJobState(history.FinalState) {
-		return fmt.Errorf("refuse to archive non-terminal job %s with state %q", history.JobID, history.FinalState)
+		return models.JobHistory{}, fmt.Errorf("refuse to archive non-terminal job %s with state %q", history.JobID, history.FinalState)
 	}
 	history = normalizeJobHistoryTimes(history)
-	var existing models.JobHistory
-	existingQuery := db.Where("cluster_id = ? AND job_id = ?", history.ClusterID, history.JobID).Limit(1).Find(&existing)
-	if existingQuery.Error != nil {
-		return existingQuery.Error
-	}
-	if existingQuery.RowsAffected == 0 {
-		return db.Create(&history).Error
-	}
-	history.ID = existing.ID
-	history.CreatedAt = existing.CreatedAt
-	if existing.FirstObservedAt.Before(history.FirstObservedAt) {
-		history.FirstObservedAt = existing.FirstObservedAt
-	}
-	if jobHistoryEquivalent(existing, history) {
-		return nil
-	}
-	return db.Save(&history).Error
-}
-
-func jobHistoryEquivalent(left models.JobHistory, right models.JobHistory) bool {
-	return left.ClusterID == right.ClusterID &&
-		left.JobID == right.JobID &&
-		left.User == right.User &&
-		left.JobName == right.JobName &&
-		left.FinalState == right.FinalState &&
-		left.Reason == right.Reason &&
-		left.Partition == right.Partition &&
-		left.Health == right.Health &&
-		sameOptionalTime(left.SubmitTime, right.SubmitTime) &&
-		sameOptionalTime(left.StartTime, right.StartTime) &&
-		left.EndObservedAt.Equal(right.EndObservedAt) &&
-		left.FirstObservedAt.Equal(right.FirstObservedAt) &&
-		left.LastSeenAt.Equal(right.LastSeenAt) &&
-		reflect.DeepEqual(left.Labels, right.Labels) &&
-		reflect.DeepEqual(left.Values, right.Values)
-}
-
-func sameOptionalTime(left *time.Time, right *time.Time) bool {
-	if left == nil || right == nil {
-		return left == nil && right == nil
-	}
-	return left.Equal(*right)
+	return history, nil
 }
 
 func normalizeJobHistoryTimes(history models.JobHistory) models.JobHistory {
@@ -616,10 +515,10 @@ func earliestArchiveTime(current time.Time, values ...*time.Time) time.Time {
 }
 
 func archiveMissingJobHistories(clusterID uint, seen []string, policyConfig models.JSONB, now time.Time) (int, error) {
-	return archiveMissingJobHistoriesWithDB(database.DB, clusterID, seen, policyConfig, now)
+	return archiveMissingJobHistoriesWithRepository(jobmonitoring.NewRepository(database.DB), clusterID, seen, policyConfig, now)
 }
 
-func archiveMissingJobHistoriesWithDB(db *gorm.DB, clusterID uint, seen []string, policyConfig models.JSONB, now time.Time) (int, error) {
+func archiveMissingJobHistoriesWithRepository(repository *jobmonitoring.Repository, clusterID uint, seen []string, policyConfig models.JSONB, now time.Time) (int, error) {
 	if !configBool(policyConfig, "archive_missing_as_history", true) {
 		return 0, nil
 	}
@@ -628,14 +527,8 @@ func archiveMissingJobHistoriesWithDB(db *gorm.DB, clusterID uint, seen []string
 		graceSeconds = 0
 	}
 	cutoff := now.Add(-time.Duration(graceSeconds) * time.Second)
-	query := db.
-		Where("cluster_id = ? AND terminal = ? AND last_seen_at <= ?", clusterID, false, cutoff).
-		Where("(active = ? OR active = ?)", false, true)
-	if len(seen) > 0 {
-		query = query.Where("job_id NOT IN ?", seen)
-	}
-	var rows []models.JobCurrent
-	if err := query.Find(&rows).Error; err != nil {
+	rows, err := repository.FindMissingCurrents(clusterID, seen, cutoff)
+	if err != nil {
 		return 0, err
 	}
 	count := 0
@@ -643,18 +536,14 @@ func archiveMissingJobHistoriesWithDB(db *gorm.DB, clusterID uint, seen []string
 		history := jobHistoryFromCurrent(row)
 		history.FinalState = missingJobFinalState(row, policyConfig)
 		history.Reason = missingJobReason(row)
-		if err := upsertJobHistoryWithDB(db, history); err != nil {
+		prepared, err := prepareJobHistory(history)
+		if err != nil {
 			return count, err
 		}
-		if err := db.Model(&models.JobCurrent{}).
-			Where("id = ?", row.ID).
-			Updates(map[string]any{
-				"active":     false,
-				"terminal":   true,
-				"state":      history.FinalState,
-				"reason":     history.Reason,
-				"updated_at": now,
-			}).Error; err != nil {
+		if err := repository.UpsertHistory(prepared); err != nil {
+			return count, err
+		}
+		if err := repository.MarkCurrentTerminal(row.ID, history.FinalState, history.Reason, now); err != nil {
 			return count, err
 		}
 		count++

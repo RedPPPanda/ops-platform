@@ -1,6 +1,11 @@
 package jobmonitoring
 
-import "testing"
+import (
+	"testing"
+	"time"
+
+	"ops-platform/backend/internal/models"
+)
 
 func TestRepositoryEmptyLookupsDoNotRequireDatabase(t *testing.T) {
 	repository := NewRepository(nil)
@@ -21,5 +26,25 @@ func TestRepositoryEmptyLookupsDoNotRequireDatabase(t *testing.T) {
 func TestNodeSampleKeySeparatesJobAndNode(t *testing.T) {
 	if NodeSampleKey("12", "node-3") == NodeSampleKey("1", "2node-3") {
 		t.Fatal("expected composite sample keys to remain distinct")
+	}
+}
+
+func TestHistoriesEqualComparesPersistedBusinessFields(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	base := models.JobHistory{
+		ClusterID: 1, JobID: "42", User: "alice", FinalState: "COMPLETED",
+		EndObservedAt: now, FirstObservedAt: now.Add(-time.Hour), LastSeenAt: now,
+		Labels: models.JSONB{"partition": "compute"}, Values: models.JSONB{"cpu": 80.0},
+	}
+	same := base
+	same.ID = 99
+	same.CreatedAt = now.Add(time.Minute)
+	if !historiesEqual(base, same) {
+		t.Fatal("database identity fields should not force a history update")
+	}
+	changed := base
+	changed.Values = models.JSONB{"cpu": 81.0}
+	if historiesEqual(base, changed) {
+		t.Fatal("changed archived values must force a history update")
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
 )
 
@@ -233,7 +234,7 @@ LIMIT ?`, cluster.ID, cutoff, notAfter, cluster.ID, cluster.ID, limit).Scan(&can
 	if len(currents) == 0 {
 		return result, nil
 	}
-	if err := upsertJobCurrents(database.DB, currents); err != nil {
+	if err := jobmonitoring.NewRepository(database.DB).UpsertCurrents(currents); err != nil {
 		return jobHistoryBackfillResult{}, err
 	}
 	result.Jobs = len(currents)
