@@ -2,10 +2,7 @@ package api
 
 import (
 	"context"
-	"net/http"
 	"time"
-
-	"github.com/gin-gonic/gin"
 
 	"ops-platform/backend/internal/database"
 	"ops-platform/backend/internal/jobmonitoring"
@@ -64,10 +61,8 @@ func (backend jobMonitoringBackend) ArchiveCluster(ctx context.Context, cluster 
 	policy := configObjectFromJSONB(taskConfig, "policy")
 	jobConfig := parseJobMetricConfig(dsConfig, templateConfig)
 	response := JobMonitoringResponse{Records: []JobMonitoringRecord{}, TopResults: map[string][]JobMonitoringRecord{}, SummaryValues: models.JSONB{}}
-	request := (&http.Request{}).WithContext(ctx)
-	ginCtx := &gin.Context{Request: request}
 	startedAt := time.Now()
-	if err := fillJobMonitoringResponse(ginCtx, dataSource, cluster, jobConfig, "", "", "", "", configuredJobMonitoringDefaultSort(jobConfig), "desc", 1, maxJobs, &response); err != nil {
+	if err := fillJobMonitoringResponse(ctx, backend.prometheus, dataSource, cluster, jobConfig, "", "", "", "", configuredJobMonitoringDefaultSort(jobConfig), "desc", 1, maxJobs, &response); err != nil {
 		return result, err
 	}
 	result.QueryDurationMS = time.Since(startedAt).Milliseconds()

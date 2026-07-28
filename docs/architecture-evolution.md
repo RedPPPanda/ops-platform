@@ -202,6 +202,7 @@ cmd/server
 - backfill 的历史候选、缺失实时作业、活动作业采样缺口查询及采样批量写入已统一进入 Repository。
 - accounting 的 current/history 读取及 history/current/event 写入已进入 Repository，并按单条作业记录原子提交。
 - backfill 与 accounting 已通过注入的 `jobmonitoring.PrometheusClient` 执行即时和范围查询，不再直接依赖 HTTP API 包查询函数。
+- 主作业监控已分离查询计划构造与执行，归档任务使用注入客户端且不再伪造 Gin HTTP 上下文。
 - API 包暂时作为单集群查询、Prometheus 和 GORM 持久化适配器；下一步按查询计划和 Repository 继续下沉。
 
 ### 阶段 4：其余业务域与前端

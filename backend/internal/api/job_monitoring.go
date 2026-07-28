@@ -1,11 +1,13 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
 	"ops-platform/backend/internal/cache"
 	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
 
 	"github.com/gin-gonic/gin"
@@ -87,7 +89,7 @@ func GetJobMonitoring(c *gin.Context) {
 		return
 	}
 
-	if err := fillJobMonitoringResponse(c, dataSource, cluster, jobConfig, req.JobID, req.User, req.Node, req.State, req.SortBy, req.SortOrder, req.Page, req.PageSize, &response); err != nil {
+	if err := fillJobMonitoringResponse(c.Request.Context(), jobMonitoringPrometheusClient{}, dataSource, cluster, jobConfig, req.JobID, req.User, req.Node, req.State, req.SortBy, req.SortOrder, req.Page, req.PageSize, &response); err != nil {
 		response.Message = err.Error()
 		c.JSON(http.StatusOK, response)
 		return
@@ -252,25 +254,17 @@ func jobArchiveNodeFilterMatches(nodes []string, filter string) bool {
 	return false
 }
 
-func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, cluster models.Cluster, config jobMetricConfig, jobID string, user string, node string, state string, sortBy string, sortOrder string, page int, pageSize int, response *JobMonitoringResponse) error {
+func fillJobMonitoringResponse(ctx context.Context, prometheus jobmonitoring.PrometheusClient, dataSource models.DataSource, cluster models.Cluster, config jobMetricConfig, jobID string, user string, node string, state string, sortBy string, sortOrder string, page int, pageSize int, response *JobMonitoringResponse) error {
 	groups := map[string]*jobAggregation{}
-	deviceSnapshots := queryDeviceSnapshots(c, dataSource, cluster.Code, node, config)
+	deviceSnapshots := queryDeviceSnapshots(ctx, prometheus, dataSource, cluster.Code, node, config)
 
-	for _, item := range config.Queries {
-		if !item.Enabled || strings.TrimSpace(item.Kind) == "" || strings.TrimSpace(item.Query) == "" {
-			continue
-		}
-		query := renderJobMonitoringQuery(item.Query, cluster.Code, config, user, node)
-		result, err := queryPrometheus(c.Request.Context(), dataSource, query)
+	for _, item := range buildJobMonitoringQueryPlan(config, cluster.Code, user, node) {
+		result, err := prometheus.Query(ctx, dataSource, item.Query)
 		if err != nil {
 			return err
 		}
-		rule := config.AggregationRules[item.VariableKey]
-		if len(rule.Actions) == 0 {
-			rule = config.AggregationRules[item.Kind]
-		}
 		for _, sample := range result.Data.Result {
-			applyJobMetricSample(groups, config, item.Kind, sample, deviceSnapshots, rule)
+			applyJobMetricSample(groups, config, item.Kind, sample, deviceSnapshots, item.Rule)
 			if observedAt := prometheusSampleTimestamp(sample); observedAt != nil {
 				if response.ObservedAt == nil || observedAt.After(*response.ObservedAt) {
 					response.ObservedAt = observedAt
