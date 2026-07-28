@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 
+	"ops-platform/backend/internal/api"
 	"ops-platform/backend/internal/app"
 	"ops-platform/backend/internal/config"
 	"ops-platform/backend/internal/jobs"
@@ -21,6 +22,7 @@ func main() {
 		log.Fatalf("initialize application dependencies failed: %v", err)
 	}
 
+	jobs.ConfigureJobMonitoringRunner(api.NewJobMonitoringRunner())
 	go jobs.StartScheduler(context.Background())
 
 	r := router.SetupRouter(dependencies)

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
 
 	"github.com/gin-gonic/gin"
@@ -16,29 +17,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-type JobMonitoringArchiveResult struct {
-	Clusters              int
-	Jobs                  int
-	Events                int
-	Histories             int
-	Samples               int
-	NodeSamples           int
-	SkippedSamples        int
-	SkippedNodeSamples    int
-	BackfilledJobs        int
-	BackfilledSamples     int
-	BackfilledNodeSamples int
-	BackfillErrors        int
-	MissingCurrentJobs    int
-	MissingCurrentSkipped int
-	MissingCurrentErrors  int
-	Cleaned               int64
-	Skipped               int
-	QueryDurationMS       int64
-	ArchiveDurationMS     int64
-	AccountingDurationMS  int64
-	CleanupDurationMS     int64
-}
+type JobMonitoringArchiveResult = jobmonitoring.ArchiveResult
 
 func ArchiveJobMonitoring(ctx context.Context, taskConfig models.JSONB) (JobMonitoringArchiveResult, error) {
 	sourceConfig := configObjectFromJSONB(taskConfig, "source")
@@ -961,41 +940,8 @@ func missingJobReason(row models.JobCurrent) string {
 }
 
 func cleanupJobArchive(policyConfig models.JSONB) (int64, error) {
-	if !configBool(policyConfig, "cleanup_expired", true) {
-		return 0, nil
-	}
-	retention := configInt(policyConfig, "retention_seconds", 604800)
-	if retention <= 0 {
-		retention = 604800
-	}
-	cutoff := time.Now().Add(-time.Duration(retention) * time.Second)
-	sampleRetention := configInt(policyConfig, "sample_retention_seconds", retention)
-	if sampleRetention <= 0 {
-		sampleRetention = retention
-	}
-	sampleCutoff := time.Now().Add(-time.Duration(sampleRetention) * time.Second)
-	nodeSampleRetention := configInt(policyConfig, "node_sample_retention_seconds", sampleRetention)
-	if nodeSampleRetention <= 0 {
-		nodeSampleRetention = sampleRetention
-	}
-	nodeSampleCutoff := time.Now().Add(-time.Duration(nodeSampleRetention) * time.Second)
-	var cleaned int64
-	for _, item := range []struct {
-		name  string
-		query *gorm.DB
-	}{
-		{"job_events", database.DB.Where("observed_at < ?", cutoff).Delete(&models.JobEvent{})},
-		{"job_history", database.DB.Where("last_seen_at < ?", cutoff).Delete(&models.JobHistory{})},
-		{"job_current", database.DB.Where("active = ? AND last_seen_at < ?", false, cutoff).Delete(&models.JobCurrent{})},
-		{"job_history_samples", database.DB.Where("observed_at < ?", sampleCutoff).Delete(&models.JobHistorySample{})},
-		{"job_node_history_samples", database.DB.Where("observed_at < ?", nodeSampleCutoff).Delete(&models.JobNodeHistorySample{})},
-	} {
-		if item.query.Error != nil {
-			return cleaned, fmt.Errorf("cleanup %s: %w", item.name, item.query.Error)
-		}
-		cleaned += item.query.RowsAffected
-	}
-	return cleaned, nil
+	policy := jobmonitoring.ParseCleanupPolicy(policyConfig)
+	return jobmonitoring.CleanupArchive(database.DB, policy, time.Now())
 }
 
 func terminalJobState(value string) bool {

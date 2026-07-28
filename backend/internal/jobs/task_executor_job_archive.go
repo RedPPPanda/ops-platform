@@ -3,13 +3,40 @@ package jobs
 import (
 	"context"
 	"fmt"
+	"sync"
 
-	"ops-platform/backend/internal/api"
+	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
 )
 
+var (
+	jobMonitoringRunnerMu sync.RWMutex
+	jobMonitoringRunner   jobmonitoring.Runner
+)
+
+// ConfigureJobMonitoringRunner wires the job-monitoring application service.
+// It must be called once during process composition, before tasks can run.
+func ConfigureJobMonitoringRunner(runner jobmonitoring.Runner) {
+	jobMonitoringRunnerMu.Lock()
+	defer jobMonitoringRunnerMu.Unlock()
+	jobMonitoringRunner = runner
+}
+
+func configuredJobMonitoringRunner() (jobmonitoring.Runner, error) {
+	jobMonitoringRunnerMu.RLock()
+	defer jobMonitoringRunnerMu.RUnlock()
+	if jobMonitoringRunner == nil {
+		return nil, fmt.Errorf("job monitoring runner is not configured")
+	}
+	return jobMonitoringRunner, nil
+}
+
 func archiveJobMonitoring(ctx context.Context, config models.JSONB) (taskRunResult, error) {
-	result, err := api.ArchiveJobMonitoring(ctx, config)
+	runner, err := configuredJobMonitoringRunner()
+	if err != nil {
+		return taskRunResult{}, err
+	}
+	result, err := runner.Archive(ctx, config)
 	if err != nil {
 		return taskRunResult{}, err
 	}
@@ -17,7 +44,11 @@ func archiveJobMonitoring(ctx context.Context, config models.JSONB) (taskRunResu
 }
 
 func backfillJobHistory(ctx context.Context, config models.JSONB) (taskRunResult, error) {
-	result, err := api.BackfillJobHistory(ctx, config)
+	runner, err := configuredJobMonitoringRunner()
+	if err != nil {
+		return taskRunResult{}, err
+	}
+	result, err := runner.Backfill(ctx, config)
 	if err != nil {
 		return taskRunResult{}, err
 	}
@@ -25,7 +56,11 @@ func backfillJobHistory(ctx context.Context, config models.JSONB) (taskRunResult
 }
 
 func archiveJobAccounting(ctx context.Context, config models.JSONB) (taskRunResult, error) {
-	result, err := api.ArchiveJobAccounting(ctx, config)
+	runner, err := configuredJobMonitoringRunner()
+	if err != nil {
+		return taskRunResult{}, err
+	}
+	result, err := runner.ArchiveAccounting(ctx, config)
 	if err != nil {
 		return taskRunResult{}, err
 	}
@@ -33,7 +68,11 @@ func archiveJobAccounting(ctx context.Context, config models.JSONB) (taskRunResu
 }
 
 func cleanupJobArchive(ctx context.Context, config models.JSONB) (taskRunResult, error) {
-	result, err := api.CleanupJobArchive(ctx, config)
+	runner, err := configuredJobMonitoringRunner()
+	if err != nil {
+		return taskRunResult{}, err
+	}
+	result, err := runner.Cleanup(ctx, config)
 	if err != nil {
 		return taskRunResult{}, err
 	}
