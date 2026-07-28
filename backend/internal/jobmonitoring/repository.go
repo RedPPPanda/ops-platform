@@ -48,6 +48,11 @@ type InternalGapCandidate struct {
 	NextSampleAt     time.Time
 }
 
+type AccountingState struct {
+	Current *models.JobCurrent
+	History *models.JobHistory
+}
+
 func NewRepository(db *gorm.DB) *Repository {
 	return &Repository{db: db}
 }
@@ -190,6 +195,47 @@ func (repository *Repository) FindInternalGapCandidates(clusterID uint, cutoff t
 		AND samples.next_sample_at > samples.previous_sample_at + (? * interval '1 second')
 		ORDER BY samples.next_sample_at - samples.previous_sample_at DESC LIMIT ?`, clusterID, cutoff, minGapSeconds, limit).Scan(&rows).Error
 	return rows, err
+}
+
+func (repository *Repository) FindAccountingState(clusterID uint, jobID string) (AccountingState, error) {
+	var current models.JobCurrent
+	query := repository.db.Where("cluster_id = ? AND job_id = ?", clusterID, jobID).Limit(1).Find(&current)
+	if query.Error != nil {
+		return AccountingState{}, query.Error
+	}
+	if query.RowsAffected > 0 {
+		return AccountingState{Current: &current}, nil
+	}
+	var history models.JobHistory
+	query = repository.db.Where("cluster_id = ? AND job_id = ?", clusterID, jobID).Limit(1).Find(&history)
+	if query.Error != nil {
+		return AccountingState{}, query.Error
+	}
+	if query.RowsAffected > 0 {
+		return AccountingState{History: &history}, nil
+	}
+	return AccountingState{}, nil
+}
+
+// SaveAccounting persists one accounting reconciliation atomically.
+func (repository *Repository) SaveAccounting(history models.JobHistory, currentID *uint, currentUpdates map[string]any, event *models.JobEvent) error {
+	return repository.db.Transaction(func(tx *gorm.DB) error {
+		transaction := NewRepository(tx)
+		if err := transaction.UpsertHistory(history); err != nil {
+			return err
+		}
+		if currentID != nil {
+			if err := tx.Model(&models.JobCurrent{}).Where("id = ?", *currentID).Updates(currentUpdates).Error; err != nil {
+				return err
+			}
+		}
+		if event != nil {
+			if err := tx.Create(event).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 func (repository *Repository) UpsertHistory(history models.JobHistory) error {

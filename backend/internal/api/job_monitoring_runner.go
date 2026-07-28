@@ -85,7 +85,7 @@ func (backend jobMonitoringBackend) ArchiveCluster(ctx context.Context, cluster 
 	result.SkippedNodeSamples = archived.SkippedNodeSamples
 	if configBool(policy, "archive_history", true) && configBool(policy, "archive_accounting", true) {
 		startedAt = time.Now()
-		histories, err := archiveAccountingJobHistories(ctx, dataSource, cluster, configObjectFromJSONB(taskConfig, "accounting"))
+		histories, err := archiveAccountingJobHistories(backend.repository, ctx, dataSource, cluster, configObjectFromJSONB(taskConfig, "accounting"))
 		if err != nil {
 			return result, err
 		}
@@ -134,7 +134,7 @@ func (backend jobMonitoringBackend) BackfillCluster(ctx context.Context, cluster
 	return result, nil
 }
 
-func (jobMonitoringBackend) ArchiveAccountingCluster(ctx context.Context, cluster models.Cluster, config models.JSONB, allowedSources map[string]struct{}) (jobmonitoring.ArchiveResult, error) {
+func (backend jobMonitoringBackend) ArchiveAccountingCluster(ctx context.Context, cluster models.Cluster, config models.JSONB, allowedSources map[string]struct{}) (jobmonitoring.ArchiveResult, error) {
 	result := jobmonitoring.ArchiveResult{}
 	dataSource, _, ok, err := clusterMonitoringDataSource(cluster)
 	if err != nil {
@@ -145,7 +145,7 @@ func (jobMonitoringBackend) ArchiveAccountingCluster(ctx context.Context, cluste
 		return result, nil
 	}
 	startedAt := time.Now()
-	histories, err := archiveAccountingJobHistories(ctx, dataSource, cluster, config)
+	histories, err := archiveAccountingJobHistories(backend.repository, ctx, dataSource, cluster, config)
 	if err != nil {
 		return result, err
 	}

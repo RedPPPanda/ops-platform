@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
 )
 
@@ -22,7 +22,7 @@ type jobAccountingRecord struct {
 	ObservedAt    time.Time
 }
 
-func archiveAccountingJobHistories(ctx context.Context, dataSource models.DataSource, cluster models.Cluster, accountingConfig models.JSONB) (int, error) {
+func archiveAccountingJobHistories(repository *jobmonitoring.Repository, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, accountingConfig models.JSONB) (int, error) {
 	if !configBool(accountingConfig, "enabled", true) {
 		return 0, nil
 	}
@@ -68,23 +68,27 @@ func archiveAccountingJobHistories(ctx context.Context, dataSource models.DataSo
 		if !terminalJobState(state) || state == "ENDED" {
 			continue
 		}
-		history, current, hasCurrent, err := accountingHistory(cluster.ID, record, state)
+		history, current, hasCurrent, err := accountingHistory(repository, cluster.ID, record, state)
 		if err != nil {
 			return count, err
 		}
-		if err := upsertJobHistory(history); err != nil {
+		preparedHistory, err := prepareJobHistory(history)
+		if err != nil {
 			return count, err
 		}
+		var currentID *uint
+		var currentUpdates map[string]any
+		var event *models.JobEvent
 		if hasCurrent {
-			if err := updateAccountingCurrent(current, history); err != nil {
-				return count, err
-			}
+			currentID = &current.ID
+			currentUpdates = accountingCurrentUpdates(current, history)
 			if current.State != history.FinalState {
-				event := accountingTerminalEvent(current, history)
-				if err := database.DB.Create(&event).Error; err != nil {
-					return count, err
-				}
+				nextEvent := accountingTerminalEvent(current, history)
+				event = &nextEvent
 			}
+		}
+		if err := repository.SaveAccounting(preparedHistory, currentID, currentUpdates, event); err != nil {
+			return count, err
 		}
 		count++
 	}
@@ -176,25 +180,19 @@ func applyAccountingNumericMetric(records map[string]*jobAccountingRecord, key s
 	}
 }
 
-func accountingHistory(clusterID uint, record *jobAccountingRecord, state string) (models.JobHistory, models.JobCurrent, bool, error) {
-	var current models.JobCurrent
-	currentQuery := database.DB.Where("cluster_id = ? AND job_id = ?", clusterID, record.JobID).Limit(1).Find(&current)
-	if currentQuery.Error != nil {
-		return models.JobHistory{}, models.JobCurrent{}, false, currentQuery.Error
+func accountingHistory(repository *jobmonitoring.Repository, clusterID uint, record *jobAccountingRecord, state string) (models.JobHistory, models.JobCurrent, bool, error) {
+	accountingState, err := repository.FindAccountingState(clusterID, record.JobID)
+	if err != nil {
+		return models.JobHistory{}, models.JobCurrent{}, false, err
 	}
-	hasCurrent := currentQuery.RowsAffected > 0
+	var current models.JobCurrent
+	hasCurrent := accountingState.Current != nil
 	history := models.JobHistory{ClusterID: clusterID, JobID: record.JobID}
 	if hasCurrent {
+		current = *accountingState.Current
 		history = jobHistoryFromCurrent(current)
-	} else {
-		var existing models.JobHistory
-		existingQuery := database.DB.Where("cluster_id = ? AND job_id = ?", clusterID, record.JobID).Limit(1).Find(&existing)
-		if existingQuery.Error != nil {
-			return models.JobHistory{}, models.JobCurrent{}, false, existingQuery.Error
-		}
-		if existingQuery.RowsAffected > 0 {
-			history = existing
-		}
+	} else if accountingState.History != nil {
+		history = *accountingState.History
 	}
 	history.FinalState = state
 	history.User = preferNonEmpty(firstAccountingLabel(record.Labels, "user", "User"), history.User)
@@ -240,7 +238,7 @@ func accountingHistory(clusterID uint, record *jobAccountingRecord, state string
 	return history, current, hasCurrent, nil
 }
 
-func updateAccountingCurrent(current models.JobCurrent, history models.JobHistory) error {
+func accountingCurrentUpdates(current models.JobCurrent, history models.JobHistory) map[string]any {
 	values := mergeJSONB(current.Values, history.Values)
 	updates := map[string]any{
 		"active":           false,
@@ -264,7 +262,7 @@ func updateAccountingCurrent(current models.JobCurrent, history models.JobHistor
 	if elapsed, ok := values["elapsed_seconds"].(float64); ok {
 		updates["elapsed_seconds"] = &elapsed
 	}
-	return database.DB.Model(&models.JobCurrent{}).Where("id = ?", current.ID).Updates(updates).Error
+	return updates
 }
 
 func accountingTerminalEvent(current models.JobCurrent, history models.JobHistory) models.JobEvent {

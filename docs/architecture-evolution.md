@@ -200,6 +200,7 @@ cmd/server
 - `jobmonitoring.Repository` 已接管当前作业批量读取、最近采样时间查询和归档清理，API 不再实现这些 GORM 查询。
 - `ArchiveBatch` 已统一 current、event、history 和采样写入，Repository 保持原有单事务提交与缺失作业终态处理原子性。
 - backfill 的历史候选、缺失实时作业、活动作业采样缺口查询及采样批量写入已统一进入 Repository。
+- accounting 的 current/history 读取及 history/current/event 写入已进入 Repository，并按单条作业记录原子提交。
 - API 包暂时作为单集群查询、Prometheus 和 GORM 持久化适配器；下一步按查询计划和 Repository 继续下沉。
 
 ### 阶段 4：其余业务域与前端
