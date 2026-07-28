@@ -218,6 +218,7 @@ cmd/server
 - 定时任务的集群列表读取已进入 Repository，统一上下文加载器也支持复用调用方已注入的 Repository，为 archive、backfill 和 accounting 统一选择规则建立入口。
 - 节点详情的资产、平台变量缓存和节点历史快照读取已统一进入 `NodeDetailStore`；API 通过注入的 Repository 组装响应，保留原有缓存优先、Prometheus 查询和归档补值顺序。
 - 节点详情的指标处理已拆为查询计划准备、注入客户端并发执行和纯结果投影三个阶段；网络错误继续按原语义跳过，缓存命中仍可阻止对应 Prometheus 查询。
+- 节点详情的缓存样本、历史快照和派生字段投影已迁入独立 projection 文件，具备多节点完整性、最新快照优先、缺失输入和链式派生字段测试；Handler 文件仅保留请求编排与节点匹配工具。
 - API 包暂时作为单集群查询、Prometheus 和 GORM 持久化适配器；下一步按查询计划和 Repository 继续下沉。
 
 ### 阶段 4：其余业务域与前端

@@ -81,6 +81,28 @@ func TestPrepareJobNodeDetailQueryPlanSkipsPrometheusForCompletePreferredCache(t
 	}
 }
 
+func TestPrepareJobNodeDetailQueryPlanBypassesLatestCacheForHistoricalQuery(t *testing.T) {
+	value := 8.0
+	store := &fakeNodeDetailStore{variableSamples: []models.PlatformVariableSample{{
+		NodeID: uintPointer(7), ValueNumber: &value, ObservedAt: time.Now().UTC(),
+	}}}
+	config := jobMetricConfig{RateWindow: "5m"}
+	config.View.NodeDetail.Queries = []JobMonitoringNodeDetailQuery{{
+		Key: "cpu", Query: "node_cpu{node=~\"$node_regex\"}", CacheVariableKey: "node.cpu", CacheMode: "prefer_cache",
+	}}
+	rows := []JobNodeDetailRow{{Name: "node-7", Node: models.Node{ID: 7, Hostname: "node-7"}, Values: map[string]JobNodeDetailValue{}}}
+	observedAt := time.Now().UTC().Add(-time.Hour)
+
+	plan := prepareJobNodeDetailQueryPlan(store, models.Cluster{ID: 3, Code: "cluster-a"}, config, "123", rows, &observedAt)
+
+	if len(plan) != 1 || plan[0].Rendered == "" {
+		t.Fatalf("historical query must execute Prometheus at observed_at: %#v", plan)
+	}
+	if len(rows[0].Values) != 0 {
+		t.Fatalf("latest cache leaked into historical response: %#v", rows[0].Values)
+	}
+}
+
 func TestApplyJobNodeDetailQueryResultsProjectsNumbersAndLabels(t *testing.T) {
 	config := jobMetricConfig{}
 	config.View.NodeDetail.NodeLabel = "node"
