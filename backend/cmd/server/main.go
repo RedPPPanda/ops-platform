@@ -25,7 +25,7 @@ func main() {
 
 	jobs.ConfigureJobMonitoringRunner(api.NewJobMonitoringRunner())
 	go jobs.StartScheduler(context.Background())
-	go automation.StartWorker(context.Background(), automation.NewExecutor(automation.NewRepository(dependencies.DB)))
+	go automation.StartWorker(context.Background(), automation.NewExecutor(automation.NewRepository(dependencies.DB), api.NewAutomationIntegration(dependencies.DB)))
 
 	r := router.SetupRouter(dependencies)
 	if err := r.SetTrustedProxies(cfg.TrustedProxies); err != nil {

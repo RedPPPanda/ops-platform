@@ -3,11 +3,14 @@ package automation
 import (
 	"fmt"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 
 	"ops-platform/backend/internal/models"
 )
+
+var templateValuePattern = regexp.MustCompile(`\{\{\s*([A-Za-z][A-Za-z0-9_.-]*)\s*\}\}`)
 
 func renderValue(expression string, context models.JSONB) (string, error) {
 	expression = strings.TrimSpace(expression)
@@ -20,6 +23,23 @@ func renderValue(expression string, context models.JSONB) (string, error) {
 		return strings.TrimSpace(fmt.Sprint(value)), nil
 	}
 	return expression, nil
+}
+
+func renderTemplateString(source string, context models.JSONB) (string, error) {
+	var renderErr error
+	rendered := templateValuePattern.ReplaceAllStringFunc(source, func(token string) string {
+		match := templateValuePattern.FindStringSubmatch(token)
+		if len(match) != 2 {
+			return token
+		}
+		value, ok := contextValue(context, match[1])
+		if !ok {
+			renderErr = fmt.Errorf("context value not found: %s", match[1])
+			return token
+		}
+		return fmt.Sprint(value)
+	})
+	return rendered, renderErr
 }
 
 func evaluateCondition(expression string, context models.JSONB) (bool, error) {

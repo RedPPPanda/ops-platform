@@ -35,7 +35,7 @@ func automationService() *automation.Service {
 }
 
 func automationExecutor() *automation.Executor {
-	return automation.NewExecutor(automation.NewRepository(database.DB))
+	return automation.NewExecutor(automation.NewRepository(database.DB), NewAutomationIntegration(database.DB))
 }
 
 func ListAutomationNodeTypes(c *gin.Context) {

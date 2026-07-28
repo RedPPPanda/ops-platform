@@ -1,8 +1,10 @@
 package automation
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -17,8 +19,9 @@ import (
 const maxNodesPerExecution = 200
 
 type Executor struct {
-	repository *Repository
-	now        func() time.Time
+	repository  *Repository
+	integration Integration
+	now         func() time.Time
 }
 
 type RunDetail struct {
@@ -33,8 +36,12 @@ type nodeResult struct {
 	FinalStatus  string
 }
 
-func NewExecutor(repository *Repository) *Executor {
-	return &Executor{repository: repository, now: time.Now}
+func NewExecutor(repository *Repository, integrations ...Integration) *Executor {
+	executor := &Executor{repository: repository, now: time.Now}
+	if len(integrations) > 0 {
+		executor.integration = integrations[0]
+	}
+	return executor
 }
 
 func (executor *Executor) Start(workflowID uint, triggerType, idempotencyKey string, input models.JSONB) (*RunDetail, bool, error) {
@@ -254,6 +261,8 @@ func (executor *Executor) handleNode(run *models.AutomationWorkflowRun, node Nod
 		return nodeResult{Route: "success", Output: cloneJSONB(run.Input)}, nil
 	case "resolve_user_email":
 		return executor.resolveUserEmail(run, node)
+	case "load_job_context":
+		return executor.loadJobContext(run, node)
 	case "condition":
 		matched, err := evaluateCondition(configStringValue(node.Config, "expression"), run.Context)
 		if err != nil {
@@ -267,6 +276,37 @@ func (executor *Executor) handleNode(run *models.AutomationWorkflowRun, node Nod
 		}
 		until := executor.now().Add(time.Duration(seconds) * time.Second)
 		return nodeResult{Route: "success", WaitingUntil: &until}, nil
+	case "render_template":
+		subject, err := renderTemplateString(configStringValue(node.Config, "subject_template"), run.Context)
+		if err != nil {
+			return nodeResult{}, err
+		}
+		content, err := renderTemplateString(configStringValue(node.Config, "content_template"), run.Context)
+		if err != nil {
+			return nodeResult{}, err
+		}
+		return nodeResult{Route: "success", Output: models.JSONB{"subject": subject, "content": content}}, nil
+	case "send_notification":
+		if executor.integration == nil {
+			return nodeResult{}, fmt.Errorf("notification integration is not configured")
+		}
+		recipient, err := renderValue(configStringValue(node.Config, "recipient"), run.Context)
+		if err != nil {
+			return nodeResult{}, err
+		}
+		subject, err := renderValue(configStringValue(node.Config, "subject"), run.Context)
+		if err != nil {
+			return nodeResult{}, err
+		}
+		content, err := renderValue(configStringValue(node.Config, "content"), run.Context)
+		if err != nil {
+			return nodeResult{}, err
+		}
+		output, err := executor.integration.SendNotification(context.Background(), NotificationRequest{
+			ChannelKey: configStringValue(node.Config, "channel_key"), Recipient: recipient,
+			Subject: subject, Content: content, IdempotencyKey: fmt.Sprintf("automation:%d:%s", run.ID, node.ID),
+		})
+		return nodeResult{Route: "success", Output: output}, err
 	case "end":
 		status := configStringValue(node.Config, "status")
 		if status == "" {
@@ -276,6 +316,38 @@ func (executor *Executor) handleNode(run *models.AutomationWorkflowRun, node Nod
 	default:
 		return nodeResult{}, fmt.Errorf("node executor is not implemented: %s", node.Type)
 	}
+}
+
+func (executor *Executor) loadJobContext(run *models.AutomationWorkflowRun, node Node) (nodeResult, error) {
+	jobID, err := renderValue(configStringValue(node.Config, "job_id"), run.Context)
+	if err != nil {
+		return nodeResult{}, err
+	}
+	clusterText, err := renderValue(configStringValue(node.Config, "cluster_id"), run.Context)
+	if err != nil {
+		return nodeResult{}, err
+	}
+	clusterID, err := strconv.ParseUint(clusterText, 10, 64)
+	if err != nil || clusterID == 0 {
+		return nodeResult{}, fmt.Errorf("cluster_id must resolve to a positive integer")
+	}
+	var job models.JobCurrent
+	err = executor.repository.db.Preload("Cluster").Where("cluster_id = ? AND job_id = ?", clusterID, jobID).First(&job).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nodeResult{Route: "not_found", Output: models.JSONB{"job_id": jobID, "cluster_id": clusterID}}, nil
+	}
+	if err != nil {
+		return nodeResult{}, err
+	}
+	encoded, err := json.Marshal(job)
+	if err != nil {
+		return nodeResult{}, err
+	}
+	var jobData map[string]any
+	if err := json.Unmarshal(encoded, &jobData); err != nil {
+		return nodeResult{}, err
+	}
+	return nodeResult{Route: "success", Output: models.JSONB{"job": jobData, "user": job.User, "cluster": jobData["cluster"]}}, nil
 }
 
 func (executor *Executor) resolveUserEmail(run *models.AutomationWorkflowRun, node Node) (nodeResult, error) {

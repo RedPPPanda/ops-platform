@@ -32,6 +32,14 @@ func TestEvaluateConditionSupportsComparisonAndTruthy(t *testing.T) {
 	}
 }
 
+func TestRenderTemplateStringReplacesMultipleValues(t *testing.T) {
+	context := models.JSONB{"job": map[string]any{"id": "123", "user": "alice"}}
+	value, err := renderTemplateString("作业 {{ job.id }} 属于 {{job.user}}", context)
+	if err != nil || value != "作业 123 属于 alice" {
+		t.Fatalf("renderTemplateString() = %q, %v", value, err)
+	}
+}
+
 func TestNextNodePrefersMatchingRoute(t *testing.T) {
 	definition := Definition{Edges: []Edge{
 		{From: "condition", To: "missing", Route: "false"},

@@ -63,7 +63,10 @@ func BuiltinRegistry() *Registry {
 		{Type: "job_health_trigger", Title: "作业健康触发", Category: "trigger", Description: "作业超额、持续空闲或健康状态变化时启动。", Outputs: []string{"job", "cluster", "health"}, Routes: []string{"success", "failure"}, Trigger: true, Config: []ConfigField{
 			{Key: "conditions", Title: "触发条件", Type: "multi_select", Required: true, Options: []string{"idle", "overrun", "unhealthy"}},
 		}},
-		{Type: "load_job_context", Title: "加载作业上下文", Category: "data", Description: "加载作业、用户、集群和节点信息。", Inputs: []string{"job_id", "cluster_id"}, Outputs: []string{"job", "user", "cluster", "nodes"}, Routes: []string{"success", "failure"}},
+		{Type: "load_job_context", Title: "加载作业上下文", Category: "data", Description: "加载作业、用户和集群信息。", Inputs: []string{"job_id", "cluster_id"}, Outputs: []string{"job", "user", "cluster"}, Routes: []string{"success", "not_found", "failure"}, Config: []ConfigField{
+			{Key: "job_id", Title: "作业 ID", Type: "expression", Required: true},
+			{Key: "cluster_id", Title: "集群 ID", Type: "expression", Required: true},
+		}},
 		{Type: "resolve_user_email", Title: "获取用户邮箱", Category: "integration", Description: "从本地映射或受控 Connector 获取邮箱。", Inputs: []string{"username"}, Outputs: []string{"username", "email", "source"}, Routes: []string{"success", "not_found", "failure"}, Config: []ConfigField{
 			{Key: "source", Title: "邮箱来源", Type: "select", Required: true, Default: "local_mapping", Options: []string{"local_mapping", "connector"}},
 			{Key: "username", Title: "用户名", Type: "expression", Required: true},
@@ -78,11 +81,14 @@ func BuiltinRegistry() *Registry {
 			{Key: "expression", Title: "条件表达式", Type: "expression", Required: true},
 		}},
 		{Type: "render_template", Title: "渲染模板", Category: "transform", Description: "将上下文渲染为邮件或通知内容。", Inputs: []string{"context"}, Outputs: []string{"subject", "content"}, Routes: []string{"success", "failure"}, Config: []ConfigField{
-			{Key: "template_key", Title: "模板", Type: "template", Required: true},
+			{Key: "subject_template", Title: "标题模板", Type: "template", Required: true},
+			{Key: "content_template", Title: "内容模板", Type: "textarea", Required: true},
 		}},
 		{Type: "send_notification", Title: "发送通知", Category: "action", Description: "复用平台已有邮件、Webhook 或站内信通道。", Inputs: []string{"recipient", "subject", "content"}, Outputs: []string{"delivery_id", "status"}, Routes: []string{"success", "failure"}, Config: []ConfigField{
 			{Key: "channel_key", Title: "通知通道", Type: "notification_channel", Required: true},
 			{Key: "recipient", Title: "接收人", Type: "expression", Required: true},
+			{Key: "subject", Title: "通知标题", Type: "expression", Required: true},
+			{Key: "content", Title: "通知正文", Type: "expression", Required: true},
 		}},
 		{Type: "delay", Title: "等待", Category: "control", Description: "持久化等待指定时长，不占用请求或 goroutine。", Routes: []string{"success", "failure"}, Waitable: true, Config: []ConfigField{
 			{Key: "seconds", Title: "等待秒数", Type: "number", Required: true},

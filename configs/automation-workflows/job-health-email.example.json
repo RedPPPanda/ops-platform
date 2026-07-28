@@ -1,0 +1,84 @@
+{
+  "key": "job-health-email",
+  "name": "作业空闲或超额邮件提醒",
+  "category": "job_notification",
+  "description": "作业健康事件触发后加载作业信息、解析用户邮箱并发送提醒。channel_key 需要替换成实际通知通道。",
+  "definition": {
+    "schema_version": 1,
+    "nodes": [
+      {
+        "id": "trigger",
+        "type": "job_health_trigger",
+        "name": "空闲或超额触发",
+        "position": {"x": 80, "y": 180},
+        "config": {"conditions": ["idle", "overrun"]}
+      },
+      {
+        "id": "load_job",
+        "type": "load_job_context",
+        "name": "加载作业信息",
+        "position": {"x": 320, "y": 180},
+        "config": {
+          "job_id": "{{ trigger.job_id }}",
+          "cluster_id": "{{ trigger.cluster_id }}"
+        }
+      },
+      {
+        "id": "resolve_email",
+        "type": "resolve_user_email",
+        "name": "获取用户邮箱",
+        "position": {"x": 560, "y": 180},
+        "config": {
+          "source": "local_mapping",
+          "username": "{{ load_job.user }}"
+        }
+      },
+      {
+        "id": "render_message",
+        "type": "render_template",
+        "name": "生成提醒内容",
+        "position": {"x": 800, "y": 180},
+        "config": {
+          "subject_template": "作业 {{ load_job.job.job_id }} 资源使用提醒",
+          "content_template": "您好，您的作业 {{ load_job.job.job_name }}（{{ load_job.job.job_id }}）当前状态为 {{ load_job.job.health }}。\n\n原因：{{ load_job.job.health_message }}\n集群：{{ load_job.cluster.name }}\n分区：{{ load_job.job.partition }}\n\n请及时检查作业资源使用情况。"
+        }
+      },
+      {
+        "id": "send_email",
+        "type": "send_notification",
+        "name": "发送邮件",
+        "position": {"x": 1040, "y": 180},
+        "retry": {"max_attempts": 3, "backoff_seconds": 30},
+        "config": {
+          "channel_key": "replace-with-email-channel-key",
+          "recipient": "{{ resolve_email.email }}",
+          "subject": "{{ render_message.subject }}",
+          "content": "{{ render_message.content }}"
+        }
+      },
+      {
+        "id": "done",
+        "type": "end",
+        "name": "完成",
+        "position": {"x": 1280, "y": 180},
+        "config": {"status": "succeeded"}
+      },
+      {
+        "id": "ignored",
+        "type": "end",
+        "name": "未找到数据时忽略",
+        "position": {"x": 800, "y": 360},
+        "config": {"status": "skipped"}
+      }
+    ],
+    "edges": [
+      {"id": "e1", "from": "trigger", "to": "load_job", "route": "success"},
+      {"id": "e2", "from": "load_job", "to": "resolve_email", "route": "success"},
+      {"id": "e3", "from": "load_job", "to": "ignored", "route": "not_found"},
+      {"id": "e4", "from": "resolve_email", "to": "render_message", "route": "success"},
+      {"id": "e5", "from": "resolve_email", "to": "ignored", "route": "not_found"},
+      {"id": "e6", "from": "render_message", "to": "send_email", "route": "success"},
+      {"id": "e7", "from": "send_email", "to": "done", "route": "success"}
+    ]
+  }
+}
