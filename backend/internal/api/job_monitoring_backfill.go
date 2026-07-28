@@ -39,7 +39,7 @@ type jobBackfillNodePoint struct {
 
 type missingRunningJobCandidate = jobmonitoring.MissingRunningCandidate
 
-func backfillJobHistorySamples(repository *jobmonitoring.Repository, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, config models.JSONB) (jobHistoryBackfillResult, error) {
+func backfillJobHistorySamples(repository *jobmonitoring.Repository, prometheus jobmonitoring.PrometheusClient, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, config models.JSONB) (jobHistoryBackfillResult, error) {
 	if !configBool(config, "enabled", false) {
 		return jobHistoryBackfillResult{}, nil
 	}
@@ -83,7 +83,7 @@ func backfillJobHistorySamples(repository *jobmonitoring.Repository, ctx context
 	}
 	result := jobHistoryBackfillResult{}
 	for _, history := range histories {
-		jobResult, err := backfillSingleJobHistory(repository, ctx, dataSource, cluster, history, jobMetrics, nodeMetrics, stepSeconds, rateWindow)
+		jobResult, err := backfillSingleJobHistory(repository, prometheus, ctx, dataSource, cluster, history, jobMetrics, nodeMetrics, stepSeconds, rateWindow)
 		if err != nil {
 			result.Errors++
 			continue
@@ -94,7 +94,7 @@ func backfillJobHistorySamples(repository *jobmonitoring.Repository, ctx context
 		result.Samples += jobResult.Samples
 		result.NodeSamples += jobResult.NodeSamples
 	}
-	activeResult, err := backfillActiveJobSampleGaps(repository, ctx, dataSource, cluster, config, jobMetrics, nodeMetrics, stepSeconds, rateWindow)
+	activeResult, err := backfillActiveJobSampleGaps(repository, prometheus, ctx, dataSource, cluster, config, jobMetrics, nodeMetrics, stepSeconds, rateWindow)
 	if err != nil {
 		result.Errors++
 	} else {
@@ -103,7 +103,7 @@ func backfillJobHistorySamples(repository *jobmonitoring.Repository, ctx context
 		result.NodeSamples += activeResult.NodeSamples
 		result.Errors += activeResult.Errors
 	}
-	internalGapResult, err := backfillActiveJobInternalSampleGaps(repository, ctx, dataSource, cluster, config, jobMetrics, nodeMetrics, stepSeconds, rateWindow)
+	internalGapResult, err := backfillActiveJobInternalSampleGaps(repository, prometheus, ctx, dataSource, cluster, config, jobMetrics, nodeMetrics, stepSeconds, rateWindow)
 	if err != nil {
 		result.Errors++
 	} else {
@@ -115,7 +115,7 @@ func backfillJobHistorySamples(repository *jobmonitoring.Repository, ctx context
 	return result, nil
 }
 
-func backfillMissingRunningJobCurrents(repository *jobmonitoring.Repository, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, config models.JSONB) (jobHistoryBackfillResult, error) {
+func backfillMissingRunningJobCurrents(repository *jobmonitoring.Repository, prometheus jobmonitoring.PrometheusClient, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, config models.JSONB) (jobHistoryBackfillResult, error) {
 	section := configObjectFromJSONB(config, "missing_current")
 	if !configBool(section, "enabled", false) {
 		return jobHistoryBackfillResult{}, nil
@@ -153,7 +153,7 @@ func backfillMissingRunningJobCurrents(repository *jobmonitoring.Repository, ctx
 			result.Skipped++
 			continue
 		}
-		current, ok, err := missingRunningJobCurrentFromPrometheus(ctx, dataSource, cluster, candidate, section)
+		current, ok, err := missingRunningJobCurrentFromPrometheus(prometheus, ctx, dataSource, cluster, candidate, section)
 		if err != nil {
 			result.Errors++
 			continue
@@ -174,14 +174,14 @@ func backfillMissingRunningJobCurrents(repository *jobmonitoring.Repository, ctx
 	return result, nil
 }
 
-func missingRunningJobCurrentFromPrometheus(ctx context.Context, dataSource models.DataSource, cluster models.Cluster, candidate missingRunningJobCandidate, config models.JSONB) (models.JobCurrent, bool, error) {
+func missingRunningJobCurrentFromPrometheus(prometheus jobmonitoring.PrometheusClient, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, candidate missingRunningJobCandidate, config models.JSONB) (models.JobCurrent, bool, error) {
 	jobID := strings.TrimSpace(candidate.JobID)
 	queries := configObjectFromJSONB(config, "queries")
 	infoQuery, err := requiredMissingCurrentQuery(queries, "info_query", cluster.Code, jobID)
 	if err != nil {
 		return models.JobCurrent{}, false, err
 	}
-	infoResult, err := queryPrometheus(ctx, dataSource, infoQuery)
+	infoResult, err := prometheus.Query(ctx, dataSource, infoQuery)
 	if err != nil {
 		return models.JobCurrent{}, false, err
 	}
@@ -195,15 +195,15 @@ func missingRunningJobCurrentFromPrometheus(ctx context.Context, dataSource mode
 		observedAt = &candidate.ObservedAt
 	}
 	now := time.Now()
-	startTime := missingCurrentTimestampQuery(ctx, dataSource, queries, "start_time_query", cluster.Code, jobID)
-	submitTime := missingCurrentTimestampQuery(ctx, dataSource, queries, "submit_time_query", cluster.Code, jobID)
-	elapsed := missingCurrentNumberQuery(ctx, dataSource, queries, "elapsed_query", cluster.Code, jobID)
-	queueSeconds := missingCurrentNumberQuery(ctx, dataSource, queries, "queue_seconds_query", cluster.Code, jobID)
-	allocatedCPU := missingCurrentNumberQuery(ctx, dataSource, queries, "allocated_cpu_query", cluster.Code, jobID)
-	allocatedMemorySource := missingCurrentNumberQuery(ctx, dataSource, queries, "allocated_memory_query", cluster.Code, jobID)
-	allocatedGPU := missingCurrentNumberQuery(ctx, dataSource, queries, "allocated_gpu_query", cluster.Code, jobID)
+	startTime := missingCurrentTimestampQuery(prometheus, ctx, dataSource, queries, "start_time_query", cluster.Code, jobID)
+	submitTime := missingCurrentTimestampQuery(prometheus, ctx, dataSource, queries, "submit_time_query", cluster.Code, jobID)
+	elapsed := missingCurrentNumberQuery(prometheus, ctx, dataSource, queries, "elapsed_query", cluster.Code, jobID)
+	queueSeconds := missingCurrentNumberQuery(prometheus, ctx, dataSource, queries, "queue_seconds_query", cluster.Code, jobID)
+	allocatedCPU := missingCurrentNumberQuery(prometheus, ctx, dataSource, queries, "allocated_cpu_query", cluster.Code, jobID)
+	allocatedMemorySource := missingCurrentNumberQuery(prometheus, ctx, dataSource, queries, "allocated_memory_query", cluster.Code, jobID)
+	allocatedGPU := missingCurrentNumberQuery(prometheus, ctx, dataSource, queries, "allocated_gpu_query", cluster.Code, jobID)
 	allocatedMemory := optionalScaledFloat(allocatedMemorySource, configFloat(queries, "allocated_memory_scale", 1))
-	nodeList := missingCurrentNodeList(ctx, dataSource, queries, cluster.Code, jobID)
+	nodeList := missingCurrentNodeList(prometheus, ctx, dataSource, queries, cluster.Code, jobID)
 	user := defaultString(labels["user"], candidate.User)
 	state := strings.ToUpper(defaultString(labels["state"], "RUNNING"))
 	partition := labels["partition"]
@@ -257,12 +257,12 @@ func missingRunningJobCurrentFromPrometheus(ctx context.Context, dataSource mode
 	return current, true, nil
 }
 
-func missingCurrentNumberQuery(ctx context.Context, dataSource models.DataSource, queries models.JSONB, key string, clusterCode string, jobID string) *float64 {
+func missingCurrentNumberQuery(prometheus jobmonitoring.PrometheusClient, ctx context.Context, dataSource models.DataSource, queries models.JSONB, key string, clusterCode string, jobID string) *float64 {
 	query := renderJobBackfillQuery(configText(queries, key), clusterCode, jobID, "5m")
 	if strings.TrimSpace(query) == "" {
 		return nil
 	}
-	response, err := queryPrometheus(ctx, dataSource, query)
+	response, err := prometheus.Query(ctx, dataSource, query)
 	if err != nil || len(response.Data.Result) == 0 {
 		return nil
 	}
@@ -270,8 +270,8 @@ func missingCurrentNumberQuery(ctx context.Context, dataSource models.DataSource
 	return &value
 }
 
-func missingCurrentTimestampQuery(ctx context.Context, dataSource models.DataSource, queries models.JSONB, key string, clusterCode string, jobID string) *time.Time {
-	value := missingCurrentNumberQuery(ctx, dataSource, queries, key, clusterCode, jobID)
+func missingCurrentTimestampQuery(prometheus jobmonitoring.PrometheusClient, ctx context.Context, dataSource models.DataSource, queries models.JSONB, key string, clusterCode string, jobID string) *time.Time {
+	value := missingCurrentNumberQuery(prometheus, ctx, dataSource, queries, key, clusterCode, jobID)
 	if value == nil || *value <= 0 {
 		return nil
 	}
@@ -279,12 +279,12 @@ func missingCurrentTimestampQuery(ctx context.Context, dataSource models.DataSou
 	return &timestamp
 }
 
-func missingCurrentNodeList(ctx context.Context, dataSource models.DataSource, queries models.JSONB, clusterCode string, jobID string) []string {
+func missingCurrentNodeList(prometheus jobmonitoring.PrometheusClient, ctx context.Context, dataSource models.DataSource, queries models.JSONB, clusterCode string, jobID string) []string {
 	query := renderJobBackfillQuery(configText(queries, "node_list_query"), clusterCode, jobID, "5m")
 	if strings.TrimSpace(query) == "" {
 		return nil
 	}
-	response, err := queryPrometheus(ctx, dataSource, query)
+	response, err := prometheus.Query(ctx, dataSource, query)
 	if err != nil || len(response.Data.Result) == 0 {
 		return nil
 	}
@@ -320,14 +320,14 @@ func requiredMissingCurrentQuery(queries models.JSONB, key string, clusterCode s
 	return query, nil
 }
 
-func backfillSingleJobHistory(repository *jobmonitoring.Repository, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, history models.JobHistory, jobMetrics []jobBackfillMetric, nodeMetrics []jobBackfillMetric, stepSeconds int, rateWindow string) (jobHistoryBackfillResult, error) {
+func backfillSingleJobHistory(repository *jobmonitoring.Repository, prometheus jobmonitoring.PrometheusClient, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, history models.JobHistory, jobMetrics []jobBackfillMetric, nodeMetrics []jobBackfillMetric, stepSeconds int, rateWindow string) (jobHistoryBackfillResult, error) {
 	if history.StartTime == nil || history.StartTime.IsZero() || history.EndObservedAt.IsZero() || !history.EndObservedAt.After(*history.StartTime) {
 		return jobHistoryBackfillResult{}, nil
 	}
-	return backfillSingleJobWindow(repository, ctx, dataSource, cluster, history, *history.StartTime, history.EndObservedAt, jobMetrics, nodeMetrics, stepSeconds, rateWindow)
+	return backfillSingleJobWindow(repository, prometheus, ctx, dataSource, cluster, history, *history.StartTime, history.EndObservedAt, jobMetrics, nodeMetrics, stepSeconds, rateWindow)
 }
 
-func backfillSingleJobWindow(repository *jobmonitoring.Repository, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, history models.JobHistory, startAt time.Time, endAt time.Time, jobMetrics []jobBackfillMetric, nodeMetrics []jobBackfillMetric, stepSeconds int, rateWindow string) (jobHistoryBackfillResult, error) {
+func backfillSingleJobWindow(repository *jobmonitoring.Repository, prometheus jobmonitoring.PrometheusClient, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, history models.JobHistory, startAt time.Time, endAt time.Time, jobMetrics []jobBackfillMetric, nodeMetrics []jobBackfillMetric, stepSeconds int, rateWindow string) (jobHistoryBackfillResult, error) {
 	if startAt.IsZero() || endAt.IsZero() || !endAt.After(startAt) {
 		return jobHistoryBackfillResult{}, nil
 	}
@@ -342,7 +342,7 @@ func backfillSingleJobWindow(repository *jobmonitoring.Repository, ctx context.C
 		if strings.TrimSpace(rendered) == "" {
 			continue
 		}
-		response, err := queryPrometheusRange(ctx, dataSource, rendered, start, end, step)
+		response, err := prometheus.QueryRange(ctx, dataSource, rendered, start, end, step)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
@@ -362,7 +362,7 @@ func backfillSingleJobWindow(repository *jobmonitoring.Repository, ctx context.C
 		if strings.TrimSpace(rendered) == "" {
 			continue
 		}
-		response, err := queryPrometheusRange(ctx, dataSource, rendered, start, end, step)
+		response, err := prometheus.QueryRange(ctx, dataSource, rendered, start, end, step)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
@@ -397,7 +397,7 @@ func backfillSingleJobWindow(repository *jobmonitoring.Repository, ctx context.C
 	return jobHistoryBackfillResult{Samples: len(samples), NodeSamples: len(nodeSamples)}, nil
 }
 
-func backfillActiveJobSampleGaps(repository *jobmonitoring.Repository, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, config models.JSONB, jobMetrics []jobBackfillMetric, nodeMetrics []jobBackfillMetric, stepSeconds int, rateWindow string) (jobHistoryBackfillResult, error) {
+func backfillActiveJobSampleGaps(repository *jobmonitoring.Repository, prometheus jobmonitoring.PrometheusClient, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, config models.JSONB, jobMetrics []jobBackfillMetric, nodeMetrics []jobBackfillMetric, stepSeconds int, rateWindow string) (jobHistoryBackfillResult, error) {
 	if !configBool(config, "active_gap_enabled", true) {
 		return jobHistoryBackfillResult{}, nil
 	}
@@ -435,7 +435,7 @@ func backfillActiveJobSampleGaps(repository *jobmonitoring.Repository, ctx conte
 		}
 		history := jobHistoryFromCurrent(candidate.JobCurrent)
 		history.FinalState = candidate.State
-		jobResult, err := backfillSingleJobWindow(repository, ctx, dataSource, cluster, history, startAt, endAt, jobMetrics, nodeMetrics, stepSeconds, rateWindow)
+		jobResult, err := backfillSingleJobWindow(repository, prometheus, ctx, dataSource, cluster, history, startAt, endAt, jobMetrics, nodeMetrics, stepSeconds, rateWindow)
 		if err != nil {
 			result.Errors++
 			continue
@@ -449,7 +449,7 @@ func backfillActiveJobSampleGaps(repository *jobmonitoring.Repository, ctx conte
 	return result, nil
 }
 
-func backfillActiveJobInternalSampleGaps(repository *jobmonitoring.Repository, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, config models.JSONB, jobMetrics []jobBackfillMetric, nodeMetrics []jobBackfillMetric, stepSeconds int, rateWindow string) (jobHistoryBackfillResult, error) {
+func backfillActiveJobInternalSampleGaps(repository *jobmonitoring.Repository, prometheus jobmonitoring.PrometheusClient, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, config models.JSONB, jobMetrics []jobBackfillMetric, nodeMetrics []jobBackfillMetric, stepSeconds int, rateWindow string) (jobHistoryBackfillResult, error) {
 	if !configBool(config, "active_gap_enabled", true) {
 		return jobHistoryBackfillResult{}, nil
 	}
@@ -484,7 +484,7 @@ func backfillActiveJobInternalSampleGaps(repository *jobmonitoring.Repository, c
 		}
 		history := jobHistoryFromCurrent(candidate.JobCurrent)
 		history.FinalState = candidate.State
-		jobResult, err := backfillSingleJobWindow(repository, ctx, dataSource, cluster, history, startAt, endAt, jobMetrics, nodeMetrics, stepSeconds, rateWindow)
+		jobResult, err := backfillSingleJobWindow(repository, prometheus, ctx, dataSource, cluster, history, startAt, endAt, jobMetrics, nodeMetrics, stepSeconds, rateWindow)
 		if err != nil {
 			result.Errors++
 			continue

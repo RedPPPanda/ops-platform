@@ -14,11 +14,13 @@ import (
 
 type jobMonitoringBackend struct {
 	repository *jobmonitoring.Repository
+	prometheus jobmonitoring.PrometheusClient
 }
 
 func NewJobMonitoringRunner() jobmonitoring.Runner {
 	return jobmonitoring.NewService(jobMonitoringBackend{
 		repository: jobmonitoring.NewRepository(database.DB),
+		prometheus: jobMonitoringPrometheusClient{},
 	})
 }
 
@@ -85,7 +87,7 @@ func (backend jobMonitoringBackend) ArchiveCluster(ctx context.Context, cluster 
 	result.SkippedNodeSamples = archived.SkippedNodeSamples
 	if configBool(policy, "archive_history", true) && configBool(policy, "archive_accounting", true) {
 		startedAt = time.Now()
-		histories, err := archiveAccountingJobHistories(backend.repository, ctx, dataSource, cluster, configObjectFromJSONB(taskConfig, "accounting"))
+		histories, err := archiveAccountingJobHistories(backend.repository, backend.prometheus, ctx, dataSource, cluster, configObjectFromJSONB(taskConfig, "accounting"))
 		if err != nil {
 			return result, err
 		}
@@ -93,7 +95,7 @@ func (backend jobMonitoringBackend) ArchiveCluster(ctx context.Context, cluster 
 		result.Histories += histories
 	}
 	if configBool(policy, "run_backfill_inline", false) {
-		backfilled, err := backfillJobHistorySamples(backend.repository, ctx, dataSource, cluster, configObjectFromJSONB(taskConfig, "backfill"))
+		backfilled, err := backfillJobHistorySamples(backend.repository, backend.prometheus, ctx, dataSource, cluster, configObjectFromJSONB(taskConfig, "backfill"))
 		if err != nil {
 			return result, err
 		}
@@ -115,11 +117,11 @@ func (backend jobMonitoringBackend) BackfillCluster(ctx context.Context, cluster
 		result.Skipped++
 		return result, nil
 	}
-	backfilled, err := backfillJobHistorySamples(backend.repository, ctx, dataSource, cluster, config)
+	backfilled, err := backfillJobHistorySamples(backend.repository, backend.prometheus, ctx, dataSource, cluster, config)
 	if err != nil {
 		return result, err
 	}
-	missingCurrent, err := backfillMissingRunningJobCurrents(backend.repository, ctx, dataSource, cluster, config)
+	missingCurrent, err := backfillMissingRunningJobCurrents(backend.repository, backend.prometheus, ctx, dataSource, cluster, config)
 	if err != nil {
 		return result, err
 	}
@@ -145,7 +147,7 @@ func (backend jobMonitoringBackend) ArchiveAccountingCluster(ctx context.Context
 		return result, nil
 	}
 	startedAt := time.Now()
-	histories, err := archiveAccountingJobHistories(backend.repository, ctx, dataSource, cluster, config)
+	histories, err := archiveAccountingJobHistories(backend.repository, backend.prometheus, ctx, dataSource, cluster, config)
 	if err != nil {
 		return result, err
 	}

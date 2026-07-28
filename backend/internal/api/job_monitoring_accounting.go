@@ -22,7 +22,7 @@ type jobAccountingRecord struct {
 	ObservedAt    time.Time
 }
 
-func archiveAccountingJobHistories(repository *jobmonitoring.Repository, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, accountingConfig models.JSONB) (int, error) {
+func archiveAccountingJobHistories(repository *jobmonitoring.Repository, prometheus jobmonitoring.PrometheusClient, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, accountingConfig models.JSONB) (int, error) {
 	if !configBool(accountingConfig, "enabled", true) {
 		return 0, nil
 	}
@@ -31,7 +31,7 @@ func archiveAccountingJobHistories(repository *jobmonitoring.Repository, ctx con
 		selectorLabels = []string{"site", "cluster"}
 	}
 	infoMetric := configString(accountingConfig, "info_metric", "cluster_ext_slurm_acct_job_info")
-	infoResult, selectorLabel, err := queryAccountingInfo(ctx, dataSource, cluster.Code, infoMetric, selectorLabels)
+	infoResult, selectorLabel, err := queryAccountingInfo(prometheus, ctx, dataSource, cluster.Code, infoMetric, selectorLabels)
 	if err != nil {
 		return 0, err
 	}
@@ -53,7 +53,7 @@ func archiveAccountingJobHistories(repository *jobmonitoring.Repository, ctx con
 		if strings.TrimSpace(metric) == "" {
 			continue
 		}
-		result, err := queryPrometheus(ctx, dataSource, accountingQuery(metric, selectorLabel, cluster.Code))
+		result, err := prometheus.Query(ctx, dataSource, accountingQuery(metric, selectorLabel, cluster.Code))
 		if err != nil {
 			return 0, err
 		}
@@ -95,14 +95,14 @@ func archiveAccountingJobHistories(repository *jobmonitoring.Repository, ctx con
 	return count, nil
 }
 
-func queryAccountingInfo(ctx context.Context, dataSource models.DataSource, clusterCode string, metric string, selectorLabels []string) (PrometheusQueryResponse, string, error) {
+func queryAccountingInfo(prometheus jobmonitoring.PrometheusClient, ctx context.Context, dataSource models.DataSource, clusterCode string, metric string, selectorLabels []string) (PrometheusQueryResponse, string, error) {
 	var last PrometheusQueryResponse
 	for _, label := range selectorLabels {
 		label = strings.TrimSpace(label)
 		if label == "" {
 			continue
 		}
-		result, err := queryPrometheus(ctx, dataSource, accountingQuery(metric, label, clusterCode))
+		result, err := prometheus.Query(ctx, dataSource, accountingQuery(metric, label, clusterCode))
 		if err != nil {
 			return result, label, err
 		}
@@ -112,7 +112,7 @@ func queryAccountingInfo(ctx context.Context, dataSource models.DataSource, clus
 		last = result
 	}
 	if len(selectorLabels) == 0 {
-		result, err := queryPrometheus(ctx, dataSource, strings.TrimSpace(metric))
+		result, err := prometheus.Query(ctx, dataSource, strings.TrimSpace(metric))
 		return result, "", err
 	}
 	return last, strings.TrimSpace(selectorLabels[0]), nil
