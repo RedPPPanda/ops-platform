@@ -1,11 +1,10 @@
 package api
 
 import (
-	"fmt"
-	"strings"
 	"time"
 
 	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
 )
 
@@ -14,27 +13,11 @@ const (
 )
 
 func jobIdleWindowRunningStates() []string {
-	return []string{"RUNNING", "COMPLETING"}
+	return jobmonitoring.IdleWindowRunningStates()
 }
 
-type jobIdleWindowHealthRow struct {
-	JobID           string
-	Samples         int
-	IdleSamples     int
-	IdleRatio       float64
-	CoverageSeconds float64
-	FirstObservedAt time.Time
-	LastObservedAt  time.Time
-	Rule            jobIdleWindowHealthRule `gorm:"-"`
-}
-
-type jobIdleWindowHealthRule struct {
-	WindowSeconds    int
-	MinSamples       int
-	RatioThreshold   float64
-	MinCoverageRatio float64
-	MinCoverageSecs  float64
-}
+type jobIdleWindowHealthRow = jobmonitoring.IdleWindowEvidence
+type jobIdleWindowHealthRule = jobmonitoring.IdleWindowRule
 
 func applyJobIdleWindowHealth(clusterID uint, items []JobMonitoringItem) {
 	jobIDs := jobIdleWindowJobIDs(items)
@@ -73,37 +56,11 @@ func applyJobIdleWindowHealth(clusterID uint, items []JobMonitoringItem) {
 }
 
 func jobIdleWindowJobIDs(items []JobMonitoringItem) []string {
-	seen := map[string]struct{}{}
-	result := make([]string, 0, len(items))
-	for _, item := range items {
-		jobID := strings.TrimSpace(item.JobID)
-		if jobID == "" {
-			continue
-		}
-		if _, ok := seen[jobID]; ok {
-			continue
-		}
-		state := strings.ToUpper(strings.TrimSpace(item.State))
-		if !jobIdleWindowStateIsRunning(state) {
-			continue
-		}
-		if strings.EqualFold(strings.TrimSpace(item.Health), "overloaded") {
-			continue
-		}
-		seen[jobID] = struct{}{}
-		result = append(result, jobID)
-	}
-	return result
+	return jobmonitoring.IdleWindowJobIDs(items)
 }
 
 func jobIdleWindowStateIsRunning(state string) bool {
-	state = strings.ToUpper(strings.TrimSpace(state))
-	for _, runningState := range jobIdleWindowRunningStates() {
-		if state == runningState {
-			return true
-		}
-	}
-	return false
+	return jobmonitoring.IdleWindowStateIsRunning(state)
 }
 
 func jobIdleWindowHealthRules(clusterID uint) ([]jobIdleWindowHealthRule, error) {
@@ -183,41 +140,5 @@ func jobIdleWindowHealthRows(clusterID uint, jobIDs []string, cutoff time.Time, 
 }
 
 func applyJobIdleWindowHealthRow(item *JobMonitoringItem, row jobIdleWindowHealthRow) {
-	windowSeconds := row.Rule.WindowSeconds
-	if windowSeconds <= 0 {
-		windowSeconds = 3600
-	}
-	message := fmt.Sprintf("最近 %.0f 分钟运行态低利用采样占比 %.1f%%（%d/%d 个采样点，采样范围 %s 至 %s），满足窗口期疑似闲置规则",
-		float64(windowSeconds)/60,
-		row.IdleRatio*100,
-		row.IdleSamples,
-		row.Samples,
-		row.FirstObservedAt.Format("2006-01-02 15:04:05"),
-		row.LastObservedAt.Format("2006-01-02 15:04:05"),
-	)
-	item.Health = "idle"
-	item.HealthMessage = message
-	if item.Values == nil {
-		item.Values = models.JSONB{}
-	}
-	item.Values["health"] = item.Health
-	item.Values["job.health"] = item.Health
-	item.Values["health_message"] = message
-	item.Values["job.health_message"] = message
-	item.Values["idle_window_ratio"] = row.IdleRatio
-	item.Values["job.idle_window_ratio"] = row.IdleRatio
-	item.Values["idle_window_samples"] = row.Samples
-	item.Values["job.idle_window_samples"] = row.Samples
-	item.Values["idle_window_idle_samples"] = row.IdleSamples
-	item.Values["job.idle_window_idle_samples"] = row.IdleSamples
-	item.Values["idle_window_coverage_seconds"] = row.CoverageSeconds
-	item.Values["job.idle_window_coverage_seconds"] = row.CoverageSeconds
-	item.Values["idle_window_min_samples"] = row.Rule.MinSamples
-	item.Values["job.idle_window_min_samples"] = row.Rule.MinSamples
-	item.Values["idle_window_ratio_threshold"] = row.Rule.RatioThreshold
-	item.Values["job.idle_window_ratio_threshold"] = row.Rule.RatioThreshold
-	item.Values["idle_window_seconds"] = windowSeconds
-	item.Values["job.idle_window_seconds"] = windowSeconds
-	item.Values["idle_window_first_observed_at"] = row.FirstObservedAt.Format(time.RFC3339)
-	item.Values["idle_window_last_observed_at"] = row.LastObservedAt.Format(time.RFC3339)
+	jobmonitoring.ApplyIdleWindowHealth(item, row)
 }
