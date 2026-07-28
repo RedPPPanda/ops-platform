@@ -31,35 +31,28 @@ func (jobMonitoringBackend) SyncProjections(includeMetricBindings bool) error {
 	return nil
 }
 
-func (jobMonitoringBackend) Clusters(codes []string) ([]models.Cluster, error) {
-	query := database.DB.Order("id ASC")
-	if len(codes) > 0 {
-		query = query.Where("code IN ?", codes)
-	}
-	var clusters []models.Cluster
-	if err := query.Find(&clusters).Error; err != nil {
-		return nil, err
-	}
-	return clusters, nil
+func (backend jobMonitoringBackend) Clusters(codes []string) ([]models.Cluster, error) {
+	return backend.repository.FindClusters(codes)
 }
 
 func (backend jobMonitoringBackend) ArchiveCluster(ctx context.Context, cluster models.Cluster, taskConfig models.JSONB, maxJobs int, allowedSources map[string]struct{}) (jobmonitoring.ArchiveResult, error) {
 	result := jobmonitoring.ArchiveResult{}
-	dataSource, dsConfig, ok, err := clusterMonitoringDataSource(cluster)
+	monitoringContext, err := loadJobMonitoringContextWithRepository(backend.repository, cluster.ID, true)
 	if err != nil {
 		return result, err
 	}
-	if !ok || !jobMonitoringSourceAllowed(dataSource.DefinitionKey, allowedSources) {
+	if !monitoringContext.DataSourceFound || !jobMonitoringSourceAllowed(monitoringContext.DataSource.DefinitionKey, allowedSources) {
 		result.Skipped++
 		return result, nil
 	}
-	templateConfig, status := jobMonitoringTemplateConfig(cluster)
-	if !status.Configured {
+	if !monitoringContext.TemplateStatus.Configured {
 		result.Skipped++
 		return result, nil
 	}
+	cluster = monitoringContext.Cluster
+	dataSource := monitoringContext.DataSource
 	policy := configObjectFromJSONB(taskConfig, "policy")
-	jobConfig := parseJobMetricConfig(dsConfig, templateConfig)
+	jobConfig := parseJobMetricConfig(monitoringContext.DataSourceConfig, monitoringContext.TemplateConfig)
 	response := JobMonitoringResponse{Records: []JobMonitoringRecord{}, TopResults: map[string][]JobMonitoringRecord{}, SummaryValues: models.JSONB{}}
 	startedAt := time.Now()
 	req := jobMonitoringRequest{SortBy: configuredJobMonitoringDefaultSort(jobConfig), SortOrder: "desc", Page: 1, PageSize: maxJobs}
@@ -105,14 +98,16 @@ func (backend jobMonitoringBackend) ArchiveCluster(ctx context.Context, cluster 
 
 func (backend jobMonitoringBackend) BackfillCluster(ctx context.Context, cluster models.Cluster, config models.JSONB, allowedSources map[string]struct{}) (jobmonitoring.ArchiveResult, error) {
 	result := jobmonitoring.ArchiveResult{}
-	dataSource, _, ok, err := clusterMonitoringDataSource(cluster)
+	monitoringContext, err := loadJobMonitoringContextWithRepository(backend.repository, cluster.ID, false)
 	if err != nil {
 		return result, err
 	}
-	if !ok || !jobMonitoringSourceAllowed(dataSource.DefinitionKey, allowedSources) {
+	if !monitoringContext.DataSourceFound || !jobMonitoringSourceAllowed(monitoringContext.DataSource.DefinitionKey, allowedSources) {
 		result.Skipped++
 		return result, nil
 	}
+	cluster = monitoringContext.Cluster
+	dataSource := monitoringContext.DataSource
 	backfilled, err := backfillJobHistorySamples(backend.repository, backend.prometheus, ctx, dataSource, cluster, config)
 	if err != nil {
 		return result, err
@@ -134,14 +129,16 @@ func (backend jobMonitoringBackend) BackfillCluster(ctx context.Context, cluster
 
 func (backend jobMonitoringBackend) ArchiveAccountingCluster(ctx context.Context, cluster models.Cluster, config models.JSONB, allowedSources map[string]struct{}) (jobmonitoring.ArchiveResult, error) {
 	result := jobmonitoring.ArchiveResult{}
-	dataSource, _, ok, err := clusterMonitoringDataSource(cluster)
+	monitoringContext, err := loadJobMonitoringContextWithRepository(backend.repository, cluster.ID, false)
 	if err != nil {
 		return result, err
 	}
-	if !ok || !jobMonitoringSourceAllowed(dataSource.DefinitionKey, allowedSources) {
+	if !monitoringContext.DataSourceFound || !jobMonitoringSourceAllowed(monitoringContext.DataSource.DefinitionKey, allowedSources) {
 		result.Skipped++
 		return result, nil
 	}
+	cluster = monitoringContext.Cluster
+	dataSource := monitoringContext.DataSource
 	startedAt := time.Now()
 	histories, err := archiveAccountingJobHistories(backend.repository, backend.prometheus, ctx, dataSource, cluster, config)
 	if err != nil {

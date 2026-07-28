@@ -35,11 +35,14 @@ func parseJobMonitoringClusterID(c *gin.Context) (uint, error) {
 }
 
 func loadJobMonitoringContext(clusterID uint, includeTemplate bool) (jobMonitoringContext, error) {
+	return loadJobMonitoringContextWithRepository(jobmonitoring.NewRepository(database.DB), clusterID, includeTemplate)
+}
+
+func loadJobMonitoringContextWithRepository(repository *jobmonitoring.Repository, clusterID uint, includeTemplate bool) (jobMonitoringContext, error) {
 	result := jobMonitoringContext{}
 	if err := syncDataSourceConfigProjection(); err != nil {
 		return result, err
 	}
-	repository := jobmonitoring.NewRepository(database.DB)
 	cluster, err := repository.FindCluster(clusterID)
 	if err != nil {
 		return result, err

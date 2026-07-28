@@ -20,6 +20,16 @@ func (repository *Repository) FindCluster(clusterID uint) (*models.Cluster, erro
 	return &cluster, err
 }
 
+func (repository *Repository) FindClusters(codes []string) ([]models.Cluster, error) {
+	query := repository.db.Order("id ASC")
+	if len(codes) > 0 {
+		query = query.Where("code IN ?", codes)
+	}
+	var clusters []models.Cluster
+	err := query.Find(&clusters).Error
+	return clusters, err
+}
+
 func (repository *Repository) FindPrometheusDataSource(clusterID uint) (*models.DataSource, error) {
 	if clusterID == 0 {
 		return nil, nil
