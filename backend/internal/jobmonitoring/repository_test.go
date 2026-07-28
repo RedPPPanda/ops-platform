@@ -31,6 +31,18 @@ func TestRepositoryEmptyLookupsDoNotRequireDatabase(t *testing.T) {
 	if err != nil || len(evidence) != 0 {
 		t.Fatalf("FindIdleWindowEvidence() = (%#v, %v)", evidence, err)
 	}
+	current, err := repository.FindJobCurrent(1, "")
+	if err != nil || current != nil {
+		t.Fatalf("FindJobCurrent(empty) = (%#v, %v)", current, err)
+	}
+	history, err := repository.FindJobHistory(1, "")
+	if err != nil || history != nil {
+		t.Fatalf("FindJobHistory(empty) = (%#v, %v)", history, err)
+	}
+	nodeNames, err := repository.FindRecentJobNodeNames(1, "", 500)
+	if err != nil || len(nodeNames) != 0 {
+		t.Fatalf("FindRecentJobNodeNames(empty) = (%#v, %v)", nodeNames, err)
+	}
 }
 
 func TestNodeSampleKeySeparatesJobAndNode(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 
 	"ops-platform/backend/internal/cache"
 	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
 
 	"github.com/gin-gonic/gin"
@@ -88,8 +89,8 @@ func GetJobNodeDetails(c *gin.Context) {
 	nodeNames = uniqueJobNodeStringsByRelation(nodeNames, relation)
 	observedAt := parseJobNodeDetailObservedAt(c.Query("observed_at"))
 
-	var assetNodes []models.Node
-	if err := database.DB.Where("cluster_id = ?", cluster.ID).Order("hostname ASC").Find(&assetNodes).Error; err != nil {
+	assetNodes, err := jobmonitoring.NewRepository(database.DB).FindClusterNodes(cluster.ID)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster nodes failed"})
 		return
 	}

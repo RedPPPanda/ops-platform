@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
 
 	"github.com/gin-gonic/gin"
@@ -69,8 +70,8 @@ func ResolveJobNodes(c *gin.Context) {
 	}
 	nodeNames = uniqueJobNodeStringsByRelation(nodeNames, relation)
 
-	var assetNodes []models.Node
-	if err := database.DB.Where("cluster_id = ?", cluster.ID).Order("hostname ASC").Find(&assetNodes).Error; err != nil {
+	assetNodes, err := jobmonitoring.NewRepository(database.DB).FindClusterNodes(cluster.ID)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster nodes failed"})
 		return
 	}
@@ -91,21 +92,20 @@ func ResolveJobNodes(c *gin.Context) {
 }
 
 func jobNodeNamesFromCurrent(clusterID uint, jobID string, relation JobMonitoringNodeRelationConfig) []string {
-	var current models.JobCurrent
-	query := database.DB.Where("cluster_id = ? AND job_id = ?", clusterID, jobID).Limit(1).Find(&current)
-	if query.Error == nil && query.RowsAffected > 0 {
+	repository := jobmonitoring.NewRepository(database.DB)
+	current, _ := repository.FindJobCurrent(clusterID, jobID)
+	if current != nil {
 		if values := jobNodeNamesFromArchiveValues(current.Values, current.Labels, current.State, current.Reason, relation); len(values) > 0 {
 			return values
 		}
 	}
-	var history models.JobHistory
-	query = database.DB.Where("cluster_id = ? AND job_id = ?", clusterID, jobID).Limit(1).Find(&history)
-	if query.Error == nil && query.RowsAffected > 0 {
+	history, _ := repository.FindJobHistory(clusterID, jobID)
+	if history != nil {
 		if values := jobNodeNamesFromArchiveValues(history.Values, history.Labels, history.FinalState, history.Reason, relation); len(values) > 0 {
 			return values
 		}
 	}
-	return jobNodeNamesFromHistorySamples(clusterID, jobID)
+	return jobNodeNamesFromHistorySamples(repository, clusterID, jobID)
 }
 
 func jobNodeNamesFromArchiveValues(values models.JSONB, labels models.JSONB, state string, reason string, relation JobMonitoringNodeRelationConfig) []string {
@@ -133,18 +133,10 @@ func jobNodeNamesFromArchiveValues(values models.JSONB, labels models.JSONB, sta
 	return nil
 }
 
-func jobNodeNamesFromHistorySamples(clusterID uint, jobID string) []string {
-	var rows []models.JobNodeHistorySample
-	if err := database.DB.
-		Where("cluster_id = ? AND job_id = ?", clusterID, jobID).
-		Order("observed_at DESC, id DESC").
-		Limit(500).
-		Find(&rows).Error; err != nil || len(rows) == 0 {
+func jobNodeNamesFromHistorySamples(repository *jobmonitoring.Repository, clusterID uint, jobID string) []string {
+	nodes, err := repository.FindRecentJobNodeNames(clusterID, jobID, 500)
+	if err != nil || len(nodes) == 0 {
 		return nil
-	}
-	nodes := make([]string, 0, len(rows))
-	for _, row := range rows {
-		nodes = append(nodes, row.Node)
 	}
 	return uniqueJobNodeStrings(nodes)
 }
