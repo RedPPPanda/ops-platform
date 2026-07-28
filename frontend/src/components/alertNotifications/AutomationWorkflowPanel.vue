@@ -25,7 +25,7 @@
         </template>
       </el-table-column>
       <el-table-column prop="description" label="说明" min-width="220" show-overflow-tooltip />
-      <el-table-column label="操作" width="330" fixed="right">
+      <el-table-column label="操作" width="390" fixed="right">
         <template #default="{ row }">
           <el-button size="small" @click="openEditor(row)">配置</el-button>
           <el-button size="small" :disabled="!row.published_version" @click="openRuns(row)">运行记录</el-button>
@@ -33,13 +33,17 @@
           <el-button size="small" :type="row.enabled ? 'warning' : 'success'" plain :disabled="!row.published_version" @click="toggleWorkflow(row)">
             {{ row.enabled ? '停用' : '启用' }}
           </el-button>
+          <el-button size="small" type="danger" text @click="removeWorkflow(row)">删除</el-button>
         </template>
       </el-table-column>
     </el-table>
 
     <el-dialog v-model="createVisible" title="新建自动化流程" width="620px">
       <el-form label-width="90px">
-        <el-form-item label="流程标识"><el-input v-model="createForm.key" placeholder="例如 job-health-email" /></el-form-item>
+        <el-form-item label="流程标识" :error="workflowKeyError">
+          <el-input v-model="createForm.key" placeholder="例如 job-health-email" />
+          <div class="field-help">须以英文字母开头，只能包含字母、数字、下划线和短横线。</div>
+        </el-form-item>
         <el-form-item label="流程名称"><el-input v-model="createForm.name" /></el-form-item>
         <el-form-item label="分类"><el-input v-model="createForm.category" placeholder="例如 job_notification" /></el-form-item>
         <el-form-item label="说明"><el-input v-model="createForm.description" type="textarea" :rows="3" /></el-form-item>
@@ -188,6 +192,7 @@ import type { AlertNotificationChannelItem } from '../../api/alertNotifications'
 import {
   cancelAutomationRun,
   createAutomationWorkflow,
+  deleteAutomationWorkflow,
   getAutomationNodeTypes,
   getAutomationRun,
   getAutomationRuns,
@@ -233,6 +238,11 @@ const definition = reactive<AutomationDefinition>({ schema_version: 1, nodes: []
 const textConfig = reactive<Record<string, string>>({})
 const numberConfig = reactive<Record<string, number>>({})
 const createForm = reactive({ key: '', name: '', category: 'notification', description: '' })
+const workflowKeyPattern = /^[A-Za-z][A-Za-z0-9_-]{0,127}$/
+const workflowKeyError = computed(() => {
+  const key = createForm.key.trim()
+  return key && !workflowKeyPattern.test(key) ? '标识须以英文字母开头，且只能包含字母、数字、_、-' : ''
+})
 const channels = computed(() => props.channels.filter((item) => item.enabled))
 const filteredWorkflows = computed(() => {
   const query = keyword.value.trim().toLowerCase()
@@ -260,6 +270,7 @@ function openCreate() {
 
 async function createWorkflow() {
   if (!createForm.key.trim() || !createForm.name.trim() || !createForm.category.trim()) return ElMessage.warning('请填写流程标识、名称和分类')
+  if (!workflowKeyPattern.test(createForm.key.trim())) return ElMessage.warning('流程标识格式不正确，请按输入框下方规则填写')
   saving.value = true
   try {
     const detail = await createAutomationWorkflow({ ...createForm })
@@ -270,6 +281,21 @@ async function createWorkflow() {
     ElMessage.error(error?.response?.data?.error || '创建流程失败')
   } finally {
     saving.value = false
+  }
+}
+
+async function removeWorkflow(workflow: AutomationWorkflow) {
+  try {
+    await ElMessageBox.confirm(
+      `确认删除流程“${workflow.name}”？没有运行记录时会直接删除；已有运行记录时会归档并停用。`,
+      '删除自动化流程',
+      { type: 'warning', confirmButtonText: '确认删除' },
+    )
+    const result = await deleteAutomationWorkflow(workflow.id)
+    ElMessage.success(result.deleted ? '流程已删除' : '流程已有运行历史，已归档并停用')
+    await loadWorkflows()
+  } catch (error: any) {
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(error?.response?.data?.error || '删除流程失败')
   }
 }
 

@@ -113,6 +113,23 @@ func UpdateAutomationWorkflow(c *gin.Context) {
 	c.JSON(http.StatusOK, item)
 }
 
+func DeleteAutomationWorkflow(c *gin.Context) {
+	id, ok := automationWorkflowID(c)
+	if !ok {
+		return
+	}
+	result, err := automationService().DeleteWorkflow(id, currentUsername(c))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "delete automation workflow failed"})
+		return
+	}
+	if result == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "automation workflow not found"})
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
 func SaveAutomationWorkflowDraft(c *gin.Context) {
 	id, ok := automationWorkflowID(c)
 	if !ok {

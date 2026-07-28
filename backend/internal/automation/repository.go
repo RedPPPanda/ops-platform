@@ -15,7 +15,7 @@ type Repository struct {
 
 func (repository *Repository) FindPublishedWorkflow(id uint) (*models.AutomationWorkflow, *models.AutomationWorkflowVersion, error) {
 	workflow, err := repository.FindWorkflow(id)
-	if err != nil || workflow == nil || !workflow.Enabled || workflow.PublishedVersion == 0 {
+	if err != nil || workflow == nil || workflow.Archived || !workflow.Enabled || workflow.PublishedVersion == 0 {
 		return workflow, nil, err
 	}
 	version, err := repository.FindVersion(id, workflow.PublishedVersion)
@@ -121,14 +121,29 @@ func NewRepository(db *gorm.DB) *Repository {
 
 func (repository *Repository) ListWorkflows() ([]models.AutomationWorkflow, error) {
 	var items []models.AutomationWorkflow
-	err := repository.db.Order("category ASC, name ASC, id ASC").Find(&items).Error
+	err := repository.db.Where("archived = ?", false).Order("category ASC, name ASC, id ASC").Find(&items).Error
 	return items, err
 }
 
 func (repository *Repository) ListEnabledWorkflows() ([]models.AutomationWorkflow, error) {
 	var items []models.AutomationWorkflow
-	err := repository.db.Where("enabled = ? AND published_version > 0", true).Order("id ASC").Find(&items).Error
+	err := repository.db.Where("enabled = ? AND archived = ? AND published_version > 0", true, false).Order("id ASC").Find(&items).Error
 	return items, err
+}
+
+func (repository *Repository) WorkflowRunCount(workflowID uint) (int64, error) {
+	var count int64
+	err := repository.db.Model(&models.AutomationWorkflowRun{}).Where("workflow_id = ?", workflowID).Count(&count).Error
+	return count, err
+}
+
+func (repository *Repository) DeleteWorkflow(workflowID uint) error {
+	return repository.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("workflow_id = ?", workflowID).Delete(&models.AutomationWorkflowVersion{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&models.AutomationWorkflow{}, workflowID).Error
+	})
 }
 
 func (repository *Repository) FindWorkflow(id uint) (*models.AutomationWorkflow, error) {

@@ -53,6 +53,7 @@ export interface AutomationWorkflow {
   category: string
   description: string
   enabled: boolean
+  archived: boolean
   published_version: number
   created_by: string
   updated_by: string
@@ -143,6 +144,10 @@ export async function createAutomationWorkflow(data: Pick<AutomationWorkflow, 'k
 
 export async function updateAutomationWorkflow(id: number, data: Pick<AutomationWorkflow, 'name' | 'category' | 'description' | 'enabled'>): Promise<AutomationWorkflow> {
   return request.put(`/api/v1/automation/workflows/${id}`, data)
+}
+
+export async function deleteAutomationWorkflow(id: number): Promise<{ deleted: boolean; archived: boolean }> {
+  return request.delete(`/api/v1/automation/workflows/${id}`)
 }
 
 export async function saveAutomationDraft(id: number, definition: AutomationDefinition): Promise<{ version: AutomationVersion; validation: AutomationValidation }> {

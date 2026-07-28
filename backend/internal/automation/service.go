@@ -22,6 +22,11 @@ type WorkflowDetail struct {
 	Published *models.AutomationWorkflowVersion `json:"published,omitempty"`
 }
 
+type DeleteWorkflowResult struct {
+	Deleted  bool `json:"deleted"`
+	Archived bool `json:"archived"`
+}
+
 func NewService(repository *Repository, registry *Registry) *Service {
 	return &Service{repository: repository, registry: registry}
 }
@@ -81,6 +86,9 @@ func (service *Service) UpdateWorkflow(id uint, name, category, description stri
 	if err != nil || workflow == nil {
 		return nil, err
 	}
+	if workflow.Archived {
+		return nil, fmt.Errorf("archived workflow cannot be updated")
+	}
 	name = strings.TrimSpace(name)
 	category = strings.TrimSpace(category)
 	if name == "" || category == "" {
@@ -100,10 +108,40 @@ func (service *Service) UpdateWorkflow(id uint, name, category, description stri
 	return workflow, nil
 }
 
+func (service *Service) DeleteWorkflow(id uint, actor string) (*DeleteWorkflowResult, error) {
+	workflow, err := service.repository.FindWorkflow(id)
+	if err != nil || workflow == nil {
+		return nil, err
+	}
+	runCount, err := service.repository.WorkflowRunCount(id)
+	if err != nil {
+		return nil, err
+	}
+	if runCount == 0 {
+		if err := service.repository.DeleteWorkflow(id); err != nil {
+			return nil, err
+		}
+		return &DeleteWorkflowResult{Deleted: true}, nil
+	}
+	now := time.Now()
+	workflow.Enabled = false
+	workflow.Archived = true
+	workflow.ArchivedAt = &now
+	workflow.ArchivedBy = actor
+	workflow.UpdatedBy = actor
+	if err := service.repository.UpdateWorkflow(workflow); err != nil {
+		return nil, err
+	}
+	return &DeleteWorkflowResult{Archived: true}, nil
+}
+
 func (service *Service) SaveDraft(workflowID uint, definition Definition, actor string) (*models.AutomationWorkflowVersion, ValidationResult, error) {
 	workflow, err := service.repository.FindWorkflow(workflowID)
 	if err != nil || workflow == nil {
 		return nil, ValidationResult{}, err
+	}
+	if workflow.Archived {
+		return nil, ValidationResult{}, fmt.Errorf("archived workflow cannot be edited")
 	}
 	validation := ValidateDefinition(definition, service.registry)
 	encoded, checksum, err := encodeDefinition(definition)
@@ -132,6 +170,9 @@ func (service *Service) Publish(workflowID uint, actor string) (*models.Automati
 	workflow, err := service.repository.FindWorkflow(workflowID)
 	if err != nil || workflow == nil {
 		return nil, ValidationResult{}, err
+	}
+	if workflow.Archived {
+		return nil, ValidationResult{}, fmt.Errorf("archived workflow cannot be published")
 	}
 	draft, err := service.repository.FindDraft(workflowID)
 	if err != nil || draft == nil {

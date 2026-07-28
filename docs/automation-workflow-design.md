@@ -136,6 +136,7 @@
 ## 10. 当前运行接口
 
 - `POST /api/v1/automation/workflows/:id/runs`：使用已启用的发布版本启动运行；`idempotency_key` 相同则返回原运行。
+- `DELETE /api/v1/automation/workflows/:id`：无运行记录时物理删除流程和版本；已有运行记录时归档并停用，保留审计链。
 - `GET /api/v1/automation/runs`：查询运行列表，可按 `workflow_id` 过滤。
 - `GET /api/v1/automation/runs/:run_id`：查询运行及全部节点轨迹。
 - `POST /api/v1/automation/runs/:run_id/resume`：人工恢复已到期的等待运行；正常情况下后台 worker 自动恢复。

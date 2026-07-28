@@ -3,17 +3,20 @@ package models
 import "time"
 
 type AutomationWorkflow struct {
-	ID               uint      `gorm:"primaryKey" json:"id"`
-	Key              string    `gorm:"size:128;not null;uniqueIndex" json:"key"`
-	Name             string    `gorm:"size:160;not null" json:"name"`
-	Category         string    `gorm:"size:64;not null;index" json:"category"`
-	Description      string    `gorm:"size:1024" json:"description"`
-	Enabled          bool      `gorm:"default:false;index" json:"enabled"`
-	PublishedVersion int       `gorm:"default:0" json:"published_version"`
-	CreatedBy        string    `gorm:"size:128" json:"created_by"`
-	UpdatedBy        string    `gorm:"size:128" json:"updated_by"`
-	CreatedAt        time.Time `json:"created_at"`
-	UpdatedAt        time.Time `json:"updated_at"`
+	ID               uint       `gorm:"primaryKey" json:"id"`
+	Key              string     `gorm:"size:128;not null;uniqueIndex" json:"key"`
+	Name             string     `gorm:"size:160;not null" json:"name"`
+	Category         string     `gorm:"size:64;not null;index" json:"category"`
+	Description      string     `gorm:"size:1024" json:"description"`
+	Enabled          bool       `gorm:"default:false;index" json:"enabled"`
+	Archived         bool       `gorm:"default:false;index" json:"archived"`
+	PublishedVersion int        `gorm:"default:0" json:"published_version"`
+	CreatedBy        string     `gorm:"size:128" json:"created_by"`
+	UpdatedBy        string     `gorm:"size:128" json:"updated_by"`
+	ArchivedBy       string     `gorm:"size:128" json:"archived_by"`
+	ArchivedAt       *time.Time `gorm:"index" json:"archived_at"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
 }
 
 type AutomationWorkflowVersion struct {
