@@ -192,6 +192,13 @@ cmd/server
 3. 分离当前作业与历史归档 Repository。
 4. 最后迁移 Handler 和包路径。
 
+当前进度（2026-07-28）：
+
+- 已建立 `internal/jobmonitoring.Runner`，定时任务不再调用作业归档 HTTP API。
+- `jobmonitoring.Service` 已接管 archive、backfill、accounting 和 cleanup 的任务配置解析、集群遍历与结果汇总。
+- 清理保留期策略和清理执行已迁入 `internal/jobmonitoring` 并有独立测试。
+- API 包暂时作为单集群查询、Prometheus 和 GORM 持久化适配器；下一步按查询计划和 Repository 继续下沉。
+
 ### 阶段 4：其余业务域与前端
 
 按变化频率迁移平台变量、监控、资产和身份模块。前端在功能修改涉及对应页面时顺手拆分，不单独进行全量重写。
