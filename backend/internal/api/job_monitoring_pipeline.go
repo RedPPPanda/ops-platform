@@ -30,51 +30,72 @@ func executeJobMonitoringQueryPlan(ctx context.Context, prometheus jobmonitoring
 }
 
 func normalizeJobMonitoringGroups(groups map[string]*jobAggregation, nodeRoles map[string]string, config jobMetricConfig, jobIDFilter string) []JobMonitoringItem {
-	hasSchedulerJobInfo := false
-	for _, group := range groups {
-		if group.item.State != "" {
-			hasSchedulerJobInfo = true
-			break
-		}
-	}
+	hasSchedulerJobInfo := jobMonitoringGroupsHaveSchedulerState(groups)
 	items := make([]JobMonitoringItem, 0, len(groups))
 	for _, group := range groups {
-		if group.item.JobID == "" || !group.touched || (hasSchedulerJobInfo && group.item.State == "") {
+		if !jobMonitoringGroupEligible(group, hasSchedulerJobInfo) {
 			continue
 		}
-		if group.item.Processes <= 0 && len(group.nodes) == 0 && strings.TrimSpace(group.item.State) == "" {
+		item := normalizeJobMonitoringGroup(group, nodeRoles, config)
+		if jobMonitoringResidualNodeProgramItem(item) || !jobArchiveTextFilterMatches(item.JobID, jobIDFilter) {
 			continue
 		}
-		group.item.Users = sortedSet(group.users)
-		group.item.Nodes = sortedSet(group.nodes)
-		group.item.Roles = jobRolesForNodes(group.nodes, nodeRoles, group.roles)
-		group.item.Programs = sortedSet(group.programs)
-		group.item.Sources = sortedSet(group.sources)
-		group.item.GPUIndexes = sortedSet(group.gpuIdx)
-		group.item.GPUUUIDs = sortedSet(group.gpus)
-		group.item.GPUProcessNames = sortedSet(group.gpuProcs)
-		group.item.GPUUsagePercent = averageGPUUtilization(group.gpuUtil)
-		setJobAggregationFinalVariableValues(group, config)
-		clearJobAggregationRuntimeUsageIfNotRunning(group)
-		normalizeJobItemNodes(&group.item, config.View.NodeRelation)
-		clearJobAggregationReasonIfItIsNodeList(group, config)
-		if group.item.User == "" && len(group.item.Users) > 0 {
-			group.item.User = group.item.Users[0]
-		}
-		group.item.Values = mergeJobMonitoringValues(group.item.Values, group.variableValues)
-		normalizeJobItemNodes(&group.item, config.View.NodeRelation)
-		clearJobReasonIfItIsNodeList(&group.item, config)
-		clearJobAggregationRuntimeUsageIfNotRunning(group)
-		applyJobDerivedFields(&group.item, config)
-		group.item.Values = mergeJobMonitoringValues(jobMonitoringItemValues(group.item, config), group.variableValues)
-		normalizeJobItemNodes(&group.item, config.View.NodeRelation)
-		clearJobReasonIfItIsNodeList(&group.item, config)
-		if jobMonitoringResidualNodeProgramItem(group.item) || !jobArchiveTextFilterMatches(group.item.JobID, jobIDFilter) {
-			continue
-		}
-		items = append(items, group.item)
+		items = append(items, item)
 	}
 	return items
+}
+
+func jobMonitoringGroupsHaveSchedulerState(groups map[string]*jobAggregation) bool {
+	for _, group := range groups {
+		if group != nil && strings.TrimSpace(group.item.State) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func jobMonitoringGroupEligible(group *jobAggregation, hasSchedulerJobInfo bool) bool {
+	if group == nil || strings.TrimSpace(group.item.JobID) == "" || !group.touched {
+		return false
+	}
+	if hasSchedulerJobInfo && strings.TrimSpace(group.item.State) == "" {
+		return false
+	}
+	return group.item.Processes > 0 || len(group.nodes) > 0 || strings.TrimSpace(group.item.State) != ""
+}
+
+func normalizeJobMonitoringGroup(group *jobAggregation, nodeRoles map[string]string, config jobMetricConfig) JobMonitoringItem {
+	populateJobMonitoringGroupCollections(group, nodeRoles)
+	setJobAggregationFinalVariableValues(group, config)
+	clearJobAggregationRuntimeUsageIfNotRunning(group)
+	normalizeJobItemNodes(&group.item, config.View.NodeRelation)
+	clearJobAggregationReasonIfItIsNodeList(group, config)
+	if group.item.User == "" && len(group.item.Users) > 0 {
+		group.item.User = group.item.Users[0]
+	}
+
+	group.item.Values = mergeJobMonitoringValues(group.item.Values, group.variableValues)
+	normalizeJobItemNodes(&group.item, config.View.NodeRelation)
+	clearJobReasonIfItIsNodeList(&group.item, config)
+	clearJobAggregationRuntimeUsageIfNotRunning(group)
+
+	applyJobDerivedFields(&group.item, config)
+	group.item.Values = mergeJobMonitoringValues(jobMonitoringItemValues(group.item, config), group.variableValues)
+	normalizeJobItemNodes(&group.item, config.View.NodeRelation)
+	clearJobReasonIfItIsNodeList(&group.item, config)
+	return group.item
+}
+
+func populateJobMonitoringGroupCollections(group *jobAggregation, nodeRoles map[string]string) {
+	group.item.Users = sortedSet(group.users)
+	group.item.Nodes = sortedSet(group.nodes)
+	group.item.Roles = jobRolesForNodes(group.nodes, nodeRoles, group.roles)
+	group.item.Programs = sortedSet(group.programs)
+	group.item.Sources = sortedSet(group.sources)
+	group.item.GPUIndexes = sortedSet(group.gpuIdx)
+	group.item.GPUUUIDs = sortedSet(group.gpus)
+	group.item.GPUProcessNames = sortedSet(group.gpuProcs)
+	group.item.GPUUsagePercent = averageGPUUtilization(group.gpuUtil)
 }
 
 func filterJobMonitoringItems(items []JobMonitoringItem, state string, config jobMetricConfig) []JobMonitoringItem {

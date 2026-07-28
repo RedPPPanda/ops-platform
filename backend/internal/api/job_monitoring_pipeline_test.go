@@ -62,3 +62,38 @@ func TestExecuteJobMonitoringQueryPlanKeepsLatestTimestamp(t *testing.T) {
 		t.Fatalf("observedAt = %v, want %v", observedAt, newer)
 	}
 }
+
+func TestNormalizeJobMonitoringGroupsDropsMetricOnlyGroupsWhenSchedulerDataExists(t *testing.T) {
+	groups := map[string]*jobAggregation{
+		"scheduled": {
+			item:    JobMonitoringItem{JobID: "1", State: "RUNNING"},
+			touched: true,
+		},
+		"metric-only": {
+			item:    JobMonitoringItem{JobID: "2", Processes: 3},
+			touched: true,
+		},
+	}
+
+	items := normalizeJobMonitoringGroups(groups, nil, jobMetricConfig{}, "")
+	if len(items) != 1 || items[0].JobID != "1" {
+		t.Fatalf("normalized items = %#v, want only scheduled job 1", items)
+	}
+}
+
+func TestNormalizeJobMonitoringGroupProjectsCollectionsAndClearsNodeReason(t *testing.T) {
+	group := &jobAggregation{
+		item:  JobMonitoringItem{JobID: "1", State: "RUNNING", Reason: "node[01-02]"},
+		users: map[string]struct{}{"alice": {}},
+		nodes: map[string]struct{}{"node01": {}, "node02": {}},
+		roles: map[string]struct{}{"fallback": {}},
+	}
+
+	item := normalizeJobMonitoringGroup(group, map[string]string{"node01": "compute", "node02": "compute"}, jobMetricConfig{})
+	if item.User != "alice" || len(item.Nodes) != 2 || len(item.Roles) != 1 || item.Roles[0] != "compute" {
+		t.Fatalf("normalized item collections = %#v", item)
+	}
+	if item.Reason != "" || item.Values["reason"] != nil {
+		t.Fatalf("node-list reason was not cleared: %#v", item)
+	}
+}
