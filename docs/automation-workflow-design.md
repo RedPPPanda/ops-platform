@@ -131,3 +131,12 @@
 4. 前端自动化中心、画布、属性配置和执行轨迹。
 5. 作业空闲/超额通知模板。
 6. 外部分析提交、回调、轮询和超时节点。
+
+## 10. 当前运行接口
+
+- `POST /api/v1/automation/workflows/:id/runs`：使用已启用的发布版本启动运行；`idempotency_key` 相同则返回原运行。
+- `GET /api/v1/automation/runs`：查询运行列表，可按 `workflow_id` 过滤。
+- `GET /api/v1/automation/runs/:run_id`：查询运行及全部节点轨迹。
+- `POST /api/v1/automation/runs/:run_id/resume`：人工恢复已到期的等待运行；正常情况下后台 worker 自动恢复。
+
+当前可执行节点为 `manual_trigger`、`job_health_trigger`、`resolve_user_email`、`condition`、`delay` 和 `end`。尚未接入执行器的节点在运行时会明确失败，不会被静默跳过。发布校验与运行版本固定机制保证修改草稿不会影响正在执行的实例。

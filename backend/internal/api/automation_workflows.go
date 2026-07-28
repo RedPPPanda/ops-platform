@@ -7,6 +7,7 @@ import (
 
 	"ops-platform/backend/internal/automation"
 	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/models"
 
 	"github.com/gin-gonic/gin"
 )
@@ -23,8 +24,18 @@ type automationDraftRequest struct {
 	Definition automation.Definition `json:"definition"`
 }
 
+type automationRunRequest struct {
+	TriggerType    string       `json:"trigger_type"`
+	IdempotencyKey string       `json:"idempotency_key"`
+	Input          models.JSONB `json:"input"`
+}
+
 func automationService() *automation.Service {
 	return automation.NewService(automation.NewRepository(database.DB), automation.BuiltinRegistry())
+}
+
+func automationExecutor() *automation.Executor {
+	return automation.NewExecutor(automation.NewRepository(database.DB))
 }
 
 func ListAutomationNodeTypes(c *gin.Context) {
@@ -158,11 +169,100 @@ func ListAutomationWorkflowVersions(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items)})
 }
 
+func StartAutomationWorkflowRun(c *gin.Context) {
+	id, ok := automationWorkflowID(c)
+	if !ok {
+		return
+	}
+	var request automationRunRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid workflow run request"})
+		return
+	}
+	detail, duplicate, err := automationExecutor().Start(id, request.TriggerType, request.IdempotencyKey, request.Input)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"run": detail.Run, "steps": detail.Steps, "duplicate": duplicate})
+}
+
+func ListAutomationWorkflowRuns(c *gin.Context) {
+	workflowID := uint(0)
+	if raw := strings.TrimSpace(c.Query("workflow_id")); raw != "" {
+		parsed, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || parsed == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid workflow_id"})
+			return
+		}
+		workflowID = uint(parsed)
+	}
+	limit := 100
+	if raw := strings.TrimSpace(c.Query("limit")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err != nil || parsed <= 0 || parsed > 500 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "limit must be between 1 and 500"})
+			return
+		}
+		limit = parsed
+	}
+	items, err := automation.NewRepository(database.DB).ListRuns(workflowID, limit)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "list automation runs failed"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items)})
+}
+
+func GetAutomationWorkflowRun(c *gin.Context) {
+	id, ok := automationRunID(c)
+	if !ok {
+		return
+	}
+	detail, err := automationExecutor().Detail(id)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load automation run failed"})
+		return
+	}
+	if detail == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "automation run not found"})
+		return
+	}
+	c.JSON(http.StatusOK, detail)
+}
+
+func ResumeAutomationWorkflowRun(c *gin.Context) {
+	id, ok := automationRunID(c)
+	if !ok {
+		return
+	}
+	detail, err := automationExecutor().Resume(id)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if detail == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "automation run not found"})
+		return
+	}
+	c.JSON(http.StatusOK, detail)
+}
+
 func automationWorkflowID(c *gin.Context) (uint, bool) {
 	raw := strings.TrimSpace(c.Param("id"))
 	parsed, err := strconv.ParseUint(raw, 10, 64)
 	if err != nil || parsed == 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid workflow id"})
+		return 0, false
+	}
+	return uint(parsed), true
+}
+
+func automationRunID(c *gin.Context) (uint, bool) {
+	raw := strings.TrimSpace(c.Param("run_id"))
+	parsed, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil || parsed == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid automation run id"})
 		return 0, false
 	}
 	return uint(parsed), true

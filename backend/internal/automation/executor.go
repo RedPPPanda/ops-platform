@@ -1,0 +1,388 @@
+package automation
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"ops-platform/backend/internal/models"
+
+	"gorm.io/gorm"
+)
+
+const maxNodesPerExecution = 200
+
+type Executor struct {
+	repository *Repository
+	now        func() time.Time
+}
+
+type RunDetail struct {
+	Run   models.AutomationWorkflowRun       `json:"run"`
+	Steps []models.AutomationWorkflowStepRun `json:"steps"`
+}
+
+type nodeResult struct {
+	Route        string
+	Output       models.JSONB
+	WaitingUntil *time.Time
+	FinalStatus  string
+}
+
+func NewExecutor(repository *Repository) *Executor {
+	return &Executor{repository: repository, now: time.Now}
+}
+
+func (executor *Executor) Start(workflowID uint, triggerType, idempotencyKey string, input models.JSONB) (*RunDetail, bool, error) {
+	workflow, version, err := executor.repository.FindPublishedWorkflow(workflowID)
+	if err != nil {
+		return nil, false, err
+	}
+	if workflow == nil || version == nil {
+		return nil, false, fmt.Errorf("enabled published workflow not found")
+	}
+	idempotencyKey = strings.TrimSpace(idempotencyKey)
+	if idempotencyKey == "" {
+		idempotencyKey, err = randomIdempotencyKey()
+		if err != nil {
+			return nil, false, err
+		}
+	} else if existing, findErr := executor.repository.FindRunByIdempotencyKey(idempotencyKey); findErr != nil {
+		return nil, false, findErr
+	} else if existing != nil {
+		detail, detailErr := executor.Detail(existing.ID)
+		return detail, true, detailErr
+	}
+	definition, err := DecodeDefinition(version.Definition)
+	if err != nil {
+		return nil, false, err
+	}
+	entry, err := entryNode(definition)
+	if err != nil {
+		return nil, false, err
+	}
+	now := executor.now()
+	run := &models.AutomationWorkflowRun{
+		WorkflowID: workflow.ID, WorkflowVersionID: version.ID, Status: "pending",
+		TriggerType: strings.TrimSpace(triggerType), IdempotencyKey: idempotencyKey,
+		CurrentNodeID: entry.ID, Input: cloneJSONB(input), Context: models.JSONB{}, StartedAt: &now,
+	}
+	if run.TriggerType == "" {
+		run.TriggerType = "manual"
+	}
+	if err := executor.repository.CreateRun(run); err != nil {
+		if errors.Is(err, gorm.ErrDuplicatedKey) {
+			existing, findErr := executor.repository.FindRunByIdempotencyKey(idempotencyKey)
+			if findErr == nil && existing != nil {
+				detail, detailErr := executor.Detail(existing.ID)
+				return detail, true, detailErr
+			}
+		}
+		return nil, false, err
+	}
+	if err := executor.execute(run, definition); err != nil {
+		return nil, false, err
+	}
+	detail, err := executor.Detail(run.ID)
+	return detail, false, err
+}
+
+func (executor *Executor) Resume(runID uint) (*RunDetail, error) {
+	run, err := executor.repository.FindRun(runID)
+	if err != nil || run == nil {
+		return nil, err
+	}
+	if run.Status != "waiting" && run.Status != "pending" {
+		return executor.Detail(run.ID)
+	}
+	if run.WaitingUntil != nil && run.WaitingUntil.After(executor.now()) {
+		return executor.Detail(run.ID)
+	}
+	var version models.AutomationWorkflowVersion
+	if err := executor.repository.db.First(&version, run.WorkflowVersionID).Error; err != nil {
+		return nil, err
+	}
+	definition, err := DecodeDefinition(version.Definition)
+	if err != nil {
+		return nil, err
+	}
+	if err := executor.completeWaitingStep(run, definition); err != nil {
+		return nil, err
+	}
+	if err := executor.execute(run, definition); err != nil {
+		return nil, err
+	}
+	return executor.Detail(run.ID)
+}
+
+func (executor *Executor) ResumeDue(limit int) (int, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	runs, err := executor.repository.ListDueWaitingRuns(executor.now(), limit)
+	if err != nil {
+		return 0, err
+	}
+	completed := 0
+	for _, run := range runs {
+		if _, err := executor.Resume(run.ID); err != nil {
+			return completed, err
+		}
+		completed++
+	}
+	return completed, nil
+}
+
+func (executor *Executor) Detail(runID uint) (*RunDetail, error) {
+	run, err := executor.repository.FindRun(runID)
+	if err != nil || run == nil {
+		return nil, err
+	}
+	steps, err := executor.repository.ListStepRuns(runID)
+	if err != nil {
+		return nil, err
+	}
+	return &RunDetail{Run: *run, Steps: steps}, nil
+}
+
+func (executor *Executor) execute(run *models.AutomationWorkflowRun, definition Definition) error {
+	nodes := definitionNodeMap(definition)
+	for count := 0; count < maxNodesPerExecution; count++ {
+		node, ok := nodes[run.CurrentNodeID]
+		if !ok {
+			return executor.failRun(run, "current node not found: "+run.CurrentNodeID)
+		}
+		run.Status = "running"
+		run.WaitingUntil = nil
+		if err := executor.repository.SaveRun(run); err != nil {
+			return err
+		}
+		result, err := executor.executeNode(run, node)
+		if err != nil {
+			return executor.failRun(run, err.Error())
+		}
+		if result.WaitingUntil != nil {
+			run.Status = "waiting"
+			run.WaitingUntil = result.WaitingUntil
+			return executor.repository.SaveRun(run)
+		}
+		if result.FinalStatus != "" {
+			return executor.finishRun(run, result.FinalStatus, result.Output, "")
+		}
+		next, ok := nextNode(definition, node.ID, result.Route)
+		if !ok {
+			return executor.failRun(run, fmt.Sprintf("node %s has no %s route", node.ID, result.Route))
+		}
+		run.CurrentNodeID = next
+	}
+	return executor.failRun(run, "execution node limit exceeded")
+}
+
+func (executor *Executor) executeNode(run *models.AutomationWorkflowRun, node Node) (nodeResult, error) {
+	maxAttempts := node.Retry.MaxAttempts
+	if maxAttempts <= 0 {
+		maxAttempts = 1
+	}
+	completedAttempts := 0
+	if previous, err := executor.repository.FindLatestStepRun(run.ID, node.ID); err != nil {
+		return nodeResult{}, err
+	} else if previous != nil {
+		completedAttempts = previous.Attempt
+	}
+	var lastErr error
+	for attemptIndex := completedAttempts; attemptIndex < maxAttempts; attemptIndex++ {
+		result, err := executor.executeNodeAttempt(run, node)
+		if err == nil {
+			return result, nil
+		}
+		lastErr = err
+		if attemptIndex+1 < maxAttempts && node.Retry.BackoffSeconds > 0 {
+			until := executor.now().Add(time.Duration(node.Retry.BackoffSeconds) * time.Second)
+			return nodeResult{Route: "retry", WaitingUntil: &until}, nil
+		}
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("node retry limit exceeded: %s", node.ID)
+	}
+	return nodeResult{}, lastErr
+}
+
+func (executor *Executor) executeNodeAttempt(run *models.AutomationWorkflowRun, node Node) (nodeResult, error) {
+	attempt := 1
+	if previous, err := executor.repository.FindLatestStepRun(run.ID, node.ID); err != nil {
+		return nodeResult{}, err
+	} else if previous != nil {
+		attempt = previous.Attempt + 1
+	}
+	now := executor.now()
+	step := &models.AutomationWorkflowStepRun{WorkflowRunID: run.ID, NodeID: node.ID, NodeType: node.Type, Status: "running", Attempt: attempt, Input: cloneJSONB(run.Context), StartedAt: &now}
+	if err := executor.repository.CreateStepRun(step); err != nil {
+		return nodeResult{}, err
+	}
+	result, err := executor.handleNode(run, node)
+	finished := executor.now()
+	if err != nil {
+		step.Status, step.Error, step.FinishedAt = "failed", err.Error(), &finished
+		_ = executor.repository.SaveStepRun(step)
+		return nodeResult{}, err
+	}
+	step.Output = cloneJSONB(result.Output)
+	if result.WaitingUntil != nil {
+		step.Status, step.WaitingUntil = "waiting", result.WaitingUntil
+	} else {
+		step.Status, step.FinishedAt = "succeeded", &finished
+	}
+	if err := executor.repository.SaveStepRun(step); err != nil {
+		return nodeResult{}, err
+	}
+	if result.Output != nil {
+		if run.Context == nil {
+			run.Context = models.JSONB{}
+		}
+		run.Context[node.ID] = cloneJSONB(result.Output)
+	}
+	return result, nil
+}
+
+func (executor *Executor) handleNode(run *models.AutomationWorkflowRun, node Node) (nodeResult, error) {
+	switch node.Type {
+	case "manual_trigger", "job_health_trigger":
+		return nodeResult{Route: "success", Output: cloneJSONB(run.Input)}, nil
+	case "resolve_user_email":
+		return executor.resolveUserEmail(run, node)
+	case "condition":
+		matched, err := evaluateCondition(configStringValue(node.Config, "expression"), run.Context)
+		if err != nil {
+			return nodeResult{}, err
+		}
+		return nodeResult{Route: strconv.FormatBool(matched), Output: models.JSONB{"matched": matched}}, nil
+	case "delay":
+		seconds, err := configPositiveInt(node.Config, "seconds")
+		if err != nil {
+			return nodeResult{}, err
+		}
+		until := executor.now().Add(time.Duration(seconds) * time.Second)
+		return nodeResult{Route: "success", WaitingUntil: &until}, nil
+	case "end":
+		status := configStringValue(node.Config, "status")
+		if status == "" {
+			status = "succeeded"
+		}
+		return nodeResult{FinalStatus: status, Output: cloneJSONB(run.Context)}, nil
+	default:
+		return nodeResult{}, fmt.Errorf("node executor is not implemented: %s", node.Type)
+	}
+}
+
+func (executor *Executor) resolveUserEmail(run *models.AutomationWorkflowRun, node Node) (nodeResult, error) {
+	if source := configStringValue(node.Config, "source"); source != "" && source != "local_mapping" {
+		return nodeResult{}, fmt.Errorf("email source is not implemented: %s", source)
+	}
+	username, err := renderValue(configStringValue(node.Config, "username"), run.Context)
+	if err != nil {
+		return nodeResult{}, err
+	}
+	var mapping models.UserEmailMapping
+	err = executor.repository.db.Where("LOWER(username) = LOWER(?) AND enabled = ?", username, true).First(&mapping).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nodeResult{Route: "not_found", Output: models.JSONB{"username": username, "source": "local_mapping"}}, nil
+	}
+	if err != nil {
+		return nodeResult{}, err
+	}
+	return nodeResult{Route: "success", Output: models.JSONB{"username": username, "email": mapping.Email, "source": "local_mapping"}}, nil
+}
+
+func (executor *Executor) completeWaitingStep(run *models.AutomationWorkflowRun, definition Definition) error {
+	step, err := executor.repository.FindLatestStepRun(run.ID, run.CurrentNodeID)
+	if err != nil {
+		return err
+	}
+	if step == nil || step.Status != "waiting" {
+		node, ok := definitionNodeMap(definition)[run.CurrentNodeID]
+		if step != nil && ok && step.Status == "failed" && step.Attempt < node.Retry.MaxAttempts {
+			run.Status, run.WaitingUntil = "pending", nil
+			return executor.repository.SaveRun(run)
+		}
+		return executor.failRun(run, "waiting step not found")
+	}
+	now := executor.now()
+	step.Status, step.FinishedAt, step.WaitingUntil = "succeeded", &now, nil
+	if err := executor.repository.SaveStepRun(step); err != nil {
+		return err
+	}
+	next, ok := nextNode(definition, run.CurrentNodeID, "success")
+	if !ok {
+		return executor.failRun(run, "waiting node has no success route")
+	}
+	run.CurrentNodeID, run.Status, run.WaitingUntil = next, "pending", nil
+	return executor.repository.SaveRun(run)
+}
+
+func (executor *Executor) failRun(run *models.AutomationWorkflowRun, message string) error {
+	return executor.finishRun(run, "failed", nil, message)
+}
+
+func (executor *Executor) finishRun(run *models.AutomationWorkflowRun, status string, output models.JSONB, message string) error {
+	now := executor.now()
+	run.Status, run.Error, run.FinishedAt, run.WaitingUntil = status, message, &now, nil
+	if output != nil {
+		run.Output = output
+	}
+	return executor.repository.SaveRun(run)
+}
+
+func randomIdempotencyKey() (string, error) {
+	buffer := make([]byte, 16)
+	if _, err := rand.Read(buffer); err != nil {
+		return "", err
+	}
+	return "run_" + hex.EncodeToString(buffer), nil
+}
+
+func cloneJSONB(value models.JSONB) models.JSONB {
+	result := models.JSONB{}
+	for key, item := range value {
+		result[key] = item
+	}
+	return result
+}
+
+func definitionNodeMap(definition Definition) map[string]Node {
+	result := make(map[string]Node, len(definition.Nodes))
+	for _, node := range definition.Nodes {
+		result[node.ID] = node
+	}
+	return result
+}
+
+func entryNode(definition Definition) (Node, error) {
+	incoming := map[string]bool{}
+	for _, edge := range definition.Edges {
+		incoming[edge.To] = true
+	}
+	for _, node := range definition.Nodes {
+		if !incoming[node.ID] {
+			return node, nil
+		}
+	}
+	return Node{}, fmt.Errorf("workflow entry node not found")
+}
+
+func nextNode(definition Definition, current, route string) (string, bool) {
+	for _, edge := range definition.Edges {
+		if edge.From == current && edge.Route == route {
+			return edge.To, true
+		}
+	}
+	for _, edge := range definition.Edges {
+		if edge.From == current && edge.Route == "" {
+			return edge.To, true
+		}
+	}
+	return "", false
+}

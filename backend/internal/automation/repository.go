@@ -2,6 +2,7 @@ package automation
 
 import (
 	"errors"
+	"time"
 
 	"ops-platform/backend/internal/models"
 
@@ -10,6 +11,81 @@ import (
 
 type Repository struct {
 	db *gorm.DB
+}
+
+func (repository *Repository) FindPublishedWorkflow(id uint) (*models.AutomationWorkflow, *models.AutomationWorkflowVersion, error) {
+	workflow, err := repository.FindWorkflow(id)
+	if err != nil || workflow == nil || !workflow.Enabled || workflow.PublishedVersion == 0 {
+		return workflow, nil, err
+	}
+	version, err := repository.FindVersion(id, workflow.PublishedVersion)
+	return workflow, version, err
+}
+
+func (repository *Repository) CreateRun(run *models.AutomationWorkflowRun) error {
+	return repository.db.Create(run).Error
+}
+
+func (repository *Repository) SaveRun(run *models.AutomationWorkflowRun) error {
+	return repository.db.Save(run).Error
+}
+
+func (repository *Repository) FindRun(id uint) (*models.AutomationWorkflowRun, error) {
+	var run models.AutomationWorkflowRun
+	err := repository.db.First(&run, id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	return &run, err
+}
+
+func (repository *Repository) FindRunByIdempotencyKey(key string) (*models.AutomationWorkflowRun, error) {
+	var run models.AutomationWorkflowRun
+	err := repository.db.Where("idempotency_key = ?", key).First(&run).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	return &run, err
+}
+
+func (repository *Repository) ListRuns(workflowID uint, limit int) ([]models.AutomationWorkflowRun, error) {
+	query := repository.db.Order("id DESC").Limit(limit)
+	if workflowID > 0 {
+		query = query.Where("workflow_id = ?", workflowID)
+	}
+	var runs []models.AutomationWorkflowRun
+	err := query.Find(&runs).Error
+	return runs, err
+}
+
+func (repository *Repository) CreateStepRun(step *models.AutomationWorkflowStepRun) error {
+	return repository.db.Create(step).Error
+}
+
+func (repository *Repository) SaveStepRun(step *models.AutomationWorkflowStepRun) error {
+	return repository.db.Save(step).Error
+}
+
+func (repository *Repository) ListStepRuns(runID uint) ([]models.AutomationWorkflowStepRun, error) {
+	var steps []models.AutomationWorkflowStepRun
+	err := repository.db.Where("workflow_run_id = ?", runID).Order("id ASC").Find(&steps).Error
+	return steps, err
+}
+
+func (repository *Repository) FindLatestStepRun(runID uint, nodeID string) (*models.AutomationWorkflowStepRun, error) {
+	var step models.AutomationWorkflowStepRun
+	err := repository.db.Where("workflow_run_id = ? AND node_id = ?", runID, nodeID).Order("attempt DESC").First(&step).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	return &step, err
+}
+
+func (repository *Repository) ListDueWaitingRuns(now time.Time, limit int) ([]models.AutomationWorkflowRun, error) {
+	var runs []models.AutomationWorkflowRun
+	err := repository.db.Where("status = ? AND waiting_until IS NOT NULL AND waiting_until <= ?", "waiting", now).
+		Order("waiting_until ASC, id ASC").Limit(limit).Find(&runs).Error
+	return runs, err
 }
 
 func NewRepository(db *gorm.DB) *Repository {

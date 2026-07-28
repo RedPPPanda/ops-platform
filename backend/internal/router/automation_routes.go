@@ -20,5 +20,9 @@ func registerAutomationRoutes(apiV1 *gin.RouterGroup) {
 		routes.PUT("/workflows/:id/draft", middleware.RequirePermission("automation_write_definition"), middleware.Audit("automation.workflow.draft", "automation"), api.SaveAutomationWorkflowDraft)
 		routes.POST("/workflows/:id/publish", middleware.RequirePermission("automation_write_publish"), middleware.Audit("automation.workflow.publish", "automation"), api.PublishAutomationWorkflow)
 		routes.GET("/workflows/:id/versions", middleware.RequirePermission("automation_read_definition"), middleware.Audit("automation.workflow.versions", "automation"), api.ListAutomationWorkflowVersions)
+		routes.POST("/workflows/:id/runs", middleware.RequirePermission("automation_execute_run"), middleware.Audit("automation.run.create", "automation"), api.StartAutomationWorkflowRun)
+		routes.GET("/runs", middleware.RequirePermission("automation_read_run"), middleware.Audit("automation.run.read", "automation"), api.ListAutomationWorkflowRuns)
+		routes.GET("/runs/:run_id", middleware.RequirePermission("automation_read_run"), middleware.Audit("automation.run.detail", "automation"), api.GetAutomationWorkflowRun)
+		routes.POST("/runs/:run_id/resume", middleware.RequirePermission("automation_execute_run"), middleware.Audit("automation.run.resume", "automation"), api.ResumeAutomationWorkflowRun)
 	}
 }
