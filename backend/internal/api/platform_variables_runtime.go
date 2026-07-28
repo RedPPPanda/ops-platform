@@ -60,3 +60,17 @@ func variableClusterMonitoringContext(clusterID *uint) (models.Cluster, models.D
 	}
 	return *cluster, *dataSource, ensureJSONB(dataSource.Config), nil
 }
+
+func variableJobMonitoringContext(clusterID *uint) (jobMonitoringContext, error) {
+	if clusterID == nil || *clusterID == 0 {
+		return jobMonitoringContext{}, fmt.Errorf("cluster_id is required: 作业监控变量需要先选择集群，平台才能知道使用哪一个 Prometheus 数据源和模板绑定")
+	}
+	context, err := loadJobMonitoringContext(*clusterID, true)
+	if err != nil {
+		return jobMonitoringContext{}, err
+	}
+	if !context.DataSourceFound {
+		return jobMonitoringContext{}, fmt.Errorf("cluster monitoring data source not found")
+	}
+	return context, nil
+}

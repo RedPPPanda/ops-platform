@@ -17,12 +17,13 @@ import (
 type jobMonitoringVariableSource struct{}
 
 func (jobMonitoringVariableSource) Preview(ctx context.Context, variable models.PlatformVariable, opts platformVariablePreviewOptions) ([]PlatformVariablePreviewSample, []PlatformVariablePreviewColumn, error) {
-	cluster, dataSource, config, err := variableClusterMonitoringContext(opts.ClusterID)
+	monitoringContext, err := variableJobMonitoringContext(opts.ClusterID)
 	if err != nil {
 		return nil, nil, err
 	}
-	templateConfig, _ := jobMonitoringTemplateConfig(cluster)
-	jobConfig := parseJobMetricConfig(config, templateConfig)
+	cluster := monitoringContext.Cluster
+	dataSource := monitoringContext.DataSource
+	jobConfig := parseJobMetricConfig(monitoringContext.DataSourceConfig, monitoringContext.TemplateConfig)
 	sortBy := configString(variable.Config, "sort", "cpu")
 	sortOrder := configString(variable.Config, "sort_order", "desc")
 	response := JobMonitoringResponse{Records: []JobMonitoringRecord{}}

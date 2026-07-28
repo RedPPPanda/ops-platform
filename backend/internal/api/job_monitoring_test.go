@@ -54,6 +54,17 @@ func TestParseJobMonitoringRequestNormalizesPagingAndSortOrder(t *testing.T) {
 	}
 }
 
+func TestParseJobMonitoringClusterIDRejectsMissingAndInvalidValues(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, target := range []string{"/api/v1/jobs/metrics", "/api/v1/jobs/metrics?cluster_id=0", "/api/v1/jobs/metrics?cluster_id=invalid"} {
+		context, _ := gin.CreateTestContext(httptest.NewRecorder())
+		context.Request = httptest.NewRequest("GET", target, nil)
+		if _, err := parseJobMonitoringClusterID(context); err == nil {
+			t.Fatalf("parseJobMonitoringClusterID(%q) expected error", target)
+		}
+	}
+}
+
 func TestEscapePrometheusRegexValueQuotesRegexInput(t *testing.T) {
 	value := escapePrometheusRegexValue(`node-01.*"`)
 	if value != `node-01\\.\\*\"` {

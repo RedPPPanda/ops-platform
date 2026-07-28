@@ -64,16 +64,21 @@ func loadJobMonitoringContext(clusterID uint, includeTemplate bool) (jobMonitori
 	return result, nil
 }
 
-func jobMonitoringDataSource(c *gin.Context) (models.Cluster, models.DataSource, models.JSONB, bool, error) {
+func jobMonitoringContextFromRequest(c *gin.Context, includeTemplate bool) (jobMonitoringContext, error) {
 	clusterID, err := parseJobMonitoringClusterID(c)
 	if err != nil {
-		return models.Cluster{}, models.DataSource{}, models.JSONB{}, false, err
+		return jobMonitoringContext{}, err
 	}
-	context, err := loadJobMonitoringContext(clusterID, false)
+	context, err := loadJobMonitoringContext(clusterID, includeTemplate)
+	if err != nil && err.Error() == "cluster not found" {
+		return jobMonitoringContext{}, errInvalidQuery("cluster not found")
+	}
+	return context, err
+}
+
+func jobMonitoringDataSource(c *gin.Context) (models.Cluster, models.DataSource, models.JSONB, bool, error) {
+	context, err := jobMonitoringContextFromRequest(c, false)
 	if err != nil {
-		if err.Error() == "cluster not found" {
-			return models.Cluster{}, models.DataSource{}, models.JSONB{}, false, errInvalidQuery("cluster not found")
-		}
 		return models.Cluster{}, models.DataSource{}, models.JSONB{}, false, err
 	}
 	return context.Cluster, context.DataSource, context.DataSourceConfig, context.DataSourceFound, nil

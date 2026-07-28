@@ -14,12 +14,7 @@ import (
 )
 
 func GetJobMonitoring(c *gin.Context) {
-	clusterID, err := parseJobMonitoringClusterID(c)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-	monitoringContext, err := loadJobMonitoringContext(clusterID, true)
+	monitoringContext, err := jobMonitoringContextFromRequest(c, true)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return

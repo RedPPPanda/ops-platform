@@ -34,12 +34,13 @@ func collectJobMonitoringVariablesSamples(ctx context.Context, variables []model
 	if clusterID == nil || *clusterID == 0 {
 		return nil, fmt.Errorf("cluster_id is required")
 	}
-	cluster, dataSource, config, err := variableClusterMonitoringContext(clusterID)
+	monitoringContext, err := variableJobMonitoringContext(clusterID)
 	if err != nil {
 		return nil, err
 	}
-	templateConfig, _ := jobMonitoringTemplateConfig(cluster)
-	jobConfig := parseJobMetricConfig(config, templateConfig)
+	cluster := monitoringContext.Cluster
+	dataSource := monitoringContext.DataSource
+	jobConfig := parseJobMetricConfig(monitoringContext.DataSourceConfig, monitoringContext.TemplateConfig)
 	directSamples, deferredVariables, directErr := collectJobMonitoringMetricQuerySamples(ctx, variables, cluster, dataSource, jobConfig, limit)
 	response := JobMonitoringResponse{Records: []JobMonitoringRecord{}}
 	ginCtx := &gin.Context{Request: &http.Request{}}

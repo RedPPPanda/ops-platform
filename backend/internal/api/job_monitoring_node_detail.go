@@ -50,18 +50,19 @@ type JobNodeDetailValue struct {
 }
 
 func GetJobNodeDetails(c *gin.Context) {
-	cluster, dataSource, dataSourceConfig, ok, err := jobMonitoringDataSource(c)
+	monitoringContext, err := jobMonitoringContextFromRequest(c, true)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if !ok {
+	if !monitoringContext.DataSourceFound {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "cluster monitoring data source not found"})
 		return
 	}
 
-	templateConfig, _ := jobMonitoringTemplateConfig(cluster)
-	config := parseJobMetricConfig(dataSourceConfig, templateConfig)
+	cluster := monitoringContext.Cluster
+	dataSource := monitoringContext.DataSource
+	config := parseJobMetricConfig(monitoringContext.DataSourceConfig, monitoringContext.TemplateConfig)
 	relation := config.View.NodeRelation
 	if relation.SourceField == "" && relation.SourceVariable == "" {
 		relation = defaultJobMonitoringNodeRelationConfig()
