@@ -43,6 +43,14 @@ func TestRepositoryEmptyLookupsDoNotRequireDatabase(t *testing.T) {
 	if err != nil || len(nodeNames) != 0 {
 		t.Fatalf("FindRecentJobNodeNames(empty) = (%#v, %v)", nodeNames, err)
 	}
+	cluster, err := repository.FindCluster(0)
+	if err != nil || cluster != nil {
+		t.Fatalf("FindCluster(0) = (%#v, %v)", cluster, err)
+	}
+	dataSource, err := repository.FindPrometheusDataSource(0)
+	if err != nil || dataSource != nil {
+		t.Fatalf("FindPrometheusDataSource(0) = (%#v, %v)", dataSource, err)
+	}
 }
 
 func TestNodeSampleKeySeparatesJobAndNode(t *testing.T) {

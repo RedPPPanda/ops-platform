@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
 )
 
@@ -20,15 +21,10 @@ func jobMonitoringTemplateConfig(cluster models.Cluster) (models.JSONB, configSt
 		return models.JSONB{}, status
 	}
 
-	var nodes []models.Node
-	_ = database.DB.Where("cluster_id = ?", cluster.ID).Find(&nodes).Error
-	var bindings []models.MetricTemplateBinding
-	if err := database.DB.Preload("Template").
-		Where("metric_template_bindings.enabled = ?", true).
-		Joins("JOIN metric_templates ON metric_templates.id = metric_template_bindings.template_id").
-		Where("metric_template_bindings.definition_source = ? AND metric_templates.definition_source = ? AND metric_templates.enabled = ? AND metric_templates.type = ?", metricTemplateBindingDefinitionSource, metricTemplateDefinitionSource, true, "job_panel").
-		Order("metric_template_bindings.priority ASC, metric_template_bindings.id ASC").
-		Find(&bindings).Error; err != nil {
+	repository := jobmonitoring.NewRepository(database.DB)
+	nodes, _ := repository.FindClusterNodes(cluster.ID)
+	bindings, err := repository.FindJobPanelBindings()
+	if err != nil {
 		status.Configured = false
 		status.Message = fmt.Sprintf("load job monitoring template binding failed: %v", err)
 		return models.JSONB{}, status

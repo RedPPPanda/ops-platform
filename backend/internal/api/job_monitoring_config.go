@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
 
 	"github.com/gin-gonic/gin"
@@ -20,12 +21,22 @@ func jobMonitoringDataSource(c *gin.Context) (models.Cluster, models.DataSource,
 	if err != nil || id == 0 {
 		return models.Cluster{}, models.DataSource{}, models.JSONB{}, false, errInvalidQuery("invalid cluster_id")
 	}
-	var cluster models.Cluster
-	if err := database.DB.Where("id = ?", uint(id)).First(&cluster).Error; err != nil {
+	repository := jobmonitoring.NewRepository(database.DB)
+	cluster, err := repository.FindCluster(uint(id))
+	if err != nil || cluster == nil {
 		return models.Cluster{}, models.DataSource{}, models.JSONB{}, false, errInvalidQuery("cluster not found")
 	}
-	dataSource, config, ok, err := clusterMonitoringDataSource(cluster)
-	return cluster, dataSource, config, ok, err
+	if err := syncDataSourceConfigProjection(); err != nil {
+		return *cluster, models.DataSource{}, nil, false, err
+	}
+	dataSource, err := repository.FindPrometheusDataSource(cluster.ID)
+	if err != nil {
+		return *cluster, models.DataSource{}, nil, false, err
+	}
+	if dataSource == nil {
+		return *cluster, models.DataSource{}, nil, false, nil
+	}
+	return *cluster, *dataSource, ensureJSONB(dataSource.Config), true, nil
 }
 
 func parseJobMetricConfig(config models.JSONB, templateConfig models.JSONB) jobMetricConfig {
