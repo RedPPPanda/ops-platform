@@ -9,6 +9,12 @@ import (
 	"gorm.io/gorm"
 )
 
+// MonitoringStore is the read boundary required by the live monitoring pipeline.
+type MonitoringStore interface {
+	IdleWindowStore
+	FindNodeRoles(clusterID uint) (map[string]string, error)
+}
+
 func (repository *Repository) FindClusterNodes(clusterID uint) ([]models.Node, error) {
 	var nodes []models.Node
 	err := repository.db.Where("cluster_id = ?", clusterID).Order("hostname ASC").Find(&nodes).Error

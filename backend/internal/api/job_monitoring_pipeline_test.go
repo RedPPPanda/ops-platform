@@ -2,12 +2,31 @@ package api
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
 )
+
+type fakeMonitoringStore struct {
+	nodeRolesCalled bool
+	nodeRolesErr    error
+}
+
+func (store *fakeMonitoringStore) FindNodeRoles(uint) (map[string]string, error) {
+	store.nodeRolesCalled = true
+	return nil, store.nodeRolesErr
+}
+
+func (*fakeMonitoringStore) FindIdleWindowRules(uint) ([]models.AlertRule, error) {
+	return nil, nil
+}
+
+func (*fakeMonitoringStore) FindIdleWindowEvidence(uint, []string, time.Time, jobmonitoring.IdleWindowRule) ([]jobmonitoring.IdleWindowEvidence, error) {
+	return nil, nil
+}
 
 func TestFilterJobMonitoringItemsByState(t *testing.T) {
 	items := []JobMonitoringItem{
@@ -95,5 +114,18 @@ func TestNormalizeJobMonitoringGroupProjectsCollectionsAndClearsNodeReason(t *te
 	}
 	if item.Reason != "" || item.Values["reason"] != nil {
 		t.Fatalf("node-list reason was not cleared: %#v", item)
+	}
+}
+
+func TestFillJobMonitoringResponseUsesInjectedStoreAndToleratesRoleReadFailure(t *testing.T) {
+	store := &fakeMonitoringStore{nodeRolesErr: errors.New("node roles unavailable")}
+	response := JobMonitoringResponse{}
+
+	err := fillJobMonitoringResponse(context.Background(), store, &recordingPrometheusClient{}, models.DataSource{}, models.Cluster{ID: 7}, jobMetricConfig{}, "", "", "", "", "", "", 1, 50, &response)
+	if err != nil {
+		t.Fatalf("fillJobMonitoringResponse() error = %v", err)
+	}
+	if !store.nodeRolesCalled {
+		t.Fatal("expected the injected monitoring store to load node roles")
 	}
 }

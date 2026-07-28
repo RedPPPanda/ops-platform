@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
 
 	"github.com/gin-gonic/gin"
@@ -42,7 +43,7 @@ func collectJobMonitoringVariablesSamples(ctx context.Context, variables []model
 	directSamples, deferredVariables, directErr := collectJobMonitoringMetricQuerySamples(ctx, variables, cluster, dataSource, jobConfig, limit)
 	response := JobMonitoringResponse{Records: []JobMonitoringRecord{}}
 	ginCtx := &gin.Context{Request: &http.Request{}}
-	if err := fillJobMonitoringResponse(ginCtx.Request.Context(), jobMonitoringPrometheusClient{}, dataSource, cluster, jobConfig, "", "", "", "", "cpu", "desc", 1, limit, &response); err != nil {
+	if err := fillJobMonitoringResponse(ginCtx.Request.Context(), jobmonitoring.NewRepository(database.DB), jobMonitoringPrometheusClient{}, dataSource, cluster, jobConfig, "", "", "", "", "cpu", "desc", 1, limit, &response); err != nil {
 		return nil, err
 	}
 	clusterIDValue := cluster.ID

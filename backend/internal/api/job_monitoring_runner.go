@@ -62,7 +62,7 @@ func (backend jobMonitoringBackend) ArchiveCluster(ctx context.Context, cluster 
 	jobConfig := parseJobMetricConfig(dsConfig, templateConfig)
 	response := JobMonitoringResponse{Records: []JobMonitoringRecord{}, TopResults: map[string][]JobMonitoringRecord{}, SummaryValues: models.JSONB{}}
 	startedAt := time.Now()
-	if err := fillJobMonitoringResponse(ctx, backend.prometheus, dataSource, cluster, jobConfig, "", "", "", "", configuredJobMonitoringDefaultSort(jobConfig), "desc", 1, maxJobs, &response); err != nil {
+	if err := fillJobMonitoringResponse(ctx, backend.repository, backend.prometheus, dataSource, cluster, jobConfig, "", "", "", "", configuredJobMonitoringDefaultSort(jobConfig), "desc", 1, maxJobs, &response); err != nil {
 		return result, err
 	}
 	result.QueryDurationMS = time.Since(startedAt).Milliseconds()

@@ -89,7 +89,7 @@ func GetJobMonitoring(c *gin.Context) {
 		return
 	}
 
-	if err := fillJobMonitoringResponse(c.Request.Context(), jobMonitoringPrometheusClient{}, dataSource, cluster, jobConfig, req.JobID, req.User, req.Node, req.State, req.SortBy, req.SortOrder, req.Page, req.PageSize, &response); err != nil {
+	if err := fillJobMonitoringResponse(c.Request.Context(), jobmonitoring.NewRepository(database.DB), jobMonitoringPrometheusClient{}, dataSource, cluster, jobConfig, req.JobID, req.User, req.Node, req.State, req.SortBy, req.SortOrder, req.Page, req.PageSize, &response); err != nil {
 		response.Message = err.Error()
 		c.JSON(http.StatusOK, response)
 		return
@@ -254,7 +254,7 @@ func jobArchiveNodeFilterMatches(nodes []string, filter string) bool {
 	return false
 }
 
-func fillJobMonitoringResponse(ctx context.Context, prometheus jobmonitoring.PrometheusClient, dataSource models.DataSource, cluster models.Cluster, config jobMetricConfig, jobID string, user string, node string, state string, sortBy string, sortOrder string, page int, pageSize int, response *JobMonitoringResponse) error {
+func fillJobMonitoringResponse(ctx context.Context, repository jobmonitoring.MonitoringStore, prometheus jobmonitoring.PrometheusClient, dataSource models.DataSource, cluster models.Cluster, config jobMetricConfig, jobID string, user string, node string, state string, sortBy string, sortOrder string, page int, pageSize int, response *JobMonitoringResponse) error {
 	groups, observedAt, err := executeJobMonitoringQueryPlan(ctx, prometheus, dataSource, cluster.Code, user, node, config)
 	if err != nil {
 		return err
@@ -262,8 +262,12 @@ func fillJobMonitoringResponse(ctx context.Context, prometheus jobmonitoring.Pro
 	if observedAt != nil && (response.ObservedAt == nil || observedAt.After(*response.ObservedAt)) {
 		response.ObservedAt = observedAt
 	}
-	items := normalizeJobMonitoringGroups(groups, jobNodeRoles(cluster.ID), config, jobID)
-	applyJobIdleWindowHealth(cluster.ID, items)
+	nodeRoles, err := repository.FindNodeRoles(cluster.ID)
+	if err != nil {
+		nodeRoles = map[string]string{}
+	}
+	items := normalizeJobMonitoringGroups(groups, nodeRoles, config, jobID)
+	_ = jobmonitoring.NewIdleWindowHealthService(repository).Apply(cluster.ID, items)
 	projectJobMonitoringResponse(response, filterJobMonitoringItems(items, state, config), sortBy, sortOrder, page, pageSize, config)
 	return nil
 }

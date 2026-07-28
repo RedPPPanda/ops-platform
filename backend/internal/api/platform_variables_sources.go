@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
 
 	"github.com/gin-gonic/gin"
@@ -26,7 +27,7 @@ func (jobMonitoringVariableSource) Preview(ctx context.Context, variable models.
 	sortOrder := configString(variable.Config, "sort_order", "desc")
 	response := JobMonitoringResponse{Records: []JobMonitoringRecord{}}
 	ginCtx := &gin.Context{Request: &http.Request{}}
-	if err := fillJobMonitoringResponse(ginCtx.Request.Context(), jobMonitoringPrometheusClient{}, dataSource, cluster, jobConfig, configString(variable.Config, "job_id", ""), configString(variable.Config, "user", ""), configString(variable.Config, "node", ""), configString(variable.Config, "state", ""), sortBy, sortOrder, 1, opts.Limit, &response); err != nil {
+	if err := fillJobMonitoringResponse(ginCtx.Request.Context(), jobmonitoring.NewRepository(database.DB), jobMonitoringPrometheusClient{}, dataSource, cluster, jobConfig, configString(variable.Config, "job_id", ""), configString(variable.Config, "user", ""), configString(variable.Config, "node", ""), configString(variable.Config, "state", ""), sortBy, sortOrder, 1, opts.Limit, &response); err != nil {
 		return nil, nil, err
 	}
 	field := jobPreviewFieldForVariable(variable)
