@@ -200,7 +200,7 @@ func (b *configDiagnosticsBuilder) validateAlertRules(items []models.AlertRule, 
 				b.addError("alert-rules", key, "node_id references missing node", map[string]any{"node_id": *item.NodeID})
 			}
 		}
-		if strings.TrimSpace(item.Query) == "" && item.VariableID == nil {
+		if item.RuleType != "job_idle_window" && strings.TrimSpace(item.Query) == "" && item.VariableID == nil {
 			b.addWarning("alert-rules", key, "enabled alert rule has neither query nor variable reference", nil)
 		}
 	}

@@ -24,6 +24,9 @@ func main() {
 	go jobs.StartScheduler(context.Background())
 
 	r := router.SetupRouter(dependencies)
+	if err := r.SetTrustedProxies(cfg.TrustedProxies); err != nil {
+		log.Fatalf("configure trusted proxies failed: %v", err)
+	}
 
 	log.Printf("ops-platform backend running on %s", cfg.ServerAddr)
 

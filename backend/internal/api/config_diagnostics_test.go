@@ -358,6 +358,32 @@ func TestBuildConfigDiagnosticItemAllowsStructuredOverrides(t *testing.T) {
 	}
 }
 
+func TestValidateAlertRulesAcceptsJobIdleWindowWithoutQuery(t *testing.T) {
+	builder := &configDiagnosticsBuilder{}
+	builder.validateAlertRules([]models.AlertRule{{
+		DefinitionKey: "job-health-idle-window-ratio",
+		RuleType:      "job_idle_window",
+		Enabled:       true,
+	}}, nil, nil, nil, nil)
+
+	if len(builder.errors) != 0 || len(builder.warnings) != 0 {
+		t.Fatalf("expected no diagnostics, got errors=%#v warnings=%#v", builder.errors, builder.warnings)
+	}
+}
+
+func TestValidateAlertRulesWarnsForQueryRuleWithoutInput(t *testing.T) {
+	builder := &configDiagnosticsBuilder{}
+	builder.validateAlertRules([]models.AlertRule{{
+		DefinitionKey: "missing-input",
+		RuleType:      "promql",
+		Enabled:       true,
+	}}, nil, nil, nil, nil)
+
+	if len(builder.warnings) != 1 || builder.warnings[0].Message != "enabled alert rule has neither query nor variable reference" {
+		t.Fatalf("expected missing input warning, got %#v", builder.warnings)
+	}
+}
+
 func TestValidateConfigModuleDependenciesWarnsNeverSyncedDependency(t *testing.T) {
 	restore := withConfigProjectionTestRegistry()
 	defer restore()
