@@ -167,6 +167,7 @@ import { onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useDebouncedCallback } from '../composables/useDebouncedCallback'
 import { getClusters, type ClusterItem } from '../api/assets'
 import { formatNumber } from '../utils/format'
 import {
@@ -441,7 +442,14 @@ function routeQueryString(key: string) {
   return value ? String(value) : ''
 }
 
-watch([keyword, status, action, severity, clusterID], () => {
+const reloadForKeyword = useDebouncedCallback(() => {
+  page.value = 1
+  loadData()
+})
+
+watch(keyword, reloadForKeyword)
+
+watch([status, action, severity, clusterID], () => {
   page.value = 1
   loadData()
 })

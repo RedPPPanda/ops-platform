@@ -1,8 +1,8 @@
 <template>
   <section class="panel">
     <div class="table-toolbar">
-      <el-input v-model="keyword" placeholder="搜索模板" clearable class="search-input" @change="loadData" />
-      <el-select v-model="templateType" placeholder="类型" clearable class="filter-select" @change="loadData">
+      <el-input v-model="keyword" placeholder="搜索模板" clearable class="search-input" />
+      <el-select v-model="templateType" placeholder="类型" clearable class="filter-select">
         <el-option v-for="item in templateTypeOptions" :key="item.value" :label="item.label" :value="item.value" />
       </el-select>
     </div>

@@ -6126,7 +6126,7 @@
     "name": "程序信息",
     "config": {
       "kind": "program_info",
-      "query": "max by (job_id,array_display_id,array_job_id,array_task_id,user,state,program,instance,role,source) (node_ext_slurm_program_job_info{$unified_node_selector})",
+      "query": "label_replace(label_replace(max by (jobid,jobname,user,state,program,node,role,source) (node_ext_slurm_real_program_local_job_info{site=\"$cluster\"}), \"job_id\", \"$1\", \"jobid\", \"(.+)\"), \"job_name\", \"$1\", \"jobname\", \"(.+)\")",
       "display_order": 140,
       "preview_field": "job_name",
       "display_enabled": true,
@@ -6164,7 +6164,7 @@
     "priority": 140,
     "scope_type": "job",
     "value_type": "query",
-    "description": "节点侧程序信息。",
+    "description": "节点侧按实际本地进程识别的程序信息。",
     "source_type": "variable",
     "refresh_seconds": 60,
     "retention_seconds": 604800,
@@ -9372,7 +9372,7 @@
         },
         {
           "op": "add_source",
-          "value": "node_ext_slurm_program",
+          "value": "node_ext_slurm_real_program_local",
           "target_variable": "job.sources"
         }
       ],

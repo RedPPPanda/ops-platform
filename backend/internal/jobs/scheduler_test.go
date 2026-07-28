@@ -97,14 +97,16 @@ func TestNormalizeTaskConfigAcceptsExplicitDefinition(t *testing.T) {
 	}
 }
 
-func TestTaskCatalogDefaultConfigsPassNormalization(t *testing.T) {
+func TestTaskCatalogConfigPackageDefaultsPassNormalization(t *testing.T) {
+	defaults := loadScheduledTaskTypeConfigDefaults()
 	for _, definition := range taskTypeDefinitions {
 		t.Run(definition.Type, func(t *testing.T) {
-			if definition.DefaultConfig == nil {
-				t.Fatalf("expected default config for task type %s", definition.Type)
+			item, ok := defaults[definition.Type]
+			if !ok {
+				t.Fatalf("expected versioned config for task type %s", definition.Type)
 			}
-			if _, err := normalizeTaskConfig(definition.Type, definition.DefaultConfig()); err != nil {
-				t.Fatalf("expected task catalog default config to pass normalization: %v", err)
+			if _, err := normalizeTaskConfig(definition.Type, item.Config); err != nil {
+				t.Fatalf("expected task package config to pass normalization: %v", err)
 			}
 		})
 	}

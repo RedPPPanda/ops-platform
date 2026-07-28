@@ -572,7 +572,11 @@ func toJobNodeString(value any) string {
 	if value == nil {
 		return ""
 	}
-	return fmt.Sprint(value)
+	text := strings.TrimSpace(fmt.Sprint(value))
+	if isBlankJobNodeName(text) {
+		return ""
+	}
+	return text
 }
 
 func uniqueJobNodeStrings(values []string) []string {
@@ -580,7 +584,7 @@ func uniqueJobNodeStrings(values []string) []string {
 	result := make([]string, 0, len(values))
 	for _, value := range values {
 		value = strings.TrimSpace(value)
-		if value == "" {
+		if isBlankJobNodeName(value) {
 			continue
 		}
 		key := strings.ToLower(value)
@@ -598,7 +602,7 @@ func uniqueJobNodeStringsByRelation(values []string, relation JobMonitoringNodeR
 	result := make([]string, 0, len(values))
 	for _, value := range values {
 		value = strings.TrimSpace(value)
-		if value == "" {
+		if isBlankJobNodeName(value) {
 			continue
 		}
 		key := ""
@@ -617,4 +621,13 @@ func uniqueJobNodeStringsByRelation(values []string, relation JobMonitoringNodeR
 		result = append(result, value)
 	}
 	return result
+}
+
+func isBlankJobNodeName(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "nil", "<nil>", "null", "<null>", "none", "<none>", "nan":
+		return true
+	default:
+		return false
+	}
 }

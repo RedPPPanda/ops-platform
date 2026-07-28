@@ -61,6 +61,19 @@ func TestEscapePrometheusRegexValueQuotesRegexInput(t *testing.T) {
 	}
 }
 
+func TestTerminalJobState(t *testing.T) {
+	for _, state := range []string{"COMPLETED", "FAILED", "CANCELLED", "TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL", "ENDED"} {
+		if !terminalJobState(state) {
+			t.Fatalf("expected %q to be terminal", state)
+		}
+	}
+	for _, state := range []string{"PENDING", "CONFIGURING", "RUNNING", "COMPLETING", "SUSPENDED", ""} {
+		if terminalJobState(state) {
+			t.Fatalf("expected %q to be non-terminal", state)
+		}
+	}
+}
+
 func TestJobMonitoringSampleIdentityUsesConfiguredLabels(t *testing.T) {
 	config := jobMetricConfig{
 		LabelAliases: map[string]string{"$job_id_label": "slurm_job_id"},
@@ -629,6 +642,20 @@ func TestJobIdleWindowJobIDsFiltersNonRunningAndOverloadedJobs(t *testing.T) {
 	}
 }
 
+func TestJobIdleWindowStateIsRunning(t *testing.T) {
+	if !jobIdleWindowStateIsRunning("running") {
+		t.Fatal("expected RUNNING to be accepted")
+	}
+	if !jobIdleWindowStateIsRunning(" COMPLETING ") {
+		t.Fatal("expected COMPLETING to be accepted")
+	}
+	for _, state := range []string{"pending", "completed", "failed", "", "unknown"} {
+		if jobIdleWindowStateIsRunning(state) {
+			t.Fatalf("expected %q to be rejected", state)
+		}
+	}
+}
+
 func TestApplyJobIdleWindowHealthRowUpdatesHealthAndValues(t *testing.T) {
 	first := time.Date(2026, 7, 7, 14, 0, 0, 0, time.UTC)
 	last := first.Add(time.Hour)
@@ -658,6 +685,9 @@ func TestApplyJobIdleWindowHealthRowUpdatesHealthAndValues(t *testing.T) {
 	}
 	if !strings.Contains(item.HealthMessage, "60.0%") {
 		t.Fatalf("expected health message to include idle ratio, got %q", item.HealthMessage)
+	}
+	if !strings.Contains(item.HealthMessage, "运行态") || !strings.Contains(item.HealthMessage, "采样范围") {
+		t.Fatalf("expected health message to explain running-state sample window, got %q", item.HealthMessage)
 	}
 }
 

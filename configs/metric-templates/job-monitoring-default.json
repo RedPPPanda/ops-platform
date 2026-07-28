@@ -2090,7 +2090,7 @@
             },
             {
               "op": "add_source",
-              "value": "node_ext_slurm_program",
+              "value": "node_ext_slurm_real_program_local",
               "target_variable": "job.sources"
             }
           ]

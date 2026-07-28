@@ -22,12 +22,12 @@ export function useScheduledTaskDraft(taskTypes: Ref<ScheduledTaskTypeMetadata[]
       },
       query: {
         mode: type,
-        template: type === 'prometheus_status_sync' ? 'up{${cluster_label}="$cluster"}' : '',
+        template: '',
         variable_keys: [],
         rule_keys: [],
         policy_keys: [],
         channel_keys: [],
-        statuses: type === 'alert_notification_dispatch' ? ['firing', 'acknowledged', 'resolved'] : [],
+        statuses: [],
         source_types: [],
         usages: [],
       },
@@ -35,56 +35,27 @@ export function useScheduledTaskDraft(taskTypes: Ref<ScheduledTaskTypeMetadata[]
         mode: 'none',
       },
       sink: {
-        kind:
-          type === 'platform_variable_sampling'
-            ? 'sample_table'
-            : type === 'alert_rule_evaluation' || type === 'storage_quota_archive' || type === 'platform_variable_maintenance'
-              ? 'database'
-              : type === 'alert_notification_dispatch'
-                ? 'notification_delivery'
-                : 'cache',
-        target:
-          type === 'prometheus_status_sync'
-            ? 'cluster_summary'
-            : type === 'monitoring_cache_warmup'
-              ? 'monitoring_cache'
-              : type === 'platform_variable_maintenance'
-                ? 'platform_variable_samples'
-                : type === 'storage_quota_archive'
-                  ? 'storage_quotas'
-                  : type === 'alert_rule_evaluation'
-                    ? 'alert_events'
-                    : type === 'alert_notification_dispatch'
-                      ? 'alert_notification_deliveries'
-                      : 'platform_variable_samples',
-        ttl_seconds: type === 'platform_variable_sampling' ? 604800 : 120,
-        cleanup_expired_samples: type === 'platform_variable_sampling',
-        cleanup_batch_size: 5000,
+        kind: 'cache',
+        target: '',
+        ttl_seconds: 0,
+        cleanup_expired_samples: false,
+        cleanup_batch_size: 0,
       },
       policy: {
-        sync_cluster_status: type === 'prometheus_status_sync',
-        warm_cluster_monitoring: type === 'monitoring_cache_warmup',
+        sync_cluster_status: false,
+        warm_cluster_monitoring: false,
         warm_node_table_metrics: false,
-        use_template_cache_ttl: true,
-        fallback_cache_ttl_seconds: 120,
-        max_samples_per_variable: 1000,
-        respect_variable_refresh: true,
-        cleanup_expired_samples: true,
-        cleanup_batch_size: 5000,
-        evaluate_promql_rules: true,
-        evaluate_variable_rules: true,
-        enabled: true,
-        limit: 200,
+        use_template_cache_ttl: false,
+        fallback_cache_ttl_seconds: 0,
+        max_samples_per_variable: 0,
+        respect_variable_refresh: false,
+        cleanup_expired_samples: false,
+        cleanup_batch_size: 0,
+        evaluate_promql_rules: false,
+        evaluate_variable_rules: false,
+        enabled: false,
+        limit: 0,
       },
-    }
-    if (type === 'platform_variable_sampling') {
-      draft.transform.mode = 'sample'
-    } else if (type === 'alert_rule_evaluation') {
-      draft.transform.mode = 'stateful_threshold'
-    } else if (type === 'alert_notification_dispatch') {
-      draft.source.kind = 'database'
-      draft.query.mode = 'alert_events'
-      draft.transform.mode = 'policy_match'
     }
     applyDraftConfig(draft, taskTypeDefaultConfig(type))
     return draft

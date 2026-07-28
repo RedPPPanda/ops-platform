@@ -6,6 +6,8 @@
 
 > 开发总原则见 [DEVELOPMENT_PRINCIPLES.md](DEVELOPMENT_PRINCIPLES.md)：框架提供机制，业务内容由配置装配，尽可能减少硬编码。
 
+> 模块边界、数据所有权和渐进重构规则见 [docs/architecture-evolution.md](docs/architecture-evolution.md)。架构调整必须保持接口兼容，并通过后端测试和前端构建基线。
+
 > 部署机更新流程和 `/ops/` 前缀注意事项见 [docs/deployment-ops.md](docs/deployment-ops.md)。生产前端必须使用 `VITE_BASE=/ops/` 构建，否则 `9094/ops/*` 入口会加载到错误的 `/assets/*` 路径。
 
 ---
@@ -97,6 +99,8 @@
   - 读取真实集群数、节点数和节点状态分布
   - 不再展示人工登记的 CPU / 内存 / GPU 容量
 - Docker Compose 启动 PostgreSQL 和 Redis
+
+集群属于部署环境资产，不由后端代码内置。新环境启动后应通过“资产管理”创建集群，再配置数据源和监控模板绑定；升级已有环境不会删除或修改数据库中的现有集群。
 
 ## 本地开发
 

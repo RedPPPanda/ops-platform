@@ -8,13 +8,13 @@
       <el-input v-model="user" placeholder="用户" clearable class="search-input" />
       <el-input v-model="partition" placeholder="分区" clearable class="search-input" />
       <el-select v-if="activeTab !== 'events'" v-model="state" placeholder="状态" clearable class="filter-select">
-        <el-option label="运行中" value="RUNNING" />
-        <el-option label="排队中" value="PENDING" />
         <el-option label="已完成" value="COMPLETED" />
-        <el-option label="已离开队列" value="ENDED" />
+        <el-option label="已结束（未获取 Slurm 终态）" value="ENDED" />
         <el-option label="失败" value="FAILED" />
         <el-option label="取消" value="CANCELLED" />
         <el-option label="超时" value="TIMEOUT" />
+        <el-option label="内存不足" value="OUT_OF_MEMORY" />
+        <el-option label="节点失败" value="NODE_FAIL" />
       </el-select>
       <el-select v-if="activeTab === 'events'" v-model="eventType" placeholder="事件类型" clearable class="filter-select">
         <el-option label="首次观测" value="observed" />
@@ -25,49 +25,6 @@
     </div>
 
     <el-tabs v-model="activeTab" class="history-tabs">
-      <el-tab-pane label="当前归档" name="current">
-        <el-table :data="currentItems" v-loading="loading" border :default-sort="defaultTableSort" @sort-change="handleSortChange">
-          <el-table-column prop="job_id" label="作业 ID" min-width="130" sortable="custom" />
-          <el-table-column prop="user" label="用户" min-width="110" sortable="custom" />
-          <el-table-column prop="job_name" label="名称" min-width="150" show-overflow-tooltip sortable="custom" />
-          <el-table-column prop="partition" label="分区" width="110" sortable="custom" />
-          <el-table-column prop="record_type" label="记录类型" width="130">
-            <template #default="{ row }">
-              <el-tooltip v-if="row.record_note" :content="row.record_note" placement="top">
-                <el-tag :type="recordTypeTagType(row.record_type)" effect="plain">{{ recordTypeText(row) }}</el-tag>
-              </el-tooltip>
-              <el-tag v-else :type="recordTypeTagType(row.record_type)" effect="plain">{{ recordTypeText(row) }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column prop="state" label="状态" width="110" sortable="custom">
-            <template #default="{ row }">
-              <el-tag :type="stateTagType(row.state)">{{ stateText(row.state) }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column prop="health" label="健康" width="100" sortable="custom">
-            <template #default="{ row }">
-              <el-tag :type="healthTagType(row.health)">{{ healthText(row.health) }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column prop="reason" label="原因" min-width="180" show-overflow-tooltip sortable="custom" />
-          <el-table-column prop="start_time" label="开始时间" min-width="170" sortable="custom">
-            <template #default="{ row }">{{ formatTime(row.start_time) }}</template>
-          </el-table-column>
-          <el-table-column prop="active" label="归档状态" width="100" sortable="custom">
-            <template #default="{ row }">
-              <el-tag :type="row.active ? 'success' : 'info'">{{ row.active ? '活跃' : '离线' }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="操作" width="110" fixed="right">
-            <template #default="{ row }">
-              <div class="row-actions">
-                <el-button size="small" @click="openJobAnalysis(row)">详细信息</el-button>
-              </div>
-            </template>
-          </el-table-column>
-        </el-table>
-      </el-tab-pane>
-
       <el-tab-pane label="历史终态" name="history">
         <el-table :data="historyItems" v-loading="loading" border :default-sort="defaultTableSort" @sort-change="handleSortChange">
           <el-table-column prop="job_id" label="作业 ID" min-width="130" sortable="custom" />
@@ -140,7 +97,6 @@
 <script setup lang="ts">
 import type { ClusterItem } from '../../api/assets'
 import type {
-  JobArchiveCurrent,
   JobArchiveEvent,
   JobArchiveHistory,
 } from '../../api/jobArchive'
@@ -157,7 +113,6 @@ const user = defineModel<string>('user', { required: true })
 
 defineProps<{
   clusters: ClusterItem[]
-  currentItems: JobArchiveCurrent[]
   defaultTableSort: { prop: string; order: 'ascending' | 'descending' }
   eventChangeText: (row: JobArchiveEvent) => string
   eventItems: JobArchiveEvent[]

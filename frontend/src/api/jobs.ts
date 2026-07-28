@@ -262,6 +262,7 @@ export async function getJobNodeDetails(params: {
   cluster_id: number
   job_id: string
   nodes?: string
+  observed_at?: string
 }): Promise<JobNodeDetailResponse> {
   return request.get('/api/v1/jobs/nodes/detail', { params })
 }

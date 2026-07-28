@@ -45,7 +45,20 @@
         "enabled": true,
         "max_jobs_per_run": 20,
         "lookback_seconds": 3600,
-        "min_age_seconds": 60
+        "min_age_seconds": 60,
+        "queries": {
+          "info_query": "cluster_ext_slurm_job_info{site=\"$cluster\",job_id=\"$job_id\",state=\"running\"}",
+          "start_time_query": "max by (job_id) (cluster_ext_slurm_job_start_timestamp_seconds{site=\"$cluster\",job_id=\"$job_id\"})",
+          "submit_time_query": "max by (job_id) (cluster_ext_slurm_job_submit_timestamp_seconds{site=\"$cluster\",job_id=\"$job_id\"})",
+          "elapsed_query": "max by (job_id) (cluster_ext_slurm_job_elapsed_seconds{site=\"$cluster\",job_id=\"$job_id\"})",
+          "queue_seconds_query": "max by (job_id) (cluster_ext_slurm_job_queue_duration_seconds{site=\"$cluster\",job_id=\"$job_id\"})",
+          "allocated_cpu_query": "max by (job_id) (cluster_ext_slurm_job_cpus_requested{site=\"$cluster\",job_id=\"$job_id\"})",
+          "allocated_memory_query": "max by (job_id) (cluster_ext_slurm_job_memory_requested_megabytes{site=\"$cluster\",job_id=\"$job_id\"})",
+          "allocated_memory_scale": 1048576,
+          "allocated_gpu_query": "max by (job_id) (cluster_ext_slurm_job_gpus_requested{site=\"$cluster\",job_id=\"$job_id\"})",
+          "node_list_query": "max by (node) (cluster_ext_slurm_job_node_info{site=\"$cluster\",job_id=\"$job_id\"})",
+          "node_label": "node"
+        }
       },
       "job_metrics": [
         {

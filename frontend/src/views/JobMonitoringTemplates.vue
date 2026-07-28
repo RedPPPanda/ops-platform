@@ -173,7 +173,7 @@
             <el-input v-model="bindingForm.role" placeholder="例如 gnode / cnode / io" />
           </el-form-item>
           <el-form-item v-if="bindingForm.target_type === 'node'" label="节点">
-            <el-select v-model="bindingForm.node_hostname" class="full-width" filterable remote clearable :remote-method="searchNodes" :loading="nodesLoading">
+            <el-select v-model="bindingForm.node_hostname" class="full-width" filterable remote clearable :remote-method="searchNodesDebounced" :loading="nodesLoading">
               <el-option v-for="node in nodes" :key="node.id" :label="`${node.cluster?.name || node.cluster_id} / ${node.hostname}`" :value="node.hostname" />
             </el-select>
           </el-form-item>
@@ -197,6 +197,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useDebouncedCallback } from '../composables/useDebouncedCallback'
 import { Refresh } from '@element-plus/icons-vue'
 import { getClusters, getNodes, type ClusterItem, type NodeItem } from '../api/assets'
 import {
@@ -560,6 +561,10 @@ async function searchNodes(keyword: string) {
     nodesLoading.value = false
   }
 }
+
+const searchNodesDebounced = useDebouncedCallback((keyword: string) => {
+  void searchNodes(keyword)
+})
 
 function syncVisualToJSON() {
   const next = serializedConfig(false)

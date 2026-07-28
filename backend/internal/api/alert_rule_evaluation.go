@@ -253,6 +253,10 @@ func evaluateJobIdleWindowAlertRules(now time.Time, activeFingerprints map[strin
 				"last_health":         item.LastHealth,
 				"last_health_message": item.LastHealthMessage,
 			}
+			if nodes := jobCurrentNodeText(item.ClusterID, item.JobID); nodes != "" {
+				labels["node"] = nodes
+				labels["nodes"] = nodes
+			}
 			if item.ElapsedSeconds != nil {
 				labels["elapsed_seconds"] = *item.ElapsedSeconds
 			}
@@ -294,7 +298,12 @@ func jobIdleWindowCandidates(rule models.AlertRule, cutoff time.Time, minSamples
 			MAX(c.health) AS last_health,
 			MAX(c.health_message) AS last_health_message`).
 		Joins("JOIN job_history_samples AS s ON s.cluster_id = c.cluster_id AND s.job_id = c.job_id").
-		Where("c.active = ? AND upper(c.state) IN ? AND s.observed_at >= ?", true, []string{"RUNNING", "COMPLETING"}, cutoff).
+		Where("c.active = ? AND upper(c.state) IN ? AND upper(s.state) IN ? AND s.observed_at >= ?",
+			true,
+			jobIdleWindowRunningStates(),
+			jobIdleWindowRunningStates(),
+			cutoff,
+		).
 		Where(`coalesce(c."user", '') <> ''`).
 		Group(`c.cluster_id, c.job_id, c."user", c.job_name, c.partition, c.state, c.elapsed_seconds`).
 		Having(`COUNT(s.id) >= ?
@@ -310,13 +319,15 @@ func jobIdleWindowCandidates(rule models.AlertRule, cutoff time.Time, minSamples
 }
 
 func jobIdleWindowAlertMessage(item jobIdleWindowCandidate, windowSeconds int, ratioThreshold float64) string {
-	return fmt.Sprintf("作业 %s 最近 %.0f 分钟低利用采样占比 %.1f%%，超过阈值 %.1f%%（%d/%d 个采样点）；当前状态 %s",
+	return fmt.Sprintf("作业 %s 最近 %.0f 分钟运行态低利用采样占比 %.1f%%，超过阈值 %.1f%%（%d/%d 个采样点，采样范围 %s 至 %s）；当前状态 %s",
 		item.JobID,
 		float64(windowSeconds)/60,
 		item.IdleRatio*100,
 		ratioThreshold*100,
 		item.IdleSamples,
 		item.Samples,
+		item.FirstObservedAt.Format("2006-01-02 15:04:05"),
+		item.LastObservedAt.Format("2006-01-02 15:04:05"),
 		defaultString(item.LastHealth, "-"),
 	)
 }

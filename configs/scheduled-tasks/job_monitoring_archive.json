@@ -51,7 +51,7 @@
       "archive_events": true,
       "archive_history": true,
       "archive_accounting": false,
-      "archive_missing_as_history": true,
+      "archive_missing_as_history": false,
       "archive_samples": true,
       "archive_node_samples": true,
       "history_sample_interval_seconds": 300,

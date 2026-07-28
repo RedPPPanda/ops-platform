@@ -3,6 +3,6 @@ import type {
   JobArchiveHistory,
 } from '../../api/jobArchive'
 
-export type JobHistoryTab = 'current' | 'history' | 'events'
+export type JobHistoryTab = 'history' | 'events'
 
 export type ArchiveJob = JobArchiveCurrent | JobArchiveHistory

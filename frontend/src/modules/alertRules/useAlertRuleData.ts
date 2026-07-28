@@ -4,6 +4,7 @@ import { getClusters, getNodes, type ClusterItem, type ConfigStatus, type NodeIt
 import { getDataSources, type DataSourceItem } from '../../api/datasources'
 import { getPlatformVariables, type PlatformVariableItem } from '../../api/platformVariables'
 import { getAlertRules, type AlertRuleItem } from '../../api/alertRules'
+import { useDebouncedCallback } from '../../composables/useDebouncedCallback'
 
 export function useAlertRuleData() {
   const pageSize = 50
@@ -41,7 +42,7 @@ export function useAlertRuleData() {
     }
   }
 
-  async function searchNodes(query: string) {
+  async function searchNodesNow(query: string) {
     nodesLoading.value = true
     try {
       const res = await getNodes({ page: 1, page_size: 200, keyword: query, sort_by: 'hostname', sort_order: 'asc' })
@@ -53,7 +54,16 @@ export function useAlertRuleData() {
     }
   }
 
-  watch([keyword, scopeType], () => {
+  const searchNodes = useDebouncedCallback((query: string) => {
+    void searchNodesNow(query)
+  })
+
+  const reloadForKeyword = useDebouncedCallback(() => {
+    loadData()
+  })
+
+  watch(keyword, reloadForKeyword)
+  watch(scopeType, () => {
     loadData()
   })
 

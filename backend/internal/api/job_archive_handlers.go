@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -56,6 +57,7 @@ func ListJobArchiveHistory(c *gin.Context) {
 
 	query := database.DB.Model(&models.JobHistory{}).Preload("Cluster")
 	query = applyJobArchiveCommonFilters(query, c, scope)
+	query = applyJobArchiveTerminalHistoryFilter(query)
 	query = applyExactFilter(query, "final_state", c.Query("final_state"))
 
 	var total int64
@@ -75,6 +77,14 @@ func ListJobArchiveHistory(c *gin.Context) {
 	enrichJobArchiveHistoryRecordTypes(items)
 
 	c.JSON(http.StatusOK, gin.H{"items": items, "total": total, "page": page, "page_size": pageSize})
+}
+
+// applyJobArchiveTerminalHistoryFilter keeps the history view strictly limited
+// to completed job lifecycles.  JobCurrent is the source for queued and running
+// jobs; this extra guard also hides any legacy rows written before that boundary
+// was enforced at ingestion time.
+func applyJobArchiveTerminalHistoryFilter(query *gorm.DB) *gorm.DB {
+	return query.Where("UPPER(final_state) IN ?", terminalJobStates())
 }
 
 func ListJobArchiveEvents(c *gin.Context) {
@@ -123,14 +133,24 @@ func ListJobArchiveSamples(c *gin.Context) {
 	if limit > 10000 {
 		limit = 10000
 	}
+	stepSeconds := jobArchiveSampleStepSeconds(c.Query("step"))
+	if stepSeconds > 0 {
+		stepText := strconv.Itoa(stepSeconds)
+		bucketExpr := "FLOOR(EXTRACT(EPOCH FROM observed_at) / " + stepText + ")"
+		query = query.Select(`DISTINCT ON (cluster_id, job_id, ` + bucketExpr + `) *`).
+			Order("cluster_id ASC, job_id ASC, " + bucketExpr + " ASC, observed_at DESC, id DESC")
+	} else {
+		query = query.Order("observed_at ASC")
+	}
 
 	var items []models.JobHistorySample
-	if err := query.Order("observed_at ASC").Limit(limit).Find(&items).Error; err != nil {
+	if err := query.Limit(limit).Find(&items).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "list job archive samples: " + err.Error()})
 		return
 	}
+	sortJobArchiveSamplesByObservedAt(items)
 	enrichJobArchiveSampleGPUUsage(items)
-	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items), "limit": limit})
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items), "limit": limit, "step_seconds": stepSeconds})
 }
 
 func ListJobArchiveNodeSamples(c *gin.Context) {
@@ -499,6 +519,35 @@ func parseArchiveTime(value string) (time.Time, bool) {
 		return parsed, true
 	}
 	return time.Time{}, false
+}
+
+func jobArchiveSampleStepSeconds(value string) int {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0
+	}
+	duration, err := time.ParseDuration(value)
+	if err != nil || duration <= 0 {
+		return 0
+	}
+	if duration < time.Minute {
+		duration = time.Minute
+	}
+	if duration > 24*time.Hour {
+		duration = 24 * time.Hour
+	}
+	return int(duration.Seconds())
+}
+
+func sortJobArchiveSamplesByObservedAt(items []models.JobHistorySample) {
+	sort.SliceStable(items, func(i, j int) bool {
+		left := items[i].ObservedAt
+		right := items[j].ObservedAt
+		if left.Equal(right) {
+			return items[i].ID < items[j].ID
+		}
+		return left.Before(right)
+	})
 }
 
 func enrichJobArchiveSampleGPUUsage(items []models.JobHistorySample) {

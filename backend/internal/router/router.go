@@ -1,11 +1,15 @@
 package router
 
-import "github.com/gin-gonic/gin"
+import (
+	"github.com/gin-gonic/gin"
 
-func SetupRouter() *gin.Engine {
+	"ops-platform/backend/internal/app"
+)
+
+func SetupRouter(dependencies *app.Dependencies) *gin.Engine {
 	r := gin.Default()
 
-	registerHealthRoutes(r)
+	registerHealthRoutes(r, dependencies)
 
 	apiV1 := r.Group("/api/v1")
 	registerPingRoutes(apiV1)

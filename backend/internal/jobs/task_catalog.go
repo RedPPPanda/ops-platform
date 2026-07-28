@@ -18,27 +18,25 @@ type ScheduledTaskTypeMetadata struct {
 }
 
 type taskTypeDefinition struct {
-	Type                   string
-	Label                  string
-	DefaultIntervalSeconds int
-	DefaultConfig          func() models.JSONB
-	Dependencies           []string
+	Type         string
+	Label        string
+	Dependencies []string
 }
 
 var taskTypeDefinitions = []taskTypeDefinition{
-	{Type: TaskPrometheusStatusSync, Label: "Prometheus 状态同步", DefaultIntervalSeconds: 60, DefaultConfig: defaultPrometheusStatusSyncConfig, Dependencies: []string{"datasources"}},
-	{Type: TaskMonitoringCacheWarm, Label: "监控缓存预热", DefaultIntervalSeconds: 60, DefaultConfig: defaultMonitoringCacheWarmConfig, Dependencies: []string{"datasources", "metric_templates", "metric_template_bindings", "platform_variables"}},
-	{Type: TaskPlatformVariableSample, Label: "平台变量采样", DefaultIntervalSeconds: 60, DefaultConfig: defaultPlatformVariableSampleConfig, Dependencies: []string{"datasources", "platform_variables"}},
-	{Type: TaskPlatformVariableMaint, Label: "平台变量维护", DefaultIntervalSeconds: 300, DefaultConfig: defaultPlatformVariableMaintenanceConfig, Dependencies: []string{"platform_variables"}},
-	{Type: TaskJobMonitoringArchive, Label: "作业监控归档", DefaultIntervalSeconds: 60, DefaultConfig: defaultJobMonitoringArchiveConfig, Dependencies: []string{"datasources", "metric_templates", "metric_template_bindings", "platform_variables"}},
-	{Type: TaskJobAccountingArchive, Label: "作业 Accounting 归档", DefaultIntervalSeconds: 300, DefaultConfig: defaultJobAccountingArchiveConfig, Dependencies: []string{"datasources", "platform_variables"}},
-	{Type: TaskJobHistoryBackfill, Label: "作业历史补采", DefaultIntervalSeconds: 600, DefaultConfig: defaultJobHistoryBackfillConfig, Dependencies: []string{"datasources", "platform_variables"}},
-	{Type: TaskJobArchiveCleanup, Label: "作业归档清理", DefaultIntervalSeconds: 3600, DefaultConfig: defaultJobArchiveCleanupConfig},
-	{Type: TaskStorageQuotaArchive, Label: "存储配额归档", DefaultIntervalSeconds: 300, DefaultConfig: defaultStorageQuotaArchiveConfig, Dependencies: []string{"datasources", "platform_variables"}},
-	{Type: TaskUserLoginArchive, Label: "用户登录审计归档", DefaultIntervalSeconds: 300, DefaultConfig: defaultUserLoginArchiveConfig, Dependencies: []string{"datasources"}},
-	{Type: TaskAlertRuleEvaluation, Label: "告警规则评估", DefaultIntervalSeconds: 60, DefaultConfig: defaultAlertRuleEvaluationConfig, Dependencies: []string{"datasources", "platform_variables", "alert_rules"}},
-	{Type: TaskAlertNotification, Label: "告警通知分发", DefaultIntervalSeconds: 60, DefaultConfig: defaultAlertNotificationConfig, Dependencies: []string{"alert_notifications"}},
-	{Type: TaskUserEmailSync, Label: "用户邮箱同步", DefaultIntervalSeconds: 21600, DefaultConfig: defaultUserEmailSyncTaskConfig},
+	{Type: TaskPrometheusStatusSync, Label: "Prometheus 状态同步", Dependencies: []string{"datasources"}},
+	{Type: TaskMonitoringCacheWarm, Label: "监控缓存预热", Dependencies: []string{"datasources", "metric_templates", "metric_template_bindings", "platform_variables"}},
+	{Type: TaskPlatformVariableSample, Label: "平台变量采样", Dependencies: []string{"datasources", "platform_variables"}},
+	{Type: TaskPlatformVariableMaint, Label: "平台变量维护", Dependencies: []string{"platform_variables"}},
+	{Type: TaskJobMonitoringArchive, Label: "作业监控归档", Dependencies: []string{"datasources", "metric_templates", "metric_template_bindings", "platform_variables"}},
+	{Type: TaskJobAccountingArchive, Label: "作业 Accounting 归档", Dependencies: []string{"datasources", "platform_variables"}},
+	{Type: TaskJobHistoryBackfill, Label: "作业历史补采", Dependencies: []string{"datasources", "platform_variables"}},
+	{Type: TaskJobArchiveCleanup, Label: "作业归档清理"},
+	{Type: TaskStorageQuotaArchive, Label: "存储配额归档", Dependencies: []string{"datasources", "platform_variables"}},
+	{Type: TaskUserLoginArchive, Label: "用户登录审计归档", Dependencies: []string{"datasources"}},
+	{Type: TaskAlertRuleEvaluation, Label: "告警规则评估", Dependencies: []string{"datasources", "platform_variables", "alert_rules"}},
+	{Type: TaskAlertNotification, Label: "告警通知分发", Dependencies: []string{"alert_notifications"}},
+	{Type: TaskUserEmailSync, Label: "用户邮箱同步"},
 }
 
 func ListTaskTypes(c *gin.Context) {
@@ -57,19 +55,14 @@ func scheduledTaskTypeMetadataItems() []ScheduledTaskTypeMetadata {
 
 func scheduledTaskTypeMetadata(definition taskTypeDefinition, configDefaults map[string]TaskUpdateRequest) ScheduledTaskTypeMetadata {
 	var config models.JSONB
-	source := "code"
-	interval := definition.DefaultIntervalSeconds
+	source := "missing"
+	interval := 0
 	if item, ok := configDefaults[definition.Type]; ok {
 		config = item.Config
 		if item.IntervalSeconds >= 30 {
 			interval = item.IntervalSeconds
 		}
 		source = "config"
-	}
-	if definition.DefaultConfig != nil {
-		if config == nil {
-			config = definition.DefaultConfig()
-		}
 	}
 	return ScheduledTaskTypeMetadata{
 		Type:                   definition.Type,

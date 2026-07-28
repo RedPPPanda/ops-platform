@@ -46,24 +46,9 @@ export const serverSortableJobFields = new Set([
   'time_left_seconds',
 ])
 
-export const hiddenJobTableColumnKeys = new Set([
-  'roles',
-  'programs',
-  'partition',
-  'submit_time',
-  'start_time',
-  'time_left_seconds',
-  'allocation_accuracy',
-  'allocation_help',
-  'gpu_identity',
-  'observed_at',
-])
-
-export const hiddenJobTableVariableKeys = new Set(['job.roles', 'job.programs', 'job.partition', 'job.allocation_help'])
-
 export const defaultJobMonitoringConfig: JobMonitoringConfig = {
-  idle_cpu_usage_percent: 10,
-  overloaded_cpu_usage_percent: 120,
+	idle_cpu_usage_percent: 0,
+	overloaded_cpu_usage_percent: 0,
   show_unbounded_memory: false,
   columns: [],
   queries: [],
@@ -74,34 +59,6 @@ export const defaultJobMonitoringConfig: JobMonitoringConfig = {
   health_labels: [],
   allocation_accuracy_labels: [],
   valid_job_states: [],
-}
-
-const jobTableColumnOrders: Record<string, number> = {
-  job_id: 10,
-  user: 20,
-  job_name: 30,
-  state: 40,
-  health: 50,
-  reason: 60,
-  nodes: 70,
-  elapsed_seconds: 80,
-  queue_seconds: 90,
-  allocated_cpu: 100,
-  cpu: 110,
-  cpu_usage_percent: 120,
-  allocated_memory: 130,
-  memory: 140,
-  allocated_gpu: 150,
-  gpu_usage_percent: 160,
-  gpu_memory: 170,
-  read_bps: 180,
-  write_bps: 190,
-  processes: 200,
-  gpu_processes: 210,
-}
-
-export function jobTableColumnOrder(column: JobMonitoringColumn) {
-  return jobTableColumnOrders[column.key] || 1000
 }
 
 export function jobColumnProp(column: JobMonitoringColumn, showGPUUUID = false) {
@@ -601,14 +558,46 @@ export function uniqueStrings(values: Array<unknown>) {
 }
 
 export function detailTrendRange(row: JobMonitoringRecord) {
-  const now = new Date()
-  const observed = validDate(recordString(row, 'observed_at')) || validDate(row.observed_at) || now
-  const end = observed.getTime() > now.getTime() ? observed : now
-  const start = new Date(end.getTime() - 24 * 60 * 60 * 1000)
+  const range = detailTrendRangeForMode(row, '24h')
   return {
-    from: start.toISOString(),
-    to: new Date(end.getTime() + 60 * 1000).toISOString(),
+    from: range?.[0] || '',
+    to: range?.[1] || '',
   }
+}
+
+export function detailTrendRangeForMode(row: JobMonitoringRecord, mode: string): [string, string] | null {
+  const now = new Date()
+  const observed = validDate(recordString(row, 'observed_at')) || validDate(row.observed_at)
+  const end = observed && observed.getTime() > now.getTime() ? observed : now
+  if (mode === '1h') return [toDateTimeValue(new Date(end.getTime() - 60 * 60 * 1000)), toDateTimeValue(new Date(end.getTime() + 60 * 1000))]
+  if (mode === '6h') return [toDateTimeValue(new Date(end.getTime() - 6 * 60 * 60 * 1000)), toDateTimeValue(new Date(end.getTime() + 60 * 1000))]
+  if (mode === '24h') return [toDateTimeValue(new Date(end.getTime() - 24 * 60 * 60 * 1000)), toDateTimeValue(new Date(end.getTime() + 60 * 1000))]
+
+  const from = validDate(String(coalesceRecordValue(row, 'first_observed_at', 'start_time', 'submit_time') || ''))
+  const lifecycleEnd = validDate(String(coalesceRecordValue(row, 'end_observed_at', 'last_observed_at', 'last_seen_at', 'observed_at') || '')) || end
+  if (!from || !lifecycleEnd) return null
+  return [toDateTimeValue(from), toDateTimeValue(new Date(Math.max(lifecycleEnd.getTime(), from.getTime()) + 60 * 1000))]
+}
+
+export function detailTrendStep(range: [string, string] | null) {
+  if (!range) return '5m'
+  const from = validDate(range[0])
+  const to = validDate(range[1])
+  if (!from || !to) return '5m'
+  const duration = to.getTime() - from.getTime()
+  if (duration <= 2 * 60 * 60 * 1000) return '1m'
+  if (duration <= 12 * 60 * 60 * 1000) return '5m'
+  if (duration <= 48 * 60 * 60 * 1000) return '15m'
+  return '1h'
+}
+
+function toDateTimeValue(value: Date) {
+  const offset = -value.getTimezoneOffset()
+  const sign = offset >= 0 ? '+' : '-'
+  const abs = Math.abs(offset)
+  const hours = String(Math.floor(abs / 60)).padStart(2, '0')
+  const minutes = String(abs % 60).padStart(2, '0')
+  return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}T${String(value.getHours()).padStart(2, '0')}:${String(value.getMinutes()).padStart(2, '0')}:${String(value.getSeconds()).padStart(2, '0')}${sign}${hours}:${minutes}`
 }
 
 export function normalizeDetailTrendSamples(samples: JobArchiveSample[]) {

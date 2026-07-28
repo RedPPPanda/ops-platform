@@ -1,9 +1,10 @@
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   getPlatformVariables,
   type PlatformVariableItem,
 } from '../../api/platformVariables'
+import { useDebouncedCallback } from '../../composables/useDebouncedCallback'
 
 export function usePlatformVariableList() {
   const loading = ref(false)
@@ -34,6 +35,14 @@ export function usePlatformVariableList() {
       loading.value = false
     }
   }
+
+  const reloadForKeyword = useDebouncedCallback(() => {
+    void loadItems()
+  })
+  watch(keyword, reloadForKeyword)
+  watch([variableKind, valueType, category, managedBy, parameterView], () => {
+    void loadItems()
+  })
 
   return {
     category,

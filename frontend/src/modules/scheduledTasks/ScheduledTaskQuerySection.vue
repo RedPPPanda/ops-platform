@@ -110,7 +110,7 @@
           </el-tooltip>
         </span>
       </template>
-      <el-input v-model="draft.query.template" type="textarea" :rows="4" placeholder='例如 up{${cluster_label}="$cluster"}' />
+      <el-input v-model="draft.query.template" type="textarea" :rows="4" placeholder="查询模板由当前任务配置决定" />
     </el-form-item>
   </div>
 </template>

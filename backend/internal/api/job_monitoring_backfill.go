@@ -105,8 +105,14 @@ func backfillJobHistorySamples(ctx context.Context, dataSource models.DataSource
 		return jobHistoryBackfillResult{}, err
 	}
 
-	jobMetrics := jobBackfillMetrics(config, "job_metrics", defaultJobBackfillMetrics())
-	nodeMetrics := jobBackfillMetrics(config, "node_metrics", defaultJobNodeBackfillMetrics())
+	jobMetrics, err := jobBackfillMetrics(config, "job_metrics")
+	if err != nil {
+		return jobHistoryBackfillResult{}, err
+	}
+	nodeMetrics, err := jobBackfillMetrics(config, "node_metrics")
+	if err != nil {
+		return jobHistoryBackfillResult{}, err
+	}
 	result := jobHistoryBackfillResult{}
 	for _, history := range histories {
 		jobResult, err := backfillSingleJobHistory(ctx, dataSource, cluster, history, jobMetrics, nodeMetrics, stepSeconds, rateWindow)
@@ -213,7 +219,7 @@ LIMIT ?`, cluster.ID, cutoff, notAfter, cluster.ID, cluster.ID, limit).Scan(&can
 			result.Skipped++
 			continue
 		}
-		current, ok, err := missingRunningJobCurrentFromPrometheus(ctx, dataSource, cluster, candidate)
+		current, ok, err := missingRunningJobCurrentFromPrometheus(ctx, dataSource, cluster, candidate, section)
 		if err != nil {
 			result.Errors++
 			continue
@@ -234,9 +240,14 @@ LIMIT ?`, cluster.ID, cutoff, notAfter, cluster.ID, cluster.ID, limit).Scan(&can
 	return result, nil
 }
 
-func missingRunningJobCurrentFromPrometheus(ctx context.Context, dataSource models.DataSource, cluster models.Cluster, candidate missingRunningJobCandidate) (models.JobCurrent, bool, error) {
+func missingRunningJobCurrentFromPrometheus(ctx context.Context, dataSource models.DataSource, cluster models.Cluster, candidate missingRunningJobCandidate, config models.JSONB) (models.JobCurrent, bool, error) {
 	jobID := strings.TrimSpace(candidate.JobID)
-	infoResult, err := queryPrometheus(ctx, dataSource, fmt.Sprintf(`cluster_ext_slurm_job_info{site=%q,job_id=%q,state="running"}`, cluster.Code, jobID))
+	queries := configObjectFromJSONB(config, "queries")
+	infoQuery, err := requiredMissingCurrentQuery(queries, "info_query", cluster.Code, jobID)
+	if err != nil {
+		return models.JobCurrent{}, false, err
+	}
+	infoResult, err := queryPrometheus(ctx, dataSource, infoQuery)
 	if err != nil {
 		return models.JobCurrent{}, false, err
 	}
@@ -250,15 +261,15 @@ func missingRunningJobCurrentFromPrometheus(ctx context.Context, dataSource mode
 		observedAt = &candidate.ObservedAt
 	}
 	now := time.Now()
-	startTime := missingCurrentTimestampMetric(ctx, dataSource, cluster.Code, jobID, "cluster_ext_slurm_job_start_timestamp_seconds")
-	submitTime := missingCurrentTimestampMetric(ctx, dataSource, cluster.Code, jobID, "cluster_ext_slurm_job_submit_timestamp_seconds")
-	elapsed := missingCurrentNumberMetric(ctx, dataSource, cluster.Code, jobID, `cluster_ext_slurm_job_elapsed_seconds`)
-	queueSeconds := missingCurrentNumberMetric(ctx, dataSource, cluster.Code, jobID, `cluster_ext_slurm_job_queue_duration_seconds`)
-	allocatedCPU := missingCurrentNumberMetric(ctx, dataSource, cluster.Code, jobID, `cluster_ext_slurm_job_cpus_requested`)
-	allocatedMemoryMiB := missingCurrentNumberMetric(ctx, dataSource, cluster.Code, jobID, `cluster_ext_slurm_job_memory_requested_megabytes`)
-	allocatedGPU := missingCurrentNumberMetric(ctx, dataSource, cluster.Code, jobID, `cluster_ext_slurm_job_gpus_requested`)
-	allocatedMemory := optionalScaledFloat(allocatedMemoryMiB, 1024*1024)
-	nodeList := missingCurrentNodeList(ctx, dataSource, cluster.Code, jobID)
+	startTime := missingCurrentTimestampQuery(ctx, dataSource, queries, "start_time_query", cluster.Code, jobID)
+	submitTime := missingCurrentTimestampQuery(ctx, dataSource, queries, "submit_time_query", cluster.Code, jobID)
+	elapsed := missingCurrentNumberQuery(ctx, dataSource, queries, "elapsed_query", cluster.Code, jobID)
+	queueSeconds := missingCurrentNumberQuery(ctx, dataSource, queries, "queue_seconds_query", cluster.Code, jobID)
+	allocatedCPU := missingCurrentNumberQuery(ctx, dataSource, queries, "allocated_cpu_query", cluster.Code, jobID)
+	allocatedMemorySource := missingCurrentNumberQuery(ctx, dataSource, queries, "allocated_memory_query", cluster.Code, jobID)
+	allocatedGPU := missingCurrentNumberQuery(ctx, dataSource, queries, "allocated_gpu_query", cluster.Code, jobID)
+	allocatedMemory := optionalScaledFloat(allocatedMemorySource, configFloat(queries, "allocated_memory_scale", 1))
+	nodeList := missingCurrentNodeList(ctx, dataSource, queries, cluster.Code, jobID)
 	user := defaultString(labels["user"], candidate.User)
 	state := strings.ToUpper(defaultString(labels["state"], "RUNNING"))
 	partition := labels["partition"]
@@ -312,8 +323,11 @@ func missingRunningJobCurrentFromPrometheus(ctx context.Context, dataSource mode
 	return current, true, nil
 }
 
-func missingCurrentNumberMetric(ctx context.Context, dataSource models.DataSource, clusterCode string, jobID string, metric string) *float64 {
-	query := fmt.Sprintf(`max by (job_id) (%s{site=%q,job_id=%q})`, metric, clusterCode, jobID)
+func missingCurrentNumberQuery(ctx context.Context, dataSource models.DataSource, queries models.JSONB, key string, clusterCode string, jobID string) *float64 {
+	query := renderJobBackfillQuery(configText(queries, key), clusterCode, jobID, "5m")
+	if strings.TrimSpace(query) == "" {
+		return nil
+	}
 	response, err := queryPrometheus(ctx, dataSource, query)
 	if err != nil || len(response.Data.Result) == 0 {
 		return nil
@@ -322,8 +336,8 @@ func missingCurrentNumberMetric(ctx context.Context, dataSource models.DataSourc
 	return &value
 }
 
-func missingCurrentTimestampMetric(ctx context.Context, dataSource models.DataSource, clusterCode string, jobID string, metric string) *time.Time {
-	value := missingCurrentNumberMetric(ctx, dataSource, clusterCode, jobID, metric)
+func missingCurrentTimestampQuery(ctx context.Context, dataSource models.DataSource, queries models.JSONB, key string, clusterCode string, jobID string) *time.Time {
+	value := missingCurrentNumberQuery(ctx, dataSource, queries, key, clusterCode, jobID)
 	if value == nil || *value <= 0 {
 		return nil
 	}
@@ -331,8 +345,11 @@ func missingCurrentTimestampMetric(ctx context.Context, dataSource models.DataSo
 	return &timestamp
 }
 
-func missingCurrentNodeList(ctx context.Context, dataSource models.DataSource, clusterCode string, jobID string) []string {
-	query := fmt.Sprintf(`max by (node) (cluster_ext_slurm_job_node_info{site=%q,job_id=%q})`, clusterCode, jobID)
+func missingCurrentNodeList(ctx context.Context, dataSource models.DataSource, queries models.JSONB, clusterCode string, jobID string) []string {
+	query := renderJobBackfillQuery(configText(queries, "node_list_query"), clusterCode, jobID, "5m")
+	if strings.TrimSpace(query) == "" {
+		return nil
+	}
 	response, err := queryPrometheus(ctx, dataSource, query)
 	if err != nil || len(response.Data.Result) == 0 {
 		return nil
@@ -340,7 +357,7 @@ func missingCurrentNodeList(ctx context.Context, dataSource models.DataSource, c
 	nodes := make([]string, 0, len(response.Data.Result))
 	seen := map[string]struct{}{}
 	for _, item := range response.Data.Result {
-		node := strings.TrimSpace(item.Metric["node"])
+		node := strings.TrimSpace(item.Metric[defaultString(configText(queries, "node_label"), "node")])
 		if node == "" {
 			continue
 		}
@@ -359,6 +376,14 @@ func optionalScaledFloat(value *float64, scale float64) *float64 {
 	}
 	scaled := *value * scale
 	return &scaled
+}
+
+func requiredMissingCurrentQuery(queries models.JSONB, key string, clusterCode string, jobID string) (string, error) {
+	query := renderJobBackfillQuery(configText(queries, key), clusterCode, jobID, "5m")
+	if strings.TrimSpace(query) == "" {
+		return "", fmt.Errorf("job history backfill config missing_current.queries.%s is required", key)
+	}
+	return query, nil
 }
 
 func backfillSingleJobHistory(ctx context.Context, dataSource models.DataSource, cluster models.Cluster, history models.JobHistory, jobMetrics []jobBackfillMetric, nodeMetrics []jobBackfillMetric, stepSeconds int, rateWindow string) (jobHistoryBackfillResult, error) {
@@ -728,10 +753,10 @@ func renderJobBackfillQuery(query string, clusterCode string, jobID string, rate
 	return renderMetricQueryWithVariables(query, values)
 }
 
-func jobBackfillMetrics(config models.JSONB, key string, defaults []jobBackfillMetric) []jobBackfillMetric {
+func jobBackfillMetrics(config models.JSONB, key string) ([]jobBackfillMetric, error) {
 	items, ok := config[key].([]any)
 	if !ok || len(items) == 0 {
-		return defaults
+		return nil, fmt.Errorf("job history backfill config %s is required", key)
 	}
 	result := make([]jobBackfillMetric, 0, len(items))
 	for _, raw := range items {
@@ -749,36 +774,7 @@ func jobBackfillMetrics(config models.JSONB, key string, defaults []jobBackfillM
 		}
 	}
 	if len(result) == 0 {
-		return defaults
+		return nil, fmt.Errorf("job history backfill config %s has no valid queries", key)
 	}
-	return result
-}
-
-func defaultJobBackfillMetrics() []jobBackfillMetric {
-	return []jobBackfillMetric{
-		{Key: "cpu", Query: `sum by (job_id,array_display_id,array_job_id,array_task_id) (rate(node_ext_slurm_job_process_cpu_seconds_total{site="$cluster",job_id="$job_id"}[$rate_window]) or rate(node_ext_slurm_job_process_cpu_seconds_total{site="$cluster",array_display_id="$job_id"}[$rate_window]))`},
-		{Key: "memory", Query: `sum by (job_id,array_display_id,array_job_id,array_task_id) (node_ext_slurm_job_memory_rss_bytes{site="$cluster",job_id="$job_id"} or node_ext_slurm_job_memory_rss_bytes{site="$cluster",array_display_id="$job_id"})`},
-		{Key: "read_bps", Query: `sum by (job_id,array_display_id,array_job_id,array_task_id) (rate(node_ext_slurm_job_read_bytes_total{site="$cluster",job_id="$job_id"}[$rate_window]) or rate(node_ext_slurm_job_read_bytes_total{site="$cluster",array_display_id="$job_id"}[$rate_window]))`},
-		{Key: "write_bps", Query: `sum by (job_id,array_display_id,array_job_id,array_task_id) (rate(node_ext_slurm_job_write_bytes_total{site="$cluster",job_id="$job_id"}[$rate_window]) or rate(node_ext_slurm_job_write_bytes_total{site="$cluster",array_display_id="$job_id"}[$rate_window]))`},
-		{Key: "processes", Query: `sum by (job_id,array_display_id,array_job_id,array_task_id) (node_ext_slurm_job_processes{site="$cluster",job_id="$job_id"} or node_ext_slurm_job_processes{site="$cluster",array_display_id="$job_id"})`},
-		{Key: "allocated_cpu", Query: `sum by (job_id) (cluster_ext_slurm_job_node_cpus_allocated{site="$cluster",job_id="$job_id"})`},
-		{Key: "allocated_memory", Query: `((max by (job_id,array_job_id,array_task_id) (cluster_ext_slurm_job_memory_requested_megabytes{site="$cluster",job_id="$job_id"} or cluster_ext_slurm_job_memory_requested_megabytes{site="$cluster",array_display_id="$job_id"}) * 1024 * 1024) > 0) or (sum by (job_id,array_job_id,array_task_id) (cluster_ext_slurm_job_node_memory_allocated_bytes{site="$cluster",job_id="$job_id"} or cluster_ext_slurm_job_node_memory_allocated_bytes{site="$cluster",array_display_id="$job_id"}) > 0)`},
-		{Key: "allocated_gpu", Query: `sum by (job_id) (cluster_ext_slurm_job_node_gres_info{site="$cluster",job_id="$job_id",gres=~"gpu.*"})`},
-		{Key: "gpu_memory", Query: `sum by (job_id,array_display_id,array_job_id,array_task_id) (node_ext_slurm_job_gpu_memory_used_bytes{site="$cluster",job_id="$job_id"} or node_ext_slurm_job_gpu_memory_used_bytes{site="$cluster",array_display_id="$job_id"})`},
-		{Key: "gpu_processes", Query: `sum by (job_id,array_display_id,array_job_id,array_task_id) (node_ext_slurm_job_gpu_processes{site="$cluster",job_id="$job_id"} or node_ext_slurm_job_gpu_processes{site="$cluster",array_display_id="$job_id"})`},
-		{Key: "gpu_usage_percent", Query: `avg by (job_id,array_display_id,array_job_id,array_task_id) ((node_ext_slurm_job_gpu_utilization_ratio{site="$cluster",job_id="$job_id"} or node_ext_slurm_job_gpu_utilization_ratio{site="$cluster",array_display_id="$job_id"}) * 100)`},
-	}
-}
-
-func defaultJobNodeBackfillMetrics() []jobBackfillMetric {
-	return []jobBackfillMetric{
-		{Key: "cpu", Query: `sum by (node) (label_replace(rate(node_ext_slurm_job_process_cpu_seconds_total{site="$cluster",job_id="$job_id"}[$rate_window]) or rate(node_ext_slurm_job_process_cpu_seconds_total{site="$cluster",array_display_id="$job_id"}[$rate_window]), "node", "$1", "instance", "([^:]+).*"))`},
-		{Key: "memory", Query: `sum by (node) (label_replace(node_ext_slurm_job_memory_rss_bytes{site="$cluster",job_id="$job_id"} or node_ext_slurm_job_memory_rss_bytes{site="$cluster",array_display_id="$job_id"}, "node", "$1", "instance", "([^:]+).*"))`},
-		{Key: "gpu_memory", Query: `sum by (node) (label_replace(node_ext_slurm_job_gpu_memory_used_bytes{site="$cluster",job_id="$job_id"} or node_ext_slurm_job_gpu_memory_used_bytes{site="$cluster",array_display_id="$job_id"}, "node", "$1", "instance", "([^:]+).*"))`},
-		{Key: "gpu_processes", Query: `sum by (node) (label_replace(node_ext_slurm_job_gpu_processes{site="$cluster",job_id="$job_id"} or node_ext_slurm_job_gpu_processes{site="$cluster",array_display_id="$job_id"}, "node", "$1", "instance", "([^:]+).*"))`},
-		{Key: "allocated_cpu", Query: `max by (node) (cluster_ext_slurm_job_node_cpus_allocated{site="$cluster",job_id="$job_id"})`},
-		{Key: "allocated_memory", Query: `(max by (node) ((cluster_ext_slurm_job_node_memory_allocated_bytes{site="$cluster",job_id="$job_id"} or cluster_ext_slurm_job_node_memory_allocated_bytes{site="$cluster",array_display_id="$job_id"}) > 0)) or max by (node) ((0 * (cluster_ext_slurm_job_node_memory_allocated_bytes{site="$cluster",job_id="$job_id"} or cluster_ext_slurm_job_node_memory_allocated_bytes{site="$cluster",array_display_id="$job_id"})) + on(job_id) group_left() (max by (job_id) (cluster_ext_slurm_job_memory_requested_megabytes{site="$cluster",job_id="$job_id"} or cluster_ext_slurm_job_memory_requested_megabytes{site="$cluster",array_display_id="$job_id"}) * 1024 * 1024))`},
-		{Key: "allocated_gpu", Query: `sum by (node) (cluster_ext_slurm_job_node_gres_info{site="$cluster",job_id="$job_id",gres=~"gpu.*"})`},
-		{Key: "gres", Query: `max by (node,gres) (cluster_ext_slurm_job_node_gres_info{site="$cluster",job_id="$job_id"})`},
-	}
+	return result, nil
 }

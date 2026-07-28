@@ -86,6 +86,7 @@ func GetJobNodeDetails(c *gin.Context) {
 		nodeNames = uniqueJobNodeStrings(jobNodeNamesFromCurrent(cluster.ID, jobID, relation))
 	}
 	nodeNames = uniqueJobNodeStringsByRelation(nodeNames, relation)
+	observedAt := parseJobNodeDetailObservedAt(c.Query("observed_at"))
 
 	var assetNodes []models.Node
 	if err := database.DB.Where("cluster_id = ?", cluster.ID).Order("hostname ASC").Find(&assetNodes).Error; err != nil {
@@ -94,7 +95,7 @@ func GetJobNodeDetails(c *gin.Context) {
 	}
 	matched, unmatched := resolveJobNodeAssets(nodeNames, assetNodes, relation)
 	rows := jobNodeDetailRows(matched)
-	cacheKey := jobNodeDetailCacheKey(cluster.ID, jobID, nodeNames, jobMonitoringConfigSignature(config))
+	cacheKey := jobNodeDetailCacheKey(cluster.ID, jobID, nodeNames, observedAt, jobMonitoringConfigSignature(config))
 	response := JobNodeDetailResponse{
 		ClusterID:      cluster.ID,
 		JobID:          jobID,
@@ -128,7 +129,7 @@ func GetJobNodeDetails(c *gin.Context) {
 			return
 		}
 	}
-	fillJobNodeDetailValues(c, dataSource, cluster, config, jobID, rows)
+	fillJobNodeDetailValues(c, dataSource, cluster, config, jobID, rows, observedAt)
 	fillJobNodeDetailArchiveFallback(cluster.ID, jobID, rows, config.View.NodeRelation)
 	applyJobNodeDetailDerivedFields(config, rows)
 	response.Rows = rows
@@ -140,14 +141,32 @@ func GetJobNodeDetails(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
-func jobNodeDetailCacheKey(clusterID uint, jobID string, nodeNames []string, signature string) string {
+func jobNodeDetailCacheKey(clusterID uint, jobID string, nodeNames []string, observedAt *time.Time, signature string) string {
+	timePart := "latest"
+	if observedAt != nil && !observedAt.IsZero() {
+		timePart = observedAt.UTC().Format(time.RFC3339Nano)
+	}
 	parts := []string{
 		fmt.Sprintf("cluster=%d", clusterID),
 		"job=" + strings.ReplaceAll(jobID, ":", "_"),
 		"nodes=" + strings.ReplaceAll(strings.Join(nodeNames, ","), ":", "_"),
+		"observed_at=" + timePart,
 		"signature=" + signature,
 	}
 	return "ops:jobs:node-detail:v1:" + monitoringRangeQueryHash(strings.Join(parts, "|"))
+}
+
+func parseJobNodeDetailObservedAt(raw string) *time.Time {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+		if parsed, err := time.Parse(layout, raw); err == nil && !parsed.IsZero() {
+			return &parsed
+		}
+	}
+	return nil
 }
 
 func jobNodeDetailCacheTTL(config jobMetricConfig) time.Duration {
@@ -174,7 +193,7 @@ func jobNodeDetailRows(items []JobNodeResolveItem) []JobNodeDetailRow {
 	return rows
 }
 
-func fillJobNodeDetailValues(c *gin.Context, dataSource models.DataSource, cluster models.Cluster, config jobMetricConfig, jobID string, rows []JobNodeDetailRow) {
+func fillJobNodeDetailValues(c *gin.Context, dataSource models.DataSource, cluster models.Cluster, config jobMetricConfig, jobID string, rows []JobNodeDetailRow, observedAt *time.Time) {
 	rowIndex := jobNodeDetailRowIndex(rows, config.View.NodeRelation)
 	type queryResult struct {
 		query    JobMonitoringNodeDetailQuery
@@ -185,7 +204,7 @@ func fillJobNodeDetailValues(c *gin.Context, dataSource models.DataSource, clust
 	results := make([]queryResult, len(config.View.NodeDetail.Queries))
 	var wait sync.WaitGroup
 	for index, query := range config.View.NodeDetail.Queries {
-		if fillJobNodeDetailCachedValues(cluster.ID, query, rows, config.View.NodeRelation) && jobNodeDetailQueryCacheMode(query) == "prefer_cache" {
+		if observedAt == nil && fillJobNodeDetailCachedValues(cluster.ID, query, rows, config.View.NodeRelation) && jobNodeDetailQueryCacheMode(query) == "prefer_cache" {
 			results[index] = queryResult{query: query}
 			continue
 		}
@@ -197,7 +216,7 @@ func fillJobNodeDetailValues(c *gin.Context, dataSource models.DataSource, clust
 		wait.Add(1)
 		go func(index int, rendered string) {
 			defer wait.Done()
-			result, err := queryPrometheus(c.Request.Context(), dataSource, rendered)
+			result, err := queryPrometheusAt(c.Request.Context(), dataSource, rendered, observedAt)
 			results[index].result = result
 			results[index].err = err
 		}(index, rendered)

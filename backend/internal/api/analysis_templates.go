@@ -15,11 +15,11 @@ import (
 func loadAnalysisTemplates() ([]AnalysisTemplate, error) {
 	dir, err := config.ResolveConfigDir("analysis-templates")
 	if err != nil {
-		return defaultAnalysisTemplates(), nil
+		return nil, fmt.Errorf("resolve analysis templates: %w", err)
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return defaultAnalysisTemplates(), nil
+		return nil, fmt.Errorf("read analysis templates: %w", err)
 	}
 	templates := []AnalysisTemplate{}
 	for _, entry := range entries {
@@ -41,7 +41,7 @@ func loadAnalysisTemplates() ([]AnalysisTemplate, error) {
 		templates = append(templates, template)
 	}
 	if len(templates) == 0 {
-		templates = defaultAnalysisTemplates()
+		return nil, fmt.Errorf("no valid analysis templates found in %s", dir)
 	}
 	sort.Slice(templates, func(i, j int) bool {
 		return templates[i].Key < templates[j].Key
@@ -155,30 +155,4 @@ func analysisTemplateSignature(template AnalysisTemplate) string {
 	bytes, _ := json.Marshal(template)
 	sum := sha1.Sum(bytes)
 	return fmt.Sprintf("%x", sum)
-}
-
-func defaultAnalysisTemplates() []AnalysisTemplate {
-	template := AnalysisTemplate{
-		Key:          "job-analysis-default",
-		Title:        "作业分析",
-		Description:  "基于当前作业、历史作业和事件归档进行资源与状态分析。",
-		DefaultRange: "7d",
-		Cache: AnalysisCacheConfig{
-			Enabled:         true,
-			RangeTTLSeconds: map[string]int{"1h": 300, "6h": 600, "24h": 1800, "7d": 3600, "30d": 86400},
-		},
-		Panels: []AnalysisPanelConfig{
-			{Key: "current_state_distribution", Title: "当前作业状态分布", Visualization: "pie", Dataset: "job_current", GroupBy: "state", Metric: "job_id", Op: "count", Limit: 20},
-			{Key: "current_user_jobs", Title: "当前用户作业数排行", Visualization: "bar", Dataset: "job_current", GroupBy: "user", Metric: "job_id", Op: "count", Limit: 10},
-			{Key: "current_user_cpu", Title: "当前用户 CPU 使用排行", Visualization: "bar", Dataset: "job_current", GroupBy: "user", Metric: "cpu", Op: "sum", Unit: "core", Limit: 10},
-			{Key: "current_partition_jobs", Title: "当前分区作业数排行", Visualization: "bar", Dataset: "job_current", GroupBy: "partition", Metric: "job_id", Op: "count", Limit: 10},
-			{Key: "running_program_distribution", Title: "运行作业程序分布", Description: "统计所选时间范围内处于运行态的作业，优先使用节点侧 node_ext_slurm_program_job_info 识别出的程序；每个作业只计一次。", Visualization: "pie", Dataset: "job_running_program_window", GroupBy: "program", Metric: "job_id", Op: "count", Unit: "count", Limit: 15},
-			{Key: "pending_reason_distribution", Title: "排队原因分布", Visualization: "pie", Dataset: "job_current", GroupBy: "reason", Metric: "job_id", Op: "count", Limit: 10, Filters: map[string]string{"state": "PENDING"}},
-			{Key: "pending_reason_queue_seconds", Title: "排队原因平均等待时长", Visualization: "bar", Dataset: "job_current", GroupBy: "reason", Metric: "queue_seconds", Op: "avg", Unit: "s", Limit: 10, Filters: map[string]string{"state": "PENDING"}},
-			{Key: "long_idle_cpu_jobs", Title: "长时间低 CPU 作业", Visualization: "table", Dataset: "job_sample_window", MetricVariable: "job.cpu_usage_percent", Unit: "%", Limit: 20, Condition: "lte", Threshold: 10, MinSamples: 5, MinElapsedSeconds: 1800, MinSustainedSeconds: 1800, RangeStepSeconds: map[string]int{"1h": 60, "6h": 120, "24h": 300, "7d": 900, "30d": 3600}},
-			{Key: "long_overloaded_cpu_jobs", Title: "长时间 CPU 超额作业", Visualization: "table", Dataset: "job_sample_window", MetricVariable: "job.cpu_usage_percent", Unit: "%", Limit: 20, Condition: "gte", Threshold: 120, MinSamples: 5, MinElapsedSeconds: 1800, MinSustainedSeconds: 1800, RangeStepSeconds: map[string]int{"1h": 60, "6h": 120, "24h": 300, "7d": 900, "30d": 3600}},
-		},
-	}
-	normalizeAnalysisTemplate(&template)
-	return []AnalysisTemplate{template}
 }

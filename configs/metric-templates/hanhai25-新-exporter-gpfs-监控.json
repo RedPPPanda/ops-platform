@@ -213,10 +213,10 @@
         "uid_field": "object_id",
         "queries": {
           "info": "cluster_ext_gpfs_api_quota_info{site=\"$cluster\"}",
-          "block_usage_bytes": "cluster_ext_gpfs_api_quota_block_usage_bytes{site=\"$cluster\"}",
+          "block_usage_bytes": "clamp_min(cluster_ext_gpfs_api_quota_block_usage_bytes{site=\"$cluster\"}, 0)",
           "block_quota_bytes": "cluster_ext_gpfs_api_quota_block_quota_bytes{site=\"$cluster\"}",
           "block_limit_bytes": "cluster_ext_gpfs_api_quota_block_limit_bytes{site=\"$cluster\"}",
-          "files_usage": "cluster_ext_gpfs_api_quota_files_usage{site=\"$cluster\"}",
+          "files_usage": "clamp_min(cluster_ext_gpfs_api_quota_files_usage{site=\"$cluster\"}, 0)",
           "files_quota": "cluster_ext_gpfs_api_quota_files_quota{site=\"$cluster\"}",
           "files_limit": "cluster_ext_gpfs_api_quota_files_limit{site=\"$cluster\"}"
         },

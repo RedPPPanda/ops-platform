@@ -10,10 +10,12 @@ import {
   writeStoredNumber,
   writeStoredString,
 } from '../../composables/usePersistedState'
+import { useDebouncedCallback } from '../../composables/useDebouncedCallback'
 import {
   defaultJobMonitoringConfig,
   detailTrendJobIDs,
-  detailTrendRange,
+  detailTrendRangeForMode,
+  detailTrendStep,
   normalizeDetailTrendSamples,
 } from './display'
 
@@ -44,6 +46,8 @@ export function useJobMonitoringPage() {
   const detailTrendLoading = ref(false)
   const detailTrendMessage = ref('')
   const detailTrendSamples = ref<JobArchiveSample[]>([])
+  const detailTrendRangeMode = ref('24h')
+  const detailTrendTimeRange = ref<[string, string] | null>(null)
   const jobPage = ref(readStoredNumber(jobsPageStorageKey) || 1)
   const jobPageSize = ref(normalizedJobPageSize(readStoredNumber(jobsPageSizeStorageKey)))
   const route = useRoute()
@@ -52,6 +56,13 @@ export function useJobMonitoringPage() {
   const jobConfig = computed(() => response.value?.config || defaultJobMonitoringConfig)
   const sortOptions = computed(() => jobConfig.value.sort_options || [])
   const jobRecords = computed(() => response.value?.records || [])
+  const detailTrendRangeOptions = [
+    { label: '近 1 小时', value: '1h' },
+    { label: '近 6 小时', value: '6h' },
+    { label: '近 24 小时', value: '24h' },
+    { label: '作业周期', value: 'job_lifecycle' },
+    { label: '自定义', value: 'custom' },
+  ]
 
   async function loadClusters() {
     const result = await getClusters({ page: 1, page_size: 100 })
@@ -155,8 +166,23 @@ export function useJobMonitoringPage() {
     detailTrendSamples.value = []
     detailTrendMessage.value = ''
     detailTrendLoading.value = false
+    detailTrendRangeMode.value = '24h'
+    detailTrendTimeRange.value = detailTrendRangeForMode(row, detailTrendRangeMode.value)
     recordDetailVisible.value = true
     loadRecordTrendSamples(row)
+  }
+
+  function reloadRecordTrendSamples() {
+    if (!selectedRecord.value) return
+    if (detailTrendRangeMode.value !== 'custom') {
+      detailTrendTimeRange.value = detailTrendRangeForMode(selectedRecord.value, detailTrendRangeMode.value)
+    }
+    loadRecordTrendSamples(selectedRecord.value)
+  }
+
+  function onDetailTrendTimeRangeChange() {
+    detailTrendRangeMode.value = 'custom'
+    reloadRecordTrendSamples()
   }
 
   async function loadRecordTrendSamples(row: JobMonitoringRecord) {
@@ -170,13 +196,19 @@ export function useJobMonitoringPage() {
     }
     detailTrendLoading.value = true
     try {
-      const range = detailTrendRange(row)
+      const range = detailTrendTimeRange.value || detailTrendRangeForMode(row, detailTrendRangeMode.value)
+      if (!range) {
+        detailTrendMessage.value = '缺少有效时间范围，无法加载资源趋势'
+        return
+      }
+      const step = detailTrendStep(range)
       const responses = await Promise.all(jobIDs.map((jobID) => getJobArchiveSamples({
         cluster_id: currentClusterID,
         job_id: jobID,
-        from: range.from,
-        to: range.to,
-        limit: 2000,
+        from: range[0],
+        to: range[1],
+        step,
+        limit: detailTrendRangeMode.value === 'job_lifecycle' ? 5000 : 2400,
       })))
       if (selectedRecord.value !== row) return
       detailTrendSamples.value = normalizeDetailTrendSamples(responses.flatMap((item) => item.items || []))
@@ -191,7 +223,7 @@ export function useJobMonitoringPage() {
     }
   }
 
-  watch([clusterID, jobID, user, node, stateFilter, sortBy, sortOrder], () => {
+  function reloadForFilters() {
     if (!initialized) return
     jobPage.value = 1
     if (clusterID.value) writeStoredNumber(jobsClusterStorageKey, clusterID.value)
@@ -201,7 +233,11 @@ export function useJobMonitoringPage() {
     writeStoredString(jobsSortByStorageKey, sortBy.value)
     writeStoredString(jobsSortOrderStorageKey, sortOrder.value)
     loadData()
-  })
+  }
+
+  const reloadForTextFilters = useDebouncedCallback(reloadForFilters)
+  watch([jobID, user, node], reloadForTextFilters)
+  watch([clusterID, stateFilter, sortBy, sortOrder], reloadForFilters)
 
   watch(recordDetailTab, (tab) => {
     if (tab !== 'trends' || !selectedRecord.value || detailTrendSamples.value.length || detailTrendLoading.value) return
@@ -236,6 +272,9 @@ export function useJobMonitoringPage() {
     detailTrendLoading,
     detailTrendMessage,
     detailTrendSamples,
+    detailTrendRangeMode,
+    detailTrendRangeOptions,
+    detailTrendTimeRange,
     jobPage,
     jobPageSize,
     jobConfig,
@@ -247,6 +286,8 @@ export function useJobMonitoringPage() {
     handleSortByChange,
     handleJobTableSort,
     openRecordDetail,
+    reloadRecordTrendSamples,
+    onDetailTrendTimeRangeChange,
   }
 }
 

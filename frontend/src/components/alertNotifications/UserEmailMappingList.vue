@@ -54,7 +54,7 @@
   </div>
 
   <div class="table-toolbar">
-    <el-input v-model="keyword" placeholder="搜索用户名/邮箱" clearable class="search-input" @keyup.enter="reload" />
+    <el-input v-model="keyword" placeholder="搜索用户名/邮箱" clearable class="search-input" />
     <el-select v-model="enabledFilter" placeholder="状态" clearable class="status-select" @change="reload">
       <el-option label="启用" value="true" />
       <el-option label="停用" value="false" />
@@ -142,6 +142,7 @@ import {
   type UserEmailSyncRunItem,
 } from '../../api/alertNotifications'
 import { errorMessage, prettyJSON, timeText } from '../../modules/alertNotifications/display'
+import { useDebouncedCallback } from '../../composables/useDebouncedCallback'
 
 const items = ref<UserEmailMappingItem[]>([])
 const loading = ref(false)
@@ -313,10 +314,11 @@ async function remove(item: UserEmailMappingItem) {
   await load()
 }
 
-watch(keyword, () => {
+const reloadForKeyword = useDebouncedCallback(() => {
   page.value = 1
   load()
 })
+watch(keyword, reloadForKeyword)
 
 onMounted(() => {
   load()

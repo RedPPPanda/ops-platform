@@ -790,6 +790,9 @@ func upsertJobHistory(history models.JobHistory) error {
 }
 
 func upsertJobHistoryWithDB(db *gorm.DB, history models.JobHistory) error {
+	if !terminalJobState(history.FinalState) {
+		return fmt.Errorf("refuse to archive non-terminal job %s with state %q", history.JobID, history.FinalState)
+	}
 	history = normalizeJobHistoryTimes(history)
 	var existing models.JobHistory
 	existingQuery := db.Where("cluster_id = ? AND job_id = ?", history.ClusterID, history.JobID).Limit(1).Find(&existing)
@@ -996,11 +999,29 @@ func cleanupJobArchive(policyConfig models.JSONB) (int64, error) {
 }
 
 func terminalJobState(value string) bool {
-	switch strings.ToUpper(strings.TrimSpace(value)) {
-	case "BOOT_FAIL", "CANCELLED", "COMPLETED", "DEADLINE", "FAILED", "NODE_FAIL", "OUT_OF_MEMORY", "PREEMPTED", "REVOKED", "SPECIAL_EXIT", "TIMEOUT", "ENDED":
-		return true
-	default:
-		return false
+	state := strings.ToUpper(strings.TrimSpace(value))
+	for _, terminalState := range terminalJobStates() {
+		if state == terminalState {
+			return true
+		}
+	}
+	return false
+}
+
+func terminalJobStates() []string {
+	return []string{
+		"BOOT_FAIL",
+		"CANCELLED",
+		"COMPLETED",
+		"DEADLINE",
+		"FAILED",
+		"NODE_FAIL",
+		"OUT_OF_MEMORY",
+		"PREEMPTED",
+		"REVOKED",
+		"SPECIAL_EXIT",
+		"TIMEOUT",
+		"ENDED",
 	}
 }
 

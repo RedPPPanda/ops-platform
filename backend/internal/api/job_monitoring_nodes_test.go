@@ -55,6 +55,21 @@ func TestUniqueJobNodeStringsByRelationNormalizesInstancePorts(t *testing.T) {
 	}
 }
 
+func TestUniqueJobNodeStringsFiltersBlankSentinels(t *testing.T) {
+	got := uniqueJobNodeStrings([]string{"", "<nil>", "null", "anode35", "NONE", "anode35"})
+	want := []string{"anode35"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("uniqueJobNodeStrings() = %#v, want %#v", got, want)
+	}
+
+	if got := toJobNodeString(nil); got != "" {
+		t.Fatalf("toJobNodeString(nil) = %q, want empty", got)
+	}
+	if got := toJobNodeString("<nil>"); got != "" {
+		t.Fatalf("toJobNodeString(<nil>) = %q, want empty", got)
+	}
+}
+
 func TestClearJobReasonIfItIsNodeList(t *testing.T) {
 	config := jobMetricConfig{View: JobMonitoringViewConfig{NodeRelation: JobMonitoringNodeRelationConfig{Normalizers: []string{"trim_instance_port", "short_hostname", "lowercase"}}}}
 	item := JobMonitoringItem{State: "running", Reason: "gnode12:9108", Nodes: []string{"gnode12"}}

@@ -1,6 +1,6 @@
 <template>
   <div class="node-monitor-toolbar">
-    <el-input v-model="keywordModel" placeholder="搜索节点" clearable class="search-input" @change="emit('filters-change')" />
+    <el-input v-model="keywordModel" placeholder="搜索节点" clearable class="search-input" @input="emitKeywordFilterChange" />
     <el-select v-model="statusModel" placeholder="状态" clearable class="filter-select" @change="emit('filters-change')">
       <el-option label="在线" value="online" />
       <el-option label="离线" value="offline" />
@@ -44,6 +44,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useDebouncedCallback } from '../../composables/useDebouncedCallback'
 
 export interface NodeRoleTabView {
   label: string
@@ -91,6 +92,8 @@ const sortOrderModel = computed({
   get: () => props.sortOrder,
   set: (value: string) => emit('update:sortOrder', value),
 })
+
+const emitKeywordFilterChange = useDebouncedCallback(() => emit('filters-change'))
 </script>
 
 <style scoped>

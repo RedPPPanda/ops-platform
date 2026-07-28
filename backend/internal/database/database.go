@@ -52,10 +52,6 @@ func InitPostgres(cfg *config.Config) error {
 		return fmt.Errorf("bootstrap built-in identity data: %w", err)
 	}
 
-	if err := seedBuiltinClusters(); err != nil {
-		return fmt.Errorf("bootstrap built-in clusters: %w", err)
-	}
-
 	return nil
 }
 
@@ -296,66 +292,6 @@ func bootstrapBuiltinIdentityData() error {
 	}
 
 	return seedAdminUser()
-}
-
-func seedBuiltinClusters() error {
-	clusters := []models.Cluster{
-		{
-			Code:           "hanhai22",
-			Name:           "瀚海22",
-			Type:           "hpc",
-			Environment:    "prod",
-			Status:         "active",
-			DataSourceType: "prometheus",
-			Description:    "Built-in HPC cluster",
-			Labels:         models.JSONB{},
-			Metadata:       models.JSONB{},
-		},
-		{
-			Code:           "hanhai25",
-			Name:           "瀚海25",
-			Type:           "hpc",
-			Environment:    "prod",
-			Status:         "active",
-			DataSourceType: "prometheus",
-			Description:    "Built-in HPC cluster",
-			Labels:         models.JSONB{},
-			Metadata:       models.JSONB{},
-		},
-	}
-
-	for _, cluster := range clusters {
-		var existing models.Cluster
-		err := DB.Where("code = ?", cluster.Code).First(&existing).Error
-		if err == nil {
-			existing.Name = cluster.Name
-			existing.Type = cluster.Type
-			existing.Environment = cluster.Environment
-			existing.Status = cluster.Status
-			existing.DataSourceType = cluster.DataSourceType
-			if existing.Description == "" {
-				existing.Description = cluster.Description
-			}
-			if existing.Labels == nil {
-				existing.Labels = models.JSONB{}
-			}
-			if existing.Metadata == nil {
-				existing.Metadata = models.JSONB{}
-			}
-			if err := DB.Save(&existing).Error; err != nil {
-				return err
-			}
-			continue
-		}
-		if err != gorm.ErrRecordNotFound {
-			return err
-		}
-		if err := DB.Create(&cluster).Error; err != nil {
-			return err
-		}
-	}
-
-	return nil
 }
 
 func seedAdminUser() error {
