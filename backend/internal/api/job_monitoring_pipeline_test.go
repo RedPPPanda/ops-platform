@@ -1,0 +1,64 @@
+package api
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"ops-platform/backend/internal/jobmonitoring"
+	"ops-platform/backend/internal/models"
+)
+
+func TestFilterJobMonitoringItemsByState(t *testing.T) {
+	items := []JobMonitoringItem{
+		{JobID: "1", State: "RUNNING"},
+		{JobID: "2", State: "PENDING"},
+		{JobID: "3", State: "COMPLETED"},
+	}
+
+	filtered := filterJobMonitoringItems(items, "running", jobMetricConfig{})
+	if len(filtered) != 1 || filtered[0].JobID != "1" {
+		t.Fatalf("filtered items = %#v, want running job 1", filtered)
+	}
+}
+
+func TestProjectJobMonitoringResponseSortsAndPages(t *testing.T) {
+	items := []JobMonitoringItem{
+		{JobID: "3", State: "RUNNING"},
+		{JobID: "1", State: "PENDING"},
+		{JobID: "2", State: "RUNNING"},
+	}
+	response := JobMonitoringResponse{}
+
+	projectJobMonitoringResponse(&response, items, "unknown", "asc", 2, 1, jobMetricConfig{})
+
+	if response.Total != 3 {
+		t.Fatalf("total = %d, want 3", response.Total)
+	}
+	if len(response.Items) != 1 || response.Items[0].JobID != "2" {
+		t.Fatalf("paged items = %#v, want job 2", response.Items)
+	}
+	if len(response.Records) != 1 || response.Records[0].ID != "2" {
+		t.Fatalf("records = %#v, want job 2", response.Records)
+	}
+}
+
+func TestExecuteJobMonitoringQueryPlanKeepsLatestTimestamp(t *testing.T) {
+	older := time.Date(2026, 7, 28, 1, 2, 3, 0, time.UTC)
+	newer := older.Add(time.Minute)
+	response := jobmonitoring.PrometheusResponse{}
+	response.Data.Result = []jobmonitoring.PrometheusResult{
+		{Metric: map[string]string{"job_id": "1"}, Value: []any{float64(newer.Unix()), "1"}},
+		{Metric: map[string]string{"job_id": "2"}, Value: []any{float64(older.Unix()), "1"}},
+	}
+	client := &recordingPrometheusClient{queryResponses: []jobmonitoring.PrometheusResponse{response}}
+	config := jobMetricConfig{Queries: []JobMonitoringQuery{{Kind: "state", Query: "job_state", Enabled: true}}}
+
+	_, observedAt, err := executeJobMonitoringQueryPlan(context.Background(), client, models.DataSource{}, "alpha", "", "", config)
+	if err != nil {
+		t.Fatalf("executeJobMonitoringQueryPlan() error = %v", err)
+	}
+	if observedAt == nil || !observedAt.Equal(newer) {
+		t.Fatalf("observedAt = %v, want %v", observedAt, newer)
+	}
+}

@@ -255,92 +255,16 @@ func jobArchiveNodeFilterMatches(nodes []string, filter string) bool {
 }
 
 func fillJobMonitoringResponse(ctx context.Context, prometheus jobmonitoring.PrometheusClient, dataSource models.DataSource, cluster models.Cluster, config jobMetricConfig, jobID string, user string, node string, state string, sortBy string, sortOrder string, page int, pageSize int, response *JobMonitoringResponse) error {
-	groups := map[string]*jobAggregation{}
-	deviceSnapshots := queryDeviceSnapshots(ctx, prometheus, dataSource, cluster.Code, node, config)
-
-	for _, item := range buildJobMonitoringQueryPlan(config, cluster.Code, user, node) {
-		result, err := prometheus.Query(ctx, dataSource, item.Query)
-		if err != nil {
-			return err
-		}
-		for _, sample := range result.Data.Result {
-			applyJobMetricSample(groups, config, item.Kind, sample, deviceSnapshots, item.Rule)
-			if observedAt := prometheusSampleTimestamp(sample); observedAt != nil {
-				if response.ObservedAt == nil || observedAt.After(*response.ObservedAt) {
-					response.ObservedAt = observedAt
-				}
-			}
-		}
+	groups, observedAt, err := executeJobMonitoringQueryPlan(ctx, prometheus, dataSource, cluster.Code, user, node, config)
+	if err != nil {
+		return err
 	}
-	mergeJobArrayAliasGroups(groups)
-
-	hasSchedulerJobInfo := false
-	for _, group := range groups {
-		if group.item.State != "" {
-			hasSchedulerJobInfo = true
-			break
-		}
+	if observedAt != nil && (response.ObservedAt == nil || observedAt.After(*response.ObservedAt)) {
+		response.ObservedAt = observedAt
 	}
-
-	items := make([]JobMonitoringItem, 0, len(groups))
-	nodeRoles := jobNodeRoles(cluster.ID)
-	for _, group := range groups {
-		if group.item.JobID == "" || !group.touched {
-			continue
-		}
-		if hasSchedulerJobInfo && group.item.State == "" {
-			continue
-		}
-		if group.item.Processes <= 0 && len(group.nodes) == 0 && strings.TrimSpace(group.item.State) == "" {
-			continue
-		}
-		group.item.Users = sortedSet(group.users)
-		group.item.Nodes = sortedSet(group.nodes)
-		group.item.Roles = jobRolesForNodes(group.nodes, nodeRoles, group.roles)
-		group.item.Programs = sortedSet(group.programs)
-		group.item.Sources = sortedSet(group.sources)
-		group.item.GPUIndexes = sortedSet(group.gpuIdx)
-		group.item.GPUUUIDs = sortedSet(group.gpus)
-		group.item.GPUProcessNames = sortedSet(group.gpuProcs)
-		group.item.GPUUsagePercent = averageGPUUtilization(group.gpuUtil)
-		setJobAggregationFinalVariableValues(group, config)
-		clearJobAggregationRuntimeUsageIfNotRunning(group)
-		normalizeJobItemNodes(&group.item, config.View.NodeRelation)
-		clearJobAggregationReasonIfItIsNodeList(group, config)
-		if group.item.User == "" && len(group.item.Users) > 0 {
-			group.item.User = group.item.Users[0]
-		}
-		group.item.Values = mergeJobMonitoringValues(group.item.Values, group.variableValues)
-		normalizeJobItemNodes(&group.item, config.View.NodeRelation)
-		clearJobReasonIfItIsNodeList(&group.item, config)
-		clearJobAggregationRuntimeUsageIfNotRunning(group)
-		applyJobDerivedFields(&group.item, config)
-		group.item.Values = mergeJobMonitoringValues(jobMonitoringItemValues(group.item, config), group.variableValues)
-		normalizeJobItemNodes(&group.item, config.View.NodeRelation)
-		clearJobReasonIfItIsNodeList(&group.item, config)
-		if jobMonitoringResidualNodeProgramItem(group.item) {
-			continue
-		}
-		if !jobArchiveTextFilterMatches(group.item.JobID, jobID) {
-			continue
-		}
-		items = append(items, group.item)
-	}
+	items := normalizeJobMonitoringGroups(groups, jobNodeRoles(cluster.ID), config, jobID)
 	applyJobIdleWindowHealth(cluster.ID, items)
-	filtered := make([]JobMonitoringItem, 0, len(items))
-	for _, item := range items {
-		if !jobMonitoringItemFilterMatches(item, state, config) {
-			continue
-		}
-		filtered = append(filtered, item)
-	}
-	items = filtered
-	applyJobSummaryConfigs(&response.Summary, items, config)
-	response.Total = len(items)
-	response.SummaryValues = jobMonitoringSummaryValues(items, config)
-	response.TopResults = jobMonitoringTopResults(items, config)
-	response.Items = pageJobs(sortJobs(items, sortBy, sortOrder, config), page, pageSize)
-	response.Records = jobMonitoringRecords(response.Items, config)
+	projectJobMonitoringResponse(response, filterJobMonitoringItems(items, state, config), sortBy, sortOrder, page, pageSize, config)
 	return nil
 }
 
