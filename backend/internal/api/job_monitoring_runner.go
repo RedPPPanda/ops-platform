@@ -12,10 +12,14 @@ import (
 	"ops-platform/backend/internal/models"
 )
 
-type jobMonitoringBackend struct{}
+type jobMonitoringBackend struct {
+	repository *jobmonitoring.Repository
+}
 
 func NewJobMonitoringRunner() jobmonitoring.Runner {
-	return jobmonitoring.NewService(jobMonitoringBackend{})
+	return jobmonitoring.NewService(jobMonitoringBackend{
+		repository: jobmonitoring.NewRepository(database.DB),
+	})
 }
 
 func (jobMonitoringBackend) SyncProjections(includeMetricBindings bool) error {
@@ -40,7 +44,7 @@ func (jobMonitoringBackend) Clusters(codes []string) ([]models.Cluster, error) {
 	return clusters, nil
 }
 
-func (jobMonitoringBackend) ArchiveCluster(ctx context.Context, cluster models.Cluster, taskConfig models.JSONB, maxJobs int, allowedSources map[string]struct{}) (jobmonitoring.ArchiveResult, error) {
+func (backend jobMonitoringBackend) ArchiveCluster(ctx context.Context, cluster models.Cluster, taskConfig models.JSONB, maxJobs int, allowedSources map[string]struct{}) (jobmonitoring.ArchiveResult, error) {
 	result := jobmonitoring.ArchiveResult{}
 	dataSource, dsConfig, ok, err := clusterMonitoringDataSource(cluster)
 	if err != nil {
@@ -66,7 +70,7 @@ func (jobMonitoringBackend) ArchiveCluster(ctx context.Context, cluster models.C
 	}
 	result.QueryDurationMS = time.Since(startedAt).Milliseconds()
 	startedAt = time.Now()
-	archived, err := archiveJobMonitoringItems(cluster, jobConfig, response.Items, policy)
+	archived, err := archiveJobMonitoringItems(backend.repository, cluster, jobConfig, response.Items, policy)
 	if err != nil {
 		return result, err
 	}
@@ -151,8 +155,8 @@ func (jobMonitoringBackend) ArchiveAccountingCluster(ctx context.Context, cluste
 	return result, nil
 }
 
-func (jobMonitoringBackend) CleanupArchive(config models.JSONB) (int64, error) {
-	return cleanupJobArchive(config)
+func (backend jobMonitoringBackend) CleanupArchive(config models.JSONB) (int64, error) {
+	return backend.repository.Cleanup(jobmonitoring.ParseCleanupPolicy(config), time.Now())
 }
 
 func jobMonitoringSourceAllowed(key string, allowed map[string]struct{}) bool {

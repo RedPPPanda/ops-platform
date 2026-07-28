@@ -197,6 +197,7 @@ cmd/server
 - 已建立 `internal/jobmonitoring.Runner`，定时任务不再调用作业归档 HTTP API。
 - `jobmonitoring.Service` 已接管 archive、backfill、accounting 和 cleanup 的任务配置解析、集群遍历与结果汇总。
 - 清理保留期策略和清理执行已迁入 `internal/jobmonitoring` 并有独立测试。
+- `jobmonitoring.Repository` 已接管当前作业批量读取、最近采样时间查询和归档清理，API 不再实现这些 GORM 查询。
 - API 包暂时作为单集群查询、Prometheus 和 GORM 持久化适配器；下一步按查询计划和 Repository 继续下沉。
 
 ### 阶段 4：其余业务域与前端

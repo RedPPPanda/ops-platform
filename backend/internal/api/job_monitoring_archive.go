@@ -24,7 +24,7 @@ type jobArchiveClusterResult struct {
 	SkippedNodeSamples int
 }
 
-func archiveJobMonitoringItems(cluster models.Cluster, config jobMetricConfig, items []JobMonitoringItem, policyConfig models.JSONB) (jobArchiveClusterResult, error) {
+func archiveJobMonitoringItems(repository *jobmonitoring.Repository, cluster models.Cluster, config jobMetricConfig, items []JobMonitoringItem, policyConfig models.JSONB) (jobArchiveClusterResult, error) {
 	result := jobArchiveClusterResult{}
 	now := time.Now()
 	seen := make([]string, 0, len(items))
@@ -48,14 +48,14 @@ func archiveJobMonitoringItems(cluster models.Cluster, config jobMetricConfig, i
 	latestNodeSampleTimes := map[string]time.Time{}
 	if archiveSamples && historySampleInterval > 0 && len(seen) > 0 {
 		var err error
-		latestSampleTimes, err = latestJobHistorySampleTimes(cluster.ID, seen)
+		latestSampleTimes, err = repository.LatestHistorySampleTimes(cluster.ID, seen)
 		if err != nil {
 			return result, err
 		}
 	}
 	if archiveNodeSamples && nodeHistorySampleInterval > 0 && len(seen) > 0 {
 		var err error
-		latestNodeSampleTimes, err = latestJobNodeHistorySampleTimes(cluster.ID, seen)
+		latestNodeSampleTimes, err = repository.LatestNodeHistorySampleTimes(cluster.ID, seen)
 		if err != nil {
 			return result, err
 		}
@@ -63,8 +63,8 @@ func archiveJobMonitoringItems(cluster models.Cluster, config jobMetricConfig, i
 
 	existingByJobID := map[string]models.JobCurrent{}
 	if len(seen) > 0 {
-		var existingRows []models.JobCurrent
-		if err := database.DB.Where("cluster_id = ? AND job_id IN ?", cluster.ID, seen).Find(&existingRows).Error; err != nil {
+		existingRows, err := repository.FindCurrents(cluster.ID, seen)
+		if err != nil {
 			return result, err
 		}
 		for _, row := range existingRows {
@@ -127,7 +127,7 @@ func archiveJobMonitoringItems(cluster models.Cluster, config jobMetricConfig, i
 		if archiveNodeSamples {
 			nextNodeSamples := jobNodeHistorySamplesFromCurrent(current, observedAt)
 			for _, sample := range nextNodeSamples {
-				sampleKey := jobNodeSampleKey(sample.JobID, sample.Node)
+				sampleKey := jobmonitoring.NodeSampleKey(sample.JobID, sample.Node)
 				if shouldArchiveJobNodeHistorySample(latestNodeSampleTimes, sampleKey, sample.ObservedAt, nodeHistorySampleInterval) {
 					nodeSamples = append(nodeSamples, sample)
 					result.NodeSamples++
@@ -239,56 +239,6 @@ func shouldSkipPostTerminalJobArchive(existing models.JobCurrent, isNew bool, it
 	return !terminalJobState(item.State)
 }
 
-type jobLatestSampleTimeRow struct {
-	JobID      string
-	Node       string
-	ObservedAt time.Time
-}
-
-func latestJobHistorySampleTimes(clusterID uint, jobIDs []string) (map[string]time.Time, error) {
-	result := map[string]time.Time{}
-	if len(jobIDs) == 0 {
-		return result, nil
-	}
-	var rows []jobLatestSampleTimeRow
-	err := database.DB.Model(&models.JobHistorySample{}).
-		Select("job_id, MAX(observed_at) AS observed_at").
-		Where("cluster_id = ? AND job_id IN ?", clusterID, jobIDs).
-		Group("job_id").
-		Scan(&rows).Error
-	if err != nil {
-		return result, err
-	}
-	for _, row := range rows {
-		if row.JobID != "" && !row.ObservedAt.IsZero() {
-			result[row.JobID] = row.ObservedAt
-		}
-	}
-	return result, nil
-}
-
-func latestJobNodeHistorySampleTimes(clusterID uint, jobIDs []string) (map[string]time.Time, error) {
-	result := map[string]time.Time{}
-	if len(jobIDs) == 0 {
-		return result, nil
-	}
-	var rows []jobLatestSampleTimeRow
-	err := database.DB.Model(&models.JobNodeHistorySample{}).
-		Select("job_id, node, MAX(observed_at) AS observed_at").
-		Where("cluster_id = ? AND job_id IN ?", clusterID, jobIDs).
-		Group("job_id, node").
-		Scan(&rows).Error
-	if err != nil {
-		return result, err
-	}
-	for _, row := range rows {
-		if row.JobID != "" && row.Node != "" && !row.ObservedAt.IsZero() {
-			result[jobNodeSampleKey(row.JobID, row.Node)] = row.ObservedAt
-		}
-	}
-	return result, nil
-}
-
 func shouldArchiveJobHistorySample(latest map[string]time.Time, jobID string, observedAt time.Time, intervalSeconds int) bool {
 	if intervalSeconds <= 0 {
 		return true
@@ -309,10 +259,6 @@ func shouldArchiveJobNodeHistorySample(latest map[string]time.Time, key string, 
 		return true
 	}
 	return observedAt.Sub(previous) >= time.Duration(intervalSeconds)*time.Second
-}
-
-func jobNodeSampleKey(jobID string, node string) string {
-	return jobID + "\x00" + node
 }
 
 func jobCurrentFromItem(clusterID uint, item JobMonitoringItem, record JobMonitoringRecord, observedAt time.Time, seenAt time.Time) models.JobCurrent {
@@ -733,11 +679,6 @@ func missingJobReason(row models.JobCurrent) string {
 		return "作业已从实时监控数据消失，具体 Slurm 终态未采集到"
 	}
 	return reason
-}
-
-func cleanupJobArchive(policyConfig models.JSONB) (int64, error) {
-	policy := jobmonitoring.ParseCleanupPolicy(policyConfig)
-	return jobmonitoring.CleanupArchive(database.DB, policy, time.Now())
 }
 
 func terminalJobState(value string) bool {
