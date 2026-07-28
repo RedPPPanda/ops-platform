@@ -114,7 +114,7 @@
                 </el-select>
                 <el-input-number v-else-if="field.type === 'number'" v-model="numberConfig[field.key]" :min="0" class="full-width" @change="syncNumberConfig(field.key)" />
                 <el-select v-else-if="field.type === 'notification_channel'" v-model="selectedNode.config[field.key]" filterable class="full-width">
-                  <el-option v-for="channel in channels" :key="channel.key" :label="`${channel.name}（${channel.key}）`" :value="channel.key" />
+                  <el-option v-for="channel in channels" :key="channel.key" :label="`${channel.name}（${channel.key}${channel.enabled ? '' : '，未启用'}）`" :value="channel.key" />
                 </el-select>
                 <el-input v-else v-model="textConfig[field.key]" :type="field.type === 'textarea' ? 'textarea' : 'text'" :rows="field.type === 'textarea' ? 6 : undefined" @focus="activeConfigKey = field.key" @input="syncTextConfig(field.key)" />
                 <small v-if="field.description" class="field-help">{{ field.description }}</small>
@@ -264,7 +264,7 @@ const workflowKeyError = computed(() => {
   const key = createForm.key.trim()
   return key && !workflowKeyPattern.test(key) ? '标识须以英文字母开头，且只能包含字母、数字、_、-' : ''
 })
-const channels = computed(() => props.channels.filter((item) => item.enabled))
+const channels = computed(() => props.channels)
 const filteredWorkflows = computed(() => {
   const query = keyword.value.trim().toLowerCase()
   return query ? workflows.value.filter((item) => `${item.name} ${item.key} ${item.category}`.toLowerCase().includes(query)) : workflows.value

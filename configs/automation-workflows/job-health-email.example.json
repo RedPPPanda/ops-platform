@@ -1,17 +1,17 @@
 {
   "key": "job-health-email",
-  "name": "作业空闲或超额邮件提醒",
+  "name": "任务异常用户邮件通知",
   "category": "job_notification",
-  "description": "作业健康事件触发后加载作业信息、解析用户邮箱并发送提醒。channel_key 需要替换成实际通知通道。",
+  "description": "任务进入持续空闲、资源超额或其他异常状态后，加载任务信息、解析用户邮箱并通过 ops-email 通道发送提醒。首次启用前需要配置 SMTP 和用户邮箱映射。",
   "definition": {
     "schema_version": 1,
     "nodes": [
       {
         "id": "trigger",
         "type": "job_health_trigger",
-        "name": "空闲或超额触发",
+        "name": "任务异常触发",
         "position": {"x": 80, "y": 180},
-        "config": {"conditions": ["idle", "overrun"]}
+        "config": {"conditions": ["idle", "overrun", "unhealthy"]}
       },
       {
         "id": "load_job",
@@ -50,7 +50,7 @@
         "position": {"x": 1040, "y": 180},
         "retry": {"max_attempts": 3, "backoff_seconds": 30},
         "config": {
-          "channel_key": "replace-with-email-channel-key",
+          "channel_key": "ops-email",
           "recipient": "{{ resolve_email.email }}",
           "subject": "{{ render_message.subject }}",
           "content": "{{ render_message.content }}"
