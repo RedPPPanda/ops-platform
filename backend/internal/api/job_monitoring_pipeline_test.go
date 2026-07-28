@@ -127,7 +127,7 @@ func TestFillJobMonitoringResponseUsesInjectedStoreAndToleratesRoleReadFailure(t
 	store := &fakeMonitoringStore{nodeRolesErr: errors.New("node roles unavailable")}
 	response := JobMonitoringResponse{}
 
-	err := fillJobMonitoringResponse(context.Background(), store, &recordingPrometheusClient{}, models.DataSource{}, models.Cluster{ID: 7}, jobMetricConfig{}, "", "", "", "", "", "", 1, 50, &response)
+	err := fillJobMonitoringResponse(context.Background(), store, &recordingPrometheusClient{}, models.DataSource{}, models.Cluster{ID: 7}, jobMetricConfig{}, jobMonitoringRequest{Page: 1, PageSize: 50}, &response)
 	if err != nil {
 		t.Fatalf("fillJobMonitoringResponse() error = %v", err)
 	}
@@ -158,7 +158,8 @@ func TestArchivedJobMonitoringItemsPreservesAccessAndTextFilters(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			items := archivedJobMonitoringItems(rows, jobMetricConfig{}, test.jobID, test.user, test.exactUser, test.node, test.state)
+			req := jobMonitoringRequest{JobID: test.jobID, User: test.user, ExactUser: test.exactUser, Node: test.node, State: test.state}
+			items := archivedJobMonitoringItems(rows, jobMetricConfig{}, req)
 			if len(items) != 1 || items[0].JobID != test.wantJobID {
 				t.Fatalf("items = %#v, want %s", items, test.wantJobID)
 			}
@@ -170,7 +171,7 @@ func TestFillJobMonitoringResponseFromArchiveReportsMissingArchive(t *testing.T)
 	store := &fakeMonitoringStore{}
 	response := JobMonitoringResponse{}
 
-	found, err := fillJobMonitoringResponseFromArchive(store, models.Cluster{ID: 7}, jobMetricConfig{}, "", "", false, "", "", "", "", 1, 50, &response)
+	found, err := fillJobMonitoringResponseFromArchive(store, models.Cluster{ID: 7}, jobMetricConfig{}, jobMonitoringRequest{Page: 1, PageSize: 50}, &response)
 	if err != nil || found {
 		t.Fatalf("fillJobMonitoringResponseFromArchive() = (%t, %v), want (false, nil)", found, err)
 	}
@@ -180,7 +181,7 @@ func TestFillJobMonitoringResponseFromArchivePropagatesStoreError(t *testing.T) 
 	wantErr := errors.New("archive unavailable")
 	store := &fakeMonitoringStore{activeErr: wantErr}
 
-	_, err := fillJobMonitoringResponseFromArchive(store, models.Cluster{ID: 7}, jobMetricConfig{}, "", "", false, "", "", "", "", 1, 50, &JobMonitoringResponse{})
+	_, err := fillJobMonitoringResponseFromArchive(store, models.Cluster{ID: 7}, jobMetricConfig{}, jobMonitoringRequest{Page: 1, PageSize: 50}, &JobMonitoringResponse{})
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("error = %v, want %v", err, wantErr)
 	}

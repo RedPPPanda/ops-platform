@@ -3,6 +3,7 @@ package jobmonitoring
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"ops-platform/backend/internal/models"
 )
@@ -30,6 +31,27 @@ func TestItemJSONContract(t *testing.T) {
 	values, ok := payload["values"].(map[string]any)
 	if !ok || values["custom"] != float64(7) {
 		t.Fatalf("unexpected values projection: %#v", payload["values"])
+	}
+}
+
+func TestItemFromCurrentMapsPersistedDomainFields(t *testing.T) {
+	observedAt := time.Date(2026, 7, 28, 8, 30, 0, 0, time.UTC)
+	allocatedCPU := 16.0
+	row := models.JobCurrent{
+		JobID: "42", User: "alice", JobName: "simulation", State: "RUNNING", Reason: "None", Partition: "compute",
+		CPU: 8.5, AllocatedCPU: &allocatedCPU, Memory: 1024, ReadBPS: 12, WriteBPS: 34, Processes: 5,
+		Health: "normal", HealthMessage: "ok", LastObservedAt: observedAt,
+	}
+
+	item := ItemFromCurrent(row)
+	if item.JobID != "42" || item.User != "alice" || item.State != "running" || item.CPU != 8.5 || item.AllocatedCPU == nil || *item.AllocatedCPU != 16 {
+		t.Fatalf("unexpected mapped item: %#v", item)
+	}
+	if item.ObservedAt == nil || !item.ObservedAt.Equal(observedAt) {
+		t.Fatalf("observed_at = %v, want %v", item.ObservedAt, observedAt)
+	}
+	if item.Values == nil {
+		t.Fatal("nil persisted values must map to an empty object")
 	}
 }
 

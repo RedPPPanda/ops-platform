@@ -1,10 +1,23 @@
 package jobmonitoring
 
 import (
+	"strings"
 	"time"
 
 	"ops-platform/backend/internal/models"
 )
+
+type QueryRequest struct {
+	JobID     string
+	User      string
+	ExactUser bool
+	Node      string
+	State     string
+	SortBy    string
+	SortOrder string
+	Page      int
+	PageSize  int
+}
 
 // Summary contains the stable, transport-independent totals for a monitoring result.
 type Summary struct {
@@ -76,4 +89,38 @@ type Record struct {
 	Values     models.JSONB `json:"values"`
 	Status     string       `json:"status,omitempty"`
 	ObservedAt *time.Time   `json:"observed_at,omitempty"`
+}
+
+func ItemFromCurrent(row models.JobCurrent) Item {
+	values := row.Values
+	if values == nil {
+		values = models.JSONB{}
+	}
+	return Item{
+		JobID:           row.JobID,
+		User:            row.User,
+		JobName:         row.JobName,
+		State:           strings.ToLower(row.State),
+		Reason:          row.Reason,
+		Partition:       row.Partition,
+		CPU:             row.CPU,
+		AllocatedCPU:    row.AllocatedCPU,
+		Memory:          row.Memory,
+		AllocatedMemory: row.AllocatedMemory,
+		ReadBPS:         row.ReadBPS,
+		WriteBPS:        row.WriteBPS,
+		Processes:       row.Processes,
+		AllocatedGPU:    row.AllocatedGPU,
+		GPUMemory:       row.GPUMemory,
+		GPUProcesses:    row.GPUProcesses,
+		GPUUsagePercent: row.GPUUsagePercent,
+		SubmitTime:      row.SubmitTime,
+		StartTime:       row.StartTime,
+		ElapsedSeconds:  row.ElapsedSeconds,
+		QueueSeconds:    row.QueueSeconds,
+		Health:          row.Health,
+		HealthMessage:   row.HealthMessage,
+		ObservedAt:      &row.LastObservedAt,
+		Values:          values,
+	}
 }

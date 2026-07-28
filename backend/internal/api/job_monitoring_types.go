@@ -74,13 +74,4 @@ type deviceSnapshot struct {
 	utilization float64
 }
 
-type jobMonitoringRequest struct {
-	JobID     string
-	User      string
-	Node      string
-	State     string
-	SortBy    string
-	SortOrder string
-	Page      int
-	PageSize  int
-}
+type jobMonitoringRequest = jobmonitoring.QueryRequest

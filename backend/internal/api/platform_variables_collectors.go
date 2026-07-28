@@ -43,7 +43,8 @@ func collectJobMonitoringVariablesSamples(ctx context.Context, variables []model
 	directSamples, deferredVariables, directErr := collectJobMonitoringMetricQuerySamples(ctx, variables, cluster, dataSource, jobConfig, limit)
 	response := JobMonitoringResponse{Records: []JobMonitoringRecord{}}
 	ginCtx := &gin.Context{Request: &http.Request{}}
-	if err := fillJobMonitoringResponse(ginCtx.Request.Context(), jobmonitoring.NewRepository(database.DB), jobMonitoringPrometheusClient{}, dataSource, cluster, jobConfig, "", "", "", "", "cpu", "desc", 1, limit, &response); err != nil {
+	req := jobMonitoringRequest{SortBy: "cpu", SortOrder: "desc", Page: 1, PageSize: limit}
+	if err := fillJobMonitoringResponse(ginCtx.Request.Context(), jobmonitoring.NewRepository(database.DB), jobMonitoringPrometheusClient{}, dataSource, cluster, jobConfig, req, &response); err != nil {
 		return nil, err
 	}
 	clusterIDValue := cluster.ID

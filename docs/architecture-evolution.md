@@ -211,6 +211,7 @@ cmd/server
 - 作业标准化、节点解析和节点详情共用的集群节点及角色读取已进入 Repository，节点角色映射成为可独立测试的领域投影。
 - 实时监控流水线通过 `MonitoringStore` 显式接收节点角色与闲置窗口读取能力，HTTP、变量采集和定时归档不再依赖流水线内部创建的全局数据库访问。
 - 活动作业归档读取已进入 `MonitoringStore`，归档记录转换及作业、用户、节点、状态筛选成为独立纯计算阶段；Handler 继续保持归档优先、实时查询回退策略。
+- 实时与归档查询已统一使用领域 `QueryRequest`，替代易错的长顺序参数；`JobCurrent` 的持久化基础字段映射已进入 `internal/jobmonitoring`，API 只补充模板相关节点和动态值投影。
 - API 包暂时作为单集群查询、Prometheus 和 GORM 持久化适配器；下一步按查询计划和 Repository 继续下沉。
 
 ### 阶段 4：其余业务域与前端
