@@ -50,7 +50,8 @@ type JobNodeDetailValue struct {
 }
 
 func GetJobNodeDetails(c *gin.Context) {
-	monitoringContext, err := jobMonitoringContextFromRequest(c, true)
+	repository := jobmonitoring.NewRepository(database.DB)
+	monitoringContext, err := jobMonitoringContextFromRequestWithRepository(c, repository, true)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -90,7 +91,7 @@ func GetJobNodeDetails(c *gin.Context) {
 	nodeNames = uniqueJobNodeStringsByRelation(nodeNames, relation)
 	observedAt := parseJobNodeDetailObservedAt(c.Query("observed_at"))
 
-	assetNodes, err := jobmonitoring.NewRepository(database.DB).FindClusterNodes(cluster.ID)
+	assetNodes, err := repository.FindClusterNodes(cluster.ID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster nodes failed"})
 		return
@@ -131,8 +132,8 @@ func GetJobNodeDetails(c *gin.Context) {
 			return
 		}
 	}
-	fillJobNodeDetailValues(c, dataSource, cluster, config, jobID, rows, observedAt)
-	fillJobNodeDetailArchiveFallback(cluster.ID, jobID, rows, config.View.NodeRelation)
+	fillJobNodeDetailValues(c, repository, dataSource, cluster, config, jobID, rows, observedAt)
+	fillJobNodeDetailArchiveFallback(repository, cluster.ID, jobID, rows, config.View.NodeRelation)
 	applyJobNodeDetailDerivedFields(config, rows)
 	response.Rows = rows
 	cachedAt := time.Now()
@@ -195,7 +196,7 @@ func jobNodeDetailRows(items []JobNodeResolveItem) []JobNodeDetailRow {
 	return rows
 }
 
-func fillJobNodeDetailValues(c *gin.Context, dataSource models.DataSource, cluster models.Cluster, config jobMetricConfig, jobID string, rows []JobNodeDetailRow, observedAt *time.Time) {
+func fillJobNodeDetailValues(c *gin.Context, store jobmonitoring.NodeDetailStore, dataSource models.DataSource, cluster models.Cluster, config jobMetricConfig, jobID string, rows []JobNodeDetailRow, observedAt *time.Time) {
 	rowIndex := jobNodeDetailRowIndex(rows, config.View.NodeRelation)
 	type queryResult struct {
 		query    JobMonitoringNodeDetailQuery
@@ -206,7 +207,7 @@ func fillJobNodeDetailValues(c *gin.Context, dataSource models.DataSource, clust
 	results := make([]queryResult, len(config.View.NodeDetail.Queries))
 	var wait sync.WaitGroup
 	for index, query := range config.View.NodeDetail.Queries {
-		if observedAt == nil && fillJobNodeDetailCachedValues(cluster.ID, query, rows, config.View.NodeRelation) && jobNodeDetailQueryCacheMode(query) == "prefer_cache" {
+		if observedAt == nil && fillJobNodeDetailCachedValues(store, cluster.ID, query, rows, config.View.NodeRelation) && jobNodeDetailQueryCacheMode(query) == "prefer_cache" {
 			results[index] = queryResult{query: query}
 			continue
 		}
@@ -257,14 +258,9 @@ func fillJobNodeDetailValues(c *gin.Context, dataSource models.DataSource, clust
 	}
 }
 
-func fillJobNodeDetailCachedValues(clusterID uint, query JobMonitoringNodeDetailQuery, rows []JobNodeDetailRow, relation JobMonitoringNodeRelationConfig) bool {
+func fillJobNodeDetailCachedValues(store jobmonitoring.NodeDetailStore, clusterID uint, query JobMonitoringNodeDetailQuery, rows []JobNodeDetailRow, relation JobMonitoringNodeRelationConfig) bool {
 	variableKey := strings.TrimSpace(query.CacheVariableKey)
 	if variableKey == "" || jobNodeDetailQueryCacheMode(query) == "disabled" {
-		return false
-	}
-
-	var variable models.PlatformVariable
-	if err := database.DB.Where("key = ? AND enabled = ?", variableKey, true).First(&variable).Error; err != nil {
 		return false
 	}
 
@@ -283,25 +279,19 @@ func fillJobNodeDetailCachedValues(clusterID uint, query JobMonitoringNodeDetail
 	}
 	subjectKeys = uniqueJobNodeStrings(subjectKeys)
 
-	dbQuery := database.DB.
-		Where("variable_id = ? AND cluster_id = ? AND subject_type = ?", variable.ID, clusterID, "node").
-		Order("observed_at DESC, id DESC").
-		Limit(len(rows) * 8)
+	maxAge := time.Duration(0)
 	if query.CacheMaxAgeSeconds > 0 {
-		dbQuery = dbQuery.Where("observed_at >= ?", time.Now().Add(-time.Duration(query.CacheMaxAgeSeconds)*time.Second))
+		maxAge = time.Duration(query.CacheMaxAgeSeconds) * time.Second
 	}
-	if len(nodeIDs) > 0 && len(subjectKeys) > 0 {
-		dbQuery = dbQuery.Where("(node_id IN ? OR subject_key IN ?)", nodeIDs, subjectKeys)
-	} else if len(nodeIDs) > 0 {
-		dbQuery = dbQuery.Where("node_id IN ?", nodeIDs)
-	} else if len(subjectKeys) > 0 {
-		dbQuery = dbQuery.Where("subject_key IN ?", subjectKeys)
-	} else {
-		return false
-	}
-
-	var samples []models.PlatformVariableSample
-	if err := dbQuery.Find(&samples).Error; err != nil {
+	samples, err := store.FindNodeVariableSamples(jobmonitoring.NodeVariableSampleQuery{
+		ClusterID:   clusterID,
+		VariableKey: variableKey,
+		NodeIDs:     nodeIDs,
+		SubjectKeys: subjectKeys,
+		MaxAge:      maxAge,
+		Limit:       len(rows) * 8,
+	})
+	if err != nil {
 		return false
 	}
 	if len(samples) == 0 {
@@ -383,20 +373,16 @@ func rowsHaveJobNodeDetailValue(rows []JobNodeDetailRow, key string) bool {
 	return true
 }
 
-func fillJobNodeDetailArchiveFallback(clusterID uint, jobID string, rows []JobNodeDetailRow, relation JobMonitoringNodeRelationConfig) {
+func fillJobNodeDetailArchiveFallback(store jobmonitoring.NodeDetailStore, clusterID uint, jobID string, rows []JobNodeDetailRow, relation JobMonitoringNodeRelationConfig) {
 	if clusterID == 0 || strings.TrimSpace(jobID) == "" || len(rows) == 0 {
 		return
 	}
-	var samples []models.JobNodeHistorySample
 	limit := len(rows) * 20
 	if limit < 20 {
 		limit = 20
 	}
-	if err := database.DB.
-		Where("cluster_id = ? AND job_id = ?", clusterID, jobID).
-		Order("observed_at DESC, id DESC").
-		Limit(limit).
-		Find(&samples).Error; err != nil || len(samples) == 0 {
+	samples, err := store.FindJobNodeHistorySamples(clusterID, jobID, limit)
+	if err != nil || len(samples) == 0 {
 		return
 	}
 

@@ -68,11 +68,15 @@ func loadJobMonitoringContextWithRepository(repository *jobmonitoring.Repository
 }
 
 func jobMonitoringContextFromRequest(c *gin.Context, includeTemplate bool) (jobMonitoringContext, error) {
+	return jobMonitoringContextFromRequestWithRepository(c, jobmonitoring.NewRepository(database.DB), includeTemplate)
+}
+
+func jobMonitoringContextFromRequestWithRepository(c *gin.Context, repository *jobmonitoring.Repository, includeTemplate bool) (jobMonitoringContext, error) {
 	clusterID, err := parseJobMonitoringClusterID(c)
 	if err != nil {
 		return jobMonitoringContext{}, err
 	}
-	context, err := loadJobMonitoringContext(clusterID, includeTemplate)
+	context, err := loadJobMonitoringContextWithRepository(repository, clusterID, includeTemplate)
 	if err != nil && err.Error() == "cluster not found" {
 		return jobMonitoringContext{}, errInvalidQuery("cluster not found")
 	}
