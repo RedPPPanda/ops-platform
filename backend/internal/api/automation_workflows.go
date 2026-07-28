@@ -1,0 +1,169 @@
+package api
+
+import (
+	"net/http"
+	"strconv"
+	"strings"
+
+	"ops-platform/backend/internal/automation"
+	"ops-platform/backend/internal/database"
+
+	"github.com/gin-gonic/gin"
+)
+
+type automationWorkflowRequest struct {
+	Key         string `json:"key"`
+	Name        string `json:"name"`
+	Category    string `json:"category"`
+	Description string `json:"description"`
+	Enabled     bool   `json:"enabled"`
+}
+
+type automationDraftRequest struct {
+	Definition automation.Definition `json:"definition"`
+}
+
+func automationService() *automation.Service {
+	return automation.NewService(automation.NewRepository(database.DB), automation.BuiltinRegistry())
+}
+
+func ListAutomationNodeTypes(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"items": automation.BuiltinRegistry().List(), "schema_version": automation.DefinitionSchemaVersion})
+}
+
+func ValidateAutomationWorkflow(c *gin.Context) {
+	var request automationDraftRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid workflow definition"})
+		return
+	}
+	c.JSON(http.StatusOK, automation.ValidateDefinition(request.Definition, automation.BuiltinRegistry()))
+}
+
+func ListAutomationWorkflows(c *gin.Context) {
+	items, err := automationService().ListWorkflows()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "list automation workflows failed"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items)})
+}
+
+func GetAutomationWorkflow(c *gin.Context) {
+	id, ok := automationWorkflowID(c)
+	if !ok {
+		return
+	}
+	item, err := automationService().GetWorkflow(id)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load automation workflow failed"})
+		return
+	}
+	if item == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "automation workflow not found"})
+		return
+	}
+	c.JSON(http.StatusOK, item)
+}
+
+func CreateAutomationWorkflow(c *gin.Context) {
+	var request automationWorkflowRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid workflow request"})
+		return
+	}
+	item, err := automationService().CreateWorkflow(request.Key, request.Name, request.Category, request.Description, currentUsername(c))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusCreated, item)
+}
+
+func UpdateAutomationWorkflow(c *gin.Context) {
+	id, ok := automationWorkflowID(c)
+	if !ok {
+		return
+	}
+	var request automationWorkflowRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid workflow request"})
+		return
+	}
+	item, err := automationService().UpdateWorkflow(id, request.Name, request.Category, request.Description, request.Enabled, currentUsername(c))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if item == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "automation workflow not found"})
+		return
+	}
+	c.JSON(http.StatusOK, item)
+}
+
+func SaveAutomationWorkflowDraft(c *gin.Context) {
+	id, ok := automationWorkflowID(c)
+	if !ok {
+		return
+	}
+	var request automationDraftRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid workflow definition"})
+		return
+	}
+	version, validation, err := automationService().SaveDraft(id, request.Definition, currentUsername(c))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "save workflow draft failed"})
+		return
+	}
+	if version == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "automation workflow not found"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"version": version, "validation": validation})
+}
+
+func PublishAutomationWorkflow(c *gin.Context) {
+	id, ok := automationWorkflowID(c)
+	if !ok {
+		return
+	}
+	version, validation, err := automationService().Publish(id, currentUsername(c))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "publish workflow failed"})
+		return
+	}
+	if version == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "workflow or draft not found"})
+		return
+	}
+	if !validation.Valid {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "workflow validation failed", "validation": validation})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"version": version, "validation": validation})
+}
+
+func ListAutomationWorkflowVersions(c *gin.Context) {
+	id, ok := automationWorkflowID(c)
+	if !ok {
+		return
+	}
+	items, err := automationService().ListVersions(id)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "list workflow versions failed"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items)})
+}
+
+func automationWorkflowID(c *gin.Context) (uint, bool) {
+	raw := strings.TrimSpace(c.Param("id"))
+	parsed, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil || parsed == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid workflow id"})
+		return 0, false
+	}
+	return uint(parsed), true
+}
