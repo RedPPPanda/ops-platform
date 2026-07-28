@@ -13,6 +13,7 @@ import (
 type MonitoringStore interface {
 	IdleWindowStore
 	FindNodeRoles(clusterID uint) (map[string]string, error)
+	FindActiveCurrents(clusterID uint) ([]models.JobCurrent, error)
 }
 
 func (repository *Repository) FindClusterNodes(clusterID uint) ([]models.Node, error) {

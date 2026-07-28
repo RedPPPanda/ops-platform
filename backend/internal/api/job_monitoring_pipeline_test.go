@@ -13,6 +13,8 @@ import (
 type fakeMonitoringStore struct {
 	nodeRolesCalled bool
 	nodeRolesErr    error
+	activeCurrents  []models.JobCurrent
+	activeErr       error
 }
 
 func (store *fakeMonitoringStore) FindNodeRoles(uint) (map[string]string, error) {
@@ -26,6 +28,10 @@ func (*fakeMonitoringStore) FindIdleWindowRules(uint) ([]models.AlertRule, error
 
 func (*fakeMonitoringStore) FindIdleWindowEvidence(uint, []string, time.Time, jobmonitoring.IdleWindowRule) ([]jobmonitoring.IdleWindowEvidence, error) {
 	return nil, nil
+}
+
+func (store *fakeMonitoringStore) FindActiveCurrents(uint) ([]models.JobCurrent, error) {
+	return store.activeCurrents, store.activeErr
 }
 
 func TestFilterJobMonitoringItemsByState(t *testing.T) {
@@ -127,5 +133,55 @@ func TestFillJobMonitoringResponseUsesInjectedStoreAndToleratesRoleReadFailure(t
 	}
 	if !store.nodeRolesCalled {
 		t.Fatal("expected the injected monitoring store to load node roles")
+	}
+}
+
+func TestArchivedJobMonitoringItemsPreservesAccessAndTextFilters(t *testing.T) {
+	rows := []models.JobCurrent{
+		{JobID: "job-100", User: "alice", State: "RUNNING", Values: models.JSONB{"nodes": []any{"node01", "node02"}}},
+		{JobID: "job-200", User: "bob", State: "PENDING", Values: models.JSONB{"nodes": []any{"node03"}}},
+	}
+	tests := []struct {
+		name      string
+		jobID     string
+		user      string
+		exactUser bool
+		node      string
+		state     string
+		wantJobID string
+	}{
+		{name: "exact self scope", user: "alice", exactUser: true, wantJobID: "job-100"},
+		{name: "admin fuzzy user", user: "ali", wantJobID: "job-100"},
+		{name: "job id", jobID: "200", wantJobID: "job-200"},
+		{name: "node", node: "node02", wantJobID: "job-100"},
+		{name: "state", state: "pending", wantJobID: "job-200"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			items := archivedJobMonitoringItems(rows, jobMetricConfig{}, test.jobID, test.user, test.exactUser, test.node, test.state)
+			if len(items) != 1 || items[0].JobID != test.wantJobID {
+				t.Fatalf("items = %#v, want %s", items, test.wantJobID)
+			}
+		})
+	}
+}
+
+func TestFillJobMonitoringResponseFromArchiveReportsMissingArchive(t *testing.T) {
+	store := &fakeMonitoringStore{}
+	response := JobMonitoringResponse{}
+
+	found, err := fillJobMonitoringResponseFromArchive(store, models.Cluster{ID: 7}, jobMetricConfig{}, "", "", false, "", "", "", "", 1, 50, &response)
+	if err != nil || found {
+		t.Fatalf("fillJobMonitoringResponseFromArchive() = (%t, %v), want (false, nil)", found, err)
+	}
+}
+
+func TestFillJobMonitoringResponseFromArchivePropagatesStoreError(t *testing.T) {
+	wantErr := errors.New("archive unavailable")
+	store := &fakeMonitoringStore{activeErr: wantErr}
+
+	_, err := fillJobMonitoringResponseFromArchive(store, models.Cluster{ID: 7}, jobMetricConfig{}, "", "", false, "", "", "", "", 1, 50, &JobMonitoringResponse{})
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("error = %v, want %v", err, wantErr)
 	}
 }

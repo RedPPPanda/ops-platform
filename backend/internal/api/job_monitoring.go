@@ -74,8 +74,9 @@ func GetJobMonitoring(c *gin.Context) {
 		c.JSON(http.StatusOK, response)
 		return
 	}
+	repository := jobmonitoring.NewRepository(database.DB)
 
-	if ok, err := fillJobMonitoringResponseFromArchive(cluster, jobConfig, req.JobID, req.User, scope.SelfOnly, req.Node, req.State, req.SortBy, req.SortOrder, req.Page, req.PageSize, &response); err != nil {
+	if ok, err := fillJobMonitoringResponseFromArchive(repository, cluster, jobConfig, req.JobID, req.User, scope.SelfOnly, req.Node, req.State, req.SortBy, req.SortOrder, req.Page, req.PageSize, &response); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load job monitoring archive failed"})
 		return
 	} else if ok {
@@ -89,7 +90,7 @@ func GetJobMonitoring(c *gin.Context) {
 		return
 	}
 
-	if err := fillJobMonitoringResponse(c.Request.Context(), jobmonitoring.NewRepository(database.DB), jobMonitoringPrometheusClient{}, dataSource, cluster, jobConfig, req.JobID, req.User, req.Node, req.State, req.SortBy, req.SortOrder, req.Page, req.PageSize, &response); err != nil {
+	if err := fillJobMonitoringResponse(c.Request.Context(), repository, jobMonitoringPrometheusClient{}, dataSource, cluster, jobConfig, req.JobID, req.User, req.Node, req.State, req.SortBy, req.SortOrder, req.Page, req.PageSize, &response); err != nil {
 		response.Message = err.Error()
 		c.JSON(http.StatusOK, response)
 		return
@@ -106,18 +107,35 @@ func GetJobMonitoring(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
-func fillJobMonitoringResponseFromArchive(cluster models.Cluster, config jobMetricConfig, jobID string, user string, exactUser bool, node string, state string, sortBy string, sortOrder string, page int, pageSize int, response *JobMonitoringResponse) (bool, error) {
-	var rows []models.JobCurrent
-	if err := database.DB.
-		Where("cluster_id = ? AND active = ?", cluster.ID, true).
-		Order("last_seen_at DESC").
-		Find(&rows).Error; err != nil {
+func fillJobMonitoringResponseFromArchive(repository jobmonitoring.MonitoringStore, cluster models.Cluster, config jobMetricConfig, jobID string, user string, exactUser bool, node string, state string, sortBy string, sortOrder string, page int, pageSize int, response *JobMonitoringResponse) (bool, error) {
+	rows, err := repository.FindActiveCurrents(cluster.ID)
+	if err != nil {
 		return false, err
 	}
 	if len(rows) == 0 {
 		return false, nil
 	}
 
+	items := archivedJobMonitoringItems(rows, config, jobID, user, exactUser, node, state)
+	_ = jobmonitoring.NewIdleWindowHealthService(repository).Apply(cluster.ID, items)
+	items = filterJobMonitoringItems(items, state, config)
+	for _, item := range items {
+		if item.ObservedAt != nil && (response.ObservedAt == nil || item.ObservedAt.After(*response.ObservedAt)) {
+			response.ObservedAt = item.ObservedAt
+		}
+	}
+
+	projectJobMonitoringResponse(response, items, sortBy, sortOrder, page, pageSize, config)
+	if response.ObservedAt == nil {
+		response.ObservedAt = &rows[0].LastSeenAt
+	}
+	if len(response.Items) == 0 && user == "" && node == "" && state == "" {
+		response.Message = "no job monitoring archive found for current filters"
+	}
+	return true, nil
+}
+
+func archivedJobMonitoringItems(rows []models.JobCurrent, config jobMetricConfig, jobID string, user string, exactUser bool, node string, state string) []JobMonitoringItem {
 	items := make([]JobMonitoringItem, 0, len(rows))
 	for _, row := range rows {
 		item := jobMonitoringItemFromArchive(row, config)
@@ -141,32 +159,7 @@ func fillJobMonitoringResponseFromArchive(cluster models.Cluster, config jobMetr
 		}
 		items = append(items, item)
 	}
-	applyJobIdleWindowHealth(cluster.ID, items)
-	filtered := make([]JobMonitoringItem, 0, len(items))
-	for _, item := range items {
-		if !jobMonitoringItemFilterMatches(item, state, config) {
-			continue
-		}
-		filtered = append(filtered, item)
-		if item.ObservedAt != nil && (response.ObservedAt == nil || item.ObservedAt.After(*response.ObservedAt)) {
-			response.ObservedAt = item.ObservedAt
-		}
-	}
-	items = filtered
-
-	applyJobSummaryConfigs(&response.Summary, items, config)
-	response.Total = len(items)
-	response.SummaryValues = jobMonitoringSummaryValues(items, config)
-	response.TopResults = jobMonitoringTopResults(items, config)
-	response.Items = pageJobs(sortJobs(items, sortBy, sortOrder, config), page, pageSize)
-	response.Records = jobMonitoringRecords(response.Items, config)
-	if response.ObservedAt == nil && len(rows) > 0 {
-		response.ObservedAt = &rows[0].LastSeenAt
-	}
-	if len(response.Items) == 0 && user == "" && node == "" && state == "" {
-		response.Message = "no job monitoring archive found for current filters"
-	}
-	return true, nil
+	return items
 }
 
 func jobMonitoringItemFromArchive(row models.JobCurrent, config jobMetricConfig) JobMonitoringItem {
