@@ -84,7 +84,7 @@ func GetJobNodeDetails(c *gin.Context) {
 		nodeNames = nil
 	}
 	if len(nodeNames) == 0 {
-		nodeNames = uniqueJobNodeStrings(jobNodeNamesFromCurrent(cluster.ID, jobID, relation))
+		nodeNames = uniqueJobNodeStrings(jobNodeNamesFromStore(repository, cluster.ID, jobID, relation))
 	}
 	nodeNames = uniqueJobNodeStringsByRelation(nodeNames, relation)
 	observedAt := parseJobNodeDetailObservedAt(c.Query("observed_at"))

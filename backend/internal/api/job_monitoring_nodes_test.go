@@ -3,7 +3,33 @@ package api
 import (
 	"reflect"
 	"testing"
+
+	"ops-platform/backend/internal/models"
 )
+
+type fakeJobNodeSourceStore struct {
+	current      *models.JobCurrent
+	history      *models.JobHistory
+	samples      []string
+	currentCalls int
+	historyCalls int
+	sampleCalls  int
+}
+
+func (store *fakeJobNodeSourceStore) FindJobCurrent(uint, string) (*models.JobCurrent, error) {
+	store.currentCalls++
+	return store.current, nil
+}
+
+func (store *fakeJobNodeSourceStore) FindJobHistory(uint, string) (*models.JobHistory, error) {
+	store.historyCalls++
+	return store.history, nil
+}
+
+func (store *fakeJobNodeSourceStore) FindRecentJobNodeNames(uint, string, int) ([]string, error) {
+	store.sampleCalls++
+	return store.samples, nil
+}
 
 func TestExpandSlurmNodeList(t *testing.T) {
 	tests := []struct {
@@ -85,6 +111,65 @@ func TestNormalizeJobNodeCandidatesPreservesLowercaseMatchCandidate(t *testing.T
 	}
 	if len(wanted) != 0 {
 		t.Fatalf("missing normalized candidates: %#v (all=%#v)", wanted, candidates)
+	}
+}
+
+func TestJobNodeNamesFromStorePrefersCurrentValues(t *testing.T) {
+	store := &fakeJobNodeSourceStore{
+		current: &models.JobCurrent{Values: models.JSONB{"nodes": []any{"node-current"}}},
+		history: &models.JobHistory{Values: models.JSONB{"nodes": []any{"node-history"}}},
+		samples: []string{"node-sample"},
+	}
+
+	got := jobNodeNamesFromStore(store, 3, "123", JobMonitoringNodeRelationConfig{})
+
+	if !reflect.DeepEqual(got, []string{"node-current"}) {
+		t.Fatalf("unexpected current nodes: %#v", got)
+	}
+	if store.currentCalls != 1 || store.historyCalls != 0 || store.sampleCalls != 0 {
+		t.Fatalf("fallback continued after current hit: %#v", store)
+	}
+}
+
+func TestJobNodeNamesFromStoreFallsBackToHistory(t *testing.T) {
+	store := &fakeJobNodeSourceStore{
+		current: &models.JobCurrent{},
+		history: &models.JobHistory{Labels: models.JSONB{"job.nodes": []any{"node-history"}}},
+		samples: []string{"node-sample"},
+	}
+
+	got := jobNodeNamesFromStore(store, 3, "123", JobMonitoringNodeRelationConfig{})
+
+	if !reflect.DeepEqual(got, []string{"node-history"}) {
+		t.Fatalf("unexpected history nodes: %#v", got)
+	}
+	if store.currentCalls != 1 || store.historyCalls != 1 || store.sampleCalls != 0 {
+		t.Fatalf("unexpected history fallback calls: %#v", store)
+	}
+}
+
+func TestJobNodeNamesFromStoreFallsBackToUniqueSamples(t *testing.T) {
+	store := &fakeJobNodeSourceStore{samples: []string{"node-2", "node-1", "node-2"}}
+
+	got := jobNodeNamesFromStore(store, 3, "123", JobMonitoringNodeRelationConfig{})
+
+	if !reflect.DeepEqual(got, []string{"node-2", "node-1"}) {
+		t.Fatalf("unexpected sampled nodes: %#v", got)
+	}
+	if store.currentCalls != 1 || store.historyCalls != 1 || store.sampleCalls != 1 {
+		t.Fatalf("unexpected sample fallback calls: %#v", store)
+	}
+}
+
+func TestJobNodeNamesFromArchiveValuesOnlyUsesReasonForRunningJob(t *testing.T) {
+	relation := JobMonitoringNodeRelationConfig{FallbackFields: []string{"reason"}}
+	values := models.JSONB{"reason": "node[01-02]"}
+
+	if got := jobNodeNamesFromArchiveValues(values, nil, "RUNNING", "", relation); !reflect.DeepEqual(got, []string{"node01", "node02"}) {
+		t.Fatalf("unexpected running reason nodes: %#v", got)
+	}
+	if got := jobNodeNamesFromArchiveValues(values, nil, "COMPLETED", "", relation); len(got) != 0 {
+		t.Fatalf("terminal job reason must not be treated as nodes: %#v", got)
 	}
 }
 

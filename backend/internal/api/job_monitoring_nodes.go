@@ -34,7 +34,8 @@ type JobNodeResolveItem struct {
 }
 
 func ResolveJobNodes(c *gin.Context) {
-	monitoringContext, err := jobMonitoringContextFromRequest(c, true)
+	repository := jobmonitoring.NewRepository(database.DB)
+	monitoringContext, err := jobMonitoringContextFromRequestWithRepository(c, repository, true)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -66,11 +67,11 @@ func ResolveJobNodes(c *gin.Context) {
 		nodeNames = nil
 	}
 	if len(nodeNames) == 0 && jobID != "" {
-		nodeNames = uniqueJobNodeStrings(jobNodeNamesFromCurrent(cluster.ID, jobID, relation))
+		nodeNames = uniqueJobNodeStrings(jobNodeNamesFromStore(repository, cluster.ID, jobID, relation))
 	}
 	nodeNames = uniqueJobNodeStringsByRelation(nodeNames, relation)
 
-	assetNodes, err := jobmonitoring.NewRepository(database.DB).FindClusterNodes(cluster.ID)
+	assetNodes, err := repository.FindClusterNodes(cluster.ID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster nodes failed"})
 		return
@@ -91,21 +92,24 @@ func ResolveJobNodes(c *gin.Context) {
 	})
 }
 
-func jobNodeNamesFromCurrent(clusterID uint, jobID string, relation JobMonitoringNodeRelationConfig) []string {
-	repository := jobmonitoring.NewRepository(database.DB)
-	current, _ := repository.FindJobCurrent(clusterID, jobID)
+func jobNodeNamesFromStore(store jobmonitoring.JobNodeSourceStore, clusterID uint, jobID string, relation JobMonitoringNodeRelationConfig) []string {
+	current, _ := store.FindJobCurrent(clusterID, jobID)
 	if current != nil {
 		if values := jobNodeNamesFromArchiveValues(current.Values, current.Labels, current.State, current.Reason, relation); len(values) > 0 {
 			return values
 		}
 	}
-	history, _ := repository.FindJobHistory(clusterID, jobID)
+	history, _ := store.FindJobHistory(clusterID, jobID)
 	if history != nil {
 		if values := jobNodeNamesFromArchiveValues(history.Values, history.Labels, history.FinalState, history.Reason, relation); len(values) > 0 {
 			return values
 		}
 	}
-	return jobNodeNamesFromHistorySamples(repository, clusterID, jobID)
+	nodes, err := store.FindRecentJobNodeNames(clusterID, jobID, 500)
+	if err != nil || len(nodes) == 0 {
+		return nil
+	}
+	return uniqueJobNodeStrings(nodes)
 }
 
 func jobNodeNamesFromArchiveValues(values models.JSONB, labels models.JSONB, state string, reason string, relation JobMonitoringNodeRelationConfig) []string {
@@ -131,14 +135,6 @@ func jobNodeNamesFromArchiveValues(values models.JSONB, labels models.JSONB, sta
 		}
 	}
 	return nil
-}
-
-func jobNodeNamesFromHistorySamples(repository *jobmonitoring.Repository, clusterID uint, jobID string) []string {
-	nodes, err := repository.FindRecentJobNodeNames(clusterID, jobID, 500)
-	if err != nil || len(nodes) == 0 {
-		return nil
-	}
-	return uniqueJobNodeStrings(nodes)
 }
 
 func clearJobReasonIfItIsNodeList(item *JobMonitoringItem, config jobMetricConfig) {

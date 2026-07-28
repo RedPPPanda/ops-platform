@@ -16,6 +16,14 @@ type MonitoringStore interface {
 	FindActiveCurrents(clusterID uint) ([]models.JobCurrent, error)
 }
 
+// JobNodeSourceStore provides the persisted fallback chain used to resolve a
+// job's node names when they are not supplied by the request.
+type JobNodeSourceStore interface {
+	FindJobCurrent(clusterID uint, jobID string) (*models.JobCurrent, error)
+	FindJobHistory(clusterID uint, jobID string) (*models.JobHistory, error)
+	FindRecentJobNodeNames(clusterID uint, jobID string, limit int) ([]string, error)
+}
+
 func (repository *Repository) FindClusterNodes(clusterID uint) ([]models.Node, error) {
 	var nodes []models.Node
 	err := repository.db.Where("cluster_id = ?", clusterID).Order("hostname ASC").Find(&nodes).Error
