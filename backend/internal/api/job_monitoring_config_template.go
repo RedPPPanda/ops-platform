@@ -9,6 +9,10 @@ import (
 )
 
 func jobMonitoringTemplateConfig(cluster models.Cluster) (models.JSONB, configStatusResponse) {
+	return jobMonitoringTemplateConfigWithRepository(jobmonitoring.NewRepository(database.DB), cluster)
+}
+
+func jobMonitoringTemplateConfigWithRepository(repository *jobmonitoring.Repository, cluster models.Cluster) (models.JSONB, configStatusResponse) {
 	status := configStatusForDir("job monitoring template binding", metricTemplateBindingConfigDir)
 	if err := syncMetricTemplateConfigProjection(); err != nil {
 		status.Configured = false
@@ -21,7 +25,6 @@ func jobMonitoringTemplateConfig(cluster models.Cluster) (models.JSONB, configSt
 		return models.JSONB{}, status
 	}
 
-	repository := jobmonitoring.NewRepository(database.DB)
 	nodes, _ := repository.FindClusterNodes(cluster.ID)
 	bindings, err := repository.FindJobPanelBindings()
 	if err != nil {

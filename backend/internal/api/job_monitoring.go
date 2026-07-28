@@ -14,22 +14,29 @@ import (
 )
 
 func GetJobMonitoring(c *gin.Context) {
-	cluster, dataSource, config, ok, err := jobMonitoringDataSource(c)
+	clusterID, err := parseJobMonitoringClusterID(c)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if !ok {
+	monitoringContext, err := loadJobMonitoringContext(clusterID, true)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if !monitoringContext.DataSourceFound {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "cluster monitoring data source not found"})
 		return
 	}
+	cluster := monitoringContext.Cluster
+	dataSource := monitoringContext.DataSource
 	if dataSource.Type != "prometheus" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported data source type"})
 		return
 	}
 
-	templateConfig, templateStatus := jobMonitoringTemplateConfig(cluster)
-	jobConfig := parseJobMetricConfig(config, templateConfig)
+	templateStatus := monitoringContext.TemplateStatus
+	jobConfig := parseJobMetricConfig(monitoringContext.DataSourceConfig, monitoringContext.TemplateConfig)
 	req, err := parseJobMonitoringRequest(c, jobConfig)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})

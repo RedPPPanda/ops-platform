@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -12,31 +13,70 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func jobMonitoringDataSource(c *gin.Context) (models.Cluster, models.DataSource, models.JSONB, bool, error) {
+type jobMonitoringContext struct {
+	Cluster          models.Cluster
+	DataSource       models.DataSource
+	DataSourceConfig models.JSONB
+	TemplateConfig   models.JSONB
+	TemplateStatus   configStatusResponse
+	DataSourceFound  bool
+}
+
+func parseJobMonitoringClusterID(c *gin.Context) (uint, error) {
 	rawClusterID := strings.TrimSpace(c.Query("cluster_id"))
 	if rawClusterID == "" {
-		return models.Cluster{}, models.DataSource{}, models.JSONB{}, false, errInvalidQuery("cluster_id is required")
+		return 0, errInvalidQuery("cluster_id is required")
 	}
 	id, err := strconv.ParseUint(rawClusterID, 10, 64)
 	if err != nil || id == 0 {
-		return models.Cluster{}, models.DataSource{}, models.JSONB{}, false, errInvalidQuery("invalid cluster_id")
+		return 0, errInvalidQuery("invalid cluster_id")
+	}
+	return uint(id), nil
+}
+
+func loadJobMonitoringContext(clusterID uint, includeTemplate bool) (jobMonitoringContext, error) {
+	result := jobMonitoringContext{}
+	if err := syncDataSourceConfigProjection(); err != nil {
+		return result, err
 	}
 	repository := jobmonitoring.NewRepository(database.DB)
-	cluster, err := repository.FindCluster(uint(id))
-	if err != nil || cluster == nil {
-		return models.Cluster{}, models.DataSource{}, models.JSONB{}, false, errInvalidQuery("cluster not found")
-	}
-	if err := syncDataSourceConfigProjection(); err != nil {
-		return *cluster, models.DataSource{}, nil, false, err
-	}
-	dataSource, err := repository.FindPrometheusDataSource(cluster.ID)
+	cluster, err := repository.FindCluster(clusterID)
 	if err != nil {
-		return *cluster, models.DataSource{}, nil, false, err
+		return result, err
+	}
+	if cluster == nil {
+		return result, fmt.Errorf("cluster not found")
+	}
+	result.Cluster = *cluster
+	dataSource, err := repository.FindPrometheusDataSource(clusterID)
+	if err != nil {
+		return result, err
 	}
 	if dataSource == nil {
-		return *cluster, models.DataSource{}, nil, false, nil
+		return result, nil
 	}
-	return *cluster, *dataSource, ensureJSONB(dataSource.Config), true, nil
+	result.DataSource = *dataSource
+	result.DataSourceConfig = ensureJSONB(dataSource.Config)
+	result.DataSourceFound = true
+	if includeTemplate {
+		result.TemplateConfig, result.TemplateStatus = jobMonitoringTemplateConfigWithRepository(repository, *cluster)
+	}
+	return result, nil
+}
+
+func jobMonitoringDataSource(c *gin.Context) (models.Cluster, models.DataSource, models.JSONB, bool, error) {
+	clusterID, err := parseJobMonitoringClusterID(c)
+	if err != nil {
+		return models.Cluster{}, models.DataSource{}, models.JSONB{}, false, err
+	}
+	context, err := loadJobMonitoringContext(clusterID, false)
+	if err != nil {
+		if err.Error() == "cluster not found" {
+			return models.Cluster{}, models.DataSource{}, models.JSONB{}, false, errInvalidQuery("cluster not found")
+		}
+		return models.Cluster{}, models.DataSource{}, models.JSONB{}, false, err
+	}
+	return context.Cluster, context.DataSource, context.DataSourceConfig, context.DataSourceFound, nil
 }
 
 func parseJobMetricConfig(config models.JSONB, templateConfig models.JSONB) jobMetricConfig {
