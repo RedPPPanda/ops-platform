@@ -21,6 +21,12 @@ func TestRepositoryEmptyLookupsDoNotRequireDatabase(t *testing.T) {
 	if err != nil || len(nodeTimes) != 0 {
 		t.Fatalf("LatestNodeHistorySampleTimes() = (%#v, %v)", nodeTimes, err)
 	}
+	if err := repository.UpsertCurrents(nil); err != nil {
+		t.Fatalf("UpsertCurrents(nil) error = %v", err)
+	}
+	if err := repository.SaveBackfillSamples(nil, nil); err != nil {
+		t.Fatalf("SaveBackfillSamples(nil, nil) error = %v", err)
+	}
 }
 
 func TestNodeSampleKeySeparatesJobAndNode(t *testing.T) {

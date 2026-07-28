@@ -27,6 +27,27 @@ type ArchiveBatch struct {
 	NodeSamples    []models.JobNodeHistorySample
 }
 
+type MissingRunningCandidate struct {
+	JobID      string
+	User       string
+	State      string
+	Program    string
+	Source     string
+	Instance   string
+	ObservedAt time.Time
+}
+
+type ActiveGapCandidate struct {
+	models.JobCurrent
+	LastSampleAt *time.Time
+}
+
+type InternalGapCandidate struct {
+	models.JobCurrent
+	PreviousSampleAt time.Time
+	NextSampleAt     time.Time
+}
+
 func NewRepository(db *gorm.DB) *Repository {
 	return &Repository{db: db}
 }
@@ -99,6 +120,76 @@ func (repository *Repository) UpsertCurrents(items []models.JobCurrent) error {
 			"active", "terminal", "updated_at",
 		}),
 	}).CreateInBatches(&items, 500).Error
+}
+
+func (repository *Repository) FindHistoryBackfillCandidates(clusterID uint, cutoff time.Time, maxWindowSeconds, limit int) ([]models.JobHistory, error) {
+	var rows []models.JobHistory
+	err := repository.db.Where("cluster_id = ? AND start_time IS NOT NULL AND end_observed_at IS NOT NULL AND end_observed_at >= ?", clusterID, cutoff).
+		Where("end_observed_at > start_time").Where("EXTRACT(EPOCH FROM (end_observed_at - start_time)) <= ?", maxWindowSeconds).
+		Where(`NOT EXISTS (SELECT 1 FROM job_history_samples WHERE job_history_samples.cluster_id = job_histories.cluster_id AND job_history_samples.job_id = job_histories.job_id)`).
+		Order("(end_observed_at - start_time) DESC").Order("end_observed_at DESC").Limit(limit).Find(&rows).Error
+	return rows, err
+}
+
+func (repository *Repository) FindMissingRunningCandidates(clusterID uint, cutoff, notAfter time.Time, limit int) ([]MissingRunningCandidate, error) {
+	var rows []MissingRunningCandidate
+	err := repository.db.Raw(`WITH program_variable AS (SELECT id FROM platform_variables WHERE key = 'job.query.program_info' LIMIT 1), latest_program AS (
+		SELECT DISTINCT ON (p.subject_key) p.subject_key AS job_id, COALESCE(NULLIF(p.labels->>'user', ''), '-') AS "user",
+		COALESCE(NULLIF(p.labels->>'state', ''), '') AS state, COALESCE(NULLIF(p.labels->>'program', ''), '') AS program,
+		COALESCE(NULLIF(p.labels->>'source', ''), '') AS source, COALESCE(NULLIF(p.labels->>'instance', ''), '') AS instance, p.observed_at
+		FROM platform_variable_samples p JOIN program_variable v ON v.id = p.variable_id
+		WHERE p.cluster_id = ? AND p.subject_type = 'job' AND p.subject_key <> '' AND p.observed_at >= ? AND p.observed_at <= ?
+		AND lower(COALESCE(p.labels->>'state', '')) = 'running' ORDER BY p.subject_key, p.observed_at DESC)
+		SELECT latest_program.* FROM latest_program
+		LEFT JOIN job_currents jc ON jc.cluster_id = ? AND jc.job_id = latest_program.job_id
+		LEFT JOIN job_histories jh ON jh.cluster_id = ? AND jh.job_id = latest_program.job_id
+		WHERE jc.id IS NULL AND jh.id IS NULL ORDER BY latest_program.observed_at DESC LIMIT ?`,
+		clusterID, cutoff, notAfter, clusterID, clusterID, limit).Scan(&rows).Error
+	return rows, err
+}
+
+func (repository *Repository) SaveBackfillSamples(samples []models.JobHistorySample, nodeSamples []models.JobNodeHistorySample) error {
+	if len(samples) == 0 && len(nodeSamples) == 0 {
+		return nil
+	}
+	return repository.db.Transaction(func(tx *gorm.DB) error {
+		if len(samples) > 0 {
+			if err := tx.CreateInBatches(&samples, 1000).Error; err != nil {
+				return err
+			}
+		}
+		if len(nodeSamples) > 0 {
+			if err := tx.CreateInBatches(&nodeSamples, 1000).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (repository *Repository) FindActiveGapCandidates(clusterID uint, cutoff time.Time, minGapSeconds, limit int) ([]ActiveGapCandidate, error) {
+	var rows []ActiveGapCandidate
+	err := repository.db.Model(&models.JobCurrent{}).Select(`job_currents.*, latest.last_sample_at`).
+		Joins(`LEFT JOIN (SELECT cluster_id, job_id, MAX(observed_at) AS last_sample_at FROM job_history_samples WHERE cluster_id = ? GROUP BY cluster_id, job_id) latest ON latest.cluster_id = job_currents.cluster_id AND latest.job_id = job_currents.job_id`, clusterID).
+		Where("job_currents.cluster_id = ? AND job_currents.active = ? AND job_currents.terminal = ?", clusterID, true, false).
+		Where("job_currents.last_observed_at >= ?", cutoff).Where(`latest.last_sample_at IS NOT NULL`).
+		Where("job_currents.last_observed_at > latest.last_sample_at + (? * interval '1 second')", minGapSeconds).
+		Order("job_currents.last_observed_at - latest.last_sample_at DESC").Limit(limit).Find(&rows).Error
+	return rows, err
+}
+
+func (repository *Repository) FindInternalGapCandidates(clusterID uint, cutoff time.Time, minGapSeconds, limit int) ([]InternalGapCandidate, error) {
+	var rows []InternalGapCandidate
+	err := repository.db.Raw(`WITH samples AS (
+		SELECT job_currents.id AS current_id, job_history_samples.observed_at AS previous_sample_at,
+		LEAD(job_history_samples.observed_at) OVER (PARTITION BY job_history_samples.cluster_id, job_history_samples.job_id ORDER BY job_history_samples.observed_at ASC) AS next_sample_at
+		FROM job_currents JOIN job_history_samples ON job_history_samples.cluster_id = job_currents.cluster_id AND job_history_samples.job_id = job_currents.job_id
+		WHERE job_currents.cluster_id = ? AND job_currents.active = true AND job_currents.terminal = false AND job_history_samples.observed_at >= ?)
+		SELECT job_currents.*, samples.previous_sample_at, samples.next_sample_at FROM samples
+		JOIN job_currents ON job_currents.id = samples.current_id WHERE samples.next_sample_at IS NOT NULL
+		AND samples.next_sample_at > samples.previous_sample_at + (? * interval '1 second')
+		ORDER BY samples.next_sample_at - samples.previous_sample_at DESC LIMIT ?`, clusterID, cutoff, minGapSeconds, limit).Scan(&rows).Error
+	return rows, err
 }
 
 func (repository *Repository) UpsertHistory(history models.JobHistory) error {

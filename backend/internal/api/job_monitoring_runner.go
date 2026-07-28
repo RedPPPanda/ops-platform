@@ -93,7 +93,7 @@ func (backend jobMonitoringBackend) ArchiveCluster(ctx context.Context, cluster 
 		result.Histories += histories
 	}
 	if configBool(policy, "run_backfill_inline", false) {
-		backfilled, err := backfillJobHistorySamples(ctx, dataSource, cluster, configObjectFromJSONB(taskConfig, "backfill"))
+		backfilled, err := backfillJobHistorySamples(backend.repository, ctx, dataSource, cluster, configObjectFromJSONB(taskConfig, "backfill"))
 		if err != nil {
 			return result, err
 		}
@@ -105,7 +105,7 @@ func (backend jobMonitoringBackend) ArchiveCluster(ctx context.Context, cluster 
 	return result, nil
 }
 
-func (jobMonitoringBackend) BackfillCluster(ctx context.Context, cluster models.Cluster, config models.JSONB, allowedSources map[string]struct{}) (jobmonitoring.ArchiveResult, error) {
+func (backend jobMonitoringBackend) BackfillCluster(ctx context.Context, cluster models.Cluster, config models.JSONB, allowedSources map[string]struct{}) (jobmonitoring.ArchiveResult, error) {
 	result := jobmonitoring.ArchiveResult{}
 	dataSource, _, ok, err := clusterMonitoringDataSource(cluster)
 	if err != nil {
@@ -115,11 +115,11 @@ func (jobMonitoringBackend) BackfillCluster(ctx context.Context, cluster models.
 		result.Skipped++
 		return result, nil
 	}
-	backfilled, err := backfillJobHistorySamples(ctx, dataSource, cluster, config)
+	backfilled, err := backfillJobHistorySamples(backend.repository, ctx, dataSource, cluster, config)
 	if err != nil {
 		return result, err
 	}
-	missingCurrent, err := backfillMissingRunningJobCurrents(ctx, dataSource, cluster, config)
+	missingCurrent, err := backfillMissingRunningJobCurrents(backend.repository, ctx, dataSource, cluster, config)
 	if err != nil {
 		return result, err
 	}

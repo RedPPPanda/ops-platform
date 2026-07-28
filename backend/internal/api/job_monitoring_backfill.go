@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"ops-platform/backend/internal/database"
 	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
 )
@@ -38,28 +37,9 @@ type jobBackfillNodePoint struct {
 	text   map[string]string
 }
 
-type activeJobBackfillCandidate struct {
-	models.JobCurrent
-	LastSampleAt *time.Time
-}
+type missingRunningJobCandidate = jobmonitoring.MissingRunningCandidate
 
-type activeJobInternalGapCandidate struct {
-	models.JobCurrent
-	PreviousSampleAt time.Time
-	NextSampleAt     time.Time
-}
-
-type missingRunningJobCandidate struct {
-	JobID      string
-	User       string
-	State      string
-	Program    string
-	Source     string
-	Instance   string
-	ObservedAt time.Time
-}
-
-func backfillJobHistorySamples(ctx context.Context, dataSource models.DataSource, cluster models.Cluster, config models.JSONB) (jobHistoryBackfillResult, error) {
+func backfillJobHistorySamples(repository *jobmonitoring.Repository, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, config models.JSONB) (jobHistoryBackfillResult, error) {
 	if !configBool(config, "enabled", false) {
 		return jobHistoryBackfillResult{}, nil
 	}
@@ -87,21 +67,8 @@ func backfillJobHistorySamples(ctx context.Context, dataSource models.DataSource
 		rateWindow = "5m"
 	}
 
-	var histories []models.JobHistory
 	cutoff := time.Now().Add(-time.Duration(lookbackSeconds) * time.Second)
-	err := database.DB.
-		Where("cluster_id = ? AND start_time IS NOT NULL AND end_observed_at IS NOT NULL AND end_observed_at >= ?", cluster.ID, cutoff).
-		Where("end_observed_at > start_time").
-		Where("EXTRACT(EPOCH FROM (end_observed_at - start_time)) <= ?", maxWindowSeconds).
-		Where(`NOT EXISTS (
-			SELECT 1 FROM job_history_samples
-			WHERE job_history_samples.cluster_id = job_histories.cluster_id
-			  AND job_history_samples.job_id = job_histories.job_id
-		)`).
-		Order("(end_observed_at - start_time) DESC").
-		Order("end_observed_at DESC").
-		Limit(limit).
-		Find(&histories).Error
+	histories, err := repository.FindHistoryBackfillCandidates(cluster.ID, cutoff, maxWindowSeconds, limit)
 	if err != nil || len(histories) == 0 {
 		return jobHistoryBackfillResult{}, err
 	}
@@ -116,7 +83,7 @@ func backfillJobHistorySamples(ctx context.Context, dataSource models.DataSource
 	}
 	result := jobHistoryBackfillResult{}
 	for _, history := range histories {
-		jobResult, err := backfillSingleJobHistory(ctx, dataSource, cluster, history, jobMetrics, nodeMetrics, stepSeconds, rateWindow)
+		jobResult, err := backfillSingleJobHistory(repository, ctx, dataSource, cluster, history, jobMetrics, nodeMetrics, stepSeconds, rateWindow)
 		if err != nil {
 			result.Errors++
 			continue
@@ -127,7 +94,7 @@ func backfillJobHistorySamples(ctx context.Context, dataSource models.DataSource
 		result.Samples += jobResult.Samples
 		result.NodeSamples += jobResult.NodeSamples
 	}
-	activeResult, err := backfillActiveJobSampleGaps(ctx, dataSource, cluster, config, jobMetrics, nodeMetrics, stepSeconds, rateWindow)
+	activeResult, err := backfillActiveJobSampleGaps(repository, ctx, dataSource, cluster, config, jobMetrics, nodeMetrics, stepSeconds, rateWindow)
 	if err != nil {
 		result.Errors++
 	} else {
@@ -136,7 +103,7 @@ func backfillJobHistorySamples(ctx context.Context, dataSource models.DataSource
 		result.NodeSamples += activeResult.NodeSamples
 		result.Errors += activeResult.Errors
 	}
-	internalGapResult, err := backfillActiveJobInternalSampleGaps(ctx, dataSource, cluster, config, jobMetrics, nodeMetrics, stepSeconds, rateWindow)
+	internalGapResult, err := backfillActiveJobInternalSampleGaps(repository, ctx, dataSource, cluster, config, jobMetrics, nodeMetrics, stepSeconds, rateWindow)
 	if err != nil {
 		result.Errors++
 	} else {
@@ -148,7 +115,7 @@ func backfillJobHistorySamples(ctx context.Context, dataSource models.DataSource
 	return result, nil
 }
 
-func backfillMissingRunningJobCurrents(ctx context.Context, dataSource models.DataSource, cluster models.Cluster, config models.JSONB) (jobHistoryBackfillResult, error) {
+func backfillMissingRunningJobCurrents(repository *jobmonitoring.Repository, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, config models.JSONB) (jobHistoryBackfillResult, error) {
 	section := configObjectFromJSONB(config, "missing_current")
 	if !configBool(section, "enabled", false) {
 		return jobHistoryBackfillResult{}, nil
@@ -171,41 +138,7 @@ func backfillMissingRunningJobCurrents(ctx context.Context, dataSource models.Da
 	cutoff := time.Now().Add(-time.Duration(lookbackSeconds) * time.Second)
 	notAfter := time.Now().Add(-time.Duration(minAgeSeconds) * time.Second)
 
-	var candidates []missingRunningJobCandidate
-	err := database.DB.Raw(`
-WITH program_variable AS (
-	SELECT id
-	FROM platform_variables
-	WHERE key = 'job.query.program_info'
-	LIMIT 1
-),
-latest_program AS (
-	SELECT DISTINCT ON (p.subject_key)
-		p.subject_key AS job_id,
-		COALESCE(NULLIF(p.labels->>'user', ''), '-') AS "user",
-		COALESCE(NULLIF(p.labels->>'state', ''), '') AS state,
-		COALESCE(NULLIF(p.labels->>'program', ''), '') AS program,
-		COALESCE(NULLIF(p.labels->>'source', ''), '') AS source,
-		COALESCE(NULLIF(p.labels->>'instance', ''), '') AS instance,
-		p.observed_at
-	FROM platform_variable_samples p
-	JOIN program_variable v ON v.id = p.variable_id
-	WHERE p.cluster_id = ?
-		AND p.subject_type = 'job'
-		AND p.subject_key <> ''
-		AND p.observed_at >= ?
-		AND p.observed_at <= ?
-		AND lower(COALESCE(p.labels->>'state', '')) = 'running'
-	ORDER BY p.subject_key, p.observed_at DESC
-)
-SELECT latest_program.*
-FROM latest_program
-LEFT JOIN job_currents jc ON jc.cluster_id = ? AND jc.job_id = latest_program.job_id
-LEFT JOIN job_histories jh ON jh.cluster_id = ? AND jh.job_id = latest_program.job_id
-WHERE jc.id IS NULL
-	AND jh.id IS NULL
-ORDER BY latest_program.observed_at DESC
-LIMIT ?`, cluster.ID, cutoff, notAfter, cluster.ID, cluster.ID, limit).Scan(&candidates).Error
+	candidates, err := repository.FindMissingRunningCandidates(cluster.ID, cutoff, notAfter, limit)
 	if err != nil {
 		return jobHistoryBackfillResult{}, err
 	}
@@ -234,7 +167,7 @@ LIMIT ?`, cluster.ID, cutoff, notAfter, cluster.ID, cluster.ID, limit).Scan(&can
 	if len(currents) == 0 {
 		return result, nil
 	}
-	if err := jobmonitoring.NewRepository(database.DB).UpsertCurrents(currents); err != nil {
+	if err := repository.UpsertCurrents(currents); err != nil {
 		return jobHistoryBackfillResult{}, err
 	}
 	result.Jobs = len(currents)
@@ -387,14 +320,14 @@ func requiredMissingCurrentQuery(queries models.JSONB, key string, clusterCode s
 	return query, nil
 }
 
-func backfillSingleJobHistory(ctx context.Context, dataSource models.DataSource, cluster models.Cluster, history models.JobHistory, jobMetrics []jobBackfillMetric, nodeMetrics []jobBackfillMetric, stepSeconds int, rateWindow string) (jobHistoryBackfillResult, error) {
+func backfillSingleJobHistory(repository *jobmonitoring.Repository, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, history models.JobHistory, jobMetrics []jobBackfillMetric, nodeMetrics []jobBackfillMetric, stepSeconds int, rateWindow string) (jobHistoryBackfillResult, error) {
 	if history.StartTime == nil || history.StartTime.IsZero() || history.EndObservedAt.IsZero() || !history.EndObservedAt.After(*history.StartTime) {
 		return jobHistoryBackfillResult{}, nil
 	}
-	return backfillSingleJobWindow(ctx, dataSource, cluster, history, *history.StartTime, history.EndObservedAt, jobMetrics, nodeMetrics, stepSeconds, rateWindow)
+	return backfillSingleJobWindow(repository, ctx, dataSource, cluster, history, *history.StartTime, history.EndObservedAt, jobMetrics, nodeMetrics, stepSeconds, rateWindow)
 }
 
-func backfillSingleJobWindow(ctx context.Context, dataSource models.DataSource, cluster models.Cluster, history models.JobHistory, startAt time.Time, endAt time.Time, jobMetrics []jobBackfillMetric, nodeMetrics []jobBackfillMetric, stepSeconds int, rateWindow string) (jobHistoryBackfillResult, error) {
+func backfillSingleJobWindow(repository *jobmonitoring.Repository, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, history models.JobHistory, startAt time.Time, endAt time.Time, jobMetrics []jobBackfillMetric, nodeMetrics []jobBackfillMetric, stepSeconds int, rateWindow string) (jobHistoryBackfillResult, error) {
 	if startAt.IsZero() || endAt.IsZero() || !endAt.After(startAt) {
 		return jobHistoryBackfillResult{}, nil
 	}
@@ -458,20 +391,13 @@ func backfillSingleJobWindow(ctx context.Context, dataSource models.DataSource, 
 	if len(samples) == 0 && len(nodeSamples) == 0 {
 		return jobHistoryBackfillResult{}, firstErr
 	}
-	if len(samples) > 0 {
-		if err := database.DB.CreateInBatches(&samples, 1000).Error; err != nil {
-			return jobHistoryBackfillResult{}, err
-		}
-	}
-	if len(nodeSamples) > 0 {
-		if err := database.DB.CreateInBatches(&nodeSamples, 1000).Error; err != nil {
-			return jobHistoryBackfillResult{}, err
-		}
+	if err := repository.SaveBackfillSamples(samples, nodeSamples); err != nil {
+		return jobHistoryBackfillResult{}, err
 	}
 	return jobHistoryBackfillResult{Samples: len(samples), NodeSamples: len(nodeSamples)}, nil
 }
 
-func backfillActiveJobSampleGaps(ctx context.Context, dataSource models.DataSource, cluster models.Cluster, config models.JSONB, jobMetrics []jobBackfillMetric, nodeMetrics []jobBackfillMetric, stepSeconds int, rateWindow string) (jobHistoryBackfillResult, error) {
+func backfillActiveJobSampleGaps(repository *jobmonitoring.Repository, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, config models.JSONB, jobMetrics []jobBackfillMetric, nodeMetrics []jobBackfillMetric, stepSeconds int, rateWindow string) (jobHistoryBackfillResult, error) {
 	if !configBool(config, "active_gap_enabled", true) {
 		return jobHistoryBackfillResult{}, nil
 	}
@@ -492,23 +418,8 @@ func backfillActiveJobSampleGaps(ctx context.Context, dataSource models.DataSour
 	}
 	cutoff := time.Now().Add(-time.Duration(lookbackSeconds) * time.Second)
 
-	var candidates []activeJobBackfillCandidate
-	if err := database.DB.
-		Model(&models.JobCurrent{}).
-		Select(`job_currents.*, latest.last_sample_at`).
-		Joins(`LEFT JOIN (
-			SELECT cluster_id, job_id, MAX(observed_at) AS last_sample_at
-			FROM job_history_samples
-			WHERE cluster_id = ?
-			GROUP BY cluster_id, job_id
-		) latest ON latest.cluster_id = job_currents.cluster_id AND latest.job_id = job_currents.job_id`, cluster.ID).
-		Where("job_currents.cluster_id = ? AND job_currents.active = ? AND job_currents.terminal = ?", cluster.ID, true, false).
-		Where("job_currents.last_observed_at >= ?", cutoff).
-		Where(`latest.last_sample_at IS NOT NULL`).
-		Where("job_currents.last_observed_at > latest.last_sample_at + (? * interval '1 second')", minGapSeconds).
-		Order("job_currents.last_observed_at - latest.last_sample_at DESC").
-		Limit(limit).
-		Find(&candidates).Error; err != nil {
+	candidates, err := repository.FindActiveGapCandidates(cluster.ID, cutoff, minGapSeconds, limit)
+	if err != nil {
 		return jobHistoryBackfillResult{}, err
 	}
 
@@ -524,7 +435,7 @@ func backfillActiveJobSampleGaps(ctx context.Context, dataSource models.DataSour
 		}
 		history := jobHistoryFromCurrent(candidate.JobCurrent)
 		history.FinalState = candidate.State
-		jobResult, err := backfillSingleJobWindow(ctx, dataSource, cluster, history, startAt, endAt, jobMetrics, nodeMetrics, stepSeconds, rateWindow)
+		jobResult, err := backfillSingleJobWindow(repository, ctx, dataSource, cluster, history, startAt, endAt, jobMetrics, nodeMetrics, stepSeconds, rateWindow)
 		if err != nil {
 			result.Errors++
 			continue
@@ -538,7 +449,7 @@ func backfillActiveJobSampleGaps(ctx context.Context, dataSource models.DataSour
 	return result, nil
 }
 
-func backfillActiveJobInternalSampleGaps(ctx context.Context, dataSource models.DataSource, cluster models.Cluster, config models.JSONB, jobMetrics []jobBackfillMetric, nodeMetrics []jobBackfillMetric, stepSeconds int, rateWindow string) (jobHistoryBackfillResult, error) {
+func backfillActiveJobInternalSampleGaps(repository *jobmonitoring.Repository, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, config models.JSONB, jobMetrics []jobBackfillMetric, nodeMetrics []jobBackfillMetric, stepSeconds int, rateWindow string) (jobHistoryBackfillResult, error) {
 	if !configBool(config, "active_gap_enabled", true) {
 		return jobHistoryBackfillResult{}, nil
 	}
@@ -559,37 +470,8 @@ func backfillActiveJobInternalSampleGaps(ctx context.Context, dataSource models.
 	}
 	cutoff := time.Now().Add(-time.Duration(lookbackSeconds) * time.Second)
 
-	var candidates []activeJobInternalGapCandidate
-	if err := database.DB.Raw(
-		`WITH samples AS (
-			SELECT
-				job_currents.id AS current_id,
-				job_history_samples.observed_at AS previous_sample_at,
-				LEAD(job_history_samples.observed_at) OVER (
-					PARTITION BY job_history_samples.cluster_id, job_history_samples.job_id
-					ORDER BY job_history_samples.observed_at ASC
-				) AS next_sample_at
-			FROM job_currents
-			JOIN job_history_samples
-			  ON job_history_samples.cluster_id = job_currents.cluster_id
-			 AND job_history_samples.job_id = job_currents.job_id
-			WHERE job_currents.cluster_id = ?
-			  AND job_currents.active = true
-			  AND job_currents.terminal = false
-			  AND job_history_samples.observed_at >= ?
-		)
-		SELECT job_currents.*, samples.previous_sample_at, samples.next_sample_at
-		FROM samples
-		JOIN job_currents ON job_currents.id = samples.current_id
-		WHERE samples.next_sample_at IS NOT NULL
-		  AND samples.next_sample_at > samples.previous_sample_at + (? * interval '1 second')
-		ORDER BY samples.next_sample_at - samples.previous_sample_at DESC
-		LIMIT ?`,
-		cluster.ID,
-		cutoff,
-		minGapSeconds,
-		limit,
-	).Scan(&candidates).Error; err != nil {
+	candidates, err := repository.FindInternalGapCandidates(cluster.ID, cutoff, minGapSeconds, limit)
+	if err != nil {
 		return jobHistoryBackfillResult{}, err
 	}
 
@@ -602,7 +484,7 @@ func backfillActiveJobInternalSampleGaps(ctx context.Context, dataSource models.
 		}
 		history := jobHistoryFromCurrent(candidate.JobCurrent)
 		history.FinalState = candidate.State
-		jobResult, err := backfillSingleJobWindow(ctx, dataSource, cluster, history, startAt, endAt, jobMetrics, nodeMetrics, stepSeconds, rateWindow)
+		jobResult, err := backfillSingleJobWindow(repository, ctx, dataSource, cluster, history, startAt, endAt, jobMetrics, nodeMetrics, stepSeconds, rateWindow)
 		if err != nil {
 			result.Errors++
 			continue
