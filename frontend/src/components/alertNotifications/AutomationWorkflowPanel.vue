@@ -160,6 +160,12 @@
         <el-table-column prop="current_node_id" label="当前节点" min-width="140" />
         <el-table-column label="开始时间" min-width="170"><template #default="{ row }">{{ timeText(row.started_at) }}</template></el-table-column>
         <el-table-column prop="error" label="错误" min-width="180" show-overflow-tooltip />
+        <el-table-column label="操作" width="150" fixed="right">
+          <template #default="{ row }">
+            <el-button v-if="['pending', 'running', 'waiting'].includes(row.status)" size="small" type="warning" text @click.stop="cancelRun(row)">取消</el-button>
+            <el-button v-if="['failed', 'timed_out', 'cancelled'].includes(row.status)" size="small" type="primary" text @click.stop="retryRun(row)">重新运行</el-button>
+          </template>
+        </el-table-column>
       </el-table>
       <div v-if="runDetail" class="run-detail">
         <h3>运行 #{{ runDetail.run.id }} 节点轨迹</h3>
@@ -180,6 +186,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import type { AlertNotificationChannelItem } from '../../api/alertNotifications'
 import {
+  cancelAutomationRun,
   createAutomationWorkflow,
   getAutomationNodeTypes,
   getAutomationRun,
@@ -189,6 +196,7 @@ import {
   publishAutomationWorkflow,
   saveAutomationDraft,
   startAutomationRun,
+  retryAutomationRun,
   updateAutomationWorkflow,
 } from '../../api/automation'
 import type {
@@ -397,6 +405,25 @@ async function openRuns(workflow: AutomationWorkflow) {
 
 async function loadRunDetail(run: AutomationRun) {
   try { runDetail.value = await getAutomationRun(run.id) } catch (error: any) { ElMessage.error(error?.response?.data?.error || '加载运行轨迹失败') }
+}
+
+async function cancelRun(run: AutomationRun) {
+  try {
+    await ElMessageBox.confirm(`确认取消运行 #${run.id}？`, '取消运行', { type: 'warning' })
+    runDetail.value = await cancelAutomationRun(run.id)
+    if (runTarget.value) await openRuns(runTarget.value)
+    ElMessage.success('运行已取消')
+  } catch (error: any) {
+    if (error !== 'cancel' && error !== 'close') ElMessage.error(error?.response?.data?.error || '取消运行失败')
+  }
+}
+
+async function retryRun(run: AutomationRun) {
+  try {
+    const result = await retryAutomationRun(run.id)
+    ElMessage.success(`已创建重试运行 #${result.run.id}`)
+    if (runTarget.value) await openRuns(runTarget.value)
+  } catch (error: any) { ElMessage.error(error?.response?.data?.error || '重新运行失败') }
 }
 
 function runStatusText(status: string) { return ({ pending: '等待', running: '运行中', waiting: '等待恢复', succeeded: '成功', failed: '失败', skipped: '已忽略', cancelled: '已取消', timed_out: '已超时' } as Record<string, string>)[status] || status }

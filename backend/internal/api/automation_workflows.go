@@ -184,7 +184,8 @@ func StartAutomationWorkflowRun(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusCreated, gin.H{"run": detail.Run, "steps": detail.Steps, "duplicate": duplicate})
+	safe := sanitizeAutomationRunDetail(detail)
+	c.JSON(http.StatusCreated, gin.H{"run": safe.Run, "steps": safe.Steps, "duplicate": duplicate})
 }
 
 func ListAutomationWorkflowRuns(c *gin.Context) {
@@ -211,6 +212,9 @@ func ListAutomationWorkflowRuns(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "list automation runs failed"})
 		return
 	}
+	for index := range items {
+		items[index] = sanitizeAutomationRun(items[index])
+	}
 	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items)})
 }
 
@@ -228,7 +232,7 @@ func GetAutomationWorkflowRun(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "automation run not found"})
 		return
 	}
-	c.JSON(http.StatusOK, detail)
+	c.JSON(http.StatusOK, sanitizeAutomationRunDetail(detail))
 }
 
 func ResumeAutomationWorkflowRun(c *gin.Context) {
@@ -245,7 +249,37 @@ func ResumeAutomationWorkflowRun(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "automation run not found"})
 		return
 	}
-	c.JSON(http.StatusOK, detail)
+	c.JSON(http.StatusOK, sanitizeAutomationRunDetail(detail))
+}
+
+func CancelAutomationWorkflowRun(c *gin.Context) {
+	id, ok := automationRunID(c)
+	if !ok {
+		return
+	}
+	detail, err := automationExecutor().Cancel(id)
+	respondAutomationRunDetail(c, detail, err, "cancel automation run failed")
+}
+
+func RetryAutomationWorkflowRun(c *gin.Context) {
+	id, ok := automationRunID(c)
+	if !ok {
+		return
+	}
+	detail, err := automationExecutor().Retry(id)
+	respondAutomationRunDetail(c, detail, err, "retry automation run failed")
+}
+
+func respondAutomationRunDetail(c *gin.Context, detail *automation.RunDetail, err error, message string) {
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if detail == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "automation run not found"})
+		return
+	}
+	c.JSON(http.StatusOK, sanitizeAutomationRunDetail(detail))
 }
 
 func automationWorkflowID(c *gin.Context) (uint, bool) {

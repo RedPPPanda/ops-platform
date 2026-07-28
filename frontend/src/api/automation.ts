@@ -164,3 +164,11 @@ export async function getAutomationRuns(workflowId?: number): Promise<{ items: A
 export async function getAutomationRun(id: number): Promise<{ run: AutomationRun; steps: AutomationStepRun[] }> {
   return request.get(`/api/v1/automation/runs/${id}`)
 }
+
+export async function cancelAutomationRun(id: number): Promise<{ run: AutomationRun; steps: AutomationStepRun[] }> {
+  return request.post(`/api/v1/automation/runs/${id}/cancel`)
+}
+
+export async function retryAutomationRun(id: number): Promise<{ run: AutomationRun; steps: AutomationStepRun[] }> {
+  return request.post(`/api/v1/automation/runs/${id}/retry`)
+}

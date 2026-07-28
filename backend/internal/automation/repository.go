@@ -88,6 +88,33 @@ func (repository *Repository) ListDueWaitingRuns(now time.Time, limit int) ([]mo
 	return runs, err
 }
 
+func (repository *Repository) JobEventsAfter(id uint, limit int) ([]models.JobEvent, error) {
+	var events []models.JobEvent
+	err := repository.db.Where("id > ?", id).Order("id ASC").Limit(limit).Find(&events).Error
+	return events, err
+}
+
+func (repository *Repository) TriggerCursor(key string) (*models.AutomationTriggerCursor, error) {
+	var cursor models.AutomationTriggerCursor
+	err := repository.db.Where("key = ?", key).First(&cursor).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		var lastID uint
+		if queryErr := repository.db.Model(&models.JobEvent{}).Select("COALESCE(MAX(id), 0)").Scan(&lastID).Error; queryErr != nil {
+			return nil, queryErr
+		}
+		cursor = models.AutomationTriggerCursor{Key: key, LastID: lastID}
+		if createErr := repository.db.Create(&cursor).Error; createErr != nil {
+			return nil, createErr
+		}
+		return &cursor, nil
+	}
+	return &cursor, err
+}
+
+func (repository *Repository) SaveTriggerCursor(cursor *models.AutomationTriggerCursor) error {
+	return repository.db.Save(cursor).Error
+}
+
 func NewRepository(db *gorm.DB) *Repository {
 	return &Repository{db: db}
 }
@@ -95,6 +122,12 @@ func NewRepository(db *gorm.DB) *Repository {
 func (repository *Repository) ListWorkflows() ([]models.AutomationWorkflow, error) {
 	var items []models.AutomationWorkflow
 	err := repository.db.Order("category ASC, name ASC, id ASC").Find(&items).Error
+	return items, err
+}
+
+func (repository *Repository) ListEnabledWorkflows() ([]models.AutomationWorkflow, error) {
+	var items []models.AutomationWorkflow
+	err := repository.db.Where("enabled = ? AND published_version > 0", true).Order("id ASC").Find(&items).Error
 	return items, err
 }
 

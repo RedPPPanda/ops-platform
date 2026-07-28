@@ -67,3 +67,11 @@ type AutomationWorkflowStepRun struct {
 	CreatedAt      time.Time  `json:"created_at"`
 	UpdatedAt      time.Time  `json:"updated_at"`
 }
+
+type AutomationTriggerCursor struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	Key       string    `gorm:"size:128;not null;uniqueIndex" json:"key"`
+	LastID    uint      `gorm:"not null;default:0" json:"last_id"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}

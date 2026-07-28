@@ -17,7 +17,18 @@ func StartWorker(ctx context.Context, executor *Executor) {
 			log.Printf("automation worker resumed %d run(s)", count)
 		}
 	}
+	trigger := func() {
+		count, err := executor.TriggerJobHealthEvents(200)
+		if err != nil {
+			log.Printf("automation worker job health trigger failed: %v", err)
+			return
+		}
+		if count > 0 {
+			log.Printf("automation worker started %d job health run(s)", count)
+		}
+	}
 	resume()
+	trigger()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
@@ -26,6 +37,7 @@ func StartWorker(ctx context.Context, executor *Executor) {
 			return
 		case <-ticker.C:
 			resume()
+			trigger()
 		}
 	}
 }

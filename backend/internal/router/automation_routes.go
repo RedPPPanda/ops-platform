@@ -24,5 +24,7 @@ func registerAutomationRoutes(apiV1 *gin.RouterGroup) {
 		routes.GET("/runs", middleware.RequirePermission("automation_read_run"), middleware.Audit("automation.run.read", "automation"), api.ListAutomationWorkflowRuns)
 		routes.GET("/runs/:run_id", middleware.RequirePermission("automation_read_run"), middleware.Audit("automation.run.detail", "automation"), api.GetAutomationWorkflowRun)
 		routes.POST("/runs/:run_id/resume", middleware.RequirePermission("automation_execute_run"), middleware.Audit("automation.run.resume", "automation"), api.ResumeAutomationWorkflowRun)
+		routes.POST("/runs/:run_id/cancel", middleware.RequirePermission("automation_execute_run"), middleware.Audit("automation.run.cancel", "automation"), api.CancelAutomationWorkflowRun)
+		routes.POST("/runs/:run_id/retry", middleware.RequirePermission("automation_execute_run"), middleware.Audit("automation.run.retry", "automation"), api.RetryAutomationWorkflowRun)
 	}
 }

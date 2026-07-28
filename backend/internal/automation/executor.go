@@ -156,9 +156,51 @@ func (executor *Executor) Detail(runID uint) (*RunDetail, error) {
 	return &RunDetail{Run: *run, Steps: steps}, nil
 }
 
+func (executor *Executor) Cancel(runID uint) (*RunDetail, error) {
+	run, err := executor.repository.FindRun(runID)
+	if err != nil || run == nil {
+		return nil, err
+	}
+	if isTerminalRunStatus(run.Status) {
+		return executor.Detail(run.ID)
+	}
+	now := executor.now()
+	step, err := executor.repository.FindLatestStepRun(run.ID, run.CurrentNodeID)
+	if err != nil {
+		return nil, err
+	}
+	if step != nil && (step.Status == "pending" || step.Status == "running" || step.Status == "waiting") {
+		step.Status, step.FinishedAt, step.WaitingUntil = "cancelled", &now, nil
+		if err := executor.repository.SaveStepRun(step); err != nil {
+			return nil, err
+		}
+	}
+	run.Status, run.FinishedAt, run.WaitingUntil, run.Error = "cancelled", &now, nil, "cancelled by operator"
+	if err := executor.repository.SaveRun(run); err != nil {
+		return nil, err
+	}
+	return executor.Detail(run.ID)
+}
+
+func (executor *Executor) Retry(runID uint) (*RunDetail, error) {
+	run, err := executor.repository.FindRun(runID)
+	if err != nil || run == nil {
+		return nil, err
+	}
+	if run.Status != "failed" && run.Status != "timed_out" && run.Status != "cancelled" {
+		return nil, fmt.Errorf("only failed, timed out or cancelled runs can be retried")
+	}
+	detail, _, err := executor.Start(run.WorkflowID, "retry", "", cloneJSONB(run.Input))
+	return detail, err
+}
+
 func (executor *Executor) execute(run *models.AutomationWorkflowRun, definition Definition) error {
 	nodes := definitionNodeMap(definition)
 	for count := 0; count < maxNodesPerExecution; count++ {
+		cancelled, err := executor.runWasCancelled(run)
+		if err != nil || cancelled {
+			return err
+		}
 		node, ok := nodes[run.CurrentNodeID]
 		if !ok {
 			return executor.failRun(run, "current node not found: "+run.CurrentNodeID)
@@ -171,6 +213,10 @@ func (executor *Executor) execute(run *models.AutomationWorkflowRun, definition 
 		result, err := executor.executeNode(run, node)
 		if err != nil {
 			return executor.failRun(run, err.Error())
+		}
+		cancelled, err = executor.runWasCancelled(run)
+		if err != nil || cancelled {
+			return err
 		}
 		if result.WaitingUntil != nil {
 			run.Status = "waiting"
@@ -187,6 +233,18 @@ func (executor *Executor) execute(run *models.AutomationWorkflowRun, definition 
 		run.CurrentNodeID = next
 	}
 	return executor.failRun(run, "execution node limit exceeded")
+}
+
+func (executor *Executor) runWasCancelled(run *models.AutomationWorkflowRun) (bool, error) {
+	persisted, err := executor.repository.FindRun(run.ID)
+	if err != nil {
+		return false, err
+	}
+	if persisted != nil && persisted.Status == "cancelled" {
+		*run = *persisted
+		return true, nil
+	}
+	return false, nil
 }
 
 func (executor *Executor) executeNode(run *models.AutomationWorkflowRun, node Node) (nodeResult, error) {
@@ -414,6 +472,15 @@ func randomIdempotencyKey() (string, error) {
 		return "", err
 	}
 	return "run_" + hex.EncodeToString(buffer), nil
+}
+
+func isTerminalRunStatus(status string) bool {
+	switch status {
+	case "succeeded", "failed", "skipped", "cancelled", "timed_out":
+		return true
+	default:
+		return false
+	}
 }
 
 func cloneJSONB(value models.JSONB) models.JSONB {

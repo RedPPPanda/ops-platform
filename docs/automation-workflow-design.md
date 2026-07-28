@@ -139,7 +139,11 @@
 - `GET /api/v1/automation/runs`：查询运行列表，可按 `workflow_id` 过滤。
 - `GET /api/v1/automation/runs/:run_id`：查询运行及全部节点轨迹。
 - `POST /api/v1/automation/runs/:run_id/resume`：人工恢复已到期的等待运行；正常情况下后台 worker 自动恢复。
+- `POST /api/v1/automation/runs/:run_id/cancel`：取消等待中或执行中的运行。
+- `POST /api/v1/automation/runs/:run_id/retry`：以原输入重新运行失败、超时或已取消的实例。
 
 当前可执行节点为 `manual_trigger`、`job_health_trigger`、`load_job_context`、`resolve_user_email`、`condition`、`render_template`、`send_notification`、`delay` 和 `end`。通知节点复用已有邮件、用户邮件、Webhook 和站内信通道；尚未接入执行器的节点在运行时会明确失败，不会被静默跳过。发布校验与运行版本固定机制保证修改草稿不会影响正在执行的实例。
 
 作业通知参考定义位于 `configs/automation-workflows/job-health-email.example.json`。它不是启动时强制写入数据库的业务默认值，管理员可以在前端导入后选择实际通知通道、调整文案、增删条件和重新连线。
+
+后台 worker 使用持久化事件游标消费新产生的 `health_change` 作业事件。首次初始化从当前最新事件开始，避免上线时补发历史通知；每个“流程 + 事件”生成稳定幂等键，重复扫描不会重复运行。运行查询接口会对邮箱、密码、Secret、Token 和 Authorization 字段脱敏，数据库中的内部执行上下文仍可供后续节点使用。

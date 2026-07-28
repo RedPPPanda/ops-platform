@@ -112,6 +112,7 @@ func migrateSchema() error {
 		&models.AutomationWorkflowVersion{},
 		&models.AutomationWorkflowRun{},
 		&models.AutomationWorkflowStepRun{},
+		&models.AutomationTriggerCursor{},
 		&models.JobCurrent{},
 		&models.JobEvent{},
 		&models.JobHistory{},
