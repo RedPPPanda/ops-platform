@@ -5,7 +5,6 @@ import (
 	"math"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"ops-platform/backend/internal/cache"
@@ -132,7 +131,7 @@ func GetJobNodeDetails(c *gin.Context) {
 			return
 		}
 	}
-	fillJobNodeDetailValues(c, repository, dataSource, cluster, config, jobID, rows, observedAt)
+	fillJobNodeDetailValues(c.Request.Context(), repository, jobNodeDetailPrometheusClient{}, dataSource, cluster, config, jobID, rows, observedAt)
 	fillJobNodeDetailArchiveFallback(repository, cluster.ID, jobID, rows, config.View.NodeRelation)
 	applyJobNodeDetailDerivedFields(config, rows)
 	response.Rows = rows
@@ -194,68 +193,6 @@ func jobNodeDetailRows(items []JobNodeResolveItem) []JobNodeDetailRow {
 		})
 	}
 	return rows
-}
-
-func fillJobNodeDetailValues(c *gin.Context, store jobmonitoring.NodeDetailStore, dataSource models.DataSource, cluster models.Cluster, config jobMetricConfig, jobID string, rows []JobNodeDetailRow, observedAt *time.Time) {
-	rowIndex := jobNodeDetailRowIndex(rows, config.View.NodeRelation)
-	type queryResult struct {
-		query    JobMonitoringNodeDetailQuery
-		rendered string
-		result   PrometheusQueryResponse
-		err      error
-	}
-	results := make([]queryResult, len(config.View.NodeDetail.Queries))
-	var wait sync.WaitGroup
-	for index, query := range config.View.NodeDetail.Queries {
-		if observedAt == nil && fillJobNodeDetailCachedValues(store, cluster.ID, query, rows, config.View.NodeRelation) && jobNodeDetailQueryCacheMode(query) == "prefer_cache" {
-			results[index] = queryResult{query: query}
-			continue
-		}
-		rendered := renderJobNodeDetailQuery(query.Query, cluster.Code, config, jobID, rows)
-		results[index] = queryResult{query: query, rendered: rendered}
-		if strings.TrimSpace(rendered) == "" {
-			continue
-		}
-		wait.Add(1)
-		go func(index int, rendered string) {
-			defer wait.Done()
-			result, err := queryPrometheusAt(c.Request.Context(), dataSource, rendered, observedAt)
-			results[index].result = result
-			results[index].err = err
-		}(index, rendered)
-	}
-	wait.Wait()
-
-	for _, item := range results {
-		query := item.query
-		if strings.TrimSpace(item.rendered) == "" && rowsHaveJobNodeDetailValue(rows, query.Key) && jobNodeDetailQueryCacheMode(query) == "prefer_cache" {
-			continue
-		}
-		if strings.TrimSpace(item.rendered) == "" {
-			continue
-		}
-		if item.err != nil {
-			continue
-		}
-		for _, sample := range item.result.Data.Result {
-			nodeName := jobNodeDetailSampleNodeName(sample.Metric, query, config)
-			row, ok := findJobNodeDetailRow(nodeName, config.View.NodeRelation, rowIndex)
-			if !ok {
-				continue
-			}
-			value := JobNodeDetailValue{Status: "normal", ObservedAt: prometheusSampleTimestamp(sample)}
-			if label := strings.TrimSpace(query.ValueLabel); label != "" {
-				value.Text = strings.TrimSpace(sample.Metric[label])
-				if existing, ok := rows[row].Values[query.Key]; ok && existing.Text != "" && value.Text != "" {
-					value.Text = existing.Text + ", " + value.Text
-				}
-			} else {
-				number := normalizeMetricValue(query.Unit, prometheusSampleValue(sample))
-				value.Value = &number
-			}
-			rows[row].Values[query.Key] = value
-		}
-	}
 }
 
 func fillJobNodeDetailCachedValues(store jobmonitoring.NodeDetailStore, clusterID uint, query JobMonitoringNodeDetailQuery, rows []JobNodeDetailRow, relation JobMonitoringNodeRelationConfig) bool {
