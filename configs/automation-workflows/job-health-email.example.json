@@ -11,7 +11,7 @@
         "type": "job_health_trigger",
         "name": "任务异常触发",
         "position": {"x": 80, "y": 180},
-        "config": {"conditions": ["idle", "overrun", "unhealthy"]}
+        "config": {"alert_rule_keys": ["job-health-idle-window-ratio", "job-health-overloaded-sustained"]}
       },
       {
         "id": "load_job",

@@ -16,8 +16,10 @@ func TestJobHealthCondition(t *testing.T) {
 }
 
 func TestJobHealthTriggerInput(t *testing.T) {
-	input := jobHealthTriggerInput(models.JobEvent{ID: 8, ClusterID: 2, JobID: "123", FromHealth: "normal", ToHealth: "idle"})
-	if input["event_id"] != uint(8) || input["job_id"] != "123" || input["to_health"] != "idle" {
+	input := jobHealthTriggerInput(models.AlertEventHistory{
+		ID: 8, ClusterID: 2, Hostname: "123", AlertRule: models.AlertRule{DefinitionKey: "job-health-idle-window-ratio"},
+	})
+	if input["event_id"] != uint(8) || input["job_id"] != "123" || input["alert_rule_key"] != "job-health-idle-window-ratio" {
 		t.Fatalf("unexpected trigger input: %#v", input)
 	}
 }

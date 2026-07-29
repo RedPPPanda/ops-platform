@@ -227,8 +227,9 @@ func evaluateJobIdleWindowAlertRules(now time.Time, activeFingerprints map[strin
 			minCoverageRatio = 1
 		}
 		minCoverageSeconds := float64(windowSeconds) * minCoverageRatio
+		minElapsedSeconds := configInt(rule.Selector, "min_elapsed_seconds", windowSeconds)
 
-		candidates, err := jobIdleWindowCandidates(rule, now.Add(-time.Duration(windowSeconds)*time.Second), minSamples, ratioThreshold, minCoverageSeconds)
+		candidates, err := jobIdleWindowCandidates(rule, now.Add(-time.Duration(windowSeconds)*time.Second), minSamples, ratioThreshold, minCoverageSeconds, minElapsedSeconds)
 		if err != nil {
 			result.Errors++
 			continue
@@ -286,7 +287,7 @@ func evaluateJobIdleWindowAlertRules(now time.Time, activeFingerprints map[strin
 	return result
 }
 
-func jobIdleWindowCandidates(rule models.AlertRule, cutoff time.Time, minSamples int, ratioThreshold float64, minCoverageSeconds float64) ([]jobIdleWindowCandidate, error) {
+func jobIdleWindowCandidates(rule models.AlertRule, cutoff time.Time, minSamples int, ratioThreshold float64, minCoverageSeconds float64, minElapsedSeconds int) ([]jobIdleWindowCandidate, error) {
 	query := database.DB.Table("job_currents AS c").
 		Select(`c.cluster_id, c.job_id, c."user", c.job_name, c.partition, c.state, c.elapsed_seconds,
 			COUNT(s.id) AS samples,
@@ -305,6 +306,7 @@ func jobIdleWindowCandidates(rule models.AlertRule, cutoff time.Time, minSamples
 			cutoff,
 		).
 		Where(`coalesce(c."user", '') <> ''`).
+		Where("COALESCE(c.elapsed_seconds, 0) >= ?", minElapsedSeconds).
 		Group(`c.cluster_id, c.job_id, c."user", c.job_name, c.partition, c.state, c.elapsed_seconds`).
 		Having(`COUNT(s.id) >= ?
 			AND (COUNT(s.id) FILTER (WHERE lower(s.health) = 'idle')::float / NULLIF(COUNT(s.id), 0)) >= ?

@@ -81,7 +81,7 @@ func BuiltinRegistry() *Registry {
 			{Path: "message", Label: "事件说明", Type: "string", Example: "作业健康状态变化"},
 			{Path: "observed_at", Label: "发现时间", Type: "datetime", Example: "2026-07-29 10:30:00"},
 		}, Routes: []string{"success", "failure"}, Trigger: true, Config: []ConfigField{
-			{Key: "conditions", Title: "触发条件", Type: "multi_select", Required: true, Options: []string{"idle", "overrun", "unhealthy"}},
+			{Key: "alert_rule_keys", Title: "告警规则", Type: "multi_select", Required: true, Options: []string{"job-health-idle-window-ratio", "job-health-overloaded-sustained"}},
 		}},
 		{Type: "load_job_context", Title: "加载作业上下文", Category: "data", Description: "加载作业、用户和集群信息。", Inputs: []string{"job_id", "cluster_id"}, Outputs: []string{"job", "user", "cluster", "notice_title", "notice_summary", "notice_reason", "resource_usage"}, OutputSchema: []OutputField{
 			{Path: "job.job_id", Label: "作业 ID", Type: "string", Example: "192849"},

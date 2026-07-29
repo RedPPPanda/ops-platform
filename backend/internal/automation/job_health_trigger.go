@@ -7,17 +7,17 @@ import (
 	"ops-platform/backend/internal/models"
 )
 
-const jobHealthCursorKey = "job_health_events"
+const jobHealthCursorKey = "job_resource_alert_events"
 
 func (executor *Executor) TriggerJobHealthEvents(limit int) (int, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 200
 	}
-	cursor, err := executor.repository.TriggerCursor(jobHealthCursorKey)
+	cursor, err := executor.repository.AlertTriggerCursor(jobHealthCursorKey)
 	if err != nil {
 		return 0, err
 	}
-	events, err := executor.repository.JobEventsAfter(cursor.LastID, limit)
+	events, err := executor.repository.AlertEventHistoriesAfter(cursor.LastID, limit)
 	if err != nil {
 		return 0, err
 	}
@@ -30,22 +30,20 @@ func (executor *Executor) TriggerJobHealthEvents(limit int) (int, error) {
 	}
 	started := 0
 	for _, event := range events {
-		if event.EventType == "health_change" {
-			for _, workflow := range workflows {
-				matched, matchErr := executor.workflowMatchesJobHealth(workflow, event)
-				if matchErr != nil {
-					return started, matchErr
-				}
-				if !matched {
-					continue
-				}
-				detail, duplicate, startErr := executor.Start(workflow.ID, "job_health", fmt.Sprintf("job-event:%d:%d", workflow.ID, event.ID), jobHealthTriggerInput(event))
-				if startErr != nil {
-					return started, startErr
-				}
-				if !duplicate && detail != nil {
-					started++
-				}
+		for _, workflow := range workflows {
+			matched, matchErr := executor.workflowMatchesJobHealth(workflow, event)
+			if matchErr != nil {
+				return started, matchErr
+			}
+			if !matched {
+				continue
+			}
+			detail, duplicate, startErr := executor.Start(workflow.ID, "alert_event", fmt.Sprintf("alert-event:%d:%d", workflow.ID, event.ID), jobHealthTriggerInput(event))
+			if startErr != nil {
+				return started, startErr
+			}
+			if !duplicate && detail != nil {
+				started++
 			}
 		}
 		cursor.LastID = event.ID
@@ -53,7 +51,7 @@ func (executor *Executor) TriggerJobHealthEvents(limit int) (int, error) {
 	return started, executor.repository.SaveTriggerCursor(cursor)
 }
 
-func (executor *Executor) workflowMatchesJobHealth(workflow models.AutomationWorkflow, event models.JobEvent) (bool, error) {
+func (executor *Executor) workflowMatchesJobHealth(workflow models.AutomationWorkflow, event models.AlertEventHistory) (bool, error) {
 	version, err := executor.repository.FindVersion(workflow.ID, workflow.PublishedVersion)
 	if err != nil || version == nil {
 		return false, err
@@ -66,9 +64,12 @@ func (executor *Executor) workflowMatchesJobHealth(workflow models.AutomationWor
 	if err != nil || entry.Type != "job_health_trigger" {
 		return false, err
 	}
-	condition := jobHealthCondition(event.ToHealth)
-	for _, configured := range configStringSlice(entry.Config, "conditions") {
-		if configured == condition {
+	ruleKey := strings.TrimSpace(event.AlertRule.DefinitionKey)
+	if ruleKey == "" {
+		ruleKey = strings.TrimSpace(event.AlertRule.Key)
+	}
+	for _, configured := range configStringSlice(entry.Config, "alert_rule_keys") {
+		if configured == ruleKey {
 			return true, nil
 		}
 	}
@@ -88,11 +89,19 @@ func jobHealthCondition(health string) string {
 	}
 }
 
-func jobHealthTriggerInput(event models.JobEvent) models.JSONB {
+func jobHealthTriggerInput(event models.AlertEventHistory) models.JSONB {
+	jobID := strings.TrimSpace(fmt.Sprint(event.Labels["job_id"]))
+	if jobID == "" || jobID == "<nil>" {
+		jobID = strings.TrimSpace(event.Hostname)
+	}
+	ruleKey := strings.TrimSpace(event.AlertRule.DefinitionKey)
+	if ruleKey == "" {
+		ruleKey = strings.TrimSpace(event.AlertRule.Key)
+	}
 	return models.JSONB{
-		"event_id": event.ID, "event_type": event.EventType, "job_id": event.JobID,
-		"cluster_id": event.ClusterID, "from_health": event.FromHealth, "to_health": event.ToHealth,
-		"health": event.Health, "reason": event.Reason, "message": event.Message, "observed_at": event.ObservedAt,
+		"event_id": event.ID, "event_type": "alert_firing", "job_id": jobID,
+		"cluster_id": event.ClusterID, "alert_rule_key": ruleKey,
+		"message": event.Message, "labels": event.Labels, "observed_at": event.OccurredAt,
 	}
 }
 

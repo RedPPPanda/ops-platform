@@ -94,6 +94,29 @@ func (repository *Repository) JobEventsAfter(id uint, limit int) ([]models.JobEv
 	return events, err
 }
 
+func (repository *Repository) AlertEventHistoriesAfter(id uint, limit int) ([]models.AlertEventHistory, error) {
+	var items []models.AlertEventHistory
+	err := repository.db.Preload("AlertRule").Where("id > ? AND action IN ? AND status_after = ?", id, []string{"firing", "refiring"}, "firing").Order("id ASC").Limit(limit).Find(&items).Error
+	return items, err
+}
+
+func (repository *Repository) AlertTriggerCursor(key string) (*models.AutomationTriggerCursor, error) {
+	var cursor models.AutomationTriggerCursor
+	err := repository.db.Where("key = ?", key).First(&cursor).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		var lastID uint
+		if queryErr := repository.db.Model(&models.AlertEventHistory{}).Select("COALESCE(MAX(id), 0)").Scan(&lastID).Error; queryErr != nil {
+			return nil, queryErr
+		}
+		cursor = models.AutomationTriggerCursor{Key: key, LastID: lastID}
+		if createErr := repository.db.Create(&cursor).Error; createErr != nil {
+			return nil, createErr
+		}
+		return &cursor, nil
+	}
+	return &cursor, err
+}
+
 func (repository *Repository) TriggerCursor(key string) (*models.AutomationTriggerCursor, error) {
 	var cursor models.AutomationTriggerCursor
 	err := repository.db.Where("key = ?", key).First(&cursor).Error
