@@ -37,3 +37,23 @@ func TestJobResourceNoticeDescribesCPUOverrun(t *testing.T) {
 		t.Fatalf("unexpected overrun notice: %q %q", title, reason)
 	}
 }
+
+func TestFormatJobResourceUsageIncludesRequestedAndSixHourAverage(t *testing.T) {
+	allocatedCPU, averageCPU := 10.0, 0.93
+	got := formatJobResourceUsage(models.JobCurrent{AllocatedCPU: &allocatedCPU}, jobResourceUsageWindow{Samples: 120, AverageCPU: &averageCPU})
+	for _, expected := range []string{"申请 CPU：10.0 个核心", "平均 CPU 使用：0.9 个核心", "9.3%"} {
+		if !strings.Contains(got, expected) {
+			t.Fatalf("expected %q in %q", expected, got)
+		}
+	}
+}
+
+func TestFormatJobResourceUsageIncludesGPUAverage(t *testing.T) {
+	allocatedGPU, averageGPU := 2.0, 17.5
+	got := formatJobResourceUsage(models.JobCurrent{AllocatedGPU: &allocatedGPU}, jobResourceUsageWindow{Samples: 120, AverageGPUPercentage: &averageGPU})
+	for _, expected := range []string{"申请 GPU：2 张", "平均 GPU 利用率：17.5%"} {
+		if !strings.Contains(got, expected) {
+			t.Fatalf("expected %q in %q", expected, got)
+		}
+	}
+}

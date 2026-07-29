@@ -410,10 +410,59 @@ func (executor *Executor) loadJobContext(run *models.AutomationWorkflowRun, node
 		return nodeResult{}, err
 	}
 	noticeTitle, noticeSummary, noticeReason := jobResourceNotice(job)
+	resourceUsage, err := executor.jobResourceUsageSummary(job)
+	if err != nil {
+		return nodeResult{}, err
+	}
 	return nodeResult{Route: "success", Output: models.JSONB{
 		"job": jobData, "user": job.User, "cluster": jobData["cluster"],
 		"notice_title": noticeTitle, "notice_summary": noticeSummary, "notice_reason": noticeReason,
+		"resource_usage": resourceUsage,
 	}}, nil
+}
+
+type jobResourceUsageWindow struct {
+	Samples              int
+	AverageCPU           *float64
+	AverageGPUPercentage *float64
+}
+
+func (executor *Executor) jobResourceUsageSummary(job models.JobCurrent) (string, error) {
+	window := jobResourceUsageWindow{}
+	err := executor.repository.db.Table("job_history_samples").
+		Select(`COUNT(id) AS samples,
+			AVG(cpu) AS average_cpu,
+			AVG(gpu_usage_percent) FILTER (WHERE gpu_usage_percent IS NOT NULL) AS average_gpu_percentage`).
+		Where("cluster_id = ? AND job_id = ? AND upper(state) IN ? AND observed_at >= ?",
+			job.ClusterID, job.JobID, []string{"RUNNING", "COMPLETING"}, executor.now().Add(-6*time.Hour)).
+		Scan(&window).Error
+	if err != nil {
+		return "", err
+	}
+	return formatJobResourceUsage(job, window), nil
+}
+
+func formatJobResourceUsage(job models.JobCurrent, window jobResourceUsageWindow) string {
+	if window.Samples == 0 {
+		return "过去 6 小时暂无完整的资源使用数据。"
+	}
+	lines := []string{}
+	if job.AllocatedCPU != nil && *job.AllocatedCPU > 0 && window.AverageCPU != nil {
+		lines = append(lines,
+			fmt.Sprintf("- 申请 CPU：%.1f 个核心", *job.AllocatedCPU),
+			fmt.Sprintf("- 过去 6 小时平均 CPU 使用：%.1f 个核心（约为申请量的 %.1f%%）", *window.AverageCPU, *window.AverageCPU / *job.AllocatedCPU * 100),
+		)
+	}
+	if job.AllocatedGPU != nil && *job.AllocatedGPU > 0 {
+		lines = append(lines, fmt.Sprintf("- 申请 GPU：%.0f 张", *job.AllocatedGPU))
+		if window.AverageGPUPercentage != nil {
+			lines = append(lines, fmt.Sprintf("- 过去 6 小时平均 GPU 利用率：%.1f%%", *window.AverageGPUPercentage))
+		}
+	}
+	if len(lines) == 0 {
+		return "过去 6 小时的资源使用数据已记录，请结合任务实际运行情况关注。"
+	}
+	return strings.Join(lines, "\n")
 }
 
 func notificationIdempotencyKey(run *models.AutomationWorkflowRun, node Node) (string, error) {
