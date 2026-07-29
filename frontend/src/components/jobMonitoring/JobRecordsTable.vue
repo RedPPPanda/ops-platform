@@ -307,7 +307,7 @@ function resourceSummaryRows(row: JobMonitoringRecord) {
 function gpuSummary(row: JobMonitoringRecord) {
   const allocated = formatConfiguredValue(recordValue(row, 'allocated_gpu'), 'gpu_optional')
   const usage = formatConfiguredValue(recordValue(row, 'gpu_usage_percent'), 'percent')
-  const memory = formatConfiguredValue(recordValue(row, 'gpu_memory'), 'bytes')
+  const memory = formatConfiguredValue(recordValue(row, 'gpu_memory'), 'bytes_optional')
   if (allocated === '-' && usage === '-' && memory === '-') return '-'
   const parts = []
   if (allocated !== '-') parts.push(allocated)
@@ -321,7 +321,7 @@ function resourceCurrentRows(row: JobMonitoringRecord) {
     { label: 'CPU 使用', value: formatConfiguredValue(recordValue(row, 'cpu'), 'cores') },
     { label: '内存使用', value: formatConfiguredValue(recordValue(row, 'memory'), 'bytes') },
     { label: 'GPU 利用率', value: formatConfiguredValue(recordValue(row, 'gpu_usage_percent'), 'percent') },
-    { label: 'GPU 显存', value: formatConfiguredValue(recordValue(row, 'gpu_memory'), 'bytes') },
+    { label: 'GPU 显存', value: formatConfiguredValue(recordValue(row, 'gpu_memory'), 'bytes_optional') },
     { label: '进程数', value: formatConfiguredValue(recordValue(row, 'processes'), 'integer') },
   ])
 }

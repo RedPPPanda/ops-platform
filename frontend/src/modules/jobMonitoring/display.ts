@@ -289,7 +289,7 @@ export function buildJobDetailGroups(row: JobMonitoringRecord | null, config: Jo
         detailGroupItem(row, 'memory', '内存使用', 'bytes', config),
         detailGroupItem(row, 'allocated_gpu', '申请 GPU', 'gpu_optional', config),
         detailGroupItem(row, 'gpu_usage_percent', 'GPU 利用率', 'percent', config),
-        detailGroupItem(row, 'gpu_memory', 'GPU 显存', 'bytes', config),
+        detailGroupItem(row, 'gpu_memory', 'GPU 显存', 'bytes_optional', config),
         detailGroupItem(row, 'gpu_indexes', 'GPU 编号', 'list', config),
         detailGroupItem(row, 'gpu_uuids', 'GPU UUID', 'list', config),
       ],
