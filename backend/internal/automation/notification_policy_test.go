@@ -33,7 +33,7 @@ func TestJobResourceNoticeDoesNotExposeInternalStatus(t *testing.T) {
 func TestJobResourceNoticeDescribesCPUOverrun(t *testing.T) {
 	allocated := 8.0
 	title, _, reason := jobResourceNotice(models.JobCurrent{Health: "overloaded", CPU: 10.5, AllocatedCPU: &allocated})
-	if title != "CPU 资源使用超出申请量" || !strings.Contains(reason, "10.5") || !strings.Contains(reason, "8.0") {
+	if title != "CPU 资源使用超出申请量" || !strings.Contains(reason, "连续 30 分钟") || !strings.Contains(reason, "10.5") || !strings.Contains(reason, "8.0") {
 		t.Fatalf("unexpected overrun notice: %q %q", title, reason)
 	}
 }

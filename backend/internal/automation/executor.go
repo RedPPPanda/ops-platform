@@ -409,7 +409,18 @@ func (executor *Executor) loadJobContext(run *models.AutomationWorkflowRun, node
 	if err := json.Unmarshal(encoded, &jobData); err != nil {
 		return nodeResult{}, err
 	}
-	noticeTitle, noticeSummary, noticeReason := jobResourceNotice(job)
+	noticeHealth := job.Health
+	if ruleKey, ok := contextValue(run.Context, "trigger.alert_rule_key"); ok {
+		switch strings.TrimSpace(fmt.Sprint(ruleKey)) {
+		case "job-health-idle-window-ratio":
+			noticeHealth = "idle"
+		case "job-health-overloaded-sustained":
+			noticeHealth = "overloaded"
+		}
+	}
+	noticeJob := job
+	noticeJob.Health = noticeHealth
+	noticeTitle, noticeSummary, noticeReason := jobResourceNotice(noticeJob)
 	resourceUsage, err := executor.jobResourceUsageSummary(job)
 	if err != nil {
 		return nodeResult{}, err
@@ -495,9 +506,9 @@ func jobResourceNotice(job models.JobCurrent) (string, string, string) {
 			"系统发现您的作业存在持续的 GPU 资源低利用情况，因此发送本次提醒。",
 			"过去 6 小时内，该作业有较长时间的 GPU 利用率偏低，但 CPU 仍有使用。"
 	case "overloaded", "overrun":
-		reason := "系统监测到该作业的 CPU 使用量高于申请量。"
+		reason := "系统已连续 30 分钟监测到该作业的 CPU 使用量高于申请量。"
 		if job.AllocatedCPU != nil && *job.AllocatedCPU > 0 {
-			reason = fmt.Sprintf("系统监测到该作业当前使用约 %.1f 个 CPU 核心，高于申请的 %.1f 个 CPU 核心。", job.CPU, *job.AllocatedCPU)
+			reason = fmt.Sprintf("系统已连续 30 分钟监测到该作业的 CPU 使用量高于申请量；当前使用约 %.1f 个 CPU 核心，申请量为 %.1f 个 CPU 核心。", job.CPU, *job.AllocatedCPU)
 		}
 		return "CPU 资源使用超出申请量",
 			"系统发现您的作业存在 CPU 资源超额使用情况，因此发送本次提醒。",
