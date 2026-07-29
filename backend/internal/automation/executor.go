@@ -409,10 +409,10 @@ func (executor *Executor) loadJobContext(run *models.AutomationWorkflowRun, node
 	if err := json.Unmarshal(encoded, &jobData); err != nil {
 		return nodeResult{}, err
 	}
-	noticeTitle, noticeSummary := jobResourceNotice(job.Health)
+	noticeTitle, noticeSummary, noticeReason := jobResourceNotice(job)
 	return nodeResult{Route: "success", Output: models.JSONB{
 		"job": jobData, "user": job.User, "cluster": jobData["cluster"],
-		"notice_title": noticeTitle, "notice_summary": noticeSummary,
+		"notice_title": noticeTitle, "notice_summary": noticeSummary, "notice_reason": noticeReason,
 	}}, nil
 }
 
@@ -431,16 +431,32 @@ func notificationIdempotencyKey(run *models.AutomationWorkflowRun, node Node) (s
 	return fmt.Sprintf("automation:%d:%s:%s", run.WorkflowID, node.ID, key), nil
 }
 
-func jobResourceNotice(health string) (string, string) {
-	switch strings.ToLower(strings.TrimSpace(health)) {
+func jobResourceNotice(job models.JobCurrent) (string, string, string) {
+	switch strings.ToLower(strings.TrimSpace(job.Health)) {
 	case "idle":
-		return "计算资源持续低利用", "系统发现该作业最近一段监测时间内有较长时间未充分使用已申请的计算资源。"
+		resource := "CPU"
+		if job.AllocatedGPU != nil && *job.AllocatedGPU > 0 {
+			resource = "CPU 和 GPU"
+		}
+		return "计算资源持续低利用",
+			"系统发现您的作业存在持续的计算资源低利用情况，因此发送本次提醒。",
+			fmt.Sprintf("过去 6 小时内，该作业有较长时间的 %s 利用率偏低，未充分使用已申请的计算资源。", resource)
 	case "gpu_low":
-		return "GPU 资源利用偏低", "系统发现该作业最近一段监测时间内 GPU 资源利用偏低。"
+		return "GPU 资源利用偏低",
+			"系统发现您的作业存在持续的 GPU 资源低利用情况，因此发送本次提醒。",
+			"过去 6 小时内，该作业有较长时间的 GPU 利用率偏低，但 CPU 仍有使用。"
 	case "overloaded", "overrun":
-		return "计算资源使用偏高", "系统发现该作业最近一段监测时间内的资源使用量高于申请范围。"
+		reason := "系统监测到该作业的 CPU 使用量高于申请量。"
+		if job.AllocatedCPU != nil && *job.AllocatedCPU > 0 {
+			reason = fmt.Sprintf("系统监测到该作业当前使用约 %.1f 个 CPU 核心，高于申请的 %.1f 个 CPU 核心。", job.CPU, *job.AllocatedCPU)
+		}
+		return "CPU 资源使用超出申请量",
+			"系统发现您的作业存在 CPU 资源超额使用情况，因此发送本次提醒。",
+			reason
 	default:
-		return "作业资源使用需要关注", "系统发现该作业最近一段监测时间内的资源使用情况需要关注。"
+		return "作业资源使用需要关注",
+			"系统发现您的作业资源使用情况需要关注，因此发送本次提醒。",
+			"系统监测到该作业的资源使用状态出现异常变化。"
 	}
 }
 

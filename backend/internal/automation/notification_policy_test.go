@@ -1,6 +1,7 @@
 package automation
 
 import (
+	"strings"
 	"testing"
 
 	"ops-platform/backend/internal/models"
@@ -23,8 +24,16 @@ func TestNotificationIdempotencyKeyOncePerJob(t *testing.T) {
 }
 
 func TestJobResourceNoticeDoesNotExposeInternalStatus(t *testing.T) {
-	title, summary := jobResourceNotice("idle")
-	if title != "计算资源持续低利用" || summary == "" {
-		t.Fatalf("unexpected notice: %q %q", title, summary)
+	title, summary, reason := jobResourceNotice(models.JobCurrent{Health: "idle"})
+	if title != "计算资源持续低利用" || summary == "" || !strings.Contains(reason, "过去 6 小时") {
+		t.Fatalf("unexpected notice: %q %q %q", title, summary, reason)
+	}
+}
+
+func TestJobResourceNoticeDescribesCPUOverrun(t *testing.T) {
+	allocated := 8.0
+	title, _, reason := jobResourceNotice(models.JobCurrent{Health: "overloaded", CPU: 10.5, AllocatedCPU: &allocated})
+	if title != "CPU 资源使用超出申请量" || !strings.Contains(reason, "10.5") || !strings.Contains(reason, "8.0") {
+		t.Fatalf("unexpected overrun notice: %q %q", title, reason)
 	}
 }

@@ -83,7 +83,7 @@ func BuiltinRegistry() *Registry {
 		}, Routes: []string{"success", "failure"}, Trigger: true, Config: []ConfigField{
 			{Key: "conditions", Title: "触发条件", Type: "multi_select", Required: true, Options: []string{"idle", "overrun", "unhealthy"}},
 		}},
-		{Type: "load_job_context", Title: "加载作业上下文", Category: "data", Description: "加载作业、用户和集群信息。", Inputs: []string{"job_id", "cluster_id"}, Outputs: []string{"job", "user", "cluster", "notice_title", "notice_summary"}, OutputSchema: []OutputField{
+		{Type: "load_job_context", Title: "加载作业上下文", Category: "data", Description: "加载作业、用户和集群信息。", Inputs: []string{"job_id", "cluster_id"}, Outputs: []string{"job", "user", "cluster", "notice_title", "notice_summary", "notice_reason"}, OutputSchema: []OutputField{
 			{Path: "job.job_id", Label: "作业 ID", Type: "string", Example: "192849"},
 			{Path: "job.job_name", Label: "作业名称", Type: "string", Example: "vasp-chain"},
 			{Path: "job.state", Label: "作业状态", Type: "string", Example: "RUNNING"},
@@ -96,6 +96,7 @@ func BuiltinRegistry() *Registry {
 			{Path: "cluster.code", Label: "集群标识", Type: "string", Example: "hanhai25"},
 			{Path: "notice_title", Label: "用户通知标题", Type: "string", Example: "计算资源持续低利用"},
 			{Path: "notice_summary", Label: "用户通知说明", Type: "string", Example: "该作业近期有较长时间未充分使用已申请的计算资源"},
+			{Path: "notice_reason", Label: "通知原因", Type: "string", Example: "过去 6 小时内，该作业有较长时间的 CPU 利用率偏低"},
 		}, Routes: []string{"success", "not_found", "failure"}, Config: []ConfigField{
 			{Key: "job_id", Title: "作业 ID", Type: "expression", Required: true},
 			{Key: "cluster_id", Title: "集群 ID", Type: "expression", Required: true},
