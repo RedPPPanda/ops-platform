@@ -409,12 +409,26 @@ func (executor *Executor) loadJobContext(run *models.AutomationWorkflowRun, node
 }
 
 func (executor *Executor) resolveUserEmail(run *models.AutomationWorkflowRun, node Node) (nodeResult, error) {
-	if source := configStringValue(node.Config, "source"); source != "" && source != "local_mapping" {
-		return nodeResult{}, fmt.Errorf("email source is not implemented: %s", source)
-	}
 	username, err := renderValue(configStringValue(node.Config, "username"), run.Context)
 	if err != nil {
 		return nodeResult{}, err
+	}
+	source := configStringValue(node.Config, "source")
+	if source == "connector" {
+		if executor.integration == nil {
+			return nodeResult{}, fmt.Errorf("automation integration is unavailable")
+		}
+		output, found, resolveErr := executor.integration.ResolveUserEmail(context.Background(), username, configStringValue(node.Config, "connector"))
+		if resolveErr != nil {
+			return nodeResult{}, resolveErr
+		}
+		if !found {
+			return nodeResult{Route: "not_found", Output: models.JSONB{"username": username, "source": "connector"}}, nil
+		}
+		return nodeResult{Route: "success", Output: output}, nil
+	}
+	if source != "" && source != "local_mapping" {
+		return nodeResult{}, fmt.Errorf("unsupported email source: %s", source)
 	}
 	var mapping models.UserEmailMapping
 	err = executor.repository.db.Where("LOWER(username) = LOWER(?) AND enabled = ?", username, true).First(&mapping).Error

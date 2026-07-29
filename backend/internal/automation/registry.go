@@ -105,7 +105,7 @@ func BuiltinRegistry() *Registry {
 		}, Routes: []string{"success", "not_found", "failure"}, Config: []ConfigField{
 			{Key: "source", Title: "邮箱来源", Type: "select", Required: true, Default: "local_mapping", Options: []string{"local_mapping", "connector"}},
 			{Key: "username", Title: "用户名", Type: "expression", Required: true},
-			{Key: "connector", Title: "Connector", Type: "connector"},
+			{Key: "connector", Title: "邮箱查询连接器", Type: "connector"},
 		}},
 		{Type: "http_request", Title: "调用外部接口", Category: "integration", Description: "通过受控 Connector 调用外部 HTTP 接口。", Inputs: []string{"context"}, Outputs: []string{"status_code", "headers", "body"}, Routes: []string{"success", "failure"}, Waitable: true, Config: []ConfigField{
 			{Key: "connector", Title: "Connector", Type: "connector", Required: true},

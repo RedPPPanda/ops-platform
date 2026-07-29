@@ -22,6 +22,35 @@ func NewAutomationIntegration(db *gorm.DB) *AutomationIntegration {
 	return &AutomationIntegration{db: db}
 }
 
+func (integration *AutomationIntegration) ResolveUserEmail(ctx context.Context, username, connectorKey string) (models.JSONB, bool, error) {
+	username = strings.TrimSpace(username)
+	connectorKey = strings.TrimSpace(connectorKey)
+	if username == "" || connectorKey == "" {
+		return nil, false, fmt.Errorf("username and email connector are required")
+	}
+	var config models.UserEmailSyncConfig
+	if err := integration.db.Where("key = ? AND enabled = ?", connectorKey, true).First(&config).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, false, fmt.Errorf("enabled email connector not found: %s", connectorKey)
+		}
+		return nil, false, err
+	}
+	if _, err := SyncUserEmailOneNow(ctx, username, config.ID); err != nil {
+		if strings.Contains(err.Error(), "user email not found") {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	var mapping models.UserEmailMapping
+	if err := integration.db.Where("LOWER(username) = LOWER(?) AND enabled = ?", username, true).First(&mapping).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	return models.JSONB{"username": username, "email": mapping.Email, "source": "connector", "connector": connectorKey}, true, nil
+}
+
 func (integration *AutomationIntegration) SendNotification(ctx context.Context, request automation.NotificationRequest) (models.JSONB, error) {
 	if strings.TrimSpace(request.IdempotencyKey) == "" {
 		return nil, fmt.Errorf("notification idempotency key is required")

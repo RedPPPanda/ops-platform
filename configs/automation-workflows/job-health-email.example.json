@@ -2,7 +2,7 @@
   "key": "job-health-email",
   "name": "任务异常用户邮件通知",
   "category": "job_notification",
-  "description": "任务进入持续空闲、资源超额或其他异常状态后，加载任务信息、解析用户邮箱并通过 ops-email 通道发送提醒。首次启用前需要配置 SMTP 和用户邮箱映射。",
+  "description": "任务进入持续空闲、资源超额或其他异常状态后，加载任务信息、通过外部接口查询用户邮箱并使用 ops-email 通道发送提醒。",
   "definition": {
     "schema_version": 1,
     "nodes": [
@@ -29,8 +29,9 @@
         "name": "获取用户邮箱",
         "position": {"x": 560, "y": 180},
         "config": {
-          "source": "local_mapping",
-          "username": "{{ load_job.user }}"
+          "source": "connector",
+          "username": "{{ load_job.user }}",
+          "connector": "ustc-test-email-lookup"
         }
       },
       {
