@@ -30,9 +30,11 @@
         "position": {"x": 560, "y": 180},
         "retry": {"max_attempts": 2, "backoff_seconds": 10},
         "config": {
-          "connector": "job-script-query-placeholder",
+          "connector": "hpc-job-script-api",
           "operation": "query_submission_script",
-          "timeout_seconds": 10
+          "request_body": "{\"cluster\":\"{{ load_job.cluster.code }}\",\"job_id\":\"{{ load_job.job.job_id }}\"}",
+          "success_field": "success",
+          "timeout_seconds": 90
         }
       },
       {

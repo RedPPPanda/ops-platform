@@ -111,9 +111,11 @@ func BuiltinRegistry() *Registry {
 			{Key: "username", Title: "用户名", Type: "expression", Required: true},
 			{Key: "connector", Title: "邮箱查询连接器", Type: "connector"},
 		}},
-		{Type: "http_request", Title: "调用外部接口", Category: "integration", Description: "通过受控 Connector 调用外部 HTTP 接口。", Inputs: []string{"context"}, Outputs: []string{"status_code", "headers", "body"}, Routes: []string{"success", "failure"}, Waitable: true, Config: []ConfigField{
+		{Type: "http_request", Title: "调用外部接口", Category: "integration", Description: "通过受控 Connector 调用外部 HTTP 接口。", Inputs: []string{"context"}, Outputs: []string{"status_code", "headers", "body"}, DynamicOutputs: true, Routes: []string{"success", "not_found", "failure"}, Waitable: true, Config: []ConfigField{
 			{Key: "connector", Title: "Connector", Type: "connector", Required: true},
 			{Key: "operation", Title: "操作", Type: "text", Required: true},
+			{Key: "request_body", Title: "请求内容", Type: "textarea", Required: true, Description: "支持使用上游节点变量生成 JSON 请求内容。"},
+			{Key: "success_field", Title: "业务成功字段", Type: "text", Description: "可选；例如 success。字段值为 false 时走未找到分支。"},
 			{Key: "timeout_seconds", Title: "超时秒数", Type: "number", Default: 10},
 		}},
 		{Type: "condition", Title: "条件判断", Category: "control", Description: "使用受控表达式选择 true 或 false 分支。", Inputs: []string{"context"}, Outputs: []string{"matched"}, OutputSchema: []OutputField{{Path: "matched", Label: "判断结果", Type: "boolean", Example: true}}, Routes: []string{"true", "false", "failure"}, Config: []ConfigField{

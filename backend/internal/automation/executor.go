@@ -321,6 +321,34 @@ func (executor *Executor) handleNode(run *models.AutomationWorkflowRun, node Nod
 		return executor.resolveUserEmail(run, node)
 	case "load_job_context":
 		return executor.loadJobContext(run, node)
+	case "http_request":
+		if executor.integration == nil {
+			return nodeResult{}, fmt.Errorf("HTTP integration is not configured")
+		}
+		body, err := renderTemplateString(configStringValue(node.Config, "request_body"), run.Context)
+		if err != nil {
+			return nodeResult{}, err
+		}
+		timeoutSeconds := configIntValue(node.Config, "timeout_seconds", 10)
+		output, err := executor.integration.ExecuteHTTPRequest(context.Background(), HTTPRequest{
+			ConnectorKey: configStringValue(node.Config, "connector"), Operation: configStringValue(node.Config, "operation"),
+			Body: body, TimeoutSeconds: timeoutSeconds,
+		})
+		if err != nil {
+			return nodeResult{}, err
+		}
+		if field := configStringValue(node.Config, "success_field"); field != "" {
+			responseBody, _ := output["body"].(map[string]any)
+			if responseBody == nil {
+				if typed, ok := output["body"].(models.JSONB); ok {
+					responseBody = typed
+				}
+			}
+			if succeeded, exists := responseBody[field].(bool); exists && !succeeded {
+				return nodeResult{Route: "not_found", Output: output}, nil
+			}
+		}
+		return nodeResult{Route: "success", Output: output}, nil
 	case "condition":
 		matched, err := evaluateCondition(configStringValue(node.Config, "expression"), run.Context)
 		if err != nil {

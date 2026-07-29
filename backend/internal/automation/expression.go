@@ -143,6 +143,14 @@ func configStringValue(config models.JSONB, key string) string {
 	return strings.TrimSpace(fmt.Sprint(config[key]))
 }
 
+func configIntValue(config models.JSONB, key string, fallback int) int {
+	value, err := strconv.Atoi(configStringValue(config, key))
+	if err != nil {
+		return fallback
+	}
+	return value
+}
+
 func configPositiveInt(config models.JSONB, key string) (int, error) {
 	value, err := strconv.Atoi(configStringValue(config, key))
 	if err != nil || value <= 0 {

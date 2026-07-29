@@ -14,7 +14,15 @@ type NotificationRequest struct {
 	IdempotencyKey string
 }
 
+type HTTPRequest struct {
+	ConnectorKey   string
+	Operation      string
+	Body           string
+	TimeoutSeconds int
+}
+
 type Integration interface {
 	SendNotification(ctx context.Context, request NotificationRequest) (models.JSONB, error)
 	ResolveUserEmail(ctx context.Context, username, connectorKey string) (models.JSONB, bool, error)
+	ExecuteHTTPRequest(ctx context.Context, request HTTPRequest) (models.JSONB, error)
 }

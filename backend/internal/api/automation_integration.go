@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
+	alertnotification "ops-platform/backend/internal/alert/notification"
 	"ops-platform/backend/internal/automation"
 	"ops-platform/backend/internal/models"
 
@@ -20,6 +22,45 @@ type AutomationIntegration struct {
 
 func NewAutomationIntegration(db *gorm.DB) *AutomationIntegration {
 	return &AutomationIntegration{db: db}
+}
+
+func (integration *AutomationIntegration) ExecuteHTTPRequest(ctx context.Context, request automation.HTTPRequest) (models.JSONB, error) {
+	connectorKey := strings.TrimSpace(request.ConnectorKey)
+	if connectorKey == "" {
+		return nil, fmt.Errorf("HTTP connector is required")
+	}
+	var connector models.AlertNotificationChannel
+	if err := integration.db.Where("(key = ? OR definition_key = ?) AND enabled = ?", connectorKey, connectorKey, true).Order("id DESC").First(&connector).Error; err != nil {
+		return nil, fmt.Errorf("enabled HTTP connector not found: %s", connectorKey)
+	}
+	if strings.ToLower(strings.TrimSpace(connector.Type)) != "webhook" {
+		return nil, fmt.Errorf("connector %s is not an HTTP webhook", connectorKey)
+	}
+	timeoutSeconds := request.TimeoutSeconds
+	if timeoutSeconds <= 0 {
+		timeoutSeconds = 10
+	}
+	if timeoutSeconds > 300 {
+		timeoutSeconds = 300
+	}
+	config := ensureJSONB(connector.Config)
+	result, err := (alertnotification.WebhookSender{MaxBodyBytes: 2 << 20}).Send(ctx, alertnotification.WebhookRequest{
+		URL: configString(config, "url", ""), Method: configString(config, "method", http.MethodPost),
+		ContentType: configString(config, "content_type", "application/json"),
+		Headers:     configStringMap(configObjectFromJSONB(config, "headers")), Payload: request.Body,
+		Timeout: time.Duration(timeoutSeconds) * time.Second,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if result.StatusCode < 200 || result.StatusCode >= 300 {
+		return nil, fmt.Errorf("HTTP connector %s returned status %d", connectorKey, result.StatusCode)
+	}
+	var responseBody map[string]any
+	if err := json.Unmarshal([]byte(result.Body), &responseBody); err != nil {
+		return nil, fmt.Errorf("decode HTTP connector response: %w", err)
+	}
+	return models.JSONB{"status_code": result.StatusCode, "body": responseBody, "operation": request.Operation}, nil
 }
 
 func (integration *AutomationIntegration) ResolveUserEmail(ctx context.Context, username, connectorKey string) (models.JSONB, bool, error) {
