@@ -49,9 +49,19 @@ func TestFormatJobResourceUsageIncludesRequestedAndSixHourAverage(t *testing.T) 
 }
 
 func TestFormatJobResourceUsageIncludesGPUAverage(t *testing.T) {
-	allocatedGPU, averageGPU := 2.0, 17.5
-	got := formatJobResourceUsage(models.JobCurrent{AllocatedGPU: &allocatedGPU}, jobResourceUsageWindow{Samples: 120, AverageGPUPercentage: &averageGPU})
-	for _, expected := range []string{"申请 GPU：2 张", "平均 GPU 利用率：17.5%"} {
+	allocatedGPU, averageGPU, averageProcesses := 2.0, 17.5, 1.5
+	got := formatJobResourceUsage(models.JobCurrent{AllocatedGPU: &allocatedGPU}, jobResourceUsageWindow{Samples: 120, AverageGPUPercentage: &averageGPU, AverageGPUProcesses: &averageProcesses})
+	for _, expected := range []string{"申请 GPU：2 张", "平均 GPU 利用率：17.5%", "平均 GPU 计算进程数：1.5"} {
+		if !strings.Contains(got, expected) {
+			t.Fatalf("expected %q in %q", expected, got)
+		}
+	}
+}
+
+func TestFormatJobResourceUsageExplainsMissingGPUUtilization(t *testing.T) {
+	allocatedGPU, averageProcesses := 1.0, 0.0
+	got := formatJobResourceUsage(models.JobCurrent{AllocatedGPU: &allocatedGPU}, jobResourceUsageWindow{Samples: 120, AverageGPUProcesses: &averageProcesses})
+	for _, expected := range []string{"平均 GPU 利用率：暂无有效采样数据", "平均 GPU 计算进程数：0.0"} {
 		if !strings.Contains(got, expected) {
 			t.Fatalf("expected %q in %q", expected, got)
 		}

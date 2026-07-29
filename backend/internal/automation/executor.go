@@ -436,6 +436,7 @@ type jobResourceUsageWindow struct {
 	Samples              int
 	AverageCPU           *float64
 	AverageGPUPercentage *float64
+	AverageGPUProcesses  *float64
 }
 
 func (executor *Executor) jobResourceUsageSummary(job models.JobCurrent) (string, error) {
@@ -443,7 +444,8 @@ func (executor *Executor) jobResourceUsageSummary(job models.JobCurrent) (string
 	err := executor.repository.db.Table("job_history_samples").
 		Select(`COUNT(id) AS samples,
 			AVG(cpu) AS average_cpu,
-			AVG(gpu_usage_percent) FILTER (WHERE gpu_usage_percent IS NOT NULL) AS average_gpu_percentage`).
+			AVG(gpu_usage_percent) FILTER (WHERE gpu_usage_percent IS NOT NULL) AS average_gpu_percentage,
+			AVG(gpu_processes) AS average_gpu_processes`).
 		Where("cluster_id = ? AND job_id = ? AND upper(state) IN ? AND observed_at >= ?",
 			job.ClusterID, job.JobID, []string{"RUNNING", "COMPLETING"}, executor.now().Add(-6*time.Hour)).
 		Scan(&window).Error
@@ -468,6 +470,11 @@ func formatJobResourceUsage(job models.JobCurrent, window jobResourceUsageWindow
 		lines = append(lines, fmt.Sprintf("- 申请 GPU：%.0f 张", *job.AllocatedGPU))
 		if window.AverageGPUPercentage != nil {
 			lines = append(lines, fmt.Sprintf("- 过去 6 小时平均 GPU 利用率：%.1f%%", *window.AverageGPUPercentage))
+		} else {
+			lines = append(lines, "- 过去 6 小时平均 GPU 利用率：暂无有效采样数据")
+		}
+		if window.AverageGPUProcesses != nil {
+			lines = append(lines, fmt.Sprintf("- 过去 6 小时平均 GPU 计算进程数：%.1f", *window.AverageGPUProcesses))
 		}
 	}
 	if len(lines) == 0 {
