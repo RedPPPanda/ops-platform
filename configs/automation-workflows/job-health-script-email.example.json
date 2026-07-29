@@ -1,0 +1,101 @@
+{
+  "key": "job-health-script-email",
+  "name": "任务异常脚本查询邮件通知",
+  "category": "job_notification",
+  "description": "任务出现持续资源低利用或资源超额后，查询作业提交脚本，再查询用户邮箱并发送提醒。脚本查询接口当前为预留配置，流程默认禁用。",
+  "definition": {
+    "schema_version": 1,
+    "nodes": [
+      {
+        "id": "trigger",
+        "type": "job_health_trigger",
+        "name": "任务资源告警触发",
+        "position": {"x": 80, "y": 180},
+        "config": {"alert_rule_keys": ["job-health-idle-window-ratio", "job-health-overloaded-sustained"]}
+      },
+      {
+        "id": "load_job",
+        "type": "load_job_context",
+        "name": "加载作业信息",
+        "position": {"x": 320, "y": 180},
+        "config": {
+          "job_id": "{{ trigger.job_id }}",
+          "cluster_id": "{{ trigger.cluster_id }}"
+        }
+      },
+      {
+        "id": "query_script",
+        "type": "http_request",
+        "name": "查询作业提交脚本（待接入）",
+        "position": {"x": 560, "y": 180},
+        "retry": {"max_attempts": 2, "backoff_seconds": 10},
+        "config": {
+          "connector": "job-script-query-placeholder",
+          "operation": "query_submission_script",
+          "timeout_seconds": 10
+        }
+      },
+      {
+        "id": "resolve_email",
+        "type": "resolve_user_email",
+        "name": "获取用户邮箱",
+        "position": {"x": 800, "y": 180},
+        "config": {
+          "source": "connector",
+          "username": "{{ load_job.user }}",
+          "connector": "ustc-test-email-lookup"
+        }
+      },
+      {
+        "id": "render_message",
+        "type": "render_template",
+        "name": "生成提醒内容",
+        "position": {"x": 1040, "y": 180},
+        "config": {
+          "subject_template": "【作业资源使用提醒】{{ load_job.job.job_name }}：{{ load_job.notice_title }}",
+          "content_template": "您好，\n\n{{ load_job.notice_summary }}\n\n通知原因：\n{{ load_job.notice_reason }}\n\n资源使用情况：\n{{ load_job.resource_usage }}\n\n作业信息：\n- 集群：{{ load_job.cluster.name }}\n- 分区：{{ load_job.job.partition }}\n- 作业名称：{{ load_job.job.job_name }}\n- 作业编号：{{ load_job.job.job_id }}\n\n请您留意该作业后续的运行情况。\n\n本邮件仅作为资源使用情况提醒，不会自动停止或调整您的作业。"
+        }
+      },
+      {
+        "id": "send_email",
+        "type": "send_notification",
+        "name": "发送邮件",
+        "position": {"x": 1280, "y": 180},
+        "retry": {"max_attempts": 3, "backoff_seconds": 30},
+        "config": {
+          "channel_key": "ops-email",
+          "recipient": "{{ resolve_email.email }}",
+          "subject": "{{ render_message.subject }}",
+          "content": "{{ render_message.content }}",
+          "delivery_policy": "once_per_key",
+          "deduplication_key": "{{ load_job.cluster.code }}:{{ load_job.job.job_id }}"
+        }
+      },
+      {
+        "id": "done",
+        "type": "end",
+        "name": "完成",
+        "position": {"x": 1520, "y": 180},
+        "config": {"status": "succeeded"}
+      },
+      {
+        "id": "ignored",
+        "type": "end",
+        "name": "信息不完整时忽略",
+        "position": {"x": 800, "y": 380},
+        "config": {"status": "skipped"}
+      }
+    ],
+    "edges": [
+      {"id": "e1", "from": "trigger", "to": "load_job", "route": "success"},
+      {"id": "e2", "from": "load_job", "to": "query_script", "route": "success"},
+      {"id": "e3", "from": "load_job", "to": "ignored", "route": "not_found"},
+      {"id": "e4", "from": "query_script", "to": "resolve_email", "route": "success"},
+      {"id": "e5", "from": "query_script", "to": "ignored", "route": "failure"},
+      {"id": "e6", "from": "resolve_email", "to": "render_message", "route": "success"},
+      {"id": "e7", "from": "resolve_email", "to": "ignored", "route": "not_found"},
+      {"id": "e8", "from": "render_message", "to": "send_email", "route": "success"},
+      {"id": "e9", "from": "send_email", "to": "done", "route": "success"}
+    ]
+  }
+}
