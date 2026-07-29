@@ -40,8 +40,8 @@
         "name": "生成提醒内容",
         "position": {"x": 800, "y": 180},
         "config": {
-          "subject_template": "作业 {{ load_job.job.job_id }} 资源使用提醒",
-          "content_template": "您好，您的作业 {{ load_job.job.job_name }}（{{ load_job.job.job_id }}）当前状态为 {{ load_job.job.health }}。\n\n原因：{{ load_job.job.health_message }}\n集群：{{ load_job.cluster.name }}\n分区：{{ load_job.job.partition }}\n\n请及时检查作业资源使用情况。"
+          "subject_template": "【作业资源使用提醒】{{ load_job.job.job_name }}：{{ load_job.notice_title }}",
+          "content_template": "您好，\n\n{{ load_job.notice_summary }}\n\n作业信息：\n- 集群：{{ load_job.cluster.name }}\n- 分区：{{ load_job.job.partition }}\n- 作业名称：{{ load_job.job.job_name }}\n- 作业编号：{{ load_job.job.job_id }}\n\n请您留意该作业后续的运行情况。\n\n运维管理平台"
         }
       },
       {
@@ -54,7 +54,9 @@
           "channel_key": "ops-email",
           "recipient": "{{ resolve_email.email }}",
           "subject": "{{ render_message.subject }}",
-          "content": "{{ render_message.content }}"
+          "content": "{{ render_message.content }}",
+          "delivery_policy": "once_per_key",
+          "deduplication_key": "{{ load_job.cluster.code }}:{{ load_job.job.job_id }}"
         }
       },
       {

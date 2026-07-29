@@ -360,9 +360,13 @@ func (executor *Executor) handleNode(run *models.AutomationWorkflowRun, node Nod
 		if err != nil {
 			return nodeResult{}, err
 		}
+		idempotencyKey, err := notificationIdempotencyKey(run, node)
+		if err != nil {
+			return nodeResult{}, err
+		}
 		output, err := executor.integration.SendNotification(context.Background(), NotificationRequest{
 			ChannelKey: configStringValue(node.Config, "channel_key"), Recipient: recipient,
-			Subject: subject, Content: content, IdempotencyKey: fmt.Sprintf("automation:%d:%s", run.ID, node.ID),
+			Subject: subject, Content: content, IdempotencyKey: idempotencyKey,
 		})
 		return nodeResult{Route: "success", Output: output}, err
 	case "end":
@@ -405,7 +409,39 @@ func (executor *Executor) loadJobContext(run *models.AutomationWorkflowRun, node
 	if err := json.Unmarshal(encoded, &jobData); err != nil {
 		return nodeResult{}, err
 	}
-	return nodeResult{Route: "success", Output: models.JSONB{"job": jobData, "user": job.User, "cluster": jobData["cluster"]}}, nil
+	noticeTitle, noticeSummary := jobResourceNotice(job.Health)
+	return nodeResult{Route: "success", Output: models.JSONB{
+		"job": jobData, "user": job.User, "cluster": jobData["cluster"],
+		"notice_title": noticeTitle, "notice_summary": noticeSummary,
+	}}, nil
+}
+
+func notificationIdempotencyKey(run *models.AutomationWorkflowRun, node Node) (string, error) {
+	if configStringValue(node.Config, "delivery_policy") != "once_per_key" {
+		return fmt.Sprintf("automation:%d:%s", run.ID, node.ID), nil
+	}
+	key, err := renderTemplateString(configStringValue(node.Config, "deduplication_key"), run.Context)
+	if err != nil {
+		return "", err
+	}
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return "", fmt.Errorf("deduplication_key must resolve to a non-empty value")
+	}
+	return fmt.Sprintf("automation:%d:%s:%s", run.WorkflowID, node.ID, key), nil
+}
+
+func jobResourceNotice(health string) (string, string) {
+	switch strings.ToLower(strings.TrimSpace(health)) {
+	case "idle":
+		return "计算资源持续低利用", "系统发现该作业最近一段监测时间内有较长时间未充分使用已申请的计算资源。"
+	case "gpu_low":
+		return "GPU 资源利用偏低", "系统发现该作业最近一段监测时间内 GPU 资源利用偏低。"
+	case "overloaded", "overrun":
+		return "计算资源使用偏高", "系统发现该作业最近一段监测时间内的资源使用量高于申请范围。"
+	default:
+		return "作业资源使用需要关注", "系统发现该作业最近一段监测时间内的资源使用情况需要关注。"
+	}
 }
 
 func (executor *Executor) resolveUserEmail(run *models.AutomationWorkflowRun, node Node) (nodeResult, error) {

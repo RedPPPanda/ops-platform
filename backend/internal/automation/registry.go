@@ -83,7 +83,7 @@ func BuiltinRegistry() *Registry {
 		}, Routes: []string{"success", "failure"}, Trigger: true, Config: []ConfigField{
 			{Key: "conditions", Title: "触发条件", Type: "multi_select", Required: true, Options: []string{"idle", "overrun", "unhealthy"}},
 		}},
-		{Type: "load_job_context", Title: "加载作业上下文", Category: "data", Description: "加载作业、用户和集群信息。", Inputs: []string{"job_id", "cluster_id"}, Outputs: []string{"job", "user", "cluster"}, OutputSchema: []OutputField{
+		{Type: "load_job_context", Title: "加载作业上下文", Category: "data", Description: "加载作业、用户和集群信息。", Inputs: []string{"job_id", "cluster_id"}, Outputs: []string{"job", "user", "cluster", "notice_title", "notice_summary"}, OutputSchema: []OutputField{
 			{Path: "job.job_id", Label: "作业 ID", Type: "string", Example: "192849"},
 			{Path: "job.job_name", Label: "作业名称", Type: "string", Example: "vasp-chain"},
 			{Path: "job.state", Label: "作业状态", Type: "string", Example: "RUNNING"},
@@ -94,6 +94,8 @@ func BuiltinRegistry() *Registry {
 			{Path: "user", Label: "所属用户", Type: "string", Example: "ops"},
 			{Path: "cluster.name", Label: "集群名称", Type: "string", Example: "瀚海25"},
 			{Path: "cluster.code", Label: "集群标识", Type: "string", Example: "hanhai25"},
+			{Path: "notice_title", Label: "用户通知标题", Type: "string", Example: "计算资源持续低利用"},
+			{Path: "notice_summary", Label: "用户通知说明", Type: "string", Example: "该作业近期有较长时间未充分使用已申请的计算资源"},
 		}, Routes: []string{"success", "not_found", "failure"}, Config: []ConfigField{
 			{Key: "job_id", Title: "作业 ID", Type: "expression", Required: true},
 			{Key: "cluster_id", Title: "集群 ID", Type: "expression", Required: true},
@@ -130,6 +132,8 @@ func BuiltinRegistry() *Registry {
 			{Key: "recipient", Title: "接收人", Type: "expression", Required: true},
 			{Key: "subject", Title: "通知标题", Type: "expression", Required: true},
 			{Key: "content", Title: "通知正文", Type: "expression", Required: true},
+			{Key: "delivery_policy", Title: "重复发送策略", Type: "select", Required: true, Default: "each_run", Options: []string{"each_run", "once_per_key"}},
+			{Key: "deduplication_key", Title: "一次性通知标识", Type: "expression"},
 		}},
 		{Type: "delay", Title: "等待", Category: "control", Description: "持久化等待指定时长，不占用请求或 goroutine。", Routes: []string{"success", "failure"}, Waitable: true, Config: []ConfigField{
 			{Key: "seconds", Title: "等待秒数", Type: "number", Required: true},
