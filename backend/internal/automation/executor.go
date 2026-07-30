@@ -437,6 +437,7 @@ func (executor *Executor) loadJobContext(run *models.AutomationWorkflowRun, node
 	if err := json.Unmarshal(encoded, &jobData); err != nil {
 		return nodeResult{}, err
 	}
+	jobData["workdir"] = jobWorkdir(job)
 	noticeHealth := job.Health
 	if ruleKey, ok := contextValue(run.Context, "trigger.alert_rule_key"); ok {
 		switch strings.TrimSpace(fmt.Sprint(ruleKey)) {
@@ -511,6 +512,17 @@ func formatJobResourceUsage(job models.JobCurrent, window jobResourceUsageWindow
 	return strings.Join(lines, "\n")
 }
 
+func jobWorkdir(job models.JobCurrent) string {
+	for _, source := range []models.JSONB{job.Values, job.Labels} {
+		for _, key := range []string{"job.workdir", "workdir", "WorkDir"} {
+			if value := strings.TrimSpace(fmt.Sprint(source[key])); value != "" && value != "<nil>" {
+				return value
+			}
+		}
+	}
+	return "暂无数据"
+}
+
 func notificationIdempotencyKey(run *models.AutomationWorkflowRun, node Node) (string, error) {
 	if configStringValue(node.Config, "delivery_policy") != "once_per_key" {
 		return fmt.Sprintf("automation:%d:%s", run.ID, node.ID), nil
@@ -534,11 +546,11 @@ func jobResourceNotice(job models.JobCurrent) (string, string, string) {
 			resource = "CPU 和 GPU"
 		}
 		return "计算资源持续低利用",
-			"系统发现您的作业存在持续的计算资源低利用情况，因此发送本次提醒。",
+			fmt.Sprintf("超算中心监控系统发现您的作业存在持续的计算资源低利用情况。过去 6 小时内，该作业有较长时间的 %s 利用率偏低，未充分使用已申请的计算资源，因此发送本次提醒。", resource),
 			fmt.Sprintf("过去 6 小时内，该作业有较长时间的 %s 利用率偏低，未充分使用已申请的计算资源。", resource)
 	case "gpu_low":
 		return "GPU 资源利用偏低",
-			"系统发现您的作业存在持续的 GPU 资源低利用情况，因此发送本次提醒。",
+			"超算中心监控系统发现您的作业存在持续的 GPU 资源低利用情况。过去 6 小时内，该作业有较长时间的 GPU 利用率偏低，因此发送本次提醒。",
 			"过去 6 小时内，该作业有较长时间的 GPU 利用率偏低，但 CPU 仍有使用。"
 	case "overloaded", "overrun":
 		reason := "系统已连续 30 分钟监测到该作业的 CPU 使用量高于申请量。"
@@ -546,11 +558,11 @@ func jobResourceNotice(job models.JobCurrent) (string, string, string) {
 			reason = fmt.Sprintf("系统已连续 30 分钟监测到该作业的 CPU 使用量高于申请量；当前使用约 %.1f 个 CPU 核心，申请量为 %.1f 个 CPU 核心。", job.CPU, *job.AllocatedCPU)
 		}
 		return "CPU 资源使用超出申请量",
-			"系统发现您的作业存在 CPU 资源超额使用情况，因此发送本次提醒。",
+			"超算中心监控系统发现您的作业存在持续的 CPU 资源超额使用情况。该作业的 CPU 使用量已连续 30 分钟高于申请量，因此发送本次提醒。",
 			reason
 	default:
 		return "作业资源使用需要关注",
-			"系统发现您的作业资源使用情况需要关注，因此发送本次提醒。",
+			"超算中心监控系统发现您的作业资源使用状态持续异常，因此发送本次提醒。",
 			"系统监测到该作业的资源使用状态出现异常变化。"
 	}
 }

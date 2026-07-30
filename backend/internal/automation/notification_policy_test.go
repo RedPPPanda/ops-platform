@@ -25,8 +25,21 @@ func TestNotificationIdempotencyKeyOncePerJob(t *testing.T) {
 
 func TestJobResourceNoticeDoesNotExposeInternalStatus(t *testing.T) {
 	title, summary, reason := jobResourceNotice(models.JobCurrent{Health: "idle"})
-	if title != "计算资源持续低利用" || summary == "" || !strings.Contains(reason, "过去 6 小时") {
+	if title != "计算资源持续低利用" || !strings.Contains(summary, "超算中心监控系统") || !strings.Contains(summary, "过去 6 小时") || !strings.Contains(reason, "过去 6 小时") {
 		t.Fatalf("unexpected notice: %q %q %q", title, summary, reason)
+	}
+}
+
+func TestJobWorkdirUsesConfiguredVariableCandidates(t *testing.T) {
+	job := models.JobCurrent{Values: models.JSONB{"job.workdir": "/home/user/project"}}
+	if got := jobWorkdir(job); got != "/home/user/project" {
+		t.Fatalf("jobWorkdir() = %q", got)
+	}
+}
+
+func TestJobWorkdirHasReadableFallback(t *testing.T) {
+	if got := jobWorkdir(models.JobCurrent{}); got != "暂无数据" {
+		t.Fatalf("jobWorkdir() = %q", got)
 	}
 }
 

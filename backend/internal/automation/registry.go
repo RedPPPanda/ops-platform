@@ -90,6 +90,7 @@ func BuiltinRegistry() *Registry {
 			{Path: "job.health", Label: "健康状态", Type: "string", Example: "idle"},
 			{Path: "job.health_message", Label: "健康说明", Type: "string", Example: "最近 60 分钟持续低利用率"},
 			{Path: "job.partition", Label: "分区", Type: "string", Example: "compute"},
+			{Path: "job.workdir", Label: "工作路径", Type: "string", Example: "/home/user/project", Optional: true},
 			{Path: "job.elapsed_seconds", Label: "运行秒数", Type: "number", Example: 66900, Optional: true},
 			{Path: "user", Label: "所属用户", Type: "string", Example: "ops"},
 			{Path: "cluster.name", Label: "集群名称", Type: "string", Example: "瀚海25"},
