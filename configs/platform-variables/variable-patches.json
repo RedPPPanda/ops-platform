@@ -912,8 +912,12 @@
         "actions": [
           {
             "variable_key": "job.aggregation.detail_info",
-            "op": "set_from_label_if_empty",
-            "label": "command",
+            "op": "set_from_label_candidates_if_empty",
+            "labels": [
+              "second_cmdline",
+              "first_cmdline",
+              "script_path"
+            ],
             "target": "command",
             "target_variable": "job.command"
           }
@@ -940,7 +944,7 @@
     "priority": 80,
     "scope_type": "job",
     "value_type": "string",
-    "description": "Slurm 作业提交或执行命令，来自 cluster_ext_slurm_job_detail_info 的 command 标签。",
+    "description": "Slurm 作业执行命令，优先来自 node_ext_slurm_job_local_info 的 second_cmdline，缺失时回退 first_cmdline 或 script_path。",
     "source_type": "variable",
     "refresh_seconds": 60,
     "retention_seconds": 604800,
@@ -981,8 +985,11 @@
         "actions": [
           {
             "variable_key": "job.aggregation.detail_info",
-            "op": "set_from_label_if_empty",
-            "label": "workdir",
+            "op": "set_from_label_candidates_if_empty",
+            "labels": [
+              "working_dir",
+              "submit_dir"
+            ],
             "target": "workdir",
             "target_variable": "job.workdir"
           }
@@ -1009,7 +1016,7 @@
     "priority": 81,
     "scope_type": "job",
     "value_type": "string",
-    "description": "Slurm 作业工作目录，来自 cluster_ext_slurm_job_detail_info 的 workdir 标签。",
+    "description": "Slurm 作业工作目录，优先来自 node_ext_slurm_job_local_info 的 working_dir，缺失时回退 submit_dir。",
     "source_type": "variable",
     "refresh_seconds": 60,
     "retention_seconds": 604800,
@@ -1069,7 +1076,7 @@
     "priority": 82,
     "scope_type": "job",
     "value_type": "string",
-    "description": "Slurm 作业标准输出文件路径，来自 cluster_ext_slurm_job_detail_info 的 stdout 标签。",
+    "description": "Slurm 作业标准输出文件路径；当前统一节点侧执行信息指标未提供该字段，保留用于兼容其他来源。",
     "source_type": "variable",
     "refresh_seconds": 60,
     "retention_seconds": 604800,
@@ -1129,7 +1136,7 @@
     "priority": 83,
     "scope_type": "job",
     "value_type": "string",
-    "description": "Slurm 作业标准错误文件路径，来自 cluster_ext_slurm_job_detail_info 的 stderr 标签。",
+    "description": "Slurm 作业标准错误文件路径；当前统一节点侧执行信息指标未提供该字段，保留用于兼容其他来源。",
     "source_type": "variable",
     "refresh_seconds": 60,
     "retention_seconds": 604800,
@@ -6202,7 +6209,7 @@
     "name": "作业执行信息",
     "config": {
       "kind": "detail_info",
-      "query": "max by (job_id,job_name,user,account,state,partition,command,workdir,stdout,stderr) (cluster_ext_slurm_job_detail_info{$unified_selector})",
+      "query": "max by (job_id,job_name,user,partition,first_cmdline,second_cmdline,working_dir,submit_dir,script_path) (node_ext_slurm_job_local_info{$unified_selector})",
       "display_order": 141,
       "preview_field": "workdir",
       "display_enabled": true,
@@ -6237,7 +6244,7 @@
     "priority": 141,
     "scope_type": "job",
     "value_type": "query",
-    "description": "Slurm 作业执行信息，补充 command、workdir、stdout、stderr、account 等标签。",
+    "description": "节点侧 Slurm 作业执行信息，统一为瀚海22和瀚海25补充执行命令与工作目录。",
     "source_type": "variable",
     "refresh_seconds": 60,
     "retention_seconds": 604800,
@@ -9470,16 +9477,23 @@
           "target_variable": "job.state"
         },
         {
-          "op": "set_from_label_if_empty",
-          "label": "command",
+          "op": "set_from_label_candidates_if_empty",
           "target": "command",
-          "target_variable": "job.command"
+          "target_variable": "job.command",
+          "labels": [
+            "second_cmdline",
+            "first_cmdline",
+            "script_path"
+          ]
         },
         {
-          "op": "set_from_label_if_empty",
-          "label": "workdir",
+          "op": "set_from_label_candidates_if_empty",
           "target": "workdir",
-          "target_variable": "job.workdir"
+          "target_variable": "job.workdir",
+          "labels": [
+            "working_dir",
+            "submit_dir"
+          ]
         },
         {
           "op": "set_from_label_if_empty",
@@ -9502,7 +9516,7 @@
         },
         {
           "op": "add_source",
-          "value": "cluster_ext_slurm_job_detail",
+          "value": "node_ext_slurm_job_local_info",
           "target_variable": "job.sources"
         }
       ],

@@ -2172,16 +2172,23 @@
               ]
             },
             {
-              "op": "set_from_label_if_empty",
-              "label": "command",
+              "op": "set_from_label_candidates_if_empty",
               "target": "command",
-              "target_variable": "job.command"
+              "target_variable": "job.command",
+              "labels": [
+                "second_cmdline",
+                "first_cmdline",
+                "script_path"
+              ]
             },
             {
-              "op": "set_from_label_if_empty",
-              "label": "workdir",
+              "op": "set_from_label_candidates_if_empty",
               "target": "workdir",
-              "target_variable": "job.workdir"
+              "target_variable": "job.workdir",
+              "labels": [
+                "working_dir",
+                "submit_dir"
+              ]
             },
             {
               "op": "set_from_label_if_empty",
@@ -2204,7 +2211,7 @@
             },
             {
               "op": "add_source",
-              "value": "cluster_ext_slurm_job_detail",
+              "value": "node_ext_slurm_job_local_info",
               "target_variable": "job.sources"
             }
           ]
