@@ -104,7 +104,7 @@ func BuiltinRegistry() *Registry {
 			{Key: "job_id", Title: "作业 ID", Type: "expression", Required: true},
 			{Key: "cluster_id", Title: "集群 ID", Type: "expression", Required: true},
 		}},
-		{Type: "render_resource_chart", Title: "生成资源曲线", Category: "transform", Description: "按告警判断窗口生成可内嵌邮件的 PNG 资源曲线。", Inputs: []string{"job_id", "cluster_id", "alert_rule_key"}, Outputs: []string{"data_base64", "content_id", "filename", "window_label", "sample_count"}, OutputSchema: []OutputField{
+		{Type: "render_resource_chart", Title: "生成资源曲线", Category: "transform", Description: "按告警判断窗口生成可内嵌邮件的 PNG 资源曲线。", Inputs: []string{"job_id", "cluster_id", "alert_rule_key", "observed_at"}, Outputs: []string{"data_base64", "content_id", "filename", "window_label", "sample_count"}, OutputSchema: []OutputField{
 			{Path: "content_id", Label: "图片内容 ID", Type: "string", Example: "job-resource-chart"},
 			{Path: "window_label", Label: "统计窗口", Type: "string", Example: "最近 6 小时"},
 			{Path: "sample_count", Label: "采样点数", Type: "number", Example: 60},
@@ -112,6 +112,7 @@ func BuiltinRegistry() *Registry {
 			{Key: "job_id", Title: "作业 ID", Type: "expression", Required: true},
 			{Key: "cluster_id", Title: "集群 ID", Type: "expression", Required: true},
 			{Key: "alert_rule_key", Title: "告警规则", Type: "expression", Required: true},
+			{Key: "observed_at", Title: "告警发生时间", Type: "expression", Required: false, Description: "以告警发生时间为曲线窗口终点；留空时使用当前时间。"},
 		}},
 		{Type: "resolve_user_email", Title: "获取用户邮箱", Category: "integration", Description: "从本地映射或受控 Connector 获取邮箱。", Inputs: []string{"username"}, Outputs: []string{"username", "email", "source"}, OutputSchema: []OutputField{
 			{Path: "username", Label: "用户名", Type: "string", Example: "ops"},

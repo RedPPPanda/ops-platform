@@ -28,7 +28,7 @@
         "type": "render_resource_chart",
         "name": "生成资源曲线",
         "position": {"x": 500, "y": 180},
-        "config": {"job_id": "{{ load_job.job.job_id }}", "cluster_id": "{{ trigger.cluster_id }}", "alert_rule_key": "{{ trigger.alert_rule_key }}"}
+        "config": {"job_id": "{{ load_job.job.job_id }}", "cluster_id": "{{ trigger.cluster_id }}", "alert_rule_key": "{{ trigger.alert_rule_key }}", "observed_at": "{{ trigger.observed_at }}"}
       },
       {
         "id": "query_script",

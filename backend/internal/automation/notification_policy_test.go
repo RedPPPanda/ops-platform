@@ -61,6 +61,18 @@ func TestFormatJobResourceUsageIncludesRequestedAndSixHourAverage(t *testing.T) 
 	}
 }
 
+func TestFormatJobResourceUsageIncludesOverrunWindowAndPeak(t *testing.T) {
+	allocatedCPU, averageCPU, peakCPU := 8.0, 10.2, 11.5
+	got := formatJobResourceUsageWindow(models.JobCurrent{AllocatedCPU: &allocatedCPU}, jobResourceUsageWindow{
+		Samples: 5, AverageCPU: &averageCPU, PeakCPU: &peakCPU,
+	}, "告警前连续 30 分钟", true)
+	for _, expected := range []string{"申请 CPU：8.0 个核心", "平均 CPU 使用：10.2 个核心", "峰值 CPU 使用：11.5 个核心"} {
+		if !strings.Contains(got, expected) {
+			t.Fatalf("expected %q in %q", expected, got)
+		}
+	}
+}
+
 func TestFormatJobResourceUsageIncludesGPUAverage(t *testing.T) {
 	allocatedGPU, averageGPU, averageProcesses := 2.0, 17.5, 1.5
 	got := formatJobResourceUsage(models.JobCurrent{AllocatedGPU: &allocatedGPU}, jobResourceUsageWindow{Samples: 120, AverageGPUPercentage: &averageGPU, AverageGPUProcesses: &averageProcesses})

@@ -35,4 +35,7 @@ func TestTruncateTextRetainsExistingByteLimit(t *testing.T) {
 	if got := TruncateText("abcdef", 4); got != "abcd" {
 		t.Fatalf("truncated text = %q", got)
 	}
+	if got := TruncateText("超算中心", 5); got != "超" {
+		t.Fatalf("truncation split a UTF-8 character: %q", got)
+	}
 }

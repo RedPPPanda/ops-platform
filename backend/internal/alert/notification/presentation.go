@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 func PayloadSubject(explicitSubject string, payload string, limit int) string {
@@ -112,11 +113,14 @@ func MaskWebhookURL(value string) string {
 	return value[:idx+1] + token[:4] + "***" + token[len(token)-4:]
 }
 
-// TruncateText intentionally retains the existing byte-limit behavior used by
-// database columns and delivery response previews.
+// TruncateText keeps values within the database byte limit without splitting
+// a UTF-8 character at the boundary.
 func TruncateText(value string, limit int) string {
 	if limit <= 0 || len(value) <= limit {
 		return value
+	}
+	for limit > 0 && !utf8.ValidString(value[:limit]) {
+		limit--
 	}
 	return value[:limit]
 }

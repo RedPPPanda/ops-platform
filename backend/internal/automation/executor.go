@@ -464,7 +464,15 @@ func (executor *Executor) loadJobContext(run *models.AutomationWorkflowRun, node
 	noticeJob := job
 	noticeJob.Health = noticeHealth
 	noticeTitle, noticeSummary, noticeReason := jobResourceNotice(noticeJob)
-	resourceUsage, err := executor.jobResourceUsageSummary(job)
+	windowEnd := executor.now()
+	if observedAt, ok := contextValue(run.Context, "trigger.observed_at"); ok {
+		parsed, parseErr := time.Parse(time.RFC3339, strings.TrimSpace(fmt.Sprint(observedAt)))
+		if parseErr != nil {
+			return nodeResult{}, fmt.Errorf("trigger observed_at must be RFC3339: %w", parseErr)
+		}
+		windowEnd = parsed
+	}
+	resourceUsage, err := executor.jobResourceUsageSummary(job, noticeHealth, windowEnd)
 	if err != nil {
 		return nodeResult{}, err
 	}
@@ -478,50 +486,65 @@ func (executor *Executor) loadJobContext(run *models.AutomationWorkflowRun, node
 type jobResourceUsageWindow struct {
 	Samples              int
 	AverageCPU           *float64
+	PeakCPU              *float64
 	AverageGPUPercentage *float64
 	AverageGPUProcesses  *float64
 }
 
-func (executor *Executor) jobResourceUsageSummary(job models.JobCurrent) (string, error) {
+func (executor *Executor) jobResourceUsageSummary(job models.JobCurrent, health string, windowEnd time.Time) (string, error) {
 	window := jobResourceUsageWindow{}
+	duration := 6 * time.Hour
+	windowLabel := "过去 6 小时"
+	if health == "overloaded" || health == "overrun" {
+		duration = 30 * time.Minute
+		windowLabel = "告警前连续 30 分钟"
+	}
 	err := executor.repository.db.Table("job_history_samples").
 		Select(`COUNT(id) AS samples,
 			AVG(cpu) AS average_cpu,
+			MAX(cpu) AS peak_cpu,
 			AVG(gpu_usage_percent) FILTER (WHERE gpu_usage_percent IS NOT NULL) AS average_gpu_percentage,
 			AVG(gpu_processes) AS average_gpu_processes`).
-		Where("cluster_id = ? AND job_id = ? AND upper(state) IN ? AND observed_at >= ?",
-			job.ClusterID, job.JobID, []string{"RUNNING", "COMPLETING"}, executor.now().Add(-6*time.Hour)).
+		Where("cluster_id = ? AND job_id = ? AND upper(state) IN ? AND observed_at > ? AND observed_at <= ?",
+			job.ClusterID, job.JobID, []string{"RUNNING", "COMPLETING"}, windowEnd.Add(-duration), windowEnd).
 		Scan(&window).Error
 	if err != nil {
 		return "", err
 	}
-	return formatJobResourceUsage(job, window), nil
+	return formatJobResourceUsageWindow(job, window, windowLabel, duration == 30*time.Minute), nil
 }
 
 func formatJobResourceUsage(job models.JobCurrent, window jobResourceUsageWindow) string {
+	return formatJobResourceUsageWindow(job, window, "过去 6 小时", false)
+}
+
+func formatJobResourceUsageWindow(job models.JobCurrent, window jobResourceUsageWindow, windowLabel string, includePeak bool) string {
 	if window.Samples == 0 {
-		return "过去 6 小时暂无完整的资源使用数据。"
+		return windowLabel + "暂无完整的资源使用数据。"
 	}
 	lines := []string{}
 	if job.AllocatedCPU != nil && *job.AllocatedCPU > 0 && window.AverageCPU != nil {
 		lines = append(lines,
 			fmt.Sprintf("- 申请 CPU：%.1f 个核心", *job.AllocatedCPU),
-			fmt.Sprintf("- 过去 6 小时平均 CPU 使用：%.1f 个核心（约为申请量的 %.1f%%）", *window.AverageCPU, *window.AverageCPU / *job.AllocatedCPU * 100),
+			fmt.Sprintf("- %s平均 CPU 使用：%.1f 个核心（约为申请量的 %.1f%%）", windowLabel, *window.AverageCPU, *window.AverageCPU / *job.AllocatedCPU * 100),
 		)
+		if includePeak && window.PeakCPU != nil {
+			lines = append(lines, fmt.Sprintf("- %s峰值 CPU 使用：%.1f 个核心（约为申请量的 %.1f%%）", windowLabel, *window.PeakCPU, *window.PeakCPU / *job.AllocatedCPU * 100))
+		}
 	}
 	if job.AllocatedGPU != nil && *job.AllocatedGPU > 0 {
 		lines = append(lines, fmt.Sprintf("- 申请 GPU：%.0f 张", *job.AllocatedGPU))
 		if window.AverageGPUPercentage != nil {
-			lines = append(lines, fmt.Sprintf("- 过去 6 小时平均 GPU 利用率：%.1f%%", *window.AverageGPUPercentage))
+			lines = append(lines, fmt.Sprintf("- %s平均 GPU 利用率：%.1f%%", windowLabel, *window.AverageGPUPercentage))
 		} else {
-			lines = append(lines, "- 过去 6 小时平均 GPU 利用率：暂无有效采样数据")
+			lines = append(lines, fmt.Sprintf("- %s平均 GPU 利用率：暂无有效采样数据", windowLabel))
 		}
 		if window.AverageGPUProcesses != nil {
-			lines = append(lines, fmt.Sprintf("- 过去 6 小时平均 GPU 计算进程数：%.1f", *window.AverageGPUProcesses))
+			lines = append(lines, fmt.Sprintf("- %s平均 GPU 计算进程数：%.1f", windowLabel, *window.AverageGPUProcesses))
 		}
 	}
 	if len(lines) == 0 {
-		return "过去 6 小时的资源使用数据已记录，请结合任务实际运行情况关注。"
+		return windowLabel + "的资源使用数据已记录，请结合任务实际运行情况关注。"
 	}
 	return strings.Join(lines, "\n")
 }

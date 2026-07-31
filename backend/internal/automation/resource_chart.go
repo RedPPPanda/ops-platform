@@ -45,8 +45,20 @@ func (executor *Executor) renderResourceChart(run *models.AutomationWorkflowRun,
 		window = 30 * time.Minute
 		windowLabel = "连续 30 分钟"
 	}
+	windowEnd := executor.now()
+	if expression := configStringValue(node.Config, "observed_at"); expression != "" {
+		observedAt, renderErr := renderValue(expression, run.Context)
+		if renderErr != nil {
+			return nodeResult{}, renderErr
+		}
+		parsed, parseErr := time.Parse(time.RFC3339, observedAt)
+		if parseErr != nil {
+			return nodeResult{}, fmt.Errorf("observed_at must resolve to RFC3339 time: %w", parseErr)
+		}
+		windowEnd = parsed
+	}
 	var samples []models.JobHistorySample
-	err = executor.repository.db.Where("cluster_id = ? AND job_id = ? AND observed_at >= ?", clusterID, jobID, executor.now().Add(-window)).Order("observed_at ASC").Find(&samples).Error
+	err = executor.repository.db.Where("cluster_id = ? AND job_id = ? AND observed_at > ? AND observed_at <= ?", clusterID, jobID, windowEnd.Add(-window), windowEnd).Order("observed_at ASC").Find(&samples).Error
 	if err != nil {
 		return nodeResult{}, err
 	}
