@@ -86,7 +86,7 @@ func TestFormatJobResourceUsageIncludesGPUAverage(t *testing.T) {
 func TestFormatJobResourceUsageExplainsMissingGPUUtilization(t *testing.T) {
 	allocatedGPU, averageProcesses := 1.0, 0.0
 	got := formatJobResourceUsage(models.JobCurrent{AllocatedGPU: &allocatedGPU}, jobResourceUsageWindow{Samples: 120, AverageGPUProcesses: &averageProcesses})
-	for _, expected := range []string{"平均 GPU 利用率：暂无有效采样数据", "平均 GPU 计算进程数：0.0"} {
+	for _, expected := range []string{"未检测到 GPU 计算进程", "平均 GPU 计算进程数：0.0"} {
 		if !strings.Contains(got, expected) {
 			t.Fatalf("expected %q in %q", expected, got)
 		}

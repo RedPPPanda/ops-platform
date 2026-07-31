@@ -536,8 +536,10 @@ func formatJobResourceUsageWindow(job models.JobCurrent, window jobResourceUsage
 		lines = append(lines, fmt.Sprintf("- 申请 GPU：%.0f 张", *job.AllocatedGPU))
 		if window.AverageGPUPercentage != nil {
 			lines = append(lines, fmt.Sprintf("- %s平均 GPU 利用率：%.1f%%", windowLabel, *window.AverageGPUPercentage))
+		} else if window.AverageGPUProcesses != nil && *window.AverageGPUProcesses <= 0 {
+			lines = append(lines, fmt.Sprintf("- %s未检测到 GPU 计算进程", windowLabel))
 		} else {
-			lines = append(lines, fmt.Sprintf("- %s平均 GPU 利用率：暂无有效采样数据", windowLabel))
+			lines = append(lines, fmt.Sprintf("- %s暂无法关联作业级 GPU 利用率", windowLabel))
 		}
 		if window.AverageGPUProcesses != nil {
 			lines = append(lines, fmt.Sprintf("- %s平均 GPU 计算进程数：%.1f", windowLabel, *window.AverageGPUProcesses))

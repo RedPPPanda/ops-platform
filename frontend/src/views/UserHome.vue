@@ -198,8 +198,9 @@
         </div>
         <div class="detail-grid">
           <div><span>CPU</span><strong>{{ numberText((selectedJob as JobArchiveCurrent).cpu) }} / {{ numberText((selectedJob as JobArchiveCurrent).allocated_cpu) }}</strong></div>
-          <div><span>内存</span><strong>{{ bytesText((selectedJob as JobArchiveCurrent).memory) }} / {{ bytesText((selectedJob as JobArchiveCurrent).allocated_memory) }}</strong></div>
+          <div><span>内存</span><strong>{{ bytesText((selectedJob as JobArchiveCurrent).memory) }} / {{ allocatedMemoryText((selectedJob as JobArchiveCurrent).allocated_memory) }}</strong></div>
           <div><span>GPU</span><strong>{{ numberText((selectedJob as JobArchiveCurrent).allocated_gpu) }}</strong></div>
+          <div><span>GPU 利用率</span><strong>{{ gpuUsageText(selectedJob as JobArchiveCurrent) }}</strong></div>
           <div><span>运行时长</span><strong>{{ durationText((selectedJob as JobArchiveCurrent).elapsed_seconds) }}</strong></div>
           <div><span>提交时间</span><strong>{{ formatTime(selectedJob.submit_time) }}</strong></div>
           <div><span>开始时间</span><strong>{{ formatTime(selectedJob.start_time) }}</strong></div>
@@ -583,7 +584,19 @@ function eventTypeText(value?: string) {
 
 function bytesText(value?: number | null) {
   const numeric = Number(value)
-  return Number.isFinite(numeric) ? formatBytes(numeric) : '-'
+  return value !== null && value !== undefined && Number.isFinite(numeric) ? formatBytes(numeric) : '-'
+}
+
+function allocatedMemoryText(value?: number | null) {
+  const numeric = Number(value)
+  return value !== null && value !== undefined && Number.isFinite(numeric) && numeric > 0 ? formatBytes(numeric) : '无限制'
+}
+
+function gpuUsageText(job: JobArchiveCurrent) {
+  const usage = Number(job.gpu_usage_percent)
+  if (job.gpu_usage_percent !== null && job.gpu_usage_percent !== undefined && Number.isFinite(usage)) return `${usage.toFixed(1)}%`
+  if (Number(job.allocated_gpu || 0) <= 0) return '-'
+  return Number(job.gpu_processes || 0) > 0 ? '暂无法关联作业级利用率' : '未检测到 GPU 进程'
 }
 
 function numberText(value?: number | null) {

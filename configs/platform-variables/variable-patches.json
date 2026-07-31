@@ -6209,7 +6209,7 @@
     "name": "作业执行信息",
     "config": {
       "kind": "detail_info",
-      "query": "max by (job_id,job_name,user,partition,first_cmdline,second_cmdline,working_dir,submit_dir,script_path) (node_ext_slurm_job_local_info{$unified_selector})",
+      "query": "max by (job_id,array_display_id,array_job_id,array_task_id,job_name,user,partition,first_cmdline,second_cmdline,working_dir,submit_dir,script_path) (node_ext_slurm_job_local_info{$unified_selector})",
       "display_order": 141,
       "preview_field": "workdir",
       "display_enabled": true,
@@ -6220,6 +6220,7 @@
         "subject_type": "job",
         "value_from": "labels",
         "labels": [
+          "array_display_id",
           "$job_id_label",
           "job_id",
           "jobid"

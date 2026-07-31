@@ -143,8 +143,23 @@ export function formatJobCell(row: JobMonitoringRecord, column: JobMonitoringCol
   const value = jobColumnRawValue(row, column, showGPUUUID)
   const formatter = jobColumnFormatter(column)
   if (column.key === 'health') return healthText(config, jobStatus(row))
+  if (column.key === 'allocated_memory') return formatMemoryAllocation(value)
+  if (column.key === 'gpu_usage_percent') return gpuUsageDisplay(row)
   if (formatter === 'gpu_identity') return compactList(gpuIdentityValues(row, showGPUUUID))
   return formatConfiguredValue(value, formatter, column.unit)
+}
+
+export function formatMemoryAllocation(value: unknown) {
+  return isFiniteNumber(value as number) && Number(value) > 0 ? formatBytes(Number(value)) : '无限制'
+}
+
+export function gpuUsageDisplay(row: JobMonitoringRecord) {
+  const usage = coalesceRecordValue(row, 'gpu_usage_percent', 'job.gpu_usage_percent')
+  if (isFiniteNumber(usage as number)) return formatPercent(Number(usage))
+  const allocated = Number(coalesceRecordValue(row, 'allocated_gpu', 'job.allocated_gpu') || 0)
+  if (allocated <= 0) return '-'
+  const processes = Number(coalesceRecordValue(row, 'gpu_processes', 'job.gpu_processes') || 0)
+  return processes > 0 ? '暂无法关联作业级利用率' : '未检测到 GPU 进程'
 }
 
 export function formatConfiguredValue(value: unknown, formatter = '', unit = '') {
@@ -315,13 +330,17 @@ export function detailGroupItem(row: JobMonitoringRecord, key: string, label: st
     key,
     label,
     value,
-    display: formatter === 'state'
-      ? stateText(String(value || ''))
-      : formatter === 'health'
-        ? healthText(config, String(value || jobStatus(row) || ''))
-        : formatter === 'list'
-          ? compactList(recordList(row, key))
-          : formatConfiguredValue(value, formatter),
+    display: key === 'allocated_memory'
+      ? formatMemoryAllocation(value)
+      : key === 'gpu_usage_percent'
+        ? gpuUsageDisplay(row)
+        : formatter === 'state'
+          ? stateText(String(value || ''))
+          : formatter === 'health'
+            ? healthText(config, String(value || jobStatus(row) || ''))
+            : formatter === 'list'
+              ? compactList(recordList(row, key))
+              : formatConfiguredValue(value, formatter),
   }
 }
 

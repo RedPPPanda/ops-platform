@@ -2850,6 +2850,7 @@
               "variable_key": "job.query.detail_info",
               "value_from": "labels",
               "label_candidates": [
+                "array_display_id",
                 "$job_id_label",
                 "job_id",
                 "jobid"

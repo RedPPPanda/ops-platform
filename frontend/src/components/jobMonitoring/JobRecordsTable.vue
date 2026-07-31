@@ -148,8 +148,10 @@ import {
   compactList,
   defaultJobMonitoringConfig,
   formatConfiguredValue,
+  formatMemoryAllocation,
   formatTime,
   fullList,
+  gpuUsageDisplay,
   healthTagType,
   healthText,
   jobStateFilterOptions,
@@ -306,7 +308,7 @@ function resourceSummaryRows(row: JobMonitoringRecord) {
 
 function gpuSummary(row: JobMonitoringRecord) {
   const allocated = formatConfiguredValue(recordValue(row, 'allocated_gpu'), 'gpu_optional')
-  const usage = formatConfiguredValue(recordValue(row, 'gpu_usage_percent'), 'percent')
+  const usage = gpuUsageDisplay(row)
   const memory = formatConfiguredValue(recordValue(row, 'gpu_memory'), 'bytes_optional')
   if (allocated === '-' && usage === '-' && memory === '-') return '-'
   const parts = []
@@ -320,7 +322,7 @@ function resourceCurrentRows(row: JobMonitoringRecord) {
   return compactRows([
     { label: 'CPU 使用', value: formatConfiguredValue(recordValue(row, 'cpu'), 'cores') },
     { label: '内存使用', value: formatConfiguredValue(recordValue(row, 'memory'), 'bytes') },
-    { label: 'GPU 利用率', value: formatConfiguredValue(recordValue(row, 'gpu_usage_percent'), 'percent') },
+    { label: 'GPU 利用率', value: gpuUsageDisplay(row) },
     { label: 'GPU 显存', value: formatConfiguredValue(recordValue(row, 'gpu_memory'), 'bytes_optional') },
     { label: '进程数', value: formatConfiguredValue(recordValue(row, 'processes'), 'integer') },
   ])
@@ -329,7 +331,7 @@ function resourceCurrentRows(row: JobMonitoringRecord) {
 function resourceAllocationRows(row: JobMonitoringRecord) {
   return compactRows([
     { label: '申请 CPU', value: formatConfiguredValue(recordValue(row, 'allocated_cpu'), 'cores_optional') },
-    { label: '申请内存', value: formatConfiguredValue(recordValue(row, 'allocated_memory'), 'bytes_optional') },
+    { label: '申请内存', value: formatMemoryAllocation(recordValue(row, 'allocated_memory')) },
     { label: '申请 GPU', value: formatConfiguredValue(recordValue(row, 'allocated_gpu'), 'gpu_optional') },
   ])
 }
