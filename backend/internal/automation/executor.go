@@ -321,6 +321,8 @@ func (executor *Executor) handleNode(run *models.AutomationWorkflowRun, node Nod
 		return executor.resolveUserEmail(run, node)
 	case "load_job_context":
 		return executor.loadJobContext(run, node)
+	case "render_resource_chart":
+		return executor.renderResourceChart(run, node)
 	case "http_request":
 		if executor.integration == nil {
 			return nodeResult{}, fmt.Errorf("HTTP integration is not configured")
@@ -363,11 +365,15 @@ func (executor *Executor) handleNode(run *models.AutomationWorkflowRun, node Nod
 		until := executor.now().Add(time.Duration(seconds) * time.Second)
 		return nodeResult{Route: "success", WaitingUntil: &until}, nil
 	case "render_template":
-		subject, err := renderTemplateString(configStringValue(node.Config, "subject_template"), run.Context)
+		render := renderTemplateString
+		if configBoolValue(node.Config, "escape_html") {
+			render = renderHTMLTemplateString
+		}
+		subject, err := render(configStringValue(node.Config, "subject_template"), run.Context)
 		if err != nil {
 			return nodeResult{}, err
 		}
-		content, err := renderTemplateString(configStringValue(node.Config, "content_template"), run.Context)
+		content, err := render(configStringValue(node.Config, "content_template"), run.Context)
 		if err != nil {
 			return nodeResult{}, err
 		}
@@ -392,10 +398,18 @@ func (executor *Executor) handleNode(run *models.AutomationWorkflowRun, node Nod
 		if err != nil {
 			return nodeResult{}, err
 		}
-		output, err := executor.integration.SendNotification(context.Background(), NotificationRequest{
+		request := NotificationRequest{
 			ChannelKey: configStringValue(node.Config, "channel_key"), Recipient: recipient,
-			Subject: subject, Content: content, IdempotencyKey: idempotencyKey,
-		})
+			Subject: subject, Content: content, IdempotencyKey: idempotencyKey, ContentType: configStringValue(node.Config, "content_type"),
+		}
+		if expression := configStringValue(node.Config, "inline_image_data"); expression != "" {
+			data, renderErr := renderValue(expression, run.Context)
+			if renderErr != nil {
+				return nodeResult{}, renderErr
+			}
+			request.InlineImages = []InlineImage{{ContentID: configStringValue(node.Config, "inline_image_cid"), Filename: configStringValue(node.Config, "inline_image_filename"), MimeType: "image/png", Data: data}}
+		}
+		output, err := executor.integration.SendNotification(context.Background(), request)
 		return nodeResult{Route: "success", Output: output}, err
 	case "end":
 		status := configStringValue(node.Config, "status")

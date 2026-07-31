@@ -111,6 +111,12 @@ func (integration *AutomationIntegration) SendNotification(ctx context.Context, 
 	}
 	channel.Config = cloneNotificationConfig(channel.Config)
 	applyAutomationRecipient(&channel, request.Recipient, request.Subject)
+	if strings.TrimSpace(request.ContentType) != "" {
+		channel.Config["content_type"] = request.ContentType
+	}
+	if len(request.InlineImages) > 0 {
+		channel.Config["inline_images"] = request.InlineImages
+	}
 	payload, err := json.Marshal(models.JSONB{
 		"subject": request.Subject,
 		"text":    request.Content,

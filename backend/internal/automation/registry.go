@@ -65,7 +65,7 @@ func (registry *Registry) List() []NodeType {
 }
 
 var builtinNodeTypeOrder = []string{
-	"manual_trigger", "job_health_trigger", "load_job_context", "resolve_user_email",
+	"manual_trigger", "job_health_trigger", "load_job_context", "render_resource_chart", "resolve_user_email",
 	"http_request", "condition", "render_template", "send_notification", "delay", "end",
 }
 
@@ -75,6 +75,7 @@ func BuiltinRegistry() *Registry {
 		{Type: "job_health_trigger", Title: "作业健康触发", Category: "trigger", Description: "作业超额、持续空闲或健康状态变化时启动。", Outputs: []string{"job_id", "cluster_id", "health"}, OutputSchema: []OutputField{
 			{Path: "job_id", Label: "作业 ID", Type: "string", Example: "192849", Description: "调度系统中的作业编号"},
 			{Path: "cluster_id", Label: "集群 ID", Type: "number", Example: 2},
+			{Path: "alert_rule_key", Label: "告警规则标识", Type: "string", Example: "job-health-idle-window-ratio"},
 			{Path: "from_health", Label: "原健康状态", Type: "string", Example: "normal"},
 			{Path: "to_health", Label: "当前健康状态", Type: "string", Example: "idle"},
 			{Path: "reason", Label: "触发原因", Type: "string", Example: "持续低利用率"},
@@ -103,6 +104,15 @@ func BuiltinRegistry() *Registry {
 			{Key: "job_id", Title: "作业 ID", Type: "expression", Required: true},
 			{Key: "cluster_id", Title: "集群 ID", Type: "expression", Required: true},
 		}},
+		{Type: "render_resource_chart", Title: "生成资源曲线", Category: "transform", Description: "按告警判断窗口生成可内嵌邮件的 PNG 资源曲线。", Inputs: []string{"job_id", "cluster_id", "alert_rule_key"}, Outputs: []string{"data_base64", "content_id", "filename", "window_label", "sample_count"}, OutputSchema: []OutputField{
+			{Path: "content_id", Label: "图片内容 ID", Type: "string", Example: "job-resource-chart"},
+			{Path: "window_label", Label: "统计窗口", Type: "string", Example: "最近 6 小时"},
+			{Path: "sample_count", Label: "采样点数", Type: "number", Example: 60},
+		}, Routes: []string{"success", "failure"}, Config: []ConfigField{
+			{Key: "job_id", Title: "作业 ID", Type: "expression", Required: true},
+			{Key: "cluster_id", Title: "集群 ID", Type: "expression", Required: true},
+			{Key: "alert_rule_key", Title: "告警规则", Type: "expression", Required: true},
+		}},
 		{Type: "resolve_user_email", Title: "获取用户邮箱", Category: "integration", Description: "从本地映射或受控 Connector 获取邮箱。", Inputs: []string{"username"}, Outputs: []string{"username", "email", "source"}, OutputSchema: []OutputField{
 			{Path: "username", Label: "用户名", Type: "string", Example: "ops"},
 			{Path: "email", Label: "邮箱地址", Type: "string", Example: "ops@example.com", Sensitive: true},
@@ -128,6 +138,7 @@ func BuiltinRegistry() *Registry {
 		}, Routes: []string{"success", "failure"}, Config: []ConfigField{
 			{Key: "subject_template", Title: "标题模板", Type: "template", Required: true},
 			{Key: "content_template", Title: "内容模板", Type: "textarea", Required: true},
+			{Key: "escape_html", Title: "转义 HTML 变量", Type: "boolean", Default: false},
 		}},
 		{Type: "send_notification", Title: "发送通知", Category: "action", Description: "复用平台已有邮件、Webhook 或站内信通道。", Inputs: []string{"recipient", "subject", "content"}, Outputs: []string{"delivery_id", "status"}, OutputSchema: []OutputField{
 			{Path: "delivery_id", Label: "投递记录 ID", Type: "number", Example: 3210},
@@ -137,6 +148,10 @@ func BuiltinRegistry() *Registry {
 			{Key: "recipient", Title: "接收人", Type: "expression", Required: true},
 			{Key: "subject", Title: "通知标题", Type: "expression", Required: true},
 			{Key: "content", Title: "通知正文", Type: "expression", Required: true},
+			{Key: "content_type", Title: "正文类型", Type: "select", Default: "text/plain; charset=UTF-8", Options: []string{"text/plain; charset=UTF-8", "text/html; charset=UTF-8"}},
+			{Key: "inline_image_data", Title: "内嵌图片数据", Type: "expression"},
+			{Key: "inline_image_cid", Title: "内嵌图片 CID", Type: "text"},
+			{Key: "inline_image_filename", Title: "内嵌图片文件名", Type: "text"},
 			{Key: "delivery_policy", Title: "重复发送策略", Type: "select", Required: true, Default: "each_run", Options: []string{"each_run", "once_per_key"}},
 			{Key: "deduplication_key", Title: "一次性通知标识", Type: "expression"},
 		}},

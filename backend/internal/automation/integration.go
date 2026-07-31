@@ -12,6 +12,15 @@ type NotificationRequest struct {
 	Subject        string
 	Content        string
 	IdempotencyKey string
+	ContentType    string
+	InlineImages   []InlineImage
+}
+
+type InlineImage struct {
+	ContentID string
+	Filename  string
+	MimeType  string
+	Data      string
 }
 
 type HTTPRequest struct {

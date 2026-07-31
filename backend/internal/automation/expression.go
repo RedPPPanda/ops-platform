@@ -2,6 +2,7 @@ package automation
 
 import (
 	"fmt"
+	"html"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -23,6 +24,23 @@ func renderValue(expression string, context models.JSONB) (string, error) {
 		return strings.TrimSpace(fmt.Sprint(value)), nil
 	}
 	return expression, nil
+}
+
+func renderHTMLTemplateString(source string, context models.JSONB) (string, error) {
+	var renderErr error
+	rendered := templateValuePattern.ReplaceAllStringFunc(source, func(token string) string {
+		match := templateValuePattern.FindStringSubmatch(token)
+		if len(match) != 2 {
+			return token
+		}
+		value, ok := contextValue(context, match[1])
+		if !ok {
+			renderErr = fmt.Errorf("context value not found: %s", match[1])
+			return token
+		}
+		return html.EscapeString(fmt.Sprint(value))
+	})
+	return rendered, renderErr
 }
 
 func renderTemplateString(source string, context models.JSONB) (string, error) {
@@ -142,6 +160,8 @@ func truthy(value any) bool {
 func configStringValue(config models.JSONB, key string) string {
 	return strings.TrimSpace(fmt.Sprint(config[key]))
 }
+
+func configBoolValue(config models.JSONB, key string) bool { return truthy(config[key]) }
 
 func configIntValue(config models.JSONB, key string, fallback int) int {
 	value, err := strconv.Atoi(configStringValue(config, key))
