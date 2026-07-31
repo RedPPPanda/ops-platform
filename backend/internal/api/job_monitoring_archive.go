@@ -88,6 +88,9 @@ func archiveJobMonitoringItems(repository *jobmonitoring.Repository, cluster mod
 		if shouldSkipPostTerminalJobArchive(existing, isNew, item) {
 			continue
 		}
+		if exists {
+			preserveActiveJobDetails(&current, existing)
+		}
 		if archiveCurrent {
 			if isNew {
 				current.FirstObservedAt = observedAt
@@ -247,9 +250,13 @@ func jobCurrentArchiveValues(values models.JSONB) models.JSONB {
 		"gpu_process_names",
 		"account",
 		"command",
+		"job.command",
 		"workdir",
+		"job.workdir",
 		"stdout",
+		"job.stdout",
 		"stderr",
+		"job.stderr",
 		"allocation_source",
 		"allocation_accuracy",
 		"allocation_help",
@@ -269,6 +276,32 @@ func jobCurrentArchiveValues(values models.JSONB) models.JSONB {
 		}
 	}
 	return next
+}
+
+func preserveActiveJobDetails(current *models.JobCurrent, existing models.JobCurrent) {
+	if current == nil || !existing.Active || existing.Terminal {
+		return
+	}
+	current.Values = ensureJSONB(current.Values)
+	existing.Values = ensureJSONB(existing.Values)
+	for _, key := range []string{
+		"command", "job.command", "workdir", "job.workdir",
+		"stdout", "job.stdout", "stderr", "job.stderr",
+	} {
+		if jobArchiveDetailValueEmpty(current.Values[key]) && !jobArchiveDetailValueEmpty(existing.Values[key]) {
+			current.Values[key] = existing.Values[key]
+		}
+	}
+	currentSources := configStringListValue(current.Values["sources"])
+	existingSources := configStringListValue(existing.Values["sources"])
+	if merged := uniqueNonEmptyStrings(append(currentSources, existingSources...)); len(merged) > 0 {
+		current.Values["sources"] = merged
+	}
+}
+
+func jobArchiveDetailValueEmpty(value any) bool {
+	text := strings.TrimSpace(fmt.Sprint(value))
+	return text == "" || text == "<nil>" || strings.EqualFold(text, "null")
 }
 
 func jobEventsForChange(clusterID uint, item JobMonitoringItem, record JobMonitoringRecord, existing models.JobCurrent, isNew bool, observedAt time.Time) []models.JobEvent {
