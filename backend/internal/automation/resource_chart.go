@@ -58,11 +58,13 @@ func (executor *Executor) renderResourceChart(run *models.AutomationWorkflowRun,
 }
 
 func renderCPUChartPNG(samples []models.JobHistorySample) ([]byte, error) {
-	const width, height, left, right, top, bottom = 900, 320, 54, 24, 24, 38
+	const width, height, left, right, top, bottom = 900, 340, 72, 24, 36, 56
 	canvas := image.NewRGBA(image.Rect(0, 0, width, height))
 	draw.Draw(canvas, canvas.Bounds(), &image.Uniform{C: color.RGBA{248, 250, 252, 255}}, image.Point{}, draw.Src)
 	plotW, plotH := width-left-right, height-top-bottom
 	grid := color.RGBA{220, 226, 234, 255}
+	label := color.RGBA{71, 85, 105, 255}
+	drawBitmapText(canvas, left, 6, "CPU CORES", label, 2)
 	for i := 0; i <= 4; i++ {
 		y := top + i*plotH/4
 		drawLine(canvas, left, y, width-right, y, grid)
@@ -77,20 +79,37 @@ func renderCPUChartPNG(samples []models.JobHistorySample) ([]byte, error) {
 	if maxValue <= 0 {
 		maxValue = 1
 	}
-	point := func(index int, value float64) (int, int) {
-		x := left + index*plotW/(len(samples)-1)
+	start, end := samples[0].ObservedAt, samples[len(samples)-1].ObservedAt
+	span := end.Sub(start)
+	if span <= 0 {
+		span = time.Second
+	}
+	point := func(at time.Time, value float64) (int, int) {
+		x := left + int(float64(plotW)*float64(at.Sub(start))/float64(span))
 		y := top + plotH - int(math.Max(0, value)/maxValue*float64(plotH))
 		return x, y
 	}
+	for i := 0; i <= 4; i++ {
+		value := maxValue * float64(4-i) / 4
+		text := formatChartValue(value)
+		drawBitmapText(canvas, left-8-bitmapTextWidth(text, 2), top+i*plotH/4-7, text, label, 2)
+		at := start.Add(time.Duration(float64(span) * float64(i) / 4))
+		timeText := at.Format("15:04")
+		x := left + i*plotW/4
+		drawLine(canvas, x, top+plotH, x, top+plotH+5, label)
+		drawBitmapText(canvas, x-bitmapTextWidth(timeText, 2)/2, top+plotH+12, timeText, label, 2)
+	}
+	drawLine(canvas, left, top, left, top+plotH, label)
+	drawLine(canvas, left, top+plotH, width-right, top+plotH, label)
 	requested := color.RGBA{239, 68, 68, 255}
 	actual := color.RGBA{37, 99, 235, 255}
 	for i := 1; i < len(samples); i++ {
-		x1, y1 := point(i-1, samples[i-1].CPU)
-		x2, y2 := point(i, samples[i].CPU)
+		x1, y1 := point(samples[i-1].ObservedAt, samples[i-1].CPU)
+		x2, y2 := point(samples[i].ObservedAt, samples[i].CPU)
 		drawLine(canvas, x1, y1, x2, y2, actual)
 		if samples[i-1].AllocatedCPU != nil && samples[i].AllocatedCPU != nil {
-			x1, y1 = point(i-1, *samples[i-1].AllocatedCPU)
-			x2, y2 = point(i, *samples[i].AllocatedCPU)
+			x1, y1 = point(samples[i-1].ObservedAt, *samples[i-1].AllocatedCPU)
+			x2, y2 = point(samples[i].ObservedAt, *samples[i].AllocatedCPU)
 			drawLine(canvas, x1, y1, x2, y2, requested)
 		}
 	}
@@ -99,6 +118,55 @@ func renderCPUChartPNG(samples []models.JobHistorySample) ([]byte, error) {
 		return nil, err
 	}
 	return buffer.Bytes(), nil
+}
+
+func formatChartValue(value float64) string {
+	if value >= 10 || math.Abs(value-math.Round(value)) < 0.05 {
+		return strconv.FormatFloat(value, 'f', 0, 64)
+	}
+	return strconv.FormatFloat(value, 'f', 1, 64)
+}
+
+var bitmapGlyphs = map[rune][]string{
+	'0': {"111", "101", "101", "101", "111"}, '1': {"010", "110", "010", "010", "111"},
+	'2': {"111", "001", "111", "100", "111"}, '3': {"111", "001", "111", "001", "111"},
+	'4': {"101", "101", "111", "001", "001"}, '5': {"111", "100", "111", "001", "111"},
+	'6': {"111", "100", "111", "101", "111"}, '7': {"111", "001", "010", "010", "010"},
+	'8': {"111", "101", "111", "101", "111"}, '9': {"111", "101", "111", "001", "111"},
+	':': {"0", "1", "0", "1", "0"}, '.': {"0", "0", "0", "0", "1"}, '-': {"000", "000", "111", "000", "000"},
+	'C': {"111", "100", "100", "100", "111"}, 'P': {"110", "101", "110", "100", "100"},
+	'U': {"101", "101", "101", "101", "111"}, 'O': {"111", "101", "101", "101", "111"},
+	'R': {"110", "101", "110", "101", "101"}, 'E': {"111", "100", "110", "100", "111"},
+	'S': {"111", "100", "111", "001", "111"}, ' ': {"0", "0", "0", "0", "0"},
+}
+
+func drawBitmapText(img *image.RGBA, x, y int, text string, c color.RGBA, scale int) {
+	for _, character := range text {
+		glyph, ok := bitmapGlyphs[character]
+		if !ok {
+			glyph = bitmapGlyphs[' ']
+		}
+		for row, pixels := range glyph {
+			for column, pixel := range pixels {
+				if pixel == '1' {
+					draw.Draw(img, image.Rect(x+column*scale, y+row*scale, x+(column+1)*scale, y+(row+1)*scale), &image.Uniform{C: c}, image.Point{}, draw.Src)
+				}
+			}
+		}
+		x += (len(glyph[0]) + 1) * scale
+	}
+}
+
+func bitmapTextWidth(text string, scale int) int {
+	width := 0
+	for _, character := range text {
+		glyph, ok := bitmapGlyphs[character]
+		if !ok {
+			glyph = bitmapGlyphs[' ']
+		}
+		width += (len(glyph[0]) + 1) * scale
+	}
+	return width
 }
 
 func drawLine(img *image.RGBA, x0, y0, x1, y1 int, c color.RGBA) {

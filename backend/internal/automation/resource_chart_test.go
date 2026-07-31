@@ -4,16 +4,18 @@ import (
 	"bytes"
 	"image/png"
 	"testing"
+	"time"
 
 	"ops-platform/backend/internal/models"
 )
 
 func TestRenderCPUChartPNG(t *testing.T) {
 	requested := 16.0
+	now := time.Now()
 	samples := []models.JobHistorySample{
-		{CPU: 1, AllocatedCPU: &requested},
-		{CPU: 3, AllocatedCPU: &requested},
-		{CPU: 2, AllocatedCPU: &requested},
+		{CPU: 1, AllocatedCPU: &requested, ObservedAt: now},
+		{CPU: 3, AllocatedCPU: &requested, ObservedAt: now.Add(time.Minute)},
+		{CPU: 2, AllocatedCPU: &requested, ObservedAt: now.Add(2 * time.Minute)},
 	}
 
 	data, err := renderCPUChartPNG(samples)
@@ -27,7 +29,7 @@ func TestRenderCPUChartPNG(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode chart: %v", err)
 	}
-	if image.Bounds().Dx() != 900 || image.Bounds().Dy() != 320 {
+	if image.Bounds().Dx() != 900 || image.Bounds().Dy() != 340 {
 		t.Fatalf("unexpected chart size: %v", image.Bounds())
 	}
 }
