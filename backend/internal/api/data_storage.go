@@ -36,8 +36,17 @@ func GetDataStorageOverview(c *gin.Context) {
 	for _, row := range rows {
 		totalRows += row.EstimatedRows
 	}
-	cfg, _ := dataarchive.EnsureConfig()
-	c.JSON(http.StatusOK, gin.H{"database_size_bytes": databaseSize, "estimated_rows": totalRows, "tables": rows, "archive": cfg, "observed_at": time.Now()})
+	cfg, err := dataarchive.EnsureConfig()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	progress, progressErr := dataarchive.Progress(c.Request.Context(), cfg)
+	if progressErr != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": progressErr.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"database_size_bytes": databaseSize, "estimated_rows": totalRows, "tables": rows, "archive": cfg, "archive_progress": progress, "observed_at": time.Now()})
 }
 
 type dataArchiveConfigRequest struct {

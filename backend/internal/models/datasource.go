@@ -62,12 +62,13 @@ type DataFileArchiveConfig struct {
 }
 
 type DataFileArchiveCursor struct {
-	ID        uint      `gorm:"primaryKey" json:"id"`
-	TableName string    `gorm:"size:128;not null;uniqueIndex" json:"table_name"`
-	CursorAt  time.Time `gorm:"index" json:"cursor_at"`
-	CursorID  uint64    `json:"cursor_id"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID           uint      `gorm:"primaryKey" json:"id"`
+	TableName    string    `gorm:"size:128;not null;uniqueIndex" json:"table_name"`
+	CursorAt     time.Time `gorm:"index" json:"cursor_at"`
+	CursorID     uint64    `json:"cursor_id"`
+	ExportedRows uint64    `gorm:"default:0" json:"exported_rows"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 type MetricTemplate struct {

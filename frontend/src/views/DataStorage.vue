@@ -24,6 +24,34 @@
         <el-descriptions-item label="最近完成">{{ formatTime(overview?.archive.last_finished_at) }}</el-descriptions-item>
         <el-descriptions-item label="最近结果" :span="2">{{ overview?.archive.last_message || '-' }}</el-descriptions-item>
       </el-descriptions>
+      <div v-if="overview?.archive_progress" class="archive-progress">
+        <div class="progress-summary">
+          <el-statistic title="已同步记录" :value="overview.archive_progress.synced_rows" group-separator="," />
+          <el-statistic title="待同步记录" :value="overview.archive_progress.pending_rows" group-separator="," />
+          <el-statistic title="归档文件量" :value="formatBytes(overview.archive_progress.archive_bytes)" />
+          <el-statistic title="已追平数据表" :value="`${overview.archive_progress.tables_caught_up} / ${overview.archive_progress.tables_total}`" />
+        </div>
+        <el-progress :percentage="overview.archive_progress.progress_percent" :status="overview.archive_progress.pending_rows === 0 ? 'success' : undefined" />
+        <div class="estimate-line">
+          <span v-if="overview.archive_progress.pending_rows === 0">当前已追平数据库最新数据</span>
+          <span v-else-if="overview.archive_progress.estimated_catch_up_at">
+            预计还需 {{ overview.archive_progress.estimated_runs.toLocaleString() }} 轮，约在 {{ formatTime(overview.archive_progress.estimated_catch_up_at) }} 追平
+          </span>
+          <span v-else>归档未启用，启用后才会计算预计追平时间</span>
+          <el-tooltip :content="overview.archive_progress.estimate_note"><span class="estimate-help">估算说明</span></el-tooltip>
+        </div>
+        <el-table :data="overview.archive_progress.tables" border size="small" max-height="480" class="progress-table">
+          <el-table-column prop="table" label="数据表" min-width="220" fixed />
+          <el-table-column label="进度" min-width="180">
+            <template #default="{ row }"><el-progress :percentage="row.progress_percent" :status="row.caught_up ? 'success' : undefined" /></template>
+          </el-table-column>
+          <el-table-column label="已同步" min-width="120" align="right"><template #default="{ row }">{{ row.synced_rows.toLocaleString() }}</template></el-table-column>
+          <el-table-column label="待同步" min-width="120" align="right"><template #default="{ row }">{{ row.pending_rows.toLocaleString() }}</template></el-table-column>
+          <el-table-column label="源表记录" min-width="120" align="right"><template #default="{ row }">{{ row.source_rows.toLocaleString() }}</template></el-table-column>
+          <el-table-column label="文件量" min-width="110" align="right"><template #default="{ row }">{{ formatBytes(row.archive_bytes) }}</template></el-table-column>
+          <el-table-column label="游标更新时间" min-width="180"><template #default="{ row }">{{ formatTime(row.cursor_updated_at) }}</template></el-table-column>
+        </el-table>
+      </div>
     </el-card>
     <el-card class="section-card">
       <template #header><span>数据表占用（记录数为 PostgreSQL 统计估算值）</span></template>
@@ -52,5 +80,5 @@ onMounted(load)
 </script>
 
 <style scoped>
-.summary-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.section-card{margin-top:16px}.archive-form{max-width:760px}.hint{margin-left:8px;color:var(--el-text-color-secondary)}@media(max-width:900px){.summary-grid{grid-template-columns:1fr}}
+.summary-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.section-card{margin-top:16px}.archive-form{max-width:760px}.hint{margin-left:8px;color:var(--el-text-color-secondary)}.archive-progress{margin-top:24px}.progress-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-bottom:18px}.estimate-line{display:flex;align-items:center;gap:14px;margin:12px 0;color:var(--el-text-color-regular)}.estimate-help{color:var(--el-color-primary);cursor:help}.progress-table{margin-top:12px}@media(max-width:900px){.summary-grid,.progress-summary{grid-template-columns:1fr}}
 </style>

@@ -24,8 +24,9 @@ var identifier = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 const defaultArchiveRoot = "/var/lib/ops-platform/data-archive"
 
 type tableInfo struct {
-	Name       string
-	TimeColumn string
+	Name          string
+	TimeColumn    string
+	EstimatedRows int64
 }
 type exportRow struct {
 	ID        uint64
@@ -161,12 +162,19 @@ func ValidateArchivePath(value string) (string, error) {
 }
 
 func discoverTables() ([]tableInfo, error) {
-	type row struct{ Name, TimeColumn string }
+	type row struct {
+		Name          string
+		TimeColumn    string
+		EstimatedRows int64
+	}
 	rows := []row{}
 	query := `SELECT t.tablename AS name,
 		CASE WHEN EXISTS (SELECT 1 FROM information_schema.columns c WHERE c.table_schema='public' AND c.table_name=t.tablename AND c.column_name='updated_at') THEN 'updated_at'
-			WHEN EXISTS (SELECT 1 FROM information_schema.columns c WHERE c.table_schema='public' AND c.table_name=t.tablename AND c.column_name='created_at') THEN 'created_at' ELSE '' END AS time_column
+			WHEN EXISTS (SELECT 1 FROM information_schema.columns c WHERE c.table_schema='public' AND c.table_name=t.tablename AND c.column_name='created_at') THEN 'created_at' ELSE '' END AS time_column,
+		GREATEST(c.reltuples, 0)::bigint AS estimated_rows
 	FROM pg_tables t
+	JOIN pg_namespace n ON n.nspname=t.schemaname
+	JOIN pg_class c ON c.relnamespace=n.oid AND c.relname=t.tablename
 	WHERE t.schemaname='public'
 		AND EXISTS (SELECT 1 FROM information_schema.columns c WHERE c.table_schema='public' AND c.table_name=t.tablename AND c.column_name='id')
 		AND t.tablename NOT IN ('data_file_archive_configs','data_file_archive_cursors')
@@ -177,7 +185,7 @@ func discoverTables() ([]tableInfo, error) {
 	result := make([]tableInfo, 0, len(rows))
 	for _, row := range rows {
 		if identifier.MatchString(row.Name) {
-			result = append(result, tableInfo{Name: row.Name, TimeColumn: row.TimeColumn})
+			result = append(result, tableInfo{Name: row.Name, TimeColumn: row.TimeColumn, EstimatedRows: row.EstimatedRows})
 		}
 	}
 	return result, nil
@@ -246,7 +254,8 @@ func exportTable(ctx context.Context, root string, table tableInfo, batchSize in
 		if err := writer.Flush(); err != nil {
 			return total, err
 		}
-		if err := database.DB.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "table_name"}}, DoUpdates: clause.AssignmentColumns([]string{"cursor_at", "cursor_id", "updated_at"})}).Create(&cursor).Error; err != nil {
+		cursor.ExportedRows += uint64(len(rows))
+		if err := database.DB.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "table_name"}}, DoUpdates: clause.AssignmentColumns([]string{"cursor_at", "cursor_id", "exported_rows", "updated_at"})}).Create(&cursor).Error; err != nil {
 			return total, err
 		}
 		if len(rows) < limit {

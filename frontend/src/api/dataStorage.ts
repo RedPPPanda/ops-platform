@@ -18,7 +18,38 @@ export interface DataStorageOverview {
   estimated_rows: number
   observed_at: string
   archive: DataArchiveConfig
+  archive_progress: DataArchiveProgress
   tables: Array<{ name: string; estimated_rows: number; size_bytes: number }>
+}
+
+export interface DataArchiveTableProgress {
+  table: string
+  source_rows: number
+  synced_rows: number
+  pending_rows: number
+  exported_rows: number
+  progress_percent: number
+  archive_bytes: number
+  caught_up: boolean
+  cursor_at?: string
+  cursor_id: number
+  cursor_updated_at?: string
+}
+
+export interface DataArchiveProgress {
+  source_rows: number
+  synced_rows: number
+  pending_rows: number
+  progress_percent: number
+  archive_bytes: number
+  tables_total: number
+  tables_caught_up: number
+  estimated_runs: number
+  estimated_catch_up_at?: string
+  estimated_catch_up_seconds?: number
+  estimate_note: string
+  observed_at: string
+  tables: DataArchiveTableProgress[]
 }
 
 export const getDataStorageOverview = (): Promise<DataStorageOverview> => request.get('/api/v1/system/data-storage')
