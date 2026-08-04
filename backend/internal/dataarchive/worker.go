@@ -199,7 +199,9 @@ func exportTable(ctx context.Context, root string, table tableInfo, batchSize in
 		batchSize = 10000
 	}
 	var cursor models.DataFileArchiveCursor
-	if err := database.DB.Where("table_name = ?", table.Name).FirstOrCreate(&cursor, models.DataFileArchiveCursor{TableName: table.Name, CursorAt: time.Unix(0, 0)}).Error; err != nil {
+	if err := database.DB.Where("table_name = ?", table.Name).
+		Attrs(models.DataFileArchiveCursor{CursorAt: time.Unix(0, 0)}).
+		FirstOrCreate(&cursor).Error; err != nil {
 		return 0, err
 	}
 	path := filepath.Join(root, table.Name, time.Now().Format("2006-01")+".jsonl")
