@@ -98,11 +98,15 @@ func jobHealthTriggerInput(event models.AlertEventHistory) models.JSONB {
 	if ruleKey == "" {
 		ruleKey = strings.TrimSpace(event.AlertRule.Key)
 	}
-	return models.JSONB{
+	input := models.JSONB{
 		"event_id": event.ID, "event_type": "alert_firing", "job_id": jobID,
 		"cluster_id": event.ClusterID, "alert_rule_key": ruleKey,
 		"message": event.Message, "labels": event.Labels, "observed_at": event.OccurredAt,
 	}
+	if event.AlertEventID != nil && *event.AlertEventID > 0 {
+		input["alert_event_id"] = *event.AlertEventID
+	}
+	return input
 }
 
 func configStringSlice(config models.JSONB, key string) []string {

@@ -4,10 +4,12 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"ops-platform/backend/internal/app"
+	"ops-platform/backend/internal/middleware"
 )
 
 func SetupRouter(dependencies *app.Dependencies) *gin.Engine {
 	r := gin.Default()
+	r.Use(middleware.SecurityHeaders())
 
 	registerHealthRoutes(r, dependencies)
 

@@ -2,6 +2,7 @@ package automation
 
 import (
 	"testing"
+	"time"
 
 	"ops-platform/backend/internal/models"
 )
@@ -16,10 +17,75 @@ func TestJobHealthCondition(t *testing.T) {
 }
 
 func TestJobHealthTriggerInput(t *testing.T) {
+	alertEventID := uint(7)
 	input := jobHealthTriggerInput(models.AlertEventHistory{
-		ID: 8, ClusterID: 2, Hostname: "123", AlertRule: models.AlertRule{DefinitionKey: "job-health-idle-window-ratio"},
+		ID: 8, AlertEventID: &alertEventID, ClusterID: 2, Hostname: "123", AlertRule: models.AlertRule{DefinitionKey: "job-health-idle-window-ratio"},
 	})
-	if input["event_id"] != uint(8) || input["job_id"] != "123" || input["alert_rule_key"] != "job-health-idle-window-ratio" {
+	if input["event_id"] != uint(8) || input["alert_event_id"] != uint(7) || input["job_id"] != "123" || input["alert_rule_key"] != "job-health-idle-window-ratio" {
 		t.Fatalf("unexpected trigger input: %#v", input)
+	}
+}
+
+func TestJobHealthCurrentEligibility(t *testing.T) {
+	now := time.Date(2026, 8, 4, 12, 0, 0, 0, time.Local)
+	tests := []struct {
+		name string
+		job  models.JobCurrent
+		want bool
+	}{
+		{name: "fresh active", job: models.JobCurrent{Active: true, LastSeenAt: now.Add(-time.Minute)}, want: true},
+		{name: "inactive", job: models.JobCurrent{Active: false, LastSeenAt: now.Add(-time.Minute)}},
+		{name: "terminal", job: models.JobCurrent{Active: true, Terminal: true, LastSeenAt: now.Add(-time.Minute)}},
+		{name: "stale", job: models.JobCurrent{Active: true, LastSeenAt: now.Add(-6 * time.Minute)}},
+		{name: "unknown freshness", job: models.JobCurrent{Active: true}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, _, err := jobHealthCurrentEligibility(test.job, now, 5*time.Minute)
+			if err != nil || got != test.want {
+				t.Fatalf("eligible=%v err=%v, want %v", got, err, test.want)
+			}
+		})
+	}
+}
+
+func TestJobHealthAlertEligibility(t *testing.T) {
+	now := time.Now()
+	tests := []struct {
+		name  string
+		event models.AlertEvent
+		want  bool
+	}{
+		{name: "firing", event: models.AlertEvent{Status: "firing"}, want: true},
+		{name: "resolved status", event: models.AlertEvent{Status: "resolved"}},
+		{name: "resolved timestamp", event: models.AlertEvent{Status: "firing", ResolvedAt: &now}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, _ := jobHealthAlertEligibility(test.event)
+			if got != test.want {
+				t.Fatalf("eligible=%v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestJobHealthRunRequiresEligibilityCheck(t *testing.T) {
+	tests := []struct {
+		name string
+		run  *models.AutomationWorkflowRun
+		want bool
+	}{
+		{name: "alert event", run: &models.AutomationWorkflowRun{TriggerType: "alert_event"}, want: true},
+		{name: "job alert retry", run: &models.AutomationWorkflowRun{TriggerType: "retry", Input: models.JSONB{"event_type": "alert_firing"}}, want: true},
+		{name: "unrelated retry", run: &models.AutomationWorkflowRun{TriggerType: "retry", Input: models.JSONB{"event_type": "manual"}}},
+		{name: "manual preview", run: &models.AutomationWorkflowRun{TriggerType: "manual"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := jobHealthRunRequiresEligibilityCheck(test.run); got != test.want {
+				t.Fatalf("got %v, want %v", got, test.want)
+			}
+		})
 	}
 }

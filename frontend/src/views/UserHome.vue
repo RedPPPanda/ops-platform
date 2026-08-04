@@ -1,7 +1,7 @@
 <template>
   <div class="user-shell">
     <header class="user-header">
-      <div class="brand">Ops Platform</div>
+      <div class="brand">运维管理平台</div>
       <div class="user-actions">
         <span>{{ displayName }}</span>
         <el-button :icon="SwitchButton" size="small" @click="authStore.logout()">退出</el-button>

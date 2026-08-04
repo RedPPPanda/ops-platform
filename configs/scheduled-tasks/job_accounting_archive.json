@@ -63,7 +63,7 @@
       "node_sample_retention_seconds": 604800,
       "max_jobs_per_cluster": 5000,
       "cleanup_batch_size": 5000,
-      "max_run_seconds": 900
+      "max_run_seconds": 3600
     }
   }
 }

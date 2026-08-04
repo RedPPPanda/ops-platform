@@ -137,6 +137,16 @@
           "permissions": ["system_read_cache"],
           "order": 50,
           "enabled": true
+        },
+        {
+          "key": "data_storage",
+          "title": "数据存储",
+          "path": "/data-storage",
+          "icon": "Coin",
+          "component_key": "DataStorage",
+          "permissions": ["system_read_cache"],
+          "order": 60,
+          "enabled": true
         }
       ]
     },

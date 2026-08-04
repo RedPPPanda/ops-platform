@@ -94,6 +94,8 @@ func migrateSchema() error {
 		&models.DataSource{},
 		&models.DataSourceCluster{},
 		&models.ScheduledTaskState{},
+		&models.DataFileArchiveConfig{},
+		&models.DataFileArchiveCursor{},
 		&models.ConfigProjectionState{},
 		&models.ConfigProjectionSyncEvent{},
 		&models.MetricTemplate{},

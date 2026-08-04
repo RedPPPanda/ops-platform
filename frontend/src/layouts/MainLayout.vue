@@ -2,8 +2,8 @@
   <el-container class="layout">
     <el-aside width="220px" class="aside">
       <div class="logo">
-        <span class="logo-mark">OP</span>
-        <span>Ops Platform</span>
+        <span class="logo-mark">运</span>
+        <span>运维管理平台</span>
       </div>
 
       <el-menu

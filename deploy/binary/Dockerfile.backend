@@ -1,0 +1,14 @@
+FROM scratch
+
+ARG TARGETARCH
+COPY bin/ops-platform-server /app/ops-platform-server
+COPY runtime/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY runtime/Shanghai /usr/share/zoneinfo/Asia/Shanghai
+
+ENV CONFIG_ROOT=/app/configs \
+    SERVER_ADDR=:8080 \
+    TZ=Asia/Shanghai
+
+EXPOSE 8080
+USER 65532:65532
+ENTRYPOINT ["/app/ops-platform-server"]

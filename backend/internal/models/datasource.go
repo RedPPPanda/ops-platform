@@ -46,6 +46,30 @@ type ScheduledTaskState struct {
 	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
+type DataFileArchiveConfig struct {
+	ID              uint       `gorm:"primaryKey" json:"id"`
+	Enabled         bool       `gorm:"default:false;index" json:"enabled"`
+	Path            string     `gorm:"size:1024" json:"path"`
+	IntervalSeconds int        `gorm:"default:3600" json:"interval_seconds"`
+	BatchSize       int        `gorm:"default:2000" json:"batch_size"`
+	MaxRowsPerRun   int        `gorm:"default:50000" json:"max_rows_per_run"`
+	LastStartedAt   *time.Time `json:"last_started_at"`
+	LastFinishedAt  *time.Time `json:"last_finished_at"`
+	LastStatus      string     `gorm:"size:32" json:"last_status"`
+	LastMessage     string     `gorm:"size:1024" json:"last_message"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+}
+
+type DataFileArchiveCursor struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	TableName string    `gorm:"size:128;not null;uniqueIndex" json:"table_name"`
+	CursorAt  time.Time `gorm:"index" json:"cursor_at"`
+	CursorID  uint64    `json:"cursor_id"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
 type MetricTemplate struct {
 	ID               uint      `gorm:"primaryKey" json:"id"`
 	DefinitionSource string    `gorm:"size:32;default:config_file;index" json:"definition_source"`

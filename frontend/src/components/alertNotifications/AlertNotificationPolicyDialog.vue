@@ -6,7 +6,7 @@
         <el-form-item label="标识"><el-input v-model="policyForm.key" :disabled="Boolean(editingPolicy)" /></el-form-item>
         <el-form-item label="启用"><el-switch v-model="policyForm.enabled" /></el-form-item>
         <el-form-item label="优先级"><el-input-number v-model="policyForm.priority" :min="1" :max="10000" class="full-width" /></el-form-item>
-        <el-form-item label="重复间隔"><el-input-number v-model="policyForm.repeat_interval_seconds" :min="0" :max="86400" :step="60" class="full-width" /></el-form-item>
+        <el-form-item label="重复间隔"><el-input-number v-model="policyForm.repeat_interval_seconds" :min="0" :max="31536000" :step="3600" class="full-width" /></el-form-item>
       </div>
 
       <section class="policy-section">
@@ -55,7 +55,7 @@
               </el-select>
             </el-form-item>
             <el-form-item label="重复间隔">
-              <el-input-number v-model="route.repeat_interval_seconds" :min="0" :max="86400" :step="60" class="full-width" />
+              <el-input-number v-model="route.repeat_interval_seconds" :min="0" :max="31536000" :step="3600" class="full-width" />
             </el-form-item>
             <el-button type="danger" size="small" @click="removePolicyRoute(index)">删除</el-button>
           </div>

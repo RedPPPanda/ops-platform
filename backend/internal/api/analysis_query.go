@@ -184,6 +184,10 @@ func runAnalysisPanelQuery(panel AnalysisPanelConfig, clusterID uint, analysisRa
 		return runJobRunningProgramWindowAnalysis(panel, clusterID, from, to)
 	}
 	switch panel.Dataset {
+	case "alert_job_abnormal_rate":
+		return runAlertJobAbnormalRateAnalysis(panel, clusterID, from, to)
+	case "alert_job_abnormal_type":
+		return runAlertJobAbnormalTypeAnalysis(panel, clusterID, from, to)
 	case "alert_node_abnormal_rate":
 		return runAlertNodeAbnormalRateAnalysis(panel, clusterID, from, to)
 	case "alert_notification_delivery_count":
@@ -262,6 +266,59 @@ func runAnalysisPanelQuery(panel AnalysisPanelConfig, clusterID uint, analysisRa
 		result.Message = "no analysis data found"
 	}
 	return result
+}
+
+func runAlertJobAbnormalRateAnalysis(panel AnalysisPanelConfig, clusterID uint, from time.Time, to time.Time) AnalysisPanelResult {
+	result := newAnalysisPanelResult(panel)
+	type row struct{ TotalJobs, AbnormalJobs, Rate float64 }
+	item := row{}
+	query := `
+WITH jobs AS (
+	SELECT job_id FROM job_currents WHERE cluster_id = ? AND COALESCE(first_observed_at, created_at) <= ? AND last_seen_at >= ?
+	UNION
+	SELECT job_id FROM job_histories WHERE cluster_id = ? AND COALESCE(first_observed_at, created_at) <= ? AND end_observed_at >= ?
+), abnormal AS (
+	SELECT DISTINCT COALESCE(NULLIF(labels->>'job_id', ''), hostname) AS job_id
+	FROM alert_events
+	WHERE cluster_id = ? AND COALESCE(first_fired_at, created_at) <= ?
+		AND COALESCE(resolved_at, last_fired_at, updated_at) >= ?
+		AND (labels->>'job_id' IS NOT NULL OR metric_key ILIKE '%job%' OR title ILIKE '%作业%')
+)
+SELECT COUNT(DISTINCT j.job_id)::float AS total_jobs,
+	COUNT(DISTINCT j.job_id) FILTER (WHERE a.job_id IS NOT NULL)::float AS abnormal_jobs,
+	CASE WHEN COUNT(DISTINCT j.job_id) > 0 THEN COUNT(DISTINCT j.job_id) FILTER (WHERE a.job_id IS NOT NULL)::float / COUNT(DISTINCT j.job_id)::float * 100 ELSE 0 END AS rate
+FROM jobs j LEFT JOIN abnormal a ON a.job_id = j.job_id`
+	if err := database.DB.Raw(query, clusterID, to, from, clusterID, to, from, clusterID, to, from).Scan(&item).Error; err != nil {
+		return analysisPanelError(panel, err.Error())
+	}
+	result.Rows = append(result.Rows, AnalysisDataRow{Label: "异常作业率", Value: item.Rate, Fields: map[string]any{"total_jobs": item.TotalJobs, "abnormal_jobs": item.AbnormalJobs}})
+	result.Summary.Total, result.Summary.Count = item.Rate, 1
+	return result
+}
+
+func runAlertJobAbnormalTypeAnalysis(panel AnalysisPanelConfig, clusterID uint, from time.Time, to time.Time) AnalysisPanelResult {
+	result := newAnalysisPanelResult(panel)
+	type row struct {
+		Label string
+		Value float64
+	}
+	rows := []row{}
+	query := `SELECT COALESCE(NULLIF(ar.name, ''), NULLIF(ar.key, ''), e.title, e.metric_key, '-') AS label,
+		COUNT(DISTINCT COALESCE(NULLIF(e.labels->>'job_id', ''), e.hostname))::float AS value
+	FROM alert_events e LEFT JOIN alert_rules ar ON ar.id = e.alert_rule_id
+	WHERE e.cluster_id = ? AND COALESCE(e.first_fired_at, e.created_at) <= ?
+		AND COALESCE(e.resolved_at, e.last_fired_at, e.updated_at) >= ?
+		AND (e.labels->>'job_id' IS NOT NULL OR e.metric_key ILIKE '%job%' OR e.title ILIKE '%作业%')
+	GROUP BY label ORDER BY value DESC LIMIT ?`
+	if err := database.DB.Raw(query, clusterID, to, from, analysisLimit(panel, 20)).Scan(&rows).Error; err != nil {
+		return analysisPanelError(panel, err.Error())
+	}
+	for _, item := range rows {
+		result.Rows = append(result.Rows, AnalysisDataRow{Label: item.Label, Value: item.Value})
+		result.Summary.Total += item.Value
+	}
+	result.Summary.Count = len(rows)
+	return finishAnalysisPanelNoData(result, "no abnormal jobs found")
 }
 
 func runJobRunningProgramWindowAnalysis(panel AnalysisPanelConfig, clusterID uint, from time.Time, to time.Time) AnalysisPanelResult {

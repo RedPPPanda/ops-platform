@@ -18,6 +18,8 @@ import (
 
 const maxNodesPerExecution = 200
 
+const defaultJobHealthMaxDataAge = 5 * time.Minute
+
 type Executor struct {
 	repository  *Repository
 	integration Integration
@@ -379,6 +381,15 @@ func (executor *Executor) handleNode(run *models.AutomationWorkflowRun, node Nod
 		}
 		return nodeResult{Route: "success", Output: models.JSONB{"subject": subject, "content": content}}, nil
 	case "send_notification":
+		if jobHealthRunRequiresEligibilityCheck(run) {
+			eligible, reason, err := executor.jobHealthNotificationEligible(run, nil)
+			if err != nil {
+				return nodeResult{}, err
+			}
+			if !eligible {
+				return nodeResult{FinalStatus: "skipped", Output: models.JSONB{"skip_reason": reason}}, nil
+			}
+		}
 		if executor.integration == nil {
 			return nodeResult{}, fmt.Errorf("notification integration is not configured")
 		}
@@ -443,6 +454,15 @@ func (executor *Executor) loadJobContext(run *models.AutomationWorkflowRun, node
 	if err != nil {
 		return nodeResult{}, err
 	}
+	if jobHealthRunRequiresEligibilityCheck(run) {
+		eligible, reason, checkErr := executor.jobHealthNotificationEligible(run, &job)
+		if checkErr != nil {
+			return nodeResult{}, checkErr
+		}
+		if !eligible {
+			return nodeResult{Route: "not_found", Output: models.JSONB{"job_id": jobID, "cluster_id": clusterID, "skip_reason": reason}}, nil
+		}
+	}
 	encoded, err := json.Marshal(job)
 	if err != nil {
 		return nodeResult{}, err
@@ -481,6 +501,75 @@ func (executor *Executor) loadJobContext(run *models.AutomationWorkflowRun, node
 		"notice_title": noticeTitle, "notice_summary": noticeSummary, "notice_reason": noticeReason,
 		"resource_usage": resourceUsage,
 	}}, nil
+}
+
+func jobHealthRunRequiresEligibilityCheck(run *models.AutomationWorkflowRun) bool {
+	if run == nil {
+		return false
+	}
+	if run.TriggerType == "alert_event" {
+		return true
+	}
+	return run.TriggerType == "retry" && strings.EqualFold(strings.TrimSpace(fmt.Sprint(run.Input["event_type"])), "alert_firing")
+}
+
+func (executor *Executor) jobHealthNotificationEligible(run *models.AutomationWorkflowRun, loadedJob *models.JobCurrent) (bool, string, error) {
+	alertEventID, ok := positiveUintValue(run.Input["alert_event_id"])
+	if !ok {
+		return false, "alert event identity is missing", nil
+	}
+	var event models.AlertEvent
+	if err := executor.repository.db.First(&event, alertEventID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, "alert event no longer exists", nil
+		}
+		return false, "", err
+	}
+	if eligible, reason := jobHealthAlertEligibility(event); !eligible {
+		return false, reason, nil
+	}
+	job := loadedJob
+	if job == nil {
+		jobID := strings.TrimSpace(fmt.Sprint(run.Input["job_id"]))
+		clusterID, validCluster := positiveUintValue(run.Input["cluster_id"])
+		if jobID == "" || jobID == "<nil>" || !validCluster {
+			return false, "job identity is missing", nil
+		}
+		var current models.JobCurrent
+		if err := executor.repository.db.Where("cluster_id = ? AND job_id = ?", clusterID, jobID).First(&current).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return false, "job is no longer current", nil
+			}
+			return false, "", err
+		}
+		job = &current
+	}
+	return jobHealthCurrentEligibility(*job, executor.now(), defaultJobHealthMaxDataAge)
+}
+
+func jobHealthAlertEligibility(event models.AlertEvent) (bool, string) {
+	if event.Status != "firing" || event.ResolvedAt != nil {
+		return false, "alert event is no longer firing"
+	}
+	return true, ""
+}
+
+func jobHealthCurrentEligibility(job models.JobCurrent, now time.Time, maxAge time.Duration) (bool, string, error) {
+	if !job.Active || job.Terminal {
+		return false, "job is no longer active", nil
+	}
+	if job.LastSeenAt.IsZero() {
+		return false, "job freshness is unknown", nil
+	}
+	if maxAge > 0 && now.Sub(job.LastSeenAt) > maxAge {
+		return false, "job data is stale", nil
+	}
+	return true, "", nil
+}
+
+func positiveUintValue(value any) (uint, bool) {
+	parsed, err := strconv.ParseUint(strings.TrimSpace(fmt.Sprint(value)), 10, 64)
+	return uint(parsed), err == nil && parsed > 0
 }
 
 type jobResourceUsageWindow struct {

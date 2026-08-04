@@ -1,0 +1,72 @@
+name: ops-platform
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: ops-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ops
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ops_platform
+      TZ: Asia/Shanghai
+    volumes:
+      - ../data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ops -d ops_platform"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:7
+    container_name: ops-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?REDIS_PASSWORD is required}"]
+    volumes:
+      - ../data/redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  backend:
+    image: ${BACKEND_IMAGE:-ops-platform-backend:local}
+    container_name: ops-platform-backend
+    restart: unless-stopped
+    environment:
+      SERVER_ADDR: :8080
+      TRUSTED_PROXIES: 172.16.0.0/12
+      POSTGRES_DSN: host=postgres user=ops password=${POSTGRES_PASSWORD} dbname=ops_platform port=5432 sslmode=disable TimeZone=Asia/Shanghai
+      REDIS_ADDR: redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      REDIS_DB: 0
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:?BOOTSTRAP_ADMIN_PASSWORD is required}
+      CONFIG_ROOT: /app/configs
+      PROMETHEUS_MAIN_URL: ${PROMETHEUS_MAIN_URL:-http://host.docker.internal:19090}
+      DATA_ARCHIVE_ALLOWED_ROOTS: ${DATA_ARCHIVE_ALLOWED_ROOTS:-/var/lib/ops-platform/data-archive}
+      TZ: Asia/Shanghai
+    volumes:
+      - ../configs:/app/configs:ro
+      - ${DATA_ARCHIVE_HOST_PATH:-../data/archive}:/var/lib/ops-platform/data-archive
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  web:
+    image: nginx:1.29-alpine
+    container_name: ops-platform-web
+    restart: unless-stopped
+    ports:
+      - ${PUBLIC_BIND_ADDRESS:-0.0.0.0}:${PUBLIC_PORT:-9094}:80
+    volumes:
+      - ../frontend:/usr/share/nginx/html/ops:ro
+      - ./nginx-container.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - backend

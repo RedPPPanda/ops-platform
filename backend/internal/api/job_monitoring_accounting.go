@@ -61,6 +61,9 @@ func archiveAccountingJobHistories(repository *jobmonitoring.Repository, prometh
 	}
 	count := 0
 	for _, record := range records {
+		if err := ctx.Err(); err != nil {
+			return count, err
+		}
 		if strings.TrimSpace(record.JobID) == "" {
 			continue
 		}

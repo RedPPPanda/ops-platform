@@ -123,6 +123,11 @@ const adminChildRoutes: RouteRecordRaw[] = [
     component: () => import('../views/ScheduledTasks.vue'),
     meta: { permissions: ['system_task_read'] },
   },
+  {
+    path: '/data-storage',
+    component: () => import('../views/DataStorage.vue'),
+    meta: { permissions: ['system_read_cache'] },
+  },
 ]
 
 export const adminPathPrefixes = [

@@ -88,6 +88,9 @@ func (service *Service) ArchiveAccounting(ctx context.Context, taskConfig models
 	allowedSources := stringSet(stringList(source, "data_source_keys"))
 	result := ArchiveResult{}
 	for _, cluster := range clusters {
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
 		clusterResult, err := service.backend.ArchiveAccountingCluster(ctx, cluster, objectValue(taskConfig, "accounting"), allowedSources)
 		result.Add(clusterResult)
 		if err != nil {

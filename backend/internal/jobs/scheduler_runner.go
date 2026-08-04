@@ -41,6 +41,12 @@ func runDueTasks(ctx context.Context) {
 		if !task.Enabled {
 			continue
 		}
+		// The database lease lets another process recover a task whose owner
+		// disappeared. It must not make this process enqueue a duplicate while
+		// the original goroutine is still alive.
+		if _, running := runningTasks.Load(task.Key); running {
+			continue
+		}
 		if task.IntervalSeconds < 30 {
 			task.IntervalSeconds = 30
 		}
@@ -89,6 +95,8 @@ func RunTask(ctx context.Context, task ScheduledTaskView) (taskRunResult, error)
 		return taskRunResult{}, fmt.Errorf("task is already running")
 	}
 	defer runningTasks.Delete(task.Key)
+	runCtx, cancel := context.WithTimeout(ctx, scheduledTaskRunningLease(task))
+	defer cancel()
 
 	startedAt := time.Now()
 	_ = database.DB.Model(&models.ScheduledTaskState{}).Where("key = ?", task.Key).Updates(map[string]any{
@@ -99,7 +107,13 @@ func RunTask(ctx context.Context, task ScheduledTaskView) (taskRunResult, error)
 
 	result, err := taskRunResult{}, validateTaskDependencies(task)
 	if err == nil {
-		result, err = executeTask(ctx, task)
+		result, err = executeTask(runCtx, task)
+	}
+	if err == nil && runCtx.Err() != nil {
+		err = runCtx.Err()
+	}
+	if err != nil && runCtx.Err() == context.DeadlineExceeded {
+		err = fmt.Errorf("task exceeded maximum runtime %s: %w", scheduledTaskRunningLease(task), err)
 	}
 	finishedAt := time.Now()
 	updates := map[string]any{

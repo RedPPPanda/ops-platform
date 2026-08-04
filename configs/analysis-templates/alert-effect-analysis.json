@@ -17,6 +17,24 @@
   },
   "panels": [
     {
+      "key": "job_abnormal_rate",
+      "title": "系统作业异常率",
+      "description": "所选集群和时间范围内触发过作业类告警的去重作业数 / 平台记录的去重作业数。",
+      "visualization": "bar",
+      "dataset": "alert_job_abnormal_rate",
+      "unit": "%",
+      "limit": 1
+    },
+    {
+      "key": "job_abnormal_type",
+      "title": "作业异常类型分布",
+      "description": "按告警规则统计异常作业数量，用于观察闲置、超额等问题构成。",
+      "visualization": "pie",
+      "dataset": "alert_job_abnormal_type",
+      "unit": "count",
+      "limit": 20
+    },
+    {
       "key": "node_abnormal_rate",
       "title": "异常节点率",
       "description": "所选时间范围内发生过节点类告警的去重节点数 / 当前纳入平台资产的节点数。",
