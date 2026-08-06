@@ -3,6 +3,7 @@ package automation
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"ops-platform/backend/internal/models"
 )
@@ -101,7 +102,7 @@ func jobHealthTriggerInput(event models.AlertEventHistory) models.JSONB {
 	input := models.JSONB{
 		"event_id": event.ID, "event_type": "alert_firing", "job_id": jobID,
 		"cluster_id": event.ClusterID, "alert_rule_key": ruleKey,
-		"message": event.Message, "labels": event.Labels, "observed_at": event.OccurredAt,
+		"message": event.Message, "labels": event.Labels, "observed_at": event.OccurredAt.Format(time.RFC3339Nano),
 	}
 	if event.AlertEventID != nil && *event.AlertEventID > 0 {
 		input["alert_event_id"] = *event.AlertEventID

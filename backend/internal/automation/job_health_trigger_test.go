@@ -18,11 +18,16 @@ func TestJobHealthCondition(t *testing.T) {
 
 func TestJobHealthTriggerInput(t *testing.T) {
 	alertEventID := uint(7)
+	observedAt := time.Date(2026, 8, 6, 8, 46, 54, 382677000, time.FixedZone("CST", 8*60*60))
 	input := jobHealthTriggerInput(models.AlertEventHistory{
-		ID: 8, AlertEventID: &alertEventID, ClusterID: 2, Hostname: "123", AlertRule: models.AlertRule{DefinitionKey: "job-health-idle-window-ratio"},
+		ID: 8, AlertEventID: &alertEventID, ClusterID: 2, Hostname: "123", OccurredAt: observedAt,
+		AlertRule: models.AlertRule{DefinitionKey: "job-health-idle-window-ratio"},
 	})
 	if input["event_id"] != uint(8) || input["alert_event_id"] != uint(7) || input["job_id"] != "123" || input["alert_rule_key"] != "job-health-idle-window-ratio" {
 		t.Fatalf("unexpected trigger input: %#v", input)
+	}
+	if input["observed_at"] != "2026-08-06T08:46:54.382677+08:00" {
+		t.Fatalf("observed_at = %#v; want RFC3339Nano", input["observed_at"])
 	}
 }
 
