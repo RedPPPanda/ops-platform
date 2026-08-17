@@ -6,6 +6,10 @@ import (
 	"time"
 
 	"ops-platform/backend/internal/models"
+
+	"errors"
+
+	"gorm.io/gorm"
 )
 
 const jobHealthCursorKey = "job_resource_alert_events"
@@ -39,6 +43,13 @@ func (executor *Executor) TriggerJobHealthEvents(limit int) (int, error) {
 			if !matched {
 				continue
 			}
+			cooling, cooldownErr := executor.jobHealthWorkflowCooling(workflow, event)
+			if cooldownErr != nil {
+				return started, cooldownErr
+			}
+			if cooling {
+				continue
+			}
 			detail, duplicate, startErr := executor.Start(workflow.ID, "alert_event", fmt.Sprintf("alert-event:%d:%d", workflow.ID, event.ID), jobHealthTriggerInput(event))
 			if startErr != nil {
 				return started, startErr
@@ -50,6 +61,104 @@ func (executor *Executor) TriggerJobHealthEvents(limit int) (int, error) {
 		cursor.LastID = event.ID
 	}
 	return started, executor.repository.SaveTriggerCursor(cursor)
+}
+
+// jobHealthWorkflowCooling stops a notification workflow before any job lookup,
+// email resolution, chart rendering, or SMTP work when its configured cooldown
+// still has a successful delivery.
+func (executor *Executor) jobHealthWorkflowCooling(workflow models.AutomationWorkflow, event models.AlertEventHistory) (bool, error) {
+	version, err := executor.repository.FindVersion(workflow.ID, workflow.PublishedVersion)
+	if err != nil || version == nil {
+		return false, err
+	}
+	definition, err := DecodeDefinition(version.Definition)
+	if err != nil {
+		return false, err
+	}
+	for _, node := range definition.Nodes {
+		if node.Type != "send_notification" || !configBoolValue(node.Config, "cooldown_preflight") {
+			continue
+		}
+		interval := notificationRepeatIntervalSeconds(node)
+		if interval <= 0 {
+			continue
+		}
+		// The published production workflow historically renders its
+		// deduplication key from load_job.cluster.code.  Recreate that small
+		// portion of context here so the preflight query uses precisely the
+		// same fingerprint as the eventual send_notification node.
+		var cluster models.Cluster
+		if err := executor.repository.db.Select("code").First(&cluster, event.ClusterID).Error; err != nil {
+			return false, err
+		}
+		fingerprint, err := jobHealthCooldownFingerprint(workflow.ID, event, node, cluster.Code)
+		if err != nil {
+			return false, err
+		}
+		var cooldown models.AutomationNotificationCooldown
+		err = executor.repository.db.Where("cooldown_key = ? AND expires_at > ?", fingerprint, executor.now()).First(&cooldown).Error
+		if err == nil {
+			return true, nil
+		}
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, err
+		}
+		var count int64
+		if err := executor.repository.db.Model(&models.AlertNotificationDelivery{}).
+			Where("fingerprint = ? AND status = ? AND COALESCE(sent_at, created_at) >= ?", fingerprint, "success", executor.now().Add(-time.Duration(interval)*time.Second)).
+			Count(&count).Error; err != nil {
+			return false, err
+		}
+		if count > 0 {
+			return true, nil
+		}
+		// During the one-time upgrade, seed the new business-key cooldown from
+		// an old successful delivery. This path never sends a notification.
+		if notificationCooldownKeyTemplate(node.Config) != "" {
+			legacyNode := node
+			legacyNode.Config = cloneJSONB(node.Config)
+			delete(legacyNode.Config, "cooldown_key")
+			legacyFingerprint, legacyErr := jobHealthCooldownFingerprint(workflow.ID, event, legacyNode, cluster.Code)
+			if legacyErr != nil {
+				return false, legacyErr
+			}
+			var delivery models.AlertNotificationDelivery
+			err = executor.repository.db.Where("fingerprint = ? AND status = ? AND COALESCE(sent_at, created_at) >= ?", legacyFingerprint, "success", executor.now().Add(-time.Duration(interval)*time.Second)).Order("COALESCE(sent_at, created_at) DESC").First(&delivery).Error
+			if err == nil {
+				sentAt := delivery.CreatedAt
+				if delivery.SentAt != nil {
+					sentAt = *delivery.SentAt
+				}
+				cooldown := models.AutomationNotificationCooldown{CooldownKey: fingerprint, ExpiresAt: sentAt.Add(time.Duration(interval) * time.Second), SourceDeliveryID: &delivery.ID}
+				if err := executor.repository.db.Where("cooldown_key = ?", fingerprint).Assign(cooldown).FirstOrCreate(&cooldown).Error; err != nil {
+					return false, err
+				}
+				return true, nil
+			}
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return false, err
+			}
+		}
+	}
+	return false, nil
+}
+
+func jobHealthCooldownFingerprint(workflowID uint, event models.AlertEventHistory, node Node, clusterCode string) (string, error) {
+	jobID := strings.TrimSpace(fmt.Sprint(event.Labels["job_id"]))
+	if jobID == "" || jobID == "<nil>" {
+		jobID = strings.TrimSpace(event.Hostname)
+	}
+	run := &models.AutomationWorkflowRun{
+		WorkflowID: workflowID,
+		Context: models.JSONB{
+			"trigger": jobHealthTriggerInput(event),
+			"load_job": models.JSONB{
+				"cluster": models.JSONB{"code": strings.TrimSpace(clusterCode)},
+				"job":     models.JSONB{"job_id": jobID},
+			},
+		},
+	}
+	return notificationIdempotencyKey(run, node)
 }
 
 func (executor *Executor) workflowMatchesJobHealth(workflow models.AutomationWorkflow, event models.AlertEventHistory) (bool, error) {

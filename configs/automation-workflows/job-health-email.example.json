@@ -38,7 +38,7 @@
         "config": {
           "source": "connector",
           "username": "{{ load_job.user }}",
-          "connector": "ustc-test-email-lookup"
+          "connector": "ustc-email-lookup"
         }
       },
       {
@@ -67,8 +67,11 @@
           "inline_image_data": "{{ resource_chart.data_base64 }}",
           "inline_image_cid": "job-resource-chart",
           "inline_image_filename": "job-resource-usage.png",
-          "delivery_policy": "once_per_key",
-          "deduplication_key": "{{ load_job.cluster.code }}:{{ load_job.job.job_id }}"
+          "delivery_policy": "once_per_interval",
+          "deduplication_key": "{{ load_job.cluster.code }}:{{ load_job.job.job_id }}:{{ trigger.alert_rule_key }}",
+          "cooldown_key": "job-health-email:v1:{{ load_job.cluster.code }}:{{ load_job.job.job_id }}:{{ trigger.alert_rule_key }}",
+          "cooldown_preflight": true,
+          "repeat_interval_seconds": 604800
         }
       },
       {

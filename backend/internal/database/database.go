@@ -110,6 +110,7 @@ func migrateSchema() error {
 		&models.AlertNotificationChannel{},
 		&models.AlertNotificationPolicy{},
 		&models.AlertNotificationDelivery{},
+		&models.AutomationNotificationCooldown{},
 		&models.AutomationWorkflow{},
 		&models.AutomationWorkflowVersion{},
 		&models.AutomationWorkflowRun{},

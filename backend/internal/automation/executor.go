@@ -108,6 +108,16 @@ func (executor *Executor) Resume(runID uint) (*RunDetail, error) {
 	if run.Status != "waiting" && run.Status != "pending" {
 		return executor.Detail(run.ID)
 	}
+	allowed, err := executor.workflowExecutionAllowed(run.WorkflowID)
+	if err != nil {
+		return nil, err
+	}
+	if !allowed {
+		if err := executor.repository.CancelNonTerminalRuns(run.WorkflowID, "cancelled because workflow is disabled or archived", executor.now()); err != nil {
+			return nil, err
+		}
+		return executor.Detail(run.ID)
+	}
 	if run.WaitingUntil != nil && run.WaitingUntil.After(executor.now()) {
 		return executor.Detail(run.ID)
 	}
@@ -246,7 +256,25 @@ func (executor *Executor) runWasCancelled(run *models.AutomationWorkflowRun) (bo
 		*run = *persisted
 		return true, nil
 	}
+	allowed, err := executor.workflowExecutionAllowed(run.WorkflowID)
+	if err != nil {
+		return false, err
+	}
+	if !allowed {
+		if err := executor.repository.CancelNonTerminalRuns(run.WorkflowID, "cancelled because workflow is disabled or archived", executor.now()); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
 	return false, nil
+}
+
+func (executor *Executor) workflowExecutionAllowed(workflowID uint) (bool, error) {
+	workflow, err := executor.repository.FindWorkflow(workflowID)
+	if err != nil {
+		return false, err
+	}
+	return workflow != nil && workflow.Enabled && !workflow.Archived, nil
 }
 
 func (executor *Executor) executeNode(run *models.AutomationWorkflowRun, node Node) (nodeResult, error) {
@@ -411,7 +439,9 @@ func (executor *Executor) handleNode(run *models.AutomationWorkflowRun, node Nod
 		}
 		request := NotificationRequest{
 			ChannelKey: configStringValue(node.Config, "channel_key"), Recipient: recipient,
-			Subject: subject, Content: content, IdempotencyKey: idempotencyKey, ContentType: configStringValue(node.Config, "content_type"),
+			Subject: subject, Content: content, IdempotencyKey: idempotencyKey,
+			CooldownKey:           idempotencyKey,
+			RepeatIntervalSeconds: notificationRepeatIntervalSeconds(node), ContentType: configStringValue(node.Config, "content_type"),
 		}
 		if expression := configStringValue(node.Config, "inline_image_data"); expression != "" {
 			data, renderErr := renderValue(expression, run.Context)
@@ -652,10 +682,15 @@ func jobWorkdir(job models.JobCurrent) string {
 }
 
 func notificationIdempotencyKey(run *models.AutomationWorkflowRun, node Node) (string, error) {
-	if configStringValue(node.Config, "delivery_policy") != "once_per_key" {
+	policy := configStringValue(node.Config, "delivery_policy")
+	if policy != "once_per_key" && policy != "once_per_interval" {
 		return fmt.Sprintf("automation:%d:%s", run.ID, node.ID), nil
 	}
-	key, err := renderTemplateString(configStringValue(node.Config, "deduplication_key"), run.Context)
+	keyTemplate := notificationCooldownKeyTemplate(node.Config)
+	if keyTemplate == "" {
+		keyTemplate = configStringValue(node.Config, "deduplication_key")
+	}
+	key, err := renderTemplateString(keyTemplate, run.Context)
 	if err != nil {
 		return "", err
 	}
@@ -663,7 +698,33 @@ func notificationIdempotencyKey(run *models.AutomationWorkflowRun, node Node) (s
 	if key == "" {
 		return "", fmt.Errorf("deduplication_key must resolve to a non-empty value")
 	}
+	if notificationCooldownKeyTemplate(node.Config) != "" {
+		return "automation:cooldown:" + key, nil
+	}
 	return fmt.Sprintf("automation:%d:%s:%s", run.WorkflowID, node.ID, key), nil
+}
+
+func notificationCooldownKeyTemplate(config models.JSONB) string {
+	raw, ok := config["cooldown_key"]
+	if !ok || raw == nil {
+		return ""
+	}
+	value := strings.TrimSpace(fmt.Sprint(raw))
+	if value == "<nil>" {
+		return ""
+	}
+	return value
+}
+
+func notificationRepeatIntervalSeconds(node Node) int {
+	if configStringValue(node.Config, "delivery_policy") != "once_per_interval" {
+		return 0
+	}
+	interval := configIntValue(node.Config, "repeat_interval_seconds", 7*24*60*60)
+	if interval <= 0 {
+		return 7 * 24 * 60 * 60
+	}
+	return interval
 }
 
 func jobResourceNotice(job models.JobCurrent) (string, string, string) {

@@ -23,6 +23,57 @@ func TestNotificationIdempotencyKeyOncePerJob(t *testing.T) {
 	}
 }
 
+func TestNotificationIdempotencyKeyOncePerIntervalIncludesAnomalyType(t *testing.T) {
+	run := &models.AutomationWorkflowRun{ID: 99, WorkflowID: 9, Context: models.JSONB{
+		"trigger":  models.JSONB{"alert_rule_key": "job-health-idle-sustained"},
+		"load_job": models.JSONB{"cluster": models.JSONB{"code": "hanhai25"}, "job": models.JSONB{"job_id": "180942"}},
+	}}
+	node := Node{ID: "send_email", Config: models.JSONB{
+		"delivery_policy": "once_per_interval", "deduplication_key": "{{ load_job.cluster.code }}:{{ load_job.job.job_id }}:{{ trigger.alert_rule_key }}",
+		"repeat_interval_seconds": 3600,
+	}}
+	got, err := notificationIdempotencyKey(run, node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "automation:9:send_email:hanhai25:180942:job-health-idle-sustained" {
+		t.Fatalf("unexpected idempotency key: %s", got)
+	}
+	if interval := notificationRepeatIntervalSeconds(node); interval != 3600 {
+		t.Fatalf("repeat interval = %d, want 3600", interval)
+	}
+}
+
+func TestNotificationCooldownKeyDoesNotContainLocalIDs(t *testing.T) {
+	run := &models.AutomationWorkflowRun{ID: 99, WorkflowID: 9, Context: models.JSONB{
+		"trigger":  models.JSONB{"alert_rule_key": "job-health-idle-sustained"},
+		"load_job": models.JSONB{"cluster": models.JSONB{"code": "hanhai25"}, "job": models.JSONB{"job_id": "180942"}},
+	}}
+	node := Node{ID: "send_email", Config: models.JSONB{
+		"delivery_policy":   "once_per_interval",
+		"deduplication_key": "{{ load_job.cluster.code }}:{{ load_job.job.job_id }}:{{ trigger.alert_rule_key }}",
+		"cooldown_key":      "job-health-email:v1:{{ load_job.cluster.code }}:{{ load_job.job.job_id }}:{{ trigger.alert_rule_key }}",
+	}}
+	got, err := notificationIdempotencyKey(run, node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "automation:cooldown:job-health-email:v1:hanhai25:180942:job-health-idle-sustained" {
+		t.Fatalf("unexpected cooldown key: %s", got)
+	}
+}
+
+func TestNotificationRepeatIntervalDefaultsToSevenDays(t *testing.T) {
+	node := Node{Config: models.JSONB{"delivery_policy": "once_per_interval"}}
+	if got := notificationRepeatIntervalSeconds(node); got != 604800 {
+		t.Fatalf("repeat interval = %d, want 604800", got)
+	}
+	node.Config["repeat_interval_seconds"] = 0
+	if got := notificationRepeatIntervalSeconds(node); got != 604800 {
+		t.Fatalf("invalid repeat interval = %d, want safe default 604800", got)
+	}
+}
+
 func TestJobResourceNoticeDoesNotExposeInternalStatus(t *testing.T) {
 	title, summary, reason := jobResourceNotice(models.JobCurrent{Health: "idle"})
 	if title != "计算资源持续低利用" || !strings.Contains(summary, "超算中心监控系统") || !strings.Contains(summary, "过去 6 小时") || !strings.Contains(reason, "过去 6 小时") {

@@ -97,6 +97,7 @@ func (service *Service) UpdateWorkflow(id uint, name, category, description stri
 	if enabled && workflow.PublishedVersion == 0 {
 		return nil, fmt.Errorf("workflow must be published before it can be enabled")
 	}
+	wasEnabled := workflow.Enabled
 	workflow.Name = name
 	workflow.Category = category
 	workflow.Description = strings.TrimSpace(description)
@@ -104,6 +105,11 @@ func (service *Service) UpdateWorkflow(id uint, name, category, description stri
 	workflow.UpdatedBy = actor
 	if err := service.repository.UpdateWorkflow(workflow); err != nil {
 		return nil, err
+	}
+	if wasEnabled && !enabled {
+		if err := service.repository.CancelNonTerminalRuns(workflow.ID, "cancelled because workflow was disabled", time.Now()); err != nil {
+			return nil, err
+		}
 	}
 	return workflow, nil
 }
@@ -130,6 +136,9 @@ func (service *Service) DeleteWorkflow(id uint, actor string) (*DeleteWorkflowRe
 	workflow.ArchivedBy = actor
 	workflow.UpdatedBy = actor
 	if err := service.repository.UpdateWorkflow(workflow); err != nil {
+		return nil, err
+	}
+	if err := service.repository.CancelNonTerminalRuns(workflow.ID, "cancelled because workflow was archived", now); err != nil {
 		return nil, err
 	}
 	return &DeleteWorkflowResult{Archived: true}, nil

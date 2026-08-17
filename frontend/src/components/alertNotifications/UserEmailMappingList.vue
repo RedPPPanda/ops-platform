@@ -6,13 +6,23 @@
         <p>同步结果会写入下方用户邮箱映射表，告警发送时只读取本地映射。</p>
       </div>
       <el-space>
-        <el-button :loading="syncConfigLoading" @click="loadSyncConfig">刷新配置</el-button>
+        <el-select v-model="selectedSyncConfigID" placeholder="选择接口配置" style="width: 260px" @change="selectSyncConfig">
+          <el-option
+            v-for="config in syncConfigs"
+            :key="config.id"
+            :label="`${config.name}（${config.enabled ? '启用' : '停用'}）`"
+            :value="config.id"
+          />
+        </el-select>
+        <el-button :loading="syncConfigLoading" @click="loadSyncConfigs">刷新配置</el-button>
         <el-button type="primary" :loading="syncSaving" @click="saveSyncConfig">保存配置</el-button>
         <el-button type="success" :loading="syncRunning" @click="runSyncNow">立即同步</el-button>
       </el-space>
     </div>
     <el-form label-width="96px" class="sync-form">
       <div class="form-grid">
+        <el-form-item label="配置标识"><el-input v-model="syncForm.key" disabled /></el-form-item>
+        <el-form-item label="配置名称"><el-input v-model="syncForm.name" /></el-form-item>
         <el-form-item label="启用同步"><el-switch v-model="syncForm.enabled" /></el-form-item>
         <el-form-item label="超时秒数"><el-input-number v-model="syncForm.timeout_seconds" :min="1" :max="120" class="full-width" /></el-form-item>
         <el-form-item label="接口 URL" class="wide"><el-input v-model="syncForm.url" placeholder="https://example/api/users" /></el-form-item>
@@ -36,6 +46,7 @@
       </div>
     </el-form>
     <el-table :data="syncRuns" size="small" border class="sync-runs">
+      <el-table-column prop="config_key" label="接口配置" min-width="170" />
       <el-table-column label="状态" width="90">
         <template #default="{ row }">
           <el-tag :type="row.status === 'success' ? 'success' : row.status === 'failed' ? 'danger' : 'info'">{{ row.status }}</el-tag>
@@ -131,14 +142,15 @@ import {
   disableUserEmailMapping,
   enableUserEmailMapping,
   getUserEmailMappings,
-  getUserEmailSyncConfig,
+  getUserEmailSyncConfigs,
   getUserEmailSyncRuns,
   runUserEmailSync,
   updateUserEmailMapping,
-  updateUserEmailSyncConfig,
+  updateUserEmailSyncConfigByID,
   type UserEmailMappingItem,
   type UserEmailMappingPayload,
   type UserEmailSyncConfigPayload,
+  type UserEmailSyncConfigItem,
   type UserEmailSyncRunItem,
 } from '../../api/alertNotifications'
 import { errorMessage, prettyJSON, timeText } from '../../modules/alertNotifications/display'
@@ -164,9 +176,12 @@ const form = reactive<UserEmailMappingPayload>({
 const syncConfigLoading = ref(false)
 const syncSaving = ref(false)
 const syncRunning = ref(false)
+const syncConfigs = ref<UserEmailSyncConfigItem[]>([])
+const selectedSyncConfigID = ref<number>()
 const syncHeadersText = ref('{}')
 const syncRuns = ref<UserEmailSyncRunItem[]>([])
 const syncForm = reactive<UserEmailSyncConfigPayload>({
+  key: 'default',
   name: '默认用户邮箱同步',
   enabled: false,
   url: '',
@@ -197,28 +212,42 @@ async function load() {
   }
 }
 
-async function loadSyncConfig() {
+function applySyncConfig(config: UserEmailSyncConfigItem) {
+  Object.assign(syncForm, {
+    key: config.key,
+    name: config.name || config.key,
+    enabled: config.enabled,
+    url: config.url || '',
+    method: config.method || 'GET',
+    headers: config.headers || {},
+    request_body: config.request_body || '',
+    user_query_param: config.user_query_param || 'username',
+    timeout_seconds: config.timeout_seconds || 10,
+    items_path: config.items_path || 'data.items',
+    username_path: config.username_path || 'username',
+    email_path: config.email_path || 'email',
+    disable_missing: config.disable_missing,
+  })
+  syncHeadersText.value = prettyJSON(config.headers || {})
+}
+
+function selectSyncConfig() {
+  const config = syncConfigs.value.find((item) => item.id === selectedSyncConfigID.value)
+  if (config) applySyncConfig(config)
+}
+
+async function loadSyncConfigs() {
   syncConfigLoading.value = true
   try {
-    const [config, runs] = await Promise.all([
-      getUserEmailSyncConfig(),
+    const [configs, runs] = await Promise.all([
+      getUserEmailSyncConfigs(),
       getUserEmailSyncRuns({ page: 1, page_size: 5 }),
     ])
-    Object.assign(syncForm, {
-      name: config.name || '默认用户邮箱同步',
-      enabled: config.enabled,
-      url: config.url || '',
-      method: config.method || 'GET',
-      headers: config.headers || {},
-      request_body: config.request_body || '',
-      user_query_param: config.user_query_param || 'username',
-      timeout_seconds: config.timeout_seconds || 10,
-      items_path: config.items_path || 'data.items',
-      username_path: config.username_path || 'username',
-      email_path: config.email_path || 'email',
-      disable_missing: config.disable_missing,
-    })
-    syncHeadersText.value = prettyJSON(config.headers || {})
+    syncConfigs.value = configs.items || []
+    if (!syncConfigs.value.some((item) => item.id === selectedSyncConfigID.value)) {
+      selectedSyncConfigID.value = syncConfigs.value.find((item) => item.key !== 'default')?.id || syncConfigs.value[0]?.id
+    }
+    selectSyncConfig()
     syncRuns.value = runs.items || []
   } finally {
     syncConfigLoading.value = false
@@ -233,11 +262,15 @@ async function saveSyncConfig() {
     ElMessage.error(`Headers JSON 无效：${errorMessage(error)}`)
     return
   }
+  if (!selectedSyncConfigID.value) {
+    ElMessage.error('请选择邮箱接口配置')
+    return
+  }
   syncSaving.value = true
   try {
-    await updateUserEmailSyncConfig({ ...syncForm, headers })
+    await updateUserEmailSyncConfigByID(selectedSyncConfigID.value, { ...syncForm, headers })
     ElMessage.success('同步配置已保存')
-    await loadSyncConfig()
+    await loadSyncConfigs()
   } finally {
     syncSaving.value = false
   }
@@ -248,7 +281,7 @@ async function runSyncNow() {
   try {
     const result = await runUserEmailSync()
     ElMessage.success(`同步完成：总 ${result.total_count}，新增 ${result.created_count}，更新 ${result.updated_count}`)
-    await Promise.all([load(), loadSyncConfig()])
+    await Promise.all([load(), loadSyncConfigs()])
   } finally {
     syncRunning.value = false
   }
@@ -322,7 +355,7 @@ watch(keyword, reloadForKeyword)
 
 onMounted(() => {
   load()
-  loadSyncConfig()
+  loadSyncConfigs()
 })
 </script>
 

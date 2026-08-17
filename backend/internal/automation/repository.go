@@ -30,6 +30,31 @@ func (repository *Repository) SaveRun(run *models.AutomationWorkflowRun) error {
 	return repository.db.Save(run).Error
 }
 
+// CancelNonTerminalRuns makes disabling or archiving a workflow a hard stop for
+// work that has not completed yet. In particular, a waiting retry must never be
+// resumed after its workflow has been disabled.
+func (repository *Repository) CancelNonTerminalRuns(workflowID uint, reason string, now time.Time) error {
+	return repository.db.Transaction(func(tx *gorm.DB) error {
+		var runs []models.AutomationWorkflowRun
+		if err := tx.Where("workflow_id = ? AND status NOT IN ?", workflowID, []string{"succeeded", "failed", "skipped", "cancelled", "timed_out"}).Find(&runs).Error; err != nil {
+			return err
+		}
+		for _, run := range runs {
+			if err := tx.Model(&models.AutomationWorkflowStepRun{}).
+				Where("workflow_run_id = ? AND status IN ?", run.ID, []string{"pending", "running", "waiting"}).
+				Updates(map[string]any{"status": "cancelled", "finished_at": &now, "waiting_until": nil}).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&models.AutomationWorkflowRun{}).Where("id = ?", run.ID).Updates(map[string]any{
+				"status": "cancelled", "finished_at": &now, "waiting_until": nil, "error": reason,
+			}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 func (repository *Repository) FindRun(id uint) (*models.AutomationWorkflowRun, error) {
 	var run models.AutomationWorkflowRun
 	err := repository.db.First(&run, id).Error

@@ -31,6 +31,26 @@ func TestJobHealthTriggerInput(t *testing.T) {
 	}
 }
 
+func TestJobHealthCooldownFingerprintMatchesPublishedDeliveryKey(t *testing.T) {
+	event := models.AlertEventHistory{
+		ClusterID: 7,
+		Hostname:  "fallback-job",
+		Labels:    models.JSONB{"job_id": "12345"},
+		AlertRule: models.AlertRule{DefinitionKey: "job-health-idle-window-ratio"},
+	}
+	node := Node{ID: "send_email", Config: models.JSONB{
+		"delivery_policy":   "once_per_interval",
+		"deduplication_key": "{{ load_job.cluster.code }}:{{ load_job.job.job_id }}:{{ trigger.alert_rule_key }}",
+	}}
+	got, err := jobHealthCooldownFingerprint(9, event, node, "hanhai22")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "automation:9:send_email:hanhai22:12345:job-health-idle-window-ratio" {
+		t.Fatalf("unexpected cooldown fingerprint: %s", got)
+	}
+}
+
 func TestJobHealthCurrentEligibility(t *testing.T) {
 	now := time.Date(2026, 8, 4, 12, 0, 0, 0, time.Local)
 	tests := []struct {

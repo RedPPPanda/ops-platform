@@ -457,7 +457,11 @@ async function saveDraft(publish: boolean) {
       description: editingWorkflow.value.description,
       enabled: editingWorkflow.value.enabled,
     })
-    const result = await saveAutomationDraft(editingWorkflow.value.id, structuredClone(definition))
+    // `definition` is a deeply reactive Vue proxy. Browsers cannot
+    // structuredClone proxies, so convert it through its JSON wire format
+    // before passing it to the API client.
+    const definitionPayload = JSON.parse(JSON.stringify(definition)) as AutomationDefinition
+    const result = await saveAutomationDraft(editingWorkflow.value.id, definitionPayload)
     validation.value = result.validation
     if (!publish) {
       ElMessage.success(result.validation.valid ? '草稿已保存，校验通过' : '草稿已保存，但仍有校验问题')
@@ -469,7 +473,7 @@ async function saveDraft(publish: boolean) {
     editorVisible.value = false
     await loadWorkflows()
   } catch (error: any) {
-    ElMessage.error(error?.response?.data?.error || '保存流程失败')
+    ElMessage.error(error?.response?.data?.error || error?.message || '保存流程失败')
   } finally {
     saving.value = false
   }

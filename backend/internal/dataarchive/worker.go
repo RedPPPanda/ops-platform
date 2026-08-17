@@ -198,10 +198,8 @@ func exportTable(ctx context.Context, root string, table tableInfo, batchSize in
 	if batchSize > 10000 {
 		batchSize = 10000
 	}
-	var cursor models.DataFileArchiveCursor
-	if err := database.DB.Where("table_name = ?", table.Name).
-		Attrs(models.DataFileArchiveCursor{CursorAt: time.Unix(0, 0)}).
-		FirstOrCreate(&cursor).Error; err != nil {
+	cursor, err := loadOrCreateCursor(ctx, table.Name)
+	if err != nil {
 		return 0, err
 	}
 	path := filepath.Join(root, table.Name, time.Now().Format("2006-01")+".jsonl")
@@ -265,6 +263,20 @@ func exportTable(ctx context.Context, root string, table tableInfo, batchSize in
 		}
 	}
 	return total, nil
+}
+
+func loadOrCreateCursor(ctx context.Context, tableName string) (models.DataFileArchiveCursor, error) {
+	initial := models.DataFileArchiveCursor{TableName: tableName, CursorAt: time.Unix(0, 0)}
+	if err := database.DB.WithContext(ctx).
+		Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "table_name"}}, DoNothing: true}).
+		Create(&initial).Error; err != nil {
+		return models.DataFileArchiveCursor{}, err
+	}
+	var cursor models.DataFileArchiveCursor
+	if err := database.DB.WithContext(ctx).Where("table_name = ?", tableName).First(&cursor).Error; err != nil {
+		return models.DataFileArchiveCursor{}, err
+	}
+	return cursor, nil
 }
 
 func archiveRowExpression(tableName string) string {

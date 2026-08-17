@@ -97,7 +97,12 @@ func (integration *AutomationIntegration) SendNotification(ctx context.Context, 
 		return nil, fmt.Errorf("notification idempotency key is required")
 	}
 	var existing models.AlertNotificationDelivery
-	err := integration.db.Where("fingerprint = ? AND status = ?", request.IdempotencyKey, "success").Order("id DESC").First(&existing).Error
+	deduplicationQuery := integration.db.Where("fingerprint = ? AND status = ?", request.IdempotencyKey, "success")
+	if request.RepeatIntervalSeconds > 0 {
+		cutoff := time.Now().Add(-time.Duration(request.RepeatIntervalSeconds) * time.Second)
+		deduplicationQuery = deduplicationQuery.Where("COALESCE(sent_at, created_at) >= ?", cutoff)
+	}
+	err := deduplicationQuery.Order("COALESCE(sent_at, created_at) DESC").First(&existing).Error
 	if err == nil {
 		return automationNotificationOutput(existing), nil
 	}
@@ -134,6 +139,22 @@ func (integration *AutomationIntegration) SendNotification(ctx context.Context, 
 	result, err := executeAlertNotificationDelivery(ctx, channel, delivery, time.Now())
 	if err != nil {
 		return nil, err
+	}
+	if request.RepeatIntervalSeconds > 0 && strings.TrimSpace(request.CooldownKey) != "" && result.Delivery.Status == "success" {
+		sentAt := time.Now()
+		if result.Delivery.SentAt != nil {
+			sentAt = *result.Delivery.SentAt
+		}
+		cooldown := models.AutomationNotificationCooldown{
+			CooldownKey: request.CooldownKey,
+			ExpiresAt:   sentAt.Add(time.Duration(request.RepeatIntervalSeconds) * time.Second),
+		}
+		if result.Delivery.ID > 0 {
+			cooldown.SourceDeliveryID = &result.Delivery.ID
+		}
+		if err := integration.db.Where("cooldown_key = ?", cooldown.CooldownKey).Assign(cooldown).FirstOrCreate(&cooldown).Error; err != nil {
+			return nil, err
+		}
 	}
 	return models.JSONB{
 		"delivery_id":     result.Delivery.ID,

@@ -153,8 +153,9 @@ func BuiltinRegistry() *Registry {
 			{Key: "inline_image_data", Title: "内嵌图片数据", Type: "expression"},
 			{Key: "inline_image_cid", Title: "内嵌图片 CID", Type: "text"},
 			{Key: "inline_image_filename", Title: "内嵌图片文件名", Type: "text"},
-			{Key: "delivery_policy", Title: "重复发送策略", Type: "select", Required: true, Default: "each_run", Options: []string{"each_run", "once_per_key"}},
-			{Key: "deduplication_key", Title: "一次性通知标识", Type: "expression"},
+			{Key: "delivery_policy", Title: "重复发送策略", Type: "select", Required: true, Default: "each_run", Options: []string{"each_run", "once_per_key", "once_per_interval"}},
+			{Key: "deduplication_key", Title: "通知去重标识", Type: "expression"},
+			{Key: "repeat_interval_seconds", Title: "重复发送间隔（秒）", Type: "number", Default: 604800},
 		}},
 		{Type: "delay", Title: "等待", Category: "control", Description: "持久化等待指定时长，不占用请求或 goroutine。", Routes: []string{"success", "failure"}, Waitable: true, Config: []ConfigField{
 			{Key: "seconds", Title: "等待秒数", Type: "number", Required: true},

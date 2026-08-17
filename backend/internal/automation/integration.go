@@ -7,13 +7,15 @@ import (
 )
 
 type NotificationRequest struct {
-	ChannelKey     string
-	Recipient      string
-	Subject        string
-	Content        string
-	IdempotencyKey string
-	ContentType    string
-	InlineImages   []InlineImage
+	ChannelKey            string
+	Recipient             string
+	Subject               string
+	Content               string
+	IdempotencyKey        string
+	CooldownKey           string
+	RepeatIntervalSeconds int
+	ContentType           string
+	InlineImages          []InlineImage
 }
 
 type InlineImage struct {
