@@ -71,7 +71,13 @@
           "deduplication_key": "{{ load_job.cluster.code }}:{{ load_job.job.job_id }}:{{ trigger.alert_rule_key }}",
           "cooldown_key": "job-health-email:v1:{{ load_job.cluster.code }}:{{ load_job.job.job_id }}:{{ trigger.alert_rule_key }}",
           "cooldown_preflight": true,
-          "repeat_interval_seconds": 604800
+          "repeat_interval_seconds": 604800,
+          "aggregation_enabled": "true",
+          "aggregation_group_key": "{{ load_job.user }}",
+          "aggregation_delay_seconds": 600,
+          "aggregation_max_wait_cycles": 6,
+          "aggregation_include_inline_images": "true",
+          "aggregation_item_template": "<div><p>{{ load_job.notice_summary }}</p><h4 style=\"margin-bottom:8px\">资源使用情况</h4><pre style=\"font-family:inherit;background:#f8fafc;padding:12px;border-radius:6px;white-space:pre-wrap\">{{ load_job.resource_usage }}</pre><div style=\"margin:16px 0\"><div style=\"font-weight:600\">{{ resource_chart.window_label }} CPU 使用曲线</div><div style=\"font-size:13px;color:#64748b;margin:4px 0 8px\"><span style=\"color:#2563eb\">●</span> 实际使用　<span style=\"color:#ef4444\">●</span> 申请量</div><img src=\"cid:job-resource-chart\" alt=\"CPU 资源使用曲线\" style=\"display:block;max-width:100%;height:auto;border:1px solid #e2e8f0;border-radius:6px\"></div><h4 style=\"margin-bottom:8px\">作业信息</h4><div>集群：{{ load_job.cluster.name }}<br>作业编号：{{ load_job.job.job_id }}<br>作业名称：{{ load_job.job.job_name }}<br>分区：{{ load_job.job.partition }}<br>工作路径：{{ load_job.job.workdir }}</div><p>请及时登录集群检查该作业是否异常。可使用以下命令查询当前队列及历史账务记录：</p><pre style=\"background:#f1f5f9;padding:10px;border-radius:6px\">squeue -j {{ load_job.job.job_id }}\nsacct -j {{ load_job.job.job_id }} --format=JobID,JobName,State,Elapsed,AllocCPUS,NodeList</pre><p style=\"color:#64748b\">如果 squeue 没有结果，通常表示作业已结束或已离开当前调度队列，请以 sacct 查询结果为准。</p><p>本邮件仅作为资源使用情况提醒，不会自动停止或调整您的作业。</p></div>"
         }
       },
       {

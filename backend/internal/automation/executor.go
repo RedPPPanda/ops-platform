@@ -156,6 +156,46 @@ func (executor *Executor) ResumeDue(limit int) (int, error) {
 	return completed, nil
 }
 
+// FlushNotificationBatches delivers due recipient digests.  Claiming changes a
+// batch to sending first, so concurrent workers cannot produce a duplicate.
+func (executor *Executor) FlushNotificationBatches(limit int) (int, error) {
+	if executor.integration == nil {
+		return 0, fmt.Errorf("notification integration is not configured")
+	}
+	batches, err := executor.repository.ClaimDueNotificationBatches(executor.now(), limit)
+	if err != nil {
+		return 0, err
+	}
+	sent := 0
+	for _, batch := range batches {
+		request, requestErr := notificationBatchRequest(batch)
+		var output models.JSONB
+		if requestErr == nil {
+			output, requestErr = executor.integration.SendNotification(context.Background(), request)
+		}
+		if requestErr != nil {
+			// Keep the batch durable. The notification integration uses the batch
+			// ID as its idempotency key, so a retry cannot duplicate a confirmed send.
+			if retryErr := executor.repository.RetryNotificationBatch(batch.ID, executor.now().Add(time.Minute)); retryErr != nil {
+				return sent, retryErr
+			}
+			continue
+		}
+		deliveryID, _ := positiveUintValue(output["delivery_id"])
+		if cooldownErr := executor.repository.RecordNotificationBatchCooldowns(batch, deliveryID, executor.now()); cooldownErr != nil {
+			if retryErr := executor.repository.RetryNotificationBatch(batch.ID, executor.now().Add(time.Minute)); retryErr != nil {
+				return sent, retryErr
+			}
+			continue
+		}
+		if completeErr := executor.repository.CompleteNotificationBatch(batch.ID); completeErr != nil {
+			return sent, completeErr
+		}
+		sent++
+	}
+	return sent, nil
+}
+
 func (executor *Executor) Detail(runID uint) (*RunDetail, error) {
 	run, err := executor.repository.FindRun(runID)
 	if err != nil || run == nil {
@@ -433,6 +473,56 @@ func (executor *Executor) handleNode(run *models.AutomationWorkflowRun, node Nod
 		if err != nil {
 			return nodeResult{}, err
 		}
+		inlineImages := []InlineImage{}
+		if expression := configStringValue(node.Config, "inline_image_data"); expression != "" {
+			data, renderErr := renderValue(expression, run.Context)
+			if renderErr != nil {
+				return nodeResult{}, renderErr
+			}
+			inlineImages = []InlineImage{{ContentID: configStringValue(node.Config, "inline_image_cid"), Filename: configStringValue(node.Config, "inline_image_filename"), MimeType: "image/png", Data: data}}
+		}
+		aggregation := notificationAggregationFromNode(node)
+		if aggregation.Enabled {
+			idempotencyKey, keyErr := notificationIdempotencyKey(run, node)
+			if keyErr != nil {
+				return nodeResult{}, keyErr
+			}
+			interval := notificationRepeatIntervalSeconds(node)
+			if suppressed, suppressErr := executor.repository.NotificationSuppressed(idempotencyKey, interval, executor.now()); suppressErr != nil {
+				return nodeResult{}, suppressErr
+			} else if suppressed {
+				return nodeResult{FinalStatus: "skipped", Output: models.JSONB{"skip_reason": "notification is within its repeat interval"}}, nil
+			}
+			groupKey := aggregation.GroupKey
+			if groupKey == "" {
+				groupKey = recipient
+			} else if groupKey, err = renderValue(groupKey, run.Context); err != nil {
+				return nodeResult{}, err
+			}
+			if strings.TrimSpace(groupKey) == "" {
+				return nodeResult{}, fmt.Errorf("aggregation.group_key must resolve to a non-empty value")
+			}
+			itemContent, renderErr := notificationBatchItemContent(aggregation.ItemTemplate, content, run.Context, strings.Contains(strings.ToLower(configStringValue(node.Config, "content_type")), "text/html"))
+			if renderErr != nil {
+				return nodeResult{}, renderErr
+			}
+			now := executor.now()
+			item := models.JSONB{"content": itemContent, "item_key": idempotencyKey, "cooldown_key": idempotencyKey, "repeat_interval_seconds": interval}
+			if aggregation.IncludeInlineImages && len(inlineImages) > 0 {
+				item["inline_images"] = inlineImages
+			}
+			batch := &models.AutomationNotificationBatch{
+				BatchKey: notificationBatchKey(run.WorkflowID, node.ID, configStringValue(node.Config, "channel_key"), groupKey), WorkflowID: run.WorkflowID, NodeID: node.ID,
+				ChannelKey: configStringValue(node.Config, "channel_key"), Recipient: recipient, Subject: subject, ContentType: configStringValue(node.Config, "content_type"),
+				Items: models.JSONB{"items": []any{item}}, FirstQueuedAt: now, WaitingUntil: now.Add(notificationAggregationDelay(aggregation)),
+				WaitCycles: 1, MaxWaitCycles: aggregation.MaxWaitCycles, Status: "pending",
+			}
+			queued, queueErr := executor.repository.QueueNotificationBatch(batch, notificationAggregationDelay(aggregation), now)
+			if queueErr != nil {
+				return nodeResult{}, queueErr
+			}
+			return nodeResult{Route: "success", Output: models.JSONB{"status": "queued", "batch_id": queued.ID, "batch_size": len(notificationBatchUniqueItems(notificationBatchItems(queued.Items))), "waiting_until": queued.WaitingUntil.Format(time.RFC3339), "wait_cycles": queued.WaitCycles, "max_wait_cycles": queued.MaxWaitCycles}}, nil
+		}
 		idempotencyKey, err := notificationIdempotencyKey(run, node)
 		if err != nil {
 			return nodeResult{}, err
@@ -443,13 +533,7 @@ func (executor *Executor) handleNode(run *models.AutomationWorkflowRun, node Nod
 			CooldownKey:           idempotencyKey,
 			RepeatIntervalSeconds: notificationRepeatIntervalSeconds(node), ContentType: configStringValue(node.Config, "content_type"),
 		}
-		if expression := configStringValue(node.Config, "inline_image_data"); expression != "" {
-			data, renderErr := renderValue(expression, run.Context)
-			if renderErr != nil {
-				return nodeResult{}, renderErr
-			}
-			request.InlineImages = []InlineImage{{ContentID: configStringValue(node.Config, "inline_image_cid"), Filename: configStringValue(node.Config, "inline_image_filename"), MimeType: "image/png", Data: data}}
-		}
+		request.InlineImages = inlineImages
 		output, err := executor.integration.SendNotification(context.Background(), request)
 		return nodeResult{Route: "success", Output: output}, err
 	case "end":

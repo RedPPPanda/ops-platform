@@ -9,6 +9,7 @@ responses.
 - Frontend: `http://127.0.0.1:5173`
 - Backend: `http://127.0.0.1:8080`
 - Backend health: `http://127.0.0.1:8080/health`
+- Email lookup mock: `http://127.0.0.1:38080/portal/api/email_by_account`
 - PostgreSQL container: `ops-postgres`
 - Redis container: `ops-redis`
 
@@ -31,8 +32,21 @@ Use the helper when starting from a stopped local environment:
 ./scripts/dev.sh status
 ```
 
-This starts Docker dependencies, the Prometheus tunnel if available, backend,
-and frontend.
+This starts Docker dependencies, the Prometheus tunnel if available, the local
+email lookup mock, backend, and frontend. The mock source is expected at
+`/root/ops/jiekou/local_email_api.py` and returns `jiahao@runyuchina.com` for
+every account. It is a development-only simulator for the `ustc-email-lookup`
+connector and binds only to `127.0.0.1`; production must use its real user
+email service instead.
+
+To check it independently:
+
+```bash
+curl -fsS 'http://127.0.0.1:38080/portal/api/email_by_account?account=healthcheck'
+```
+
+Override its location or port for a custom local setup with `EMAIL_MOCK_DIR`,
+`EMAIL_MOCK_PORT`, or `EMAIL_MOCK_URL` before running `./scripts/dev.sh start`.
 
 ## Restart Backend After Code Changes
 

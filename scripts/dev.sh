@@ -10,6 +10,10 @@ FRONTEND_PID="$RUN_DIR/frontend.pid"
 BACKEND_URL="${BACKEND_URL:-http://127.0.0.1:8080/health}"
 FRONTEND_URL="${FRONTEND_URL:-http://127.0.0.1:5173/}"
 PROMETHEUS_URL="${PROMETHEUS_URL:-http://127.0.0.1:19090/-/ready}"
+EMAIL_MOCK_DIR="${EMAIL_MOCK_DIR:-$ROOT_DIR/../jiekou}"
+EMAIL_MOCK_PORT="${EMAIL_MOCK_PORT:-38080}"
+EMAIL_MOCK_URL="${EMAIL_MOCK_URL:-http://127.0.0.1:${EMAIL_MOCK_PORT}/portal/api/email_by_account?account=healthcheck}"
+EMAIL_MOCK_PID="$RUN_DIR/email-mock.pid"
 TUNNEL_SERVICE="${TUNNEL_SERVICE:-ops-prometheus-tunnel.service}"
 
 mkdir -p "$RUN_DIR" "$LOG_DIR" "$CACHE_DIR/go-build" "$CACHE_DIR/gomod" "$CACHE_DIR/gopath"
@@ -78,6 +82,34 @@ start_tunnel() {
 
   log "prometheus tunnel service not found; skip tunnel startup"
   log "expected service: $TUNNEL_SERVICE"
+}
+
+start_email_mock() {
+  need_command python3
+  need_command curl
+  if url_ok "$EMAIL_MOCK_URL"; then
+    log "email mock already ready: $EMAIL_MOCK_URL"
+    return 0
+  fi
+  if [ ! -f "$EMAIL_MOCK_DIR/local_email_api.py" ]; then
+    log "email mock entrypoint not found: $EMAIL_MOCK_DIR/local_email_api.py"
+    return 1
+  fi
+  if pid_alive "$EMAIL_MOCK_PID"; then
+    log "email mock pid exists but health check failed; stop it first: ./scripts/dev.sh stop"
+    return 1
+  fi
+
+  log "starting email mock"
+  (
+    cd "$EMAIL_MOCK_DIR"
+    python3 local_email_api.py --port "$EMAIL_MOCK_PORT"
+  ) >"$LOG_DIR/email-mock.log" 2>&1 &
+  echo $! >"$EMAIL_MOCK_PID"
+  wait_url "email mock" "$EMAIL_MOCK_URL" 30 || {
+    log "email mock log: $LOG_DIR/email-mock.log"
+    return 1
+  }
 }
 
 start_backend() {
@@ -160,6 +192,7 @@ status() {
     log "tunnel: $(systemctl is-active "$TUNNEL_SERVICE" 2>/dev/null || true), $(systemctl is-enabled "$TUNNEL_SERVICE" 2>/dev/null || true)"
   fi
   url_ok "$PROMETHEUS_URL" && log "prometheus ready: $PROMETHEUS_URL" || log "prometheus not ready: $PROMETHEUS_URL"
+  url_ok "$EMAIL_MOCK_URL" && log "email mock ready: $EMAIL_MOCK_URL" || log "email mock not ready: $EMAIL_MOCK_URL"
   url_ok "$BACKEND_URL" && log "backend ready: $BACKEND_URL" || log "backend not ready: $BACKEND_URL"
   url_ok "$FRONTEND_URL" && log "frontend ready: $FRONTEND_URL" || log "frontend not ready: $FRONTEND_URL"
   log "logs: $LOG_DIR"
@@ -168,6 +201,7 @@ status() {
 start_all() {
   start_deps
   start_tunnel
+  start_email_mock
   start_backend
   start_frontend
   status
@@ -176,6 +210,7 @@ start_all() {
 stop_all() {
   stop_pid frontend "$FRONTEND_PID"
   stop_pid backend "$BACKEND_PID"
+  stop_pid "email mock" "$EMAIL_MOCK_PID"
 }
 
 case "${1:-start}" in

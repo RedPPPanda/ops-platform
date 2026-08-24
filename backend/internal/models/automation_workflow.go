@@ -78,3 +78,25 @@ type AutomationTriggerCursor struct {
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
+
+// AutomationNotificationBatch is a durable, recipient-scoped notification
+// digest.  It intentionally only stores live batches: successful batches are
+// removed after the normal delivery record has been written.
+type AutomationNotificationBatch struct {
+	ID            uint      `gorm:"primaryKey" json:"id"`
+	BatchKey      string    `gorm:"size:512;not null;uniqueIndex:idx_automation_notification_batch_live" json:"batch_key"`
+	WorkflowID    uint      `gorm:"not null;index" json:"workflow_id"`
+	NodeID        string    `gorm:"size:128;not null;index" json:"node_id"`
+	ChannelKey    string    `gorm:"size:128;not null" json:"channel_key"`
+	Recipient     string    `gorm:"size:512;not null" json:"recipient"`
+	ContentType   string    `gorm:"size:128" json:"content_type"`
+	Subject       string    `gorm:"size:512" json:"subject"`
+	Items         JSONB     `gorm:"type:jsonb;default:'[]';not null" json:"items"`
+	FirstQueuedAt time.Time `gorm:"not null;index" json:"first_queued_at"`
+	WaitingUntil  time.Time `gorm:"not null;index" json:"waiting_until"`
+	WaitCycles    int       `gorm:"not null;default:1" json:"wait_cycles"`
+	MaxWaitCycles int       `gorm:"not null" json:"max_wait_cycles"`
+	Status        string    `gorm:"size:32;not null;default:pending;index;uniqueIndex:idx_automation_notification_batch_live" json:"status"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}

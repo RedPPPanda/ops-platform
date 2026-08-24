@@ -117,6 +117,12 @@ cp backend/.env.example backend/.env  # 首次启动时执行，已有 .env 不�
 - 前端：http://127.0.0.1:5173
 - 后端：http://127.0.0.1:8080
 - 健康检查：http://127.0.0.1:8080/health
+- 开发邮箱模拟接口：http://127.0.0.1:38080/portal/api/email_by_account
+
+`./scripts/dev.sh start` 还会启动位于相邻目录 `../jiekou` 的本地邮箱模拟接口。
+该接口仅监听回环地址，任何账号都会返回测试邮箱 `jiahao@runyuchina.com`；仅供开发机验证
+作业健康邮件流水线，不能部署到生产环境。可通过 `EMAIL_MOCK_DIR`、`EMAIL_MOCK_PORT` 或
+`EMAIL_MOCK_URL` 覆盖默认位置、端口和健康检查地址。
 
 本地后端重启、重新编译、transient systemd service、Redis 清缓存和排错步骤见
 [Local Development Operations](docs/local-dev-operations.md)。修改后端代码后不要只改

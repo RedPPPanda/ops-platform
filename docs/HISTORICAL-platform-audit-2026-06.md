@@ -322,7 +322,7 @@
 
 证据：
 
-- [docs/platform-variables.md](/root/ops-platform/docs/platform-variables.md:1)
+- [历史平台变量说明](HISTORICAL-platform-variables-2026-07.md)
 - [docs/platform-parameters.md](/root/ops-platform/docs/platform-parameters.md:1)
 - [frontend/src/views/PlatformVariables.vue](/root/ops-platform/frontend/src/views/PlatformVariables.vue:1)
 - [backend/internal/api/platform_variables.go](/root/ops-platform/backend/internal/api/platform_variables.go:2261)

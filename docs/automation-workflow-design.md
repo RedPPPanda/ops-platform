@@ -145,7 +145,7 @@
 - `POST /api/v1/automation/runs/:run_id/cancel`：取消等待中或执行中的运行。
 - `POST /api/v1/automation/runs/:run_id/retry`：以原输入重新运行失败、超时或已取消的实例。
 
-当前可执行节点为 `manual_trigger`、`job_health_trigger`、`load_job_context`、`resolve_user_email`、`http_request`、`condition`、`render_template`、`send_notification`、`delay` 和 `end`。`http_request` 通过受控 Webhook Connector 发起请求，支持独立超时、JSON 响应解析以及“HTTP 成功但业务未找到”的分支；通知节点复用已有邮件、用户邮件、Webhook 和站内信通道。尚未接入执行器的节点在运行时会明确失败，不会被静默跳过。发布校验与运行版本固定机制保证修改草稿不会影响正在执行的实例。
+当前可执行节点为 `manual_trigger`、`job_health_trigger`、`load_job_context`、`resolve_user_email`、`http_request`、`condition`、`render_template`、`send_notification`、`delay` 和 `end`。`http_request` 通过受控 Webhook Connector 发起请求，支持独立超时、JSON 响应解析以及“HTTP 成功但业务未找到”的分支；通知节点复用已有邮件、用户邮件、Webhook 和站内信通道。通知节点可开启延迟汇总：按“工作流、节点、通道和汇总分组标识”持久化合并；作业邮件参考流程按逻辑用户名分组、以邮箱查询结果作为投递地址，因此开发机的测试邮箱映射不会把不同用户误合为一封邮件。每个新消息会延长静默等待，达到 `aggregation_max_wait_cycles` 后不再延后。默认等待 600 秒、最多 6 次，即最长 1 小时。汇总条目可保留原邮件的资源曲线、资源摘要、作业信息、工作目录和查询命令；内嵌图片会按任务改写为独立 CID，防止多张曲线相互覆盖。每个任务还会使用“集群 + 作业 ID + 异常规则”的稳定键在批次内去重；成功投递后写入该任务的重复发送间隔（参考流程为 7 天），因此重复告警不会重新入队或再次推送。批次投递使用固定批次幂等键，服务重启或失败重试不会重复投递已确认成功的邮件。尚未接入执行器的节点在运行时会明确失败，不会被静默跳过。发布校验与运行版本固定机制保证修改草稿不会影响正在执行的实例。
 
 作业通知参考定义位于 `configs/automation-workflows/job-health-email.example.json`。它不是启动时强制写入数据库的业务默认值，管理员可以在前端导入后选择实际通知通道、调整文案、增删条件和重新连线。
 

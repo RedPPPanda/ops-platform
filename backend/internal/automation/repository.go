@@ -2,11 +2,15 @@ package automation
 
 import (
 	"errors"
+	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"ops-platform/backend/internal/models"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Repository struct {
@@ -111,6 +115,128 @@ func (repository *Repository) ListDueWaitingRuns(now time.Time, limit int) ([]mo
 	err := repository.db.Where("status = ? AND waiting_until IS NOT NULL AND waiting_until <= ?", "waiting", now).
 		Order("waiting_until ASC, id ASC").Limit(limit).Find(&runs).Error
 	return runs, err
+}
+
+func (repository *Repository) QueueNotificationBatch(batch *models.AutomationNotificationBatch, delay time.Duration, now time.Time) (*models.AutomationNotificationBatch, error) {
+	var result models.AutomationNotificationBatch
+	err := repository.db.Transaction(func(tx *gorm.DB) error {
+		var existing models.AutomationNotificationBatch
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("batch_key = ? AND status = ?", batch.BatchKey, "pending").First(&existing).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			if createErr := tx.Create(batch).Error; createErr != nil {
+				return createErr
+			}
+			result = *batch
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if notificationBatchContainsItemKey(existing.Items, notificationBatchItemKey(batch.Items)) {
+			result = existing
+			return nil
+		}
+		existing.Items = appendNotificationBatchItem(existing.Items, batch.Items)
+		if existing.WaitCycles < existing.MaxWaitCycles {
+			existing.WaitCycles++
+			existing.WaitingUntil = now.Add(delay)
+		}
+		if saveErr := tx.Save(&existing).Error; saveErr != nil {
+			return saveErr
+		}
+		result = existing
+		return nil
+	})
+	return &result, err
+}
+
+func (repository *Repository) NotificationSuppressed(key string, intervalSeconds int, now time.Time) (bool, error) {
+	if strings.TrimSpace(key) == "" || intervalSeconds <= 0 {
+		return false, nil
+	}
+	var count int64
+	if err := repository.db.Model(&models.AutomationNotificationCooldown{}).Where("cooldown_key = ? AND expires_at > ?", key, now).Count(&count).Error; err != nil {
+		return false, err
+	}
+	if count > 0 {
+		return true, nil
+	}
+	cutoff := now.Add(-time.Duration(intervalSeconds) * time.Second)
+	if err := repository.db.Model(&models.AlertNotificationDelivery{}).Where("fingerprint = ? AND status = ? AND COALESCE(sent_at, created_at) >= ?", key, "success", cutoff).Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+func (repository *Repository) RecordNotificationBatchCooldowns(batch models.AutomationNotificationBatch, deliveryID uint, sentAt time.Time) error {
+	return repository.db.Transaction(func(tx *gorm.DB) error {
+		for _, item := range notificationBatchUniqueItems(notificationBatchItems(batch.Items)) {
+			key := strings.TrimSpace(fmt.Sprint(item["cooldown_key"]))
+			interval, err := strconv.Atoi(strings.TrimSpace(fmt.Sprint(item["repeat_interval_seconds"])))
+			if key == "" || key == "<nil>" || err != nil || interval <= 0 {
+				continue
+			}
+			cooldown := models.AutomationNotificationCooldown{CooldownKey: key, ExpiresAt: sentAt.Add(time.Duration(interval) * time.Second)}
+			if deliveryID > 0 {
+				cooldown.SourceDeliveryID = &deliveryID
+			}
+			if err := tx.Where("cooldown_key = ?", key).Assign(cooldown).FirstOrCreate(&cooldown).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (repository *Repository) ClaimDueNotificationBatches(now time.Time, limit int) ([]models.AutomationNotificationBatch, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	var result []models.AutomationNotificationBatch
+	err := repository.db.Transaction(func(tx *gorm.DB) error {
+		var batches []models.AutomationNotificationBatch
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"}).Where("status = ? AND waiting_until <= ?", "pending", now).Order("waiting_until ASC, id ASC").Limit(limit).Find(&batches).Error; err != nil {
+			return err
+		}
+		for index := range batches {
+			if err := tx.Model(&models.AutomationNotificationBatch{}).Where("id = ? AND status = ?", batches[index].ID, "pending").Update("status", "sending").Error; err != nil {
+				return err
+			}
+			batches[index].Status = "sending"
+		}
+		result = batches
+		return nil
+	})
+	return result, err
+}
+
+func (repository *Repository) CompleteNotificationBatch(id uint) error {
+	return repository.db.Delete(&models.AutomationNotificationBatch{}, id).Error
+}
+
+func (repository *Repository) RetryNotificationBatch(id uint, when time.Time) error {
+	return repository.db.Transaction(func(tx *gorm.DB) error {
+		var sending models.AutomationNotificationBatch
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ? AND status = ?", id, "sending").First(&sending).Error; err != nil {
+			return err
+		}
+		var pending models.AutomationNotificationBatch
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("batch_key = ? AND status = ?", sending.BatchKey, "pending").First(&pending).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return tx.Model(&models.AutomationNotificationBatch{}).Where("id = ?", sending.ID).Updates(map[string]any{"status": "pending", "waiting_until": when}).Error
+		}
+		if err != nil {
+			return err
+		}
+		pending.Items = appendNotificationBatchItem(sending.Items, pending.Items)
+		if pending.WaitingUntil.After(when) {
+			pending.WaitingUntil = when
+		}
+		if err := tx.Save(&pending).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&models.AutomationNotificationBatch{}, sending.ID).Error
+	})
 }
 
 func (repository *Repository) JobEventsAfter(id uint, limit int) ([]models.JobEvent, error) {

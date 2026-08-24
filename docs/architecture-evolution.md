@@ -176,7 +176,7 @@ cmd/server
 5. Handler 与定时任务共同调用 Notification Service。
 6. 保持路由、响应 JSON 和数据库表不变。
 
-实际拆分进度和兼容边界见 [alert-notification-refactor.md](alert-notification-refactor.md)。
+实际拆分进度和兼容边界见[历史告警通知重构记录](HISTORICAL-alert-notification-refactor-2026-07.md)。
 
 ### 阶段 2：配置投影
 

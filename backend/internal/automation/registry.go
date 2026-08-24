@@ -156,6 +156,12 @@ func BuiltinRegistry() *Registry {
 			{Key: "delivery_policy", Title: "重复发送策略", Type: "select", Required: true, Default: "each_run", Options: []string{"each_run", "once_per_key", "once_per_interval"}},
 			{Key: "deduplication_key", Title: "通知去重标识", Type: "expression"},
 			{Key: "repeat_interval_seconds", Title: "重复发送间隔（秒）", Type: "number", Default: 604800},
+			{Key: "aggregation_enabled", Title: "延迟汇总", Type: "select", Default: "false", Options: []string{"false", "true"}, Description: "开启后按收件人收集多个通知，静默窗口结束后发送一封汇总邮件。"},
+			{Key: "aggregation_group_key", Title: "汇总分组标识", Type: "expression", Description: "留空时按收件人分组；可用变量将不同通知进一步隔离。"},
+			{Key: "aggregation_delay_seconds", Title: "静默等待（秒）", Type: "number", Default: 600, Description: "收到新消息后重新等待的时长，默认 600 秒。"},
+			{Key: "aggregation_max_wait_cycles", Title: "最多等待次数", Type: "number", Default: 6, Description: "包含首次等待；达到上限后不再延后，默认 6 次（最长 1 小时）。"},
+			{Key: "aggregation_item_template", Title: "汇总条目模板", Type: "textarea", Description: "可选。用于汇总邮件的每条任务内容；留空则使用原通知正文。"},
+			{Key: "aggregation_include_inline_images", Title: "保留内嵌图片", Type: "select", Default: "true", Options: []string{"true", "false"}, Description: "保留每个任务正文中引用的曲线等内嵌图片，并为每个任务生成独立图片标识。"},
 		}},
 		{Type: "delay", Title: "等待", Category: "control", Description: "持久化等待指定时长，不占用请求或 goroutine。", Routes: []string{"success", "failure"}, Waitable: true, Config: []ConfigField{
 			{Key: "seconds", Title: "等待秒数", Type: "number", Required: true},

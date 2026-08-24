@@ -27,8 +27,19 @@ func StartWorker(ctx context.Context, executor *Executor) {
 			log.Printf("automation worker started %d job health run(s)", count)
 		}
 	}
+	flush := func() {
+		count, err := executor.FlushNotificationBatches(100)
+		if err != nil {
+			log.Printf("automation worker notification digest failed: %v", err)
+			return
+		}
+		if count > 0 {
+			log.Printf("automation worker sent %d notification digest(s)", count)
+		}
+	}
 	resume()
 	trigger()
+	flush()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
@@ -38,6 +49,7 @@ func StartWorker(ctx context.Context, executor *Executor) {
 		case <-ticker.C:
 			resume()
 			trigger()
+			flush()
 		}
 	}
 }

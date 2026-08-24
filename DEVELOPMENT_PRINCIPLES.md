@@ -34,7 +34,7 @@ Platform variables must be managed as a full lifecycle, not as raw JSON snippets
 - Avoid designing screens where users must understand internal fields like `display_section`, `field`, or `formatter` before they can safely create a variable.
 - Prefer guided flows based on sample data: run a query, show returned labels/value/timestamp, let the user map them into variable identity, dimensions, value, and usage.
 - Existing fields such as `source_type` and `config` are implementation storage details until the lifecycle model is fully normalized. New work should move toward lifecycle concepts: `identity`, `source`, `extract`, `transform`, `dimensions`, `relations`, `usage`, `display`, and `cache`.
-- Job monitoring is a key migration target. See `docs/platform-variable-job-monitoring-redesign.md` before changing job monitoring variables, query variables, aggregation rules, derived fields, or job monitoring template configuration.
+- Job monitoring is a key migration target. The preceding redesign record is retained as `docs/HISTORICAL-platform-variable-job-monitoring-redesign-2026-07.md`; use it only for migration context before changing job monitoring variables, query variables, aggregation rules, derived fields, or job monitoring template configuration.
 
 ## Current Ownership Split
 
