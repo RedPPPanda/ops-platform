@@ -32,6 +32,17 @@ func configuredJobMonitoringRunner() (jobmonitoring.Runner, error) {
 }
 
 func archiveJobMonitoring(ctx context.Context, config models.JSONB) (taskRunResult, error) {
+	policy := taskSection(config, "policy")
+	refreshMessage := ""
+	if taskSectionBool(policy, "refresh_monitor_definitions", false) {
+		monitorDefinitionMaterializationMu.Lock()
+		refreshResult, refreshErr := materializePublishedDefinitions(ctx, nil, "job_monitoring_archive")
+		monitorDefinitionMaterializationMu.Unlock()
+		if refreshErr != nil {
+			return taskRunResult{}, fmt.Errorf("refresh published monitor definitions before archive: %w; diagnostics=%v", refreshErr, refreshResult)
+		}
+		refreshMessage = fmt.Sprintf(" definitions=%v stored_definitions=%v skipped_definitions=%v", refreshResult["definitions"], refreshResult["stored_definitions"], refreshResult["skipped_definitions"])
+	}
 	runner, err := configuredJobMonitoringRunner()
 	if err != nil {
 		return taskRunResult{}, err
@@ -40,7 +51,7 @@ func archiveJobMonitoring(ctx context.Context, config models.JSONB) (taskRunResu
 	if err != nil {
 		return taskRunResult{}, err
 	}
-	return taskRunResult{Message: fmt.Sprintf("archived clusters=%d jobs=%d events=%d histories=%d samples=%d node_samples=%d skipped_samples=%d skipped_node_samples=%d backfill_jobs=%d backfill_samples=%d backfill_node_samples=%d backfill_errors=%d cleaned=%d skipped=%d query_ms=%d archive_ms=%d accounting_ms=%d cleanup_ms=%d", result.Clusters, result.Jobs, result.Events, result.Histories, result.Samples, result.NodeSamples, result.SkippedSamples, result.SkippedNodeSamples, result.BackfilledJobs, result.BackfilledSamples, result.BackfilledNodeSamples, result.BackfillErrors, result.Cleaned, result.Skipped, result.QueryDurationMS, result.ArchiveDurationMS, result.AccountingDurationMS, result.CleanupDurationMS)}, nil
+	return taskRunResult{Message: fmt.Sprintf("archived clusters=%d jobs=%d events=%d histories=%d samples=%d node_samples=%d skipped_samples=%d skipped_node_samples=%d backfill_jobs=%d backfill_samples=%d backfill_node_samples=%d backfill_errors=%d cleaned=%d skipped=%d query_ms=%d archive_ms=%d accounting_ms=%d cleanup_ms=%d%s", result.Clusters, result.Jobs, result.Events, result.Histories, result.Samples, result.NodeSamples, result.SkippedSamples, result.SkippedNodeSamples, result.BackfilledJobs, result.BackfilledSamples, result.BackfilledNodeSamples, result.BackfillErrors, result.Cleaned, result.Skipped, result.QueryDurationMS, result.ArchiveDurationMS, result.AccountingDurationMS, result.CleanupDurationMS, refreshMessage)}, nil
 }
 
 func backfillJobHistory(ctx context.Context, config models.JSONB) (taskRunResult, error) {

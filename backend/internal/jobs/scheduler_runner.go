@@ -123,6 +123,9 @@ func RunTask(ctx context.Context, task ScheduledTaskView) (taskRunResult, error)
 		"last_message":     truncateTaskMessage(result.Message),
 		"run_count":        gorm.Expr("run_count + 1"),
 	}
+	if result.Status != "" {
+		updates["status"] = result.Status
+	}
 	if err != nil {
 		updates["status"] = "failed"
 		updates["last_error"] = truncateTaskMessage(err.Error())
@@ -160,6 +163,10 @@ func executeTask(ctx context.Context, task ScheduledTaskView) (taskRunResult, er
 		return dispatchAlertNotifications(ctx, task.Config)
 	case TaskUserEmailSync:
 		return syncUserEmails(ctx, task.Config)
+	case TaskMonitorDefinitionDualRead:
+		return runMonitorDefinitionDualRead(ctx, task.Config)
+	case TaskMonitorDefinitionCollect:
+		return runMonitorDefinitionCollect(ctx, task.Config)
 	default:
 		return taskRunResult{}, fmt.Errorf("unsupported task type: %s", task.Type)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	"ops-platform/backend/internal/models"
@@ -13,7 +14,11 @@ func TestEmailChannelLive(t *testing.T) {
 	if os.Getenv("OPS_RUN_EMAIL_TEST") != "1" {
 		t.Skip("set OPS_RUN_EMAIL_TEST=1 to send a real test email")
 	}
-	data, err := os.ReadFile("../../../configs/alert-channels/email-example.json")
+	configPath := strings.TrimSpace(os.Getenv("OPS_EMAIL_TEST_CONFIG"))
+	if configPath == "" {
+		t.Fatal("OPS_EMAIL_TEST_CONFIG must point to an external email channel JSON file")
+	}
+	data, err := os.ReadFile(configPath)
 	if err != nil {
 		t.Fatal(err)
 	}

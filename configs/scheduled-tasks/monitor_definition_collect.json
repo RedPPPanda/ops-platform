@@ -1,0 +1,18 @@
+{
+  "key": "monitor_definition_collect_published",
+  "name": "已发布指标定义数据采集",
+  "type": "monitor_definition_collect",
+  "enabled": true,
+  "interval_seconds": 60,
+  "config": {
+    "policy": {
+      "enabled": true,
+      "cleanup_run_logs": true,
+      "success_retention_seconds": 86400,
+      "failure_retention_seconds": 2592000,
+      "dual_read_retention_seconds": 2592000,
+      "cleanup_batch_size": 2000,
+      "cleanup_max_batches": 5
+    }
+  }
+}

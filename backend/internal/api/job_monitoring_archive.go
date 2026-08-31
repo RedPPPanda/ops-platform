@@ -247,8 +247,12 @@ func jobCurrentArchiveValues(values models.JSONB) models.JSONB {
 		"sources",
 		"gpu_indexes",
 		"gpu_uuids",
+		"job.gpu_indexes",
+		"job.gpu_uuids",
+		"job.gpu_identity",
 		"gpu_process_names",
 		"account",
+		"job.account",
 		"command",
 		"job.command",
 		"workdir",
@@ -259,6 +263,7 @@ func jobCurrentArchiveValues(values models.JSONB) models.JSONB {
 		"job.stderr",
 		"allocation_source",
 		"allocation_accuracy",
+		"memory_limit_set",
 		"allocation_help",
 		"record_type",
 		"record_type_label",
@@ -267,11 +272,42 @@ func jobCurrentArchiveValues(values models.JSONB) models.JSONB {
 		"array_display_id",
 		"internal_job_id",
 		"job.internal_id",
+		"job.user",
+		"job.name",
+		"job.partition",
+		"job.state",
+		"job.reason",
+		"job.allocation_source",
+		"job.allocation_accuracy",
+		"job.memory_limit_set",
+		"job.nodes",
 		"job.array_job_id",
 		"job.array_task_id",
+		"job.allocated_cpu_cores",
+		"job.allocated_memory_bytes",
+		"job.allocated_gpu_count",
+		"job.cpu_usage_cores",
+		"job.memory_bytes",
+		"job.read_bps",
+		"job.write_bps",
+		"job.processes",
+		"job.gpu_memory_bytes",
+		"job.gpu_processes",
+		"job.submit_time",
+		"job.start_time",
+		"job.elapsed_seconds",
+		"job.queue_seconds",
+		"job.time_limit_seconds",
+		"job.time_left_seconds",
 		"time_limit_seconds",
 	} {
 		if value, ok := source[key]; ok {
+			if value == nil {
+				continue
+			}
+			if key == "job.reason" && jobArchiveDetailValueEmpty(value) {
+				continue
+			}
 			next[key] = value
 		}
 	}
@@ -314,7 +350,7 @@ func jobEventsForChange(clusterID uint, item JobMonitoringItem, record JobMonito
 	if strings.TrimSpace(existing.State) != state {
 		events = append(events, jobEvent(clusterID, item.JobID, "state_change", existing.State, state, item.Reason, item.Health, "作业状态变化", record, observedAt))
 	}
-	if strings.TrimSpace(existing.Reason) != strings.TrimSpace(item.Reason) {
+	if normalizedJobArchiveReason(existing.Reason) != normalizedJobArchiveReason(item.Reason) {
 		events = append(events, jobEvent(clusterID, item.JobID, "reason_change", existing.State, state, item.Reason, item.Health, "作业原因变化", record, observedAt))
 	}
 	if strings.TrimSpace(existing.Health) != strings.TrimSpace(item.Health) {
@@ -324,6 +360,14 @@ func jobEventsForChange(clusterID uint, item JobMonitoringItem, record JobMonito
 		events = append(events, event)
 	}
 	return events
+}
+
+func normalizedJobArchiveReason(reason string) string {
+	reason = strings.TrimSpace(reason)
+	if reason == "<nil>" || strings.EqualFold(reason, "null") {
+		return ""
+	}
+	return reason
 }
 
 func jobEvent(clusterID uint, jobID string, eventType string, fromState string, toState string, reason string, health string, message string, record JobMonitoringRecord, observedAt time.Time) models.JobEvent {

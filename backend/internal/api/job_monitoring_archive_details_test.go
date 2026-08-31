@@ -10,6 +10,7 @@ func TestJobCurrentArchiveValuesKeepsNamespacedDetails(t *testing.T) {
 	values := jobCurrentArchiveValues(models.JSONB{
 		"job.workdir": "/work/job", "job.command": "python train.py",
 		"job.stdout": "slurm.out", "job.stderr": "slurm.err",
+		"job.time_limit_seconds": 3600.0, "job.reason": "(Priority)",
 	})
 	for key, expected := range map[string]string{
 		"job.workdir": "/work/job", "job.command": "python train.py",
@@ -18,6 +19,25 @@ func TestJobCurrentArchiveValuesKeepsNamespacedDetails(t *testing.T) {
 		if values[key] != expected {
 			t.Fatalf("%s = %#v, want %q", key, values[key], expected)
 		}
+	}
+	if values["job.time_limit_seconds"] != 3600.0 || values["job.reason"] != "(Priority)" {
+		t.Fatalf("stable definition fields were not retained: %#v", values)
+	}
+}
+
+func TestJobCurrentArchiveValuesDropsEmptyStableReason(t *testing.T) {
+	values := jobCurrentArchiveValues(models.JSONB{"job.reason": "", "job.submit_time": nil, "job.time_left_seconds": 120.0, "job.memory_limit_set": true})
+	if _, exists := values["job.reason"]; exists {
+		t.Fatalf("empty stable reason must not be archived: %#v", values)
+	}
+	if values["job.time_left_seconds"] != 120.0 {
+		t.Fatalf("numeric stable field must be retained: %#v", values)
+	}
+	if _, exists := values["job.submit_time"]; exists {
+		t.Fatalf("null stable field must not be retained: %#v", values)
+	}
+	if values["job.memory_limit_set"] != true {
+		t.Fatalf("auxiliary stable field must be retained: %#v", values)
 	}
 }
 

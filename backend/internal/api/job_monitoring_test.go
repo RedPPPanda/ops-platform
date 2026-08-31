@@ -874,6 +874,22 @@ func TestValidateJobMonitoringTemplateConfigAcceptsNewShape(t *testing.T) {
 	}
 }
 
+func TestValidateJobMonitoringTemplateConfigAllowsDisabledReferencedQuery(t *testing.T) {
+	err := validateJobMonitoringTemplateConfig(minimalJobMonitoringTemplateConfig(map[string]any{
+		"execution_plan": map[string]any{
+			"subject_type":      "job",
+			"identity_variable": "job.id",
+			"merge":             map[string]any{"strategy": "merge_by_identity"},
+			"queries": []any{
+				map[string]any{"variable_key": "job.query.cpu", "required": false, "enabled": false, "order": 10},
+			},
+		},
+	}))
+	if err != nil {
+		t.Fatalf("disabled query should retain reversible identity and aggregation rules: %v", err)
+	}
+}
+
 func minimalJobMonitoringTemplateConfig(overrides map[string]any) map[string]any {
 	config := map[string]any{
 		"label_aliases": map[string]any{

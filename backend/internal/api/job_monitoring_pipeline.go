@@ -25,7 +25,6 @@ func executeJobMonitoringQueryPlan(ctx context.Context, prometheus jobmonitoring
 			}
 		}
 	}
-	mergeJobArrayAliasGroups(groups)
 	return groups, latest, nil
 }
 
@@ -81,9 +80,38 @@ func normalizeJobMonitoringGroup(group *jobAggregation, nodeRoles map[string]str
 
 	applyJobDerivedFields(&group.item, config)
 	group.item.Values = mergeJobMonitoringValues(jobMonitoringItemValues(group.item, config), group.variableValues)
+	syncJobGPUIdentityValues(&group.item)
 	normalizeJobItemNodes(&group.item, config.View.NodeRelation)
 	clearJobReasonIfItIsNodeList(&group.item, config)
 	return group.item
+}
+
+func syncJobGPUIdentityValues(item *JobMonitoringItem) {
+	if item == nil {
+		return
+	}
+	item.Values = ensureJSONB(item.Values)
+	indexes := mergeMonitorDefinitionStringLists(item.Values["job.gpu_indexes"])
+	if len(indexes) == 0 {
+		indexes = mergeMonitorDefinitionStringLists(item.GPUIndexes, item.Values["gpu_indexes"])
+	}
+	uuids := mergeMonitorDefinitionStringLists(item.Values["job.gpu_uuids"])
+	if len(uuids) == 0 {
+		uuids = mergeMonitorDefinitionStringLists(item.GPUUUIDs, item.Values["gpu_uuids"])
+	}
+	item.GPUIndexes = indexes
+	item.GPUUUIDs = uuids
+	if len(indexes) > 0 {
+		item.Values["gpu_indexes"] = indexes
+		item.Values["job.gpu_indexes"] = indexes
+		item.Values["job.gpu_identity"] = indexes
+	} else if len(uuids) > 0 {
+		item.Values["job.gpu_identity"] = uuids
+	}
+	if len(uuids) > 0 {
+		item.Values["gpu_uuids"] = uuids
+		item.Values["job.gpu_uuids"] = uuids
+	}
 }
 
 func populateJobMonitoringGroupCollections(group *jobAggregation, nodeRoles map[string]string) {
@@ -106,6 +134,12 @@ func filterJobMonitoringItems(items []JobMonitoringItem, state string, config jo
 		}
 	}
 	return filtered
+}
+
+func recomputeJobMonitoringDerivedFields(items []JobMonitoringItem, config jobMetricConfig) {
+	for index := range items {
+		applyJobDerivedFields(&items[index], config)
+	}
 }
 
 func projectJobMonitoringResponse(response *JobMonitoringResponse, items []JobMonitoringItem, sortBy, sortOrder string, page, pageSize int, config jobMetricConfig) {

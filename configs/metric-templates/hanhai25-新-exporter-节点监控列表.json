@@ -22,29 +22,39 @@
       {
         "display_type": "label",
         "key": "slurm_state",
-        "query": "max by (node,state) ((cluster_ext_slurm_node_state{site=\"$cluster\"} == 1) or (cluster_ext_slurm_node_info{site=\"$cluster\"} == 1))",
+        "variable_key": "node.scheduler.state",
         "title": "Slurm 状态",
         "type": "label",
         "value_label": "state"
       },
       {
+        "category": "scheduler",
+        "display_type": "label",
+        "display_order": 15,
+        "key": "slurm_state_flags",
+        "variable_key": "node.scheduler.state_flags",
+        "title": "Slurm 标记",
+        "type": "label",
+        "value_label": "flag"
+      },
+      {
         "display_type": "stat",
         "key": "slurm_cpus_allocated",
-        "query": "max by (node) (cluster_ext_slurm_node_cpus_allocated{site=\"$cluster\"})",
+        "variable_key": "node.scheduler.allocated_cpu_cores",
         "title": "已分配 CPU",
         "type": "stat"
       },
       {
         "display_type": "stat",
         "key": "slurm_cpus_total",
-        "query": "max by (node) (cluster_ext_slurm_node_cpus_total{site=\"$cluster\"})",
+        "variable_key": "node.scheduler.total_cpu_cores",
         "title": "CPU 总量",
         "type": "stat"
       },
       {
         "display_type": "stat",
         "key": "slurm_memory_allocated",
-        "query": "max by (node) (cluster_ext_slurm_node_memory_allocated_megabytes{site=\"$cluster\"}) * 1024 * 1024",
+        "variable_key": "node.scheduler.allocated_memory_bytes",
         "title": "已分配内存",
         "type": "stat",
         "unit": "B"
@@ -52,7 +62,7 @@
       {
         "display_type": "stat",
         "key": "slurm_memory_total",
-        "query": "max by (node) (cluster_ext_slurm_node_memory_total_megabytes{site=\"$cluster\"}) * 1024 * 1024",
+        "variable_key": "node.scheduler.total_memory_bytes",
         "title": "内存总量",
         "type": "stat",
         "unit": "B"
@@ -60,14 +70,14 @@
       {
         "display_type": "stat",
         "key": "slurm_gpus_total",
-        "query": "max by (node) (cluster_ext_slurm_node_gpus_total{site=\"$cluster\"})",
+        "variable_key": "node.scheduler.total_gpu_count",
         "title": "GPU 总量",
         "type": "stat"
       },
       {
         "display_type": "label",
         "key": "slurm_gres",
-        "query": "max by (node,gres) (cluster_ext_slurm_node_gres_info{site=\"$cluster\",gres!=\"(null)\"})",
+        "variable_key": "node.scheduler.gres",
         "title": "GRES",
         "type": "label",
         "value_label": "gres"

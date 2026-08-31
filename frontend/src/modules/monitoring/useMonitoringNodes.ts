@@ -40,7 +40,7 @@ export function useMonitoringNodes(options: UseMonitoringNodesOptions) {
   const nodeKeyword = ref('')
   const nodeStatus = ref('')
   const nodeSlurmState = ref('')
-  const nodeSortBy = ref('hostname')
+	const nodeSortBy = ref('health')
   const nodeSortOrder = ref<'asc' | 'desc'>('asc')
   const activeNodeRole = ref('all')
   const nodeRoleCounts = ref<ClusterRoleCount[]>([])

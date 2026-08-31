@@ -29,9 +29,64 @@ func normalizeTaskConfig(taskType string, config models.JSONB) (models.JSONB, er
 		return normalizeAlertNotificationConfig(config)
 	case TaskUserEmailSync:
 		return normalizeUserEmailSyncConfig(config)
+	case TaskMonitorDefinitionDualRead:
+		return normalizeMonitorDefinitionDualReadConfig(config)
+	case TaskMonitorDefinitionCollect:
+		return normalizeMonitorDefinitionCollectConfig(config)
 	default:
 		return config, fmt.Errorf("unsupported task type")
 	}
+}
+
+func normalizeMonitorDefinitionCollectConfig(config models.JSONB) (models.JSONB, error) {
+	policy, _ := configMap(config, "policy")
+	if policy == nil {
+		policy = models.JSONB{"enabled": true}
+	}
+	defaults := models.JSONB{
+		"cleanup_run_logs":            true,
+		"success_retention_seconds":   86400,
+		"failure_retention_seconds":   2592000,
+		"dual_read_retention_seconds": 2592000,
+		"cleanup_batch_size":          2000,
+		"cleanup_max_batches":         5,
+	}
+	for key, value := range defaults {
+		if _, ok := policy[key]; !ok {
+			policy[key] = value
+		}
+	}
+	if err := requireTaskBool(policy, "enabled"); err != nil {
+		return nil, err
+	}
+	if err := requireTaskBool(policy, "cleanup_run_logs"); err != nil {
+		return nil, err
+	}
+	for _, key := range []string{"success_retention_seconds", "failure_retention_seconds", "dual_read_retention_seconds", "cleanup_batch_size", "cleanup_max_batches"} {
+		if err := requireTaskInt(policy, key); err != nil {
+			return nil, err
+		}
+	}
+	return models.JSONB{"policy": policy}, nil
+}
+
+func normalizeMonitorDefinitionDualReadConfig(config models.JSONB) (models.JSONB, error) {
+	query, ok := configMap(config, "query")
+	if !ok {
+		return nil, fmt.Errorf("task config query is required")
+	}
+	id := taskSectionInt(query, "monitor_definition_id", 0)
+	if id <= 0 {
+		return nil, fmt.Errorf("task config query.monitor_definition_id is required")
+	}
+	policy, _ := configMap(config, "policy")
+	if policy == nil {
+		policy = models.JSONB{"enabled": true}
+	}
+	if err := requireTaskBool(policy, "enabled"); err != nil {
+		return nil, err
+	}
+	return models.JSONB{"query": models.JSONB{"monitor_definition_id": id}, "policy": policy}, nil
 }
 
 func normalizeUserEmailSyncConfig(config models.JSONB) (models.JSONB, error) {

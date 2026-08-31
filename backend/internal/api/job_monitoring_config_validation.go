@@ -425,7 +425,7 @@ func validateJobMonitoringConfigReferences(config map[string]any) error {
 	}
 	planKeys := map[string]struct{}{}
 	for _, query := range parseJobMonitoringExecutionPlan(config["execution_plan"]).Queries {
-		if query.Enabled && strings.TrimSpace(query.VariableKey) != "" {
+		if strings.TrimSpace(query.VariableKey) != "" {
 			planKeys[query.VariableKey] = struct{}{}
 		}
 	}

@@ -13,12 +13,14 @@
       <el-option label="idle" value="idle" />
       <el-option label="mixed" value="mixed" />
       <el-option label="allocated" value="allocated" />
-      <el-option label="drain" value="drain" />
+      <el-option label="draining（排空中）" value="draining" />
+      <el-option label="drained（已排空）" value="drained" />
       <el-option label="down" value="down" />
       <el-option label="unknown" value="unknown" />
       <el-option label="无 Slurm 数据" value="none" />
     </el-select>
     <el-select v-model="sortByModel" placeholder="排序" class="filter-select" @change="emit('filters-change')">
+	  <el-option label="异常优先" value="health" />
       <el-option label="按主机名" value="hostname" />
       <el-option label="按 Slurm 状态" value="slurm_state" />
     </el-select>

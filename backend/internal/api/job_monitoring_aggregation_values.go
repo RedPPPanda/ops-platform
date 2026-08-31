@@ -217,6 +217,8 @@ func collectJobSet(group *jobAggregation, target string, value string) {
 		group.sources[value] = struct{}{}
 	case "gpu_uuids":
 		group.gpus[value] = struct{}{}
+	case "gpu_indexes":
+		group.gpuIdx[value] = struct{}{}
 	case "gpu_process_names":
 		group.gpuProcs[value] = struct{}{}
 	}

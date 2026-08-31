@@ -68,6 +68,53 @@ func TestProjectJobMonitoringResponseSortsAndPages(t *testing.T) {
 	}
 }
 
+func TestRecomputeJobMonitoringDerivedFieldsUsesProjectedAllocation(t *testing.T) {
+	allocatedCPU := 4.0
+	items := []JobMonitoringItem{{
+		State:        "running",
+		CPU:          1,
+		AllocatedCPU: &allocatedCPU,
+		Values:       models.JSONB{},
+	}}
+	config := jobMetricConfig{
+		View: JobMonitoringViewConfig{DerivedFields: []JobMonitoringDerivedField{
+			{Key: "cpu_usage_percent", Type: "expression", Expression: "cpu / allocated_cpu * 100"},
+			{Key: "health", Type: "condition", DefaultValue: "normal"},
+		}},
+		Fields: map[string]JobMonitoringFieldDefinition{
+			"cpu_usage_percent": {Key: "cpu_usage_percent", VariableKey: "job.cpu_usage_percent"},
+			"health":            {Key: "health", VariableKey: "job.health"},
+		},
+	}
+
+	recomputeJobMonitoringDerivedFields(items, config)
+
+	if items[0].CPUUsagePercent == nil || *items[0].CPUUsagePercent != 25 {
+		t.Fatalf("cpu usage percent = %#v, want 25", items[0].CPUUsagePercent)
+	}
+	if items[0].Health != "normal" {
+		t.Fatalf("health = %q, want normal", items[0].Health)
+	}
+	if items[0].Values["job.cpu_usage_percent"] != 25.0 || items[0].Values["job.health"] != "normal" {
+		t.Fatalf("derived values = %#v", items[0].Values)
+	}
+}
+
+func TestJobMonitoringValueSkipsNullAliasForStableValue(t *testing.T) {
+	item := JobMonitoringItem{Values: models.JSONB{
+		"allocated_cpu":           nil,
+		"job.allocated_cpu_cores": 8.0,
+	}}
+	config := jobMetricConfig{FieldCandidates: map[string][]string{
+		"allocated_cpu": {"allocated_cpu", "job.allocated_cpu_cores"},
+	}}
+
+	value, ok := jobMonitoringValue(item, config, "allocated_cpu")
+	if !ok || value != 8.0 {
+		t.Fatalf("value = %#v, %t; want stable fallback 8", value, ok)
+	}
+}
+
 func TestExecuteJobMonitoringQueryPlanKeepsLatestTimestamp(t *testing.T) {
 	older := time.Date(2026, 7, 28, 1, 2, 3, 0, time.UTC)
 	newer := older.Add(time.Minute)

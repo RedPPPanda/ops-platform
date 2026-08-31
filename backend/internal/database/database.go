@@ -104,6 +104,15 @@ func migrateSchema() error {
 		&models.PlatformVariable{},
 		&models.PlatformVariableSample{},
 		&models.PlatformVariableLatestSample{},
+		&models.MonitorDefinition{},
+		&models.MonitorFieldMapping{},
+		&models.MonitorDefinitionConsumerBinding{},
+		&models.MonitorDefinitionActiveConsumerBinding{},
+		&models.MonitorDefinitionVersion{},
+		&models.MonitorPublishRun{},
+		&models.MonitorDefinitionDependency{},
+		&models.MonitorDefinitionCurrent{},
+		&models.MonitorDefinitionSample{},
 		&models.AlertRuleState{},
 		&models.AlertEvent{},
 		&models.AlertEventHistory{},
@@ -150,7 +159,66 @@ func migrateSchema() error {
 	if err := ensureConfigProjectionIndexes(); err != nil {
 		return err
 	}
+	if err := ensureMonitorDefinitionIndexes(); err != nil {
+		return err
+	}
+	if err := ensureMonitorDefinitionPublishedSnapshots(); err != nil {
+		return err
+	}
+	if err := ensureMonitorFieldRuleDefaults(); err != nil {
+		return err
+	}
 	return ensureAlertNotificationDeliveryTestSupport()
+}
+
+func ensureMonitorDefinitionIndexes() error {
+	statements := []string{
+		`CREATE INDEX IF NOT EXISTS idx_monitor_publish_runs_definition_action_status_created ON monitor_publish_runs (monitor_definition_id, action, status, created_at DESC, id DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_monitor_publish_runs_cleanup ON monitor_publish_runs (action, status, created_at, id)`,
+	}
+	for _, statement := range statements {
+		if err := DB.Exec(statement).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func ensureMonitorFieldRuleDefaults() error {
+	return DB.Exec(`
+		UPDATE monitor_field_mappings
+		SET missing_policy = CASE WHEN unique_key_part THEN 'reject' WHEN missing_policy IS NULL OR missing_policy = '' OR missing_policy = 'empty' THEN 'skip_field' ELSE missing_policy END,
+		    conflict_policy = CASE WHEN conflict_policy IS NULL OR conflict_policy = '' THEN 'fill_if_empty' ELSE conflict_policy END,
+		    value_type = CASE WHEN value_type IS NULL OR value_type = '' THEN 'string' ELSE value_type END,
+		    required = CASE WHEN unique_key_part THEN TRUE ELSE required END
+	`).Error
+}
+
+func ensureMonitorDefinitionPublishedSnapshots() error {
+	if err := DB.Exec(`
+		UPDATE monitor_definitions AS definitions
+		SET published_version_id = versions.id
+		FROM (
+			SELECT DISTINCT ON (monitor_definition_id) id, monitor_definition_id
+			FROM monitor_definition_versions
+			WHERE status = 'published'
+			ORDER BY monitor_definition_id, version DESC
+		) AS versions
+		WHERE definitions.id = versions.monitor_definition_id
+		  AND definitions.published_version_id IS NULL
+	`).Error; err != nil {
+		return err
+	}
+	return DB.Exec(`
+		INSERT INTO monitor_definition_active_consumer_bindings
+			(monitor_definition_id, consumer_key, title, enabled, priority, created_at, updated_at)
+		SELECT bindings.monitor_definition_id, bindings.consumer_key, bindings.title,
+		       bindings.enabled, bindings.priority, NOW(), NOW()
+		FROM monitor_definition_consumer_bindings AS bindings
+		JOIN monitor_definitions AS definitions ON definitions.id = bindings.monitor_definition_id
+		WHERE definitions.published_version_id IS NOT NULL
+		ON CONFLICT (monitor_definition_id, consumer_key) DO NOTHING
+	`).Error
 }
 
 func ensureDefaultUserEmailSyncConfig() error {

@@ -37,6 +37,8 @@ var taskTypeDefinitions = []taskTypeDefinition{
 	{Type: TaskAlertRuleEvaluation, Label: "告警规则评估", Dependencies: []string{"datasources", "platform_variables", "alert_rules"}},
 	{Type: TaskAlertNotification, Label: "告警通知分发", Dependencies: []string{"alert_notifications"}},
 	{Type: TaskUserEmailSync, Label: "用户邮箱同步"},
+	{Type: TaskMonitorDefinitionDualRead, Label: "指标定义双读巡检", Dependencies: []string{"datasources"}},
+	{Type: TaskMonitorDefinitionCollect, Label: "指标定义数据采集", Dependencies: []string{"datasources"}},
 }
 
 func ListTaskTypes(c *gin.Context) {

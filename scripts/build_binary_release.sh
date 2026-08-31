@@ -15,13 +15,19 @@ rm -rf "$release_dir"
 mkdir -p "$release_dir/bin" "$release_dir/frontend" "$release_dir/deploy" \
   "$release_dir/runtime" "$release_dir/images"
 
-echo "[1/7] Running backend tests"
+echo "[1/8] Running backend tests"
 (
   cd "$repo_dir/backend"
   GOCACHE="${GOCACHE:-/tmp/ops-platform-go-build}" go test ./...
 )
 
-echo "[2/7] Building static backend for linux/$goarch"
+echo "[2/8] Running frontend tests"
+(
+  cd "$repo_dir/frontend"
+  pnpm test
+)
+
+echo "[3/8] Building static backend for linux/$goarch"
 (
   cd "$repo_dir/backend"
   CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" \
@@ -29,7 +35,7 @@ echo "[2/7] Building static backend for linux/$goarch"
     go build -trimpath -ldflags='-s -w' -o "$release_dir/bin/ops-platform-server" ./cmd/server
 )
 
-echo "[3/7] Building frontend with /ops/ base path"
+echo "[4/8] Building frontend with /ops/ base path"
 (
   cd "$repo_dir/frontend"
   VITE_BASE=/ops/ pnpm build
@@ -100,7 +106,7 @@ chmod 0755 "$release_dir/runtime/docker/docker-compose"
 printf 'Docker Engine %s\nDocker Compose %s\n' "$docker_version" "$compose_version" \
   > "$release_dir/runtime/docker/VERSIONS"
 
-echo "[4/7] Checking bundled container images"
+echo "[5/8] Checking bundled container images"
 for image in postgres:16 redis:7 nginx:1.29-alpine; do
   image_arch=$(docker image inspect --format '{{.Architecture}}' "$image" 2>/dev/null || true)
   if [[ $image_arch != "$goarch" ]]; then
@@ -109,17 +115,17 @@ for image in postgres:16 redis:7 nginx:1.29-alpine; do
   fi
 done
 
-echo "[5/7] Exporting PostgreSQL, Redis and Nginx images"
+echo "[6/8] Exporting PostgreSQL, Redis and Nginx images"
 docker image save postgres:16 redis:7 nginx:1.29-alpine | gzip -1 > "$release_dir/images/runtime-images.tar.gz"
 
-echo "[6/7] Writing checksums"
+echo "[7/8] Writing checksums"
 (
   cd "$release_dir"
   find bin frontend configs deploy runtime images .dockerignore install.sh DEPLOYMENT.md RELEASE_ARCH \
     -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
 )
 
-echo "[7/7] Creating $archive"
+echo "[8/8] Creating $archive"
 tar -czf "$archive" -C "$repo_dir/release" "$release_name"
 (
   cd "$(dirname "$archive")"

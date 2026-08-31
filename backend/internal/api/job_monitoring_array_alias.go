@@ -24,18 +24,10 @@ func mergeJobArrayAliasGroups(groups map[string]*jobAggregation) {
 		}
 		target := groups[aliasID]
 		if target == nil {
-			group.variableValues = mergeJSONB(group.variableValues, models.JSONB{
-				"job.internal_id":       jobID,
-				"internal_job_id":       jobID,
-				"job.array_display_id":  aliasID,
-				"array_display_id":      aliasID,
-				"job.record_alias":      aliasID,
-				"record_alias":          aliasID,
-				"job.record_type":       "array_task_alias",
-				"record_type":           "array_task_alias",
-				"job.record_type_label": "数组子任务",
-				"record_type_label":     "数组子任务",
-			})
+			group.item.JobID = aliasID
+			group.variableValues = mergeJobAliasVariableValues(group.variableValues, nil, jobID, aliasID)
+			groups[aliasID] = group
+			delete(groups, jobID)
 			continue
 		}
 		mergeJobAggregationGroup(target, group, jobID, aliasID)

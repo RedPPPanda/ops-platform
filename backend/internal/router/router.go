@@ -31,6 +31,7 @@ func SetupRouter(dependencies *app.Dependencies) *gin.Engine {
 	registerAlertRuleRoutes(apiV1)
 	registerAutomationRoutes(apiV1)
 	registerPlatformVariableRoutes(apiV1)
+	registerMonitorDefinitionRoutes(apiV1)
 	registerAssetRoutes(apiV1)
 
 	return r

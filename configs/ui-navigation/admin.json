@@ -99,11 +99,11 @@
           "enabled": true
         },
         {
-          "key": "platform_variables",
-          "title": "平台变量",
-          "path": "/platform-variables",
+          "key": "monitor_definitions",
+          "title": "指标与字段",
+          "path": "/monitor-definitions",
           "icon": "Share",
-          "component_key": "PlatformVariables",
+          "component_key": "MonitorDefinitions",
           "permissions": ["platform_variable_read_list"],
           "order": 30,
           "enabled": true

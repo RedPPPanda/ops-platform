@@ -290,3 +290,20 @@ func TestPlatformVariableReferenceFieldAcceptsTargetVariable(t *testing.T) {
 		t.Fatalf("expected variable_key relation, got %q", relation)
 	}
 }
+
+func TestPromQLExecutionVariableRejectsSelfReference(t *testing.T) {
+	variable := models.PlatformVariable{Key: "gpu.cluster", Config: models.JSONB{"source_variable_key": "gpu.cluster"}}
+	if _, err := promQLExecutionVariable(variable); err == nil {
+		t.Fatal("expected self-referencing PromQL source to fail")
+	}
+}
+
+func TestPlatformVariableLineageIncludesSharedPromQLSource(t *testing.T) {
+	variable := models.PlatformVariable{Key: "gpu.history", Config: models.JSONB{
+		"runtime_type": "promql", "source_variable_key": "gpu.current", "query": "avg(gpu_usage)",
+	}}
+	lineage := platformVariableLineage(variable)
+	if len(lineage) < 2 || lineage[0].Stage != "shared_promql_source" || lineage[0].VariableKey != "gpu.current" {
+		t.Fatalf("shared source lineage is missing: %#v", lineage)
+	}
+}

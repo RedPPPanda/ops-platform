@@ -63,6 +63,11 @@ const adminChildRoutes: RouteRecordRaw[] = [
     meta: { permissions: ['platform_variable_read_list'] },
   },
   {
+    path: '/monitor-definitions',
+    component: () => import('../views/MonitorDefinitions.vue'),
+    meta: { permissions: ['platform_variable_read_list'] },
+  },
+  {
     path: '/alert-rules',
     component: () => import('../views/AlertRules.vue'),
     meta: { permissions: ['alert_rule_read_list'] },

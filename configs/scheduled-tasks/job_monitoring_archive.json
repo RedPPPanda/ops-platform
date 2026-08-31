@@ -54,6 +54,7 @@
       "archive_missing_as_history": false,
       "archive_samples": true,
       "archive_node_samples": true,
+      "refresh_monitor_definitions": true,
       "history_sample_interval_seconds": 300,
       "node_history_sample_interval_seconds": 900,
       "run_backfill_inline": false,

@@ -76,37 +76,10 @@
       "source_kind": "variable",
       "subject_type": "job",
       "generated_by": {
-        "type": "aggregation_postprocess",
-        "inputs": [
-          "job.array_job_id",
-          "job.array_task_id"
-        ],
-        "actions": [
-          {
-            "variable_key": "job.aggregation.cluster_info",
-            "op": "set_from_label_candidates_if_empty",
-            "target": "internal_job_id",
-            "target_variable": "job.internal_id",
-            "labels": [
-              "slurm_job_id",
-              "internal_job_id",
-              "JobId",
-              "job_id"
-            ]
-          },
-          {
-            "variable_key": "job.aggregation.program_info",
-            "op": "set_from_label_candidates_if_empty",
-            "target": "internal_job_id",
-            "target_variable": "job.internal_id",
-            "labels": [
-              "slurm_job_id",
-              "internal_job_id",
-              "JobId",
-              "job_id"
-            ]
-          }
-        ]
+        "type": "monitor_definition",
+        "definition_key": "job.internal_identity",
+        "field_key": "job.internal_id",
+        "consumer_key": "job_monitoring.current"
       },
       "parameter_kind": "object_field",
       "parameter_role": "field",
@@ -492,33 +465,9 @@
       "source_kind": "variable",
       "subject_type": "job",
       "generated_by": {
-        "type": "aggregation_actions",
-        "actions": [
-          {
-            "variable_key": "job.aggregation.cluster_info",
-            "op": "set_from_label",
-            "target": "state",
-            "target_variable": "job.state"
-          },
-          {
-            "variable_key": "job.aggregation.cluster_state",
-            "op": "set_from_label",
-            "target": "state",
-            "target_variable": "job.state"
-          },
-          {
-            "variable_key": "job.aggregation.program_info",
-            "op": "set_from_label",
-            "target": "state",
-            "target_variable": "job.state"
-          },
-          {
-            "variable_key": "job.aggregation.gpu_info",
-            "op": "set_from_label",
-            "target": "state",
-            "target_variable": "job.state"
-          }
-        ]
+        "type": "monitor_definition",
+        "definition_key": "job.scheduler_info",
+        "field_key": "job.state"
       },
       "parameter_kind": "object_field",
       "parameter_role": "field",
@@ -642,45 +591,9 @@
       "source_kind": "variable",
       "subject_type": "job",
       "generated_by": {
-        "type": "aggregation_actions",
-        "actions": [
-          {
-            "variable_key": "job.aggregation.cluster_info",
-            "op": "collect_from_label",
-            "target": "nodes",
-            "target_variable": "job.nodes"
-          },
-          {
-            "variable_key": "job.aggregation.cluster_state",
-            "op": "collect_from_label",
-            "target": "nodes",
-            "target_variable": "job.nodes"
-          },
-          {
-            "variable_key": "job.aggregation.program_info",
-            "op": "collect_from_label",
-            "target": "nodes",
-            "target_variable": "job.nodes"
-          },
-          {
-            "variable_key": "job.aggregation.program_info",
-            "op": "collect_instance_hostname",
-            "target": "nodes",
-            "target_variable": "job.nodes"
-          },
-          {
-            "variable_key": "job.aggregation.gpu_info",
-            "op": "collect_from_label",
-            "target": "nodes",
-            "target_variable": "job.nodes"
-          },
-          {
-            "variable_key": "job.aggregation.gpu_info",
-            "op": "collect_instance_hostname",
-            "target": "nodes",
-            "target_variable": "job.nodes"
-          }
-        ]
+        "type": "monitor_definition",
+        "definition_key": "job.node_membership",
+        "field_key": "job.nodes"
       },
       "parameter_kind": "object_field",
       "parameter_role": "field",
@@ -737,36 +650,13 @@
           "source": "programs"
         }
       ],
-      "source_kind": "variable",
-      "subject_type": "job",
-      "generated_by": {
-        "type": "aggregation_actions",
-        "actions": [
-          {
-            "variable_key": "job.aggregation.cluster_info",
-            "op": "collect_from_label",
-            "target": "programs",
-            "target_variable": "job.programs"
-          },
-          {
-            "variable_key": "job.aggregation.cluster_state",
-            "op": "collect_from_label",
-            "target": "programs",
-            "target_variable": "job.programs"
-          },
-          {
-            "variable_key": "job.aggregation.program_info",
-            "op": "collect_from_label",
-            "target": "programs",
-            "target_variable": "job.programs"
-          },
-          {
-            "variable_key": "job.aggregation.gpu_info",
-            "op": "collect_from_label",
-            "target": "programs",
-            "target_variable": "job.programs"
-          }
-        ]
+    "source_kind": "variable",
+    "subject_type": "job",
+    "generated_by": {
+      "type": "monitor_definition",
+      "definition_key": "job.runtime_collections",
+      "field_key": "job.programs",
+      "consumer_key": "job_monitoring.current"
       },
       "parameter_kind": "object_field",
       "parameter_role": "field",
@@ -908,20 +798,10 @@
       "source_kind": "variable",
       "subject_type": "job",
       "generated_by": {
-        "type": "aggregation_actions",
-        "actions": [
-          {
-            "variable_key": "job.aggregation.detail_info",
-            "op": "set_from_label_candidates_if_empty",
-            "labels": [
-              "second_cmdline",
-              "first_cmdline",
-              "script_path"
-            ],
-            "target": "command",
-            "target_variable": "job.command"
-          }
-        ]
+        "type": "monitor_definition",
+        "definition_key": "job.execution_details",
+        "field_key": "job.command",
+        "consumer_key": "job_monitoring.current"
       },
       "parameter_kind": "object_field",
       "parameter_role": "field",
@@ -981,19 +861,10 @@
       "source_kind": "variable",
       "subject_type": "job",
       "generated_by": {
-        "type": "aggregation_actions",
-        "actions": [
-          {
-            "variable_key": "job.aggregation.detail_info",
-            "op": "set_from_label_candidates_if_empty",
-            "labels": [
-              "working_dir",
-              "submit_dir"
-            ],
-            "target": "workdir",
-            "target_variable": "job.workdir"
-          }
-        ]
+        "type": "monitor_definition",
+        "definition_key": "job.execution_details",
+        "field_key": "job.workdir",
+        "consumer_key": "job_monitoring.current"
       },
       "parameter_kind": "object_field",
       "parameter_role": "field",
@@ -1045,16 +916,9 @@
       "source_kind": "variable",
       "subject_type": "job",
       "generated_by": {
-        "type": "aggregation_actions",
-        "actions": [
-          {
-            "variable_key": "job.aggregation.detail_info",
-            "op": "set_from_label_if_empty",
-            "label": "stdout",
-            "target": "stdout",
-            "target_variable": "job.stdout"
-          }
-        ]
+        "type": "source_unavailable",
+        "source_metric": "node_ext_slurm_job_local_info",
+        "missing_label": "stdout"
       },
       "parameter_kind": "object_field",
       "parameter_role": "field",
@@ -1105,16 +969,9 @@
       "source_kind": "variable",
       "subject_type": "job",
       "generated_by": {
-        "type": "aggregation_actions",
-        "actions": [
-          {
-            "variable_key": "job.aggregation.detail_info",
-            "op": "set_from_label_if_empty",
-            "label": "stderr",
-            "target": "stderr",
-            "target_variable": "job.stderr"
-          }
-        ]
+        "type": "source_unavailable",
+        "source_metric": "node_ext_slurm_job_local_info",
+        "missing_label": "stderr"
       },
       "parameter_kind": "object_field",
       "parameter_role": "field",
@@ -1165,16 +1022,9 @@
       "source_kind": "variable",
       "subject_type": "job",
       "generated_by": {
-        "type": "aggregation_actions",
-        "actions": [
-          {
-            "variable_key": "job.aggregation.detail_info",
-            "op": "set_from_label_if_empty",
-            "label": "account",
-            "target": "account",
-            "target_variable": "job.account"
-          }
-        ]
+        "type": "source_unavailable",
+        "source_metric": "node_ext_slurm_job_local_info",
+        "missing_label": "account"
       },
       "parameter_kind": "object_field",
       "parameter_role": "field",
@@ -1232,36 +1082,13 @@
           "source": "roles"
         }
       ],
-      "source_kind": "variable",
-      "subject_type": "job",
-      "generated_by": {
-        "type": "aggregation_actions",
-        "actions": [
-          {
-            "variable_key": "job.aggregation.cluster_info",
-            "op": "collect_from_label",
-            "target": "roles",
-            "target_variable": "job.roles"
-          },
-          {
-            "variable_key": "job.aggregation.cluster_state",
-            "op": "collect_from_label",
-            "target": "roles",
-            "target_variable": "job.roles"
-          },
-          {
-            "variable_key": "job.aggregation.program_info",
-            "op": "collect_from_label",
-            "target": "roles",
-            "target_variable": "job.roles"
-          },
-          {
-            "variable_key": "job.aggregation.gpu_info",
-            "op": "collect_from_label",
-            "target": "roles",
-            "target_variable": "job.roles"
-          }
-        ]
+    "source_kind": "variable",
+    "subject_type": "job",
+    "generated_by": {
+      "type": "monitor_definition",
+      "definition_key": "job.runtime_collections",
+      "field_key": "job.roles",
+      "consumer_key": "job_monitoring.current"
       },
       "parameter_kind": "object_field",
       "parameter_role": "field",
@@ -2198,15 +2025,9 @@
       "source_kind": "variable",
       "subject_type": "job",
       "generated_by": {
-        "type": "aggregation_actions",
-        "actions": [
-          {
-            "variable_key": "job.aggregation.cpu",
-            "op": "set_field",
-            "target": "cpu",
-            "target_variable": "job.cpu_usage_cores"
-          }
-        ]
+        "type": "monitor_definition",
+        "definition_key": "job.runtime_cpu",
+        "field_key": "job.cpu_usage_cores"
       },
       "parameter_kind": "object_field",
       "parameter_role": "field",
@@ -2280,15 +2101,9 @@
       "source_kind": "variable",
       "subject_type": "job",
       "generated_by": {
-        "type": "aggregation_actions",
-        "actions": [
-          {
-            "variable_key": "job.aggregation.allocated_cpu",
-            "op": "set_field",
-            "target": "allocated_cpu",
-            "target_variable": "job.allocated_cpu_cores"
-          }
-        ]
+        "type": "monitor_definition",
+        "definition_key": "job.allocated_cpu",
+        "field_key": "job.allocated_cpu_cores"
       },
       "parameter_kind": "object_field",
       "parameter_role": "field",
@@ -2448,21 +2263,9 @@
       "source_kind": "variable",
       "subject_type": "job",
       "generated_by": {
-        "type": "aggregation_actions",
-        "actions": [
-          {
-            "variable_key": "job.aggregation.memory_cgroup",
-            "op": "set_field",
-            "target": "memory",
-            "target_variable": "job.memory_bytes"
-          },
-          {
-            "variable_key": "job.aggregation.memory_rss",
-            "op": "set_field_if_zero",
-            "target": "memory",
-            "target_variable": "job.memory_bytes"
-          }
-        ]
+        "type": "monitor_definition",
+        "definition_key": "job.runtime_memory",
+        "field_key": "job.memory_bytes"
       },
       "parameter_kind": "object_field",
       "parameter_role": "field",
@@ -2610,15 +2413,9 @@
       "source_kind": "variable",
       "subject_type": "job",
       "generated_by": {
-        "type": "aggregation_actions",
-        "actions": [
-          {
-            "variable_key": "job.aggregation.read",
-            "op": "set_field",
-            "target": "read_bps",
-            "target_variable": "job.read_bps"
-          }
-        ]
+        "type": "monitor_definition",
+        "definition_key": "job.runtime_read",
+        "field_key": "job.read_bps"
       },
       "parameter_kind": "object_field",
       "parameter_role": "field",
@@ -2682,15 +2479,9 @@
       "source_kind": "variable",
       "subject_type": "job",
       "generated_by": {
-        "type": "aggregation_actions",
-        "actions": [
-          {
-            "variable_key": "job.aggregation.write",
-            "op": "set_field",
-            "target": "write_bps",
-            "target_variable": "job.write_bps"
-          }
-        ]
+        "type": "monitor_definition",
+        "definition_key": "job.runtime_write",
+        "field_key": "job.write_bps"
       },
       "parameter_kind": "object_field",
       "parameter_role": "field",
@@ -2822,15 +2613,9 @@
       "source_kind": "variable",
       "subject_type": "job",
       "generated_by": {
-        "type": "aggregation_actions",
-        "actions": [
-          {
-            "variable_key": "job.aggregation.processes",
-            "op": "set_field",
-            "target": "processes",
-            "target_variable": "job.processes"
-          }
-        ]
+        "type": "monitor_definition",
+        "definition_key": "job.runtime_processes",
+        "field_key": "job.processes"
       },
       "parameter_kind": "object_field",
       "parameter_role": "field",
@@ -2894,15 +2679,9 @@
       "source_kind": "variable",
       "subject_type": "job",
       "generated_by": {
-        "type": "aggregation_actions",
-        "actions": [
-          {
-            "variable_key": "job.aggregation.allocated_gpu",
-            "op": "set_field",
-            "target": "allocated_gpu",
-            "target_variable": "job.allocated_gpu_count"
-          }
-        ]
+        "type": "monitor_definition",
+        "definition_key": "job.allocated_gpu",
+        "field_key": "job.allocated_gpu_count"
       },
       "parameter_kind": "object_field",
       "parameter_role": "field",
@@ -2969,32 +2748,6 @@
         "type": "aggregation_postprocess",
         "inputs": [
           "job.gpu_identity"
-        ],
-        "actions": [
-          {
-            "variable_key": "job.aggregation.cluster_info",
-            "op": "collect_device_identity",
-            "device_mapping": "gpu",
-            "target_variable": "job.gpu_usage_percent"
-          },
-          {
-            "variable_key": "job.aggregation.cluster_state",
-            "op": "collect_device_identity",
-            "device_mapping": "gpu",
-            "target_variable": "job.gpu_usage_percent"
-          },
-          {
-            "variable_key": "job.aggregation.program_info",
-            "op": "collect_device_identity",
-            "device_mapping": "gpu",
-            "target_variable": "job.gpu_usage_percent"
-          },
-          {
-            "variable_key": "job.aggregation.gpu_info",
-            "op": "collect_device_identity",
-            "device_mapping": "gpu",
-            "target_variable": "job.gpu_usage_percent"
-          }
         ]
       },
       "parameter_kind": "object_field",
@@ -3060,21 +2813,9 @@
       "source_kind": "variable",
       "subject_type": "job",
       "generated_by": {
-        "type": "aggregation_actions",
-        "actions": [
-          {
-            "variable_key": "job.aggregation.gpu_memory",
-            "op": "set_field",
-            "target": "gpu_memory",
-            "target_variable": "job.gpu_memory_bytes"
-          },
-          {
-            "variable_key": "job.aggregation.gpu_process_memory",
-            "op": "set_field_if_zero",
-            "target": "gpu_memory",
-            "target_variable": "job.gpu_memory_bytes"
-          }
-        ]
+        "type": "monitor_definition",
+        "definition_key": "job.runtime_gpu_memory",
+        "field_key": "job.gpu_memory_bytes"
       },
       "parameter_kind": "object_field",
       "parameter_role": "field",
@@ -3139,15 +2880,10 @@
       "source_kind": "variable",
       "subject_type": "job",
       "generated_by": {
-        "type": "aggregation_actions",
-        "actions": [
-          {
-            "variable_key": "job.aggregation.gpu_processes",
-            "op": "set_field",
-            "target": "gpu_processes",
-            "target_variable": "job.gpu_processes"
-          }
-        ]
+        "type": "monitor_definition",
+        "definition_key": "job.runtime_gpu_processes",
+        "field_key": "job.gpu_processes",
+        "consumer_key": "job_monitoring.current"
       },
       "parameter_kind": "object_field",
       "parameter_role": "field",
@@ -3219,33 +2955,10 @@
       "source_kind": "variable",
       "subject_type": "job",
       "generated_by": {
-        "type": "aggregation_actions",
-        "actions": [
-          {
-            "variable_key": "job.aggregation.cluster_info",
-            "op": "collect_device_identity",
-            "device_mapping": "gpu",
-            "target_variable": "job.gpu_identity"
-          },
-          {
-            "variable_key": "job.aggregation.cluster_state",
-            "op": "collect_device_identity",
-            "device_mapping": "gpu",
-            "target_variable": "job.gpu_identity"
-          },
-          {
-            "variable_key": "job.aggregation.program_info",
-            "op": "collect_device_identity",
-            "device_mapping": "gpu",
-            "target_variable": "job.gpu_identity"
-          },
-          {
-            "variable_key": "job.aggregation.gpu_info",
-            "op": "collect_device_identity",
-            "device_mapping": "gpu",
-            "target_variable": "job.gpu_identity"
-          }
-        ]
+        "type": "monitor_definition",
+        "definition_key": "job.gpu_device_identity",
+        "field_key": "job.gpu_indexes",
+        "consumer_key": "job_monitoring.current"
       },
       "parameter_kind": "object_field",
       "parameter_role": "field",
@@ -3298,15 +3011,9 @@
       "source_kind": "variable",
       "subject_type": "job",
       "generated_by": {
-        "type": "aggregation_actions",
-        "actions": [
-          {
-            "variable_key": "job.aggregation.elapsed_seconds",
-            "op": "set_field",
-            "target": "elapsed_seconds",
-            "target_variable": "job.elapsed_seconds"
-          }
-        ]
+        "type": "monitor_definition",
+        "definition_key": "job.elapsed_seconds",
+        "field_key": "job.elapsed_seconds"
       },
       "parameter_kind": "object_field",
       "parameter_role": "field",
@@ -3812,7 +3519,7 @@
     "name": "节点在线状态",
     "config": {
       "field": "node_up",
-      "query": "up{cluster=\"$cluster\"}",
+      "query": "max by (instance) (up{cluster=\"$cluster\",job=~\"node-$cluster|$cluster-[0-9]+\"})",
       "column_type": "status",
       "ttl_seconds": 60,
       "display_order": 100,
@@ -3864,7 +3571,8 @@
         "scope_type",
         "managed_by"
       ]
-    }
+    },
+    "enabled": false
   },
   {
     "key": "job.query.cluster_state",
@@ -4070,7 +3778,8 @@
         "enabled",
         "description"
       ]
-    }
+    },
+    "enabled": false
   },
   {
     "key": "job.query.node_allocation_info",
@@ -4203,7 +3912,8 @@
         "scope_type",
         "managed_by"
       ]
-    }
+    },
+    "enabled": false
   },
   {
     "key": "job.query.allocated_memory",
@@ -4276,7 +3986,8 @@
         "enabled",
         "description"
       ]
-    }
+    },
+    "enabled": false
   },
   {
     "key": "node.load1",
@@ -4408,7 +4119,8 @@
         "enabled",
         "description"
       ]
-    }
+    },
+    "enabled": false
   },
   {
     "key": "node.network_receive_bps",
@@ -4541,7 +4253,8 @@
         "enabled",
         "description"
       ]
-    }
+    },
+    "enabled": false
   },
   {
     "key": "node.network_transmit_bps",
@@ -4674,7 +4387,8 @@
         "enabled",
         "description"
       ]
-    }
+    },
+    "enabled": false
   },
   {
     "key": "job.query.elapsed_seconds",
@@ -4747,7 +4461,8 @@
         "enabled",
         "description"
       ]
-    }
+    },
+    "enabled": false
   },
   {
     "key": "job.query.queue_seconds",
@@ -4820,7 +4535,8 @@
         "enabled",
         "description"
       ]
-    }
+    },
+    "enabled": false
   },
   {
     "key": "job.query.time_limit_seconds",
@@ -4893,7 +4609,8 @@
         "enabled",
         "description"
       ]
-    }
+    },
+    "enabled": false
   },
   {
     "key": "job.query.time_left_seconds",
@@ -4966,7 +4683,8 @@
         "enabled",
         "description"
       ]
-    }
+    },
+    "enabled": false
   },
   {
     "key": "node.gpu_usage_percent",
@@ -5212,6 +4930,7 @@
     "category": "node",
     "visibility": "normal",
     "editable": true,
+    "enabled": false,
     "lock_fields": {
       "fields": [
         "key",
@@ -5346,6 +5065,7 @@
     "category": "node",
     "visibility": "normal",
     "editable": true,
+    "enabled": false,
     "lock_fields": {
       "fields": [
         "key",
@@ -5480,6 +5200,7 @@
     "category": "node",
     "visibility": "normal",
     "editable": true,
+    "enabled": false,
     "lock_fields": {
       "fields": [
         "key",
@@ -7715,11 +7436,6 @@
       "kind": "cpu",
       "actions": [
         {
-          "op": "set_field",
-          "target": "cpu",
-          "target_variable": "job.cpu_usage_cores"
-        },
-        {
           "op": "touch"
         }
       ],
@@ -7786,11 +7502,6 @@
     "config": {
       "kind": "memory_cgroup",
       "actions": [
-        {
-          "op": "set_field",
-          "target": "memory",
-          "target_variable": "job.memory_bytes"
-        },
         {
           "op": "touch"
         }
@@ -7859,11 +7570,6 @@
       "kind": "memory_rss",
       "actions": [
         {
-          "op": "set_field_if_zero",
-          "target": "memory",
-          "target_variable": "job.memory_bytes"
-        },
-        {
           "op": "touch"
         }
       ],
@@ -7930,11 +7636,6 @@
     "config": {
       "kind": "read",
       "actions": [
-        {
-          "op": "set_field",
-          "target": "read_bps",
-          "target_variable": "job.read_bps"
-        },
         {
           "op": "touch"
         }
@@ -8003,11 +7704,6 @@
       "kind": "write",
       "actions": [
         {
-          "op": "set_field",
-          "target": "write_bps",
-          "target_variable": "job.write_bps"
-        },
-        {
           "op": "touch"
         }
       ],
@@ -8074,11 +7770,6 @@
     "config": {
       "kind": "processes",
       "actions": [
-        {
-          "op": "set_field",
-          "target": "processes",
-          "target_variable": "job.processes"
-        },
         {
           "op": "touch"
         }
@@ -8210,7 +7901,8 @@
         "enabled",
         "description"
       ]
-    }
+    },
+    "enabled": false
   },
   {
     "key": "job.aggregation.allocated_memory",
@@ -8282,7 +7974,8 @@
         "enabled",
         "description"
       ]
-    }
+    },
+    "enabled": false
   },
   {
     "key": "job.aggregation.allocated_gpu",
@@ -8354,7 +8047,8 @@
         "enabled",
         "description"
       ]
-    }
+    },
+    "enabled": false
   },
   {
     "key": "job.aggregation.gpu_memory",
@@ -8362,11 +8056,6 @@
     "config": {
       "kind": "gpu_memory",
       "actions": [
-        {
-          "op": "set_field",
-          "target": "gpu_memory",
-          "target_variable": "job.gpu_memory_bytes"
-        },
         {
           "op": "touch"
         }
@@ -8435,11 +8124,6 @@
       "kind": "gpu_process_memory",
       "actions": [
         {
-          "op": "set_field_if_zero",
-          "target": "gpu_memory",
-          "target_variable": "job.gpu_memory_bytes"
-        },
-        {
           "op": "touch"
         }
       ],
@@ -8506,11 +8190,6 @@
     "config": {
       "kind": "gpu_processes",
       "actions": [
-        {
-          "op": "set_field",
-          "target": "gpu_processes",
-          "target_variable": "job.gpu_processes"
-        },
         {
           "op": "touch"
         }
@@ -8642,7 +8321,8 @@
         "enabled",
         "description"
       ]
-    }
+    },
+    "enabled": false
   },
   {
     "key": "job.aggregation.start_time",
@@ -8714,7 +8394,8 @@
         "enabled",
         "description"
       ]
-    }
+    },
+    "enabled": false
   },
   {
     "key": "job.aggregation.elapsed_seconds",
@@ -8786,7 +8467,8 @@
         "enabled",
         "description"
       ]
-    }
+    },
+    "enabled": false
   },
   {
     "key": "job.aggregation.queue_seconds",
@@ -8858,7 +8540,8 @@
         "enabled",
         "description"
       ]
-    }
+    },
+    "enabled": false
   },
   {
     "key": "job.aggregation.time_limit_seconds",
@@ -8930,7 +8613,8 @@
         "enabled",
         "description"
       ]
-    }
+    },
+    "enabled": false
   },
   {
     "key": "job.aggregation.time_left_seconds",
@@ -9002,7 +8686,8 @@
         "enabled",
         "description"
       ]
-    }
+    },
+    "enabled": false
   },
   {
     "key": "job.aggregation.cluster_info",
@@ -9066,21 +8751,10 @@
           "target_variable": "job.programs"
         },
         {
-          "op": "collect_device_identity",
-          "device_mapping": "gpu",
-          "target_variable": "job.gpu_identity"
-        },
-        {
           "op": "collect_from_label",
           "label": "process",
           "target": "gpu_process_names",
           "target_variable": "job.gpu_process_names"
-        },
-        {
-          "op": "collect_from_label",
-          "label": "source",
-          "target": "sources",
-          "target_variable": "job.sources"
         },
         {
           "op": "touch"
@@ -9214,21 +8888,10 @@
           "target_variable": "job.programs"
         },
         {
-          "op": "collect_device_identity",
-          "device_mapping": "gpu",
-          "target_variable": "job.gpu_identity"
-        },
-        {
           "op": "collect_from_label",
           "label": "process",
           "target": "gpu_process_names",
           "target_variable": "job.gpu_process_names"
-        },
-        {
-          "op": "collect_from_label",
-          "label": "source",
-          "target": "sources",
-          "target_variable": "job.sources"
         },
         {
           "op": "touch"
@@ -9350,21 +9013,10 @@
           "target_variable": "job.programs"
         },
         {
-          "op": "collect_device_identity",
-          "device_mapping": "gpu",
-          "target_variable": "job.gpu_identity"
-        },
-        {
           "op": "collect_from_label",
           "label": "process",
           "target": "gpu_process_names",
           "target_variable": "job.gpu_process_names"
-        },
-        {
-          "op": "collect_from_label",
-          "label": "source",
-          "target": "sources",
-          "target_variable": "job.sources"
         },
         {
           "op": "touch"
@@ -9377,6 +9029,12 @@
           "op": "collect_instance_hostname",
           "target": "nodes",
           "target_variable": "job.nodes"
+        },
+        {
+          "op": "collect_from_label",
+          "label": "source",
+          "target": "sources",
+          "target_variable": "job.sources"
         },
         {
           "op": "add_source",
@@ -9455,12 +9113,6 @@
         },
         {
           "op": "set_from_label_if_empty",
-          "label": "account",
-          "target": "account",
-          "target_variable": "job.account"
-        },
-        {
-          "op": "set_from_label_if_empty",
           "label": "partition",
           "target": "partition",
           "target_variable": "job.partition"
@@ -9476,37 +9128,6 @@
           "label": "state",
           "target": "state",
           "target_variable": "job.state"
-        },
-        {
-          "op": "set_from_label_candidates_if_empty",
-          "target": "command",
-          "target_variable": "job.command",
-          "labels": [
-            "second_cmdline",
-            "first_cmdline",
-            "script_path"
-          ]
-        },
-        {
-          "op": "set_from_label_candidates_if_empty",
-          "target": "workdir",
-          "target_variable": "job.workdir",
-          "labels": [
-            "working_dir",
-            "submit_dir"
-          ]
-        },
-        {
-          "op": "set_from_label_if_empty",
-          "label": "stdout",
-          "target": "stdout",
-          "target_variable": "job.stdout"
-        },
-        {
-          "op": "set_from_label_if_empty",
-          "label": "stderr",
-          "target": "stderr",
-          "target_variable": "job.stderr"
         },
         {
           "op": "touch"
@@ -9613,21 +9234,10 @@
           "target_variable": "job.programs"
         },
         {
-          "op": "collect_device_identity",
-          "device_mapping": "gpu",
-          "target_variable": "job.gpu_identity"
-        },
-        {
           "op": "collect_from_label",
           "label": "process",
           "target": "gpu_process_names",
           "target_variable": "job.gpu_process_names"
-        },
-        {
-          "op": "collect_from_label",
-          "label": "source",
-          "target": "sources",
-          "target_variable": "job.sources"
         },
         {
           "op": "touch"
@@ -12816,6 +12426,7 @@
     "category": "storage",
     "visibility": "normal",
     "editable": true,
+    "enabled": false,
     "lock_fields": {
       "fields": [
         "key",
@@ -12876,6 +12487,7 @@
     "category": "storage",
     "visibility": "normal",
     "editable": true,
+    "enabled": false,
     "lock_fields": {
       "fields": [
         "key",
@@ -13611,6 +13223,7 @@
     "name": "Job GPU 利用率",
     "unit": "%",
     "config": {
+      "source_variable_key": "gpu.cluster.usage_percent",
       "query": "avg by (site) (node_ext_gpu_utilization_ratio{site=\"$cluster\"} * 100)",
       "block_key": "job_gpu_usage",
       "node_query": "avg (node_ext_gpu_utilization_ratio{site=\"$cluster\",instance=~\"$hostname:.*\"} * 100)",
@@ -15681,19 +15294,10 @@
       "source_kind": "variable",
       "subject_type": "job",
       "generated_by": {
-        "type": "aggregation_actions",
-        "actions": [
-          {
-            "variable_key": "job.aggregation.cluster_info",
-            "op": "collect_from_label",
-            "target_variable": "job.users"
-          },
-          {
-            "variable_key": "job.aggregation.cluster_state",
-            "op": "collect_from_label",
-            "target_variable": "job.users"
-          }
-        ]
+        "type": "monitor_definition",
+        "definition_key": "job.scheduler_info",
+        "field_key": "job.users",
+        "consumer_key": "job_monitoring.current"
       },
       "parameter_kind": "object_field",
       "parameter_role": "field",
@@ -15792,32 +15396,13 @@
       "field": "gpu_process_names",
       "formatter": "list",
       "display_enabled": false,
-      "source_kind": "variable",
-      "subject_type": "job",
-      "generated_by": {
-        "type": "aggregation_actions",
-        "actions": [
-          {
-            "variable_key": "job.aggregation.cluster_info",
-            "op": "collect_from_label",
-            "target_variable": "job.gpu_process_names"
-          },
-          {
-            "variable_key": "job.aggregation.cluster_state",
-            "op": "collect_from_label",
-            "target_variable": "job.gpu_process_names"
-          },
-          {
-            "variable_key": "job.aggregation.program_info",
-            "op": "collect_from_label",
-            "target_variable": "job.gpu_process_names"
-          },
-          {
-            "variable_key": "job.aggregation.gpu_info",
-            "op": "collect_from_label",
-            "target_variable": "job.gpu_process_names"
-          }
-        ]
+    "source_kind": "variable",
+    "subject_type": "job",
+    "generated_by": {
+      "type": "monitor_definition",
+      "definition_key": "job.gpu_process_collection",
+      "field_key": "job.gpu_process_names",
+      "consumer_key": "job_monitoring.current"
       },
       "parameter_kind": "object_field",
       "parameter_role": "field",
@@ -15850,6 +15435,7 @@
   {
     "key": "job.time_limit_seconds",
     "name": "作业时间限制秒数",
+    "unit": "s",
     "config": {
       "field": "time_limit_seconds",
       "formatter": "duration",
@@ -15893,5 +15479,293 @@
     "category": "job",
     "visibility": "advanced",
     "editable": false
+  },
+  {
+    "key": "node.scheduler.state",
+    "name": "调度器节点状态",
+    "config": {
+      "field": "slurm_state",
+      "query": "max by (node,state) ((cluster_ext_slurm_node_state{site=\"$cluster\"} == 1) or (cluster_ext_slurm_node_info{site=\"$cluster\"} == 1))",
+      "value_label": "state",
+      "column_type": "label",
+      "display_enabled": false,
+      "source_kind": "variable",
+      "subject_type": "node",
+      "runtime_type": "node_health",
+      "migration_group": "node_health_scheduler",
+      "preserve_template_presentation": true,
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {"scope": "subject", "callable": true, "contexts": ["node_health"], "visibility": "advanced"},
+      "sample_policy": {"history_enabled": false, "cache_only": true}
+    },
+    "priority": 240,
+    "scope_type": "node",
+    "value_type": "enum",
+    "description": "节点健康模板使用的 Slurm 状态变量。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "node",
+    "visibility": "advanced",
+    "editable": true,
+    "enabled": true
+  },
+  {
+    "key": "node.scheduler.state_flags",
+    "name": "调度器节点标记",
+    "config": {
+      "field": "slurm_state_flags",
+      "query": "max by (node,flag) (cluster_ext_slurm_node_state_flag{site=\"$cluster\"} == 1)",
+      "value_label": "flag",
+      "column_type": "label",
+      "display_enabled": false,
+      "source_kind": "variable",
+      "subject_type": "node",
+      "runtime_type": "node_health",
+      "migration_group": "node_health_scheduler",
+      "preserve_template_presentation": true,
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {"scope": "subject", "callable": true, "contexts": ["node_health"], "visibility": "advanced"},
+      "sample_policy": {"history_enabled": false, "cache_only": true}
+    },
+    "priority": 241,
+    "scope_type": "node",
+    "value_type": "string",
+    "description": "节点健康模板使用的 Slurm 状态标记变量。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "node",
+    "visibility": "advanced",
+    "editable": true,
+    "enabled": true
+  },
+  {
+    "key": "node.scheduler.allocated_cpu_cores",
+    "name": "调度器已分配 CPU",
+    "unit": "cores",
+    "config": {
+      "field": "slurm_cpus_allocated",
+      "query": "max by (node) (cluster_ext_slurm_node_cpus_allocated{site=\"$cluster\"})",
+      "column_type": "stat",
+      "display_enabled": false,
+      "source_kind": "variable",
+      "subject_type": "node",
+      "runtime_type": "node_health",
+      "migration_group": "node_health_scheduler",
+      "preserve_template_presentation": true,
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {"scope": "subject", "callable": true, "contexts": ["node_health"], "visibility": "advanced"},
+      "sample_policy": {"history_enabled": false, "cache_only": true}
+    },
+    "priority": 242,
+    "scope_type": "node",
+    "value_type": "number",
+    "description": "节点健康模板使用的 Slurm 已分配 CPU 变量。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "node",
+    "visibility": "advanced",
+    "editable": true,
+    "enabled": true
+  },
+  {
+    "key": "node.scheduler.total_cpu_cores",
+    "name": "调度器 CPU 总量",
+    "unit": "cores",
+    "config": {
+      "field": "slurm_cpus_total",
+      "query": "max by (node) (cluster_ext_slurm_node_cpus_total{site=\"$cluster\"})",
+      "column_type": "stat",
+      "display_enabled": false,
+      "source_kind": "variable",
+      "subject_type": "node",
+      "runtime_type": "node_health",
+      "migration_group": "node_health_scheduler",
+      "preserve_template_presentation": true,
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {"scope": "subject", "callable": true, "contexts": ["node_health"], "visibility": "advanced"},
+      "sample_policy": {"history_enabled": false, "cache_only": true}
+    },
+    "priority": 243,
+    "scope_type": "node",
+    "value_type": "number",
+    "description": "节点健康模板使用的 Slurm CPU 总量变量。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "node",
+    "visibility": "advanced",
+    "editable": true,
+    "enabled": true
+  },
+  {
+    "key": "node.scheduler.allocated_memory_bytes",
+    "name": "调度器已分配内存",
+    "unit": "B",
+    "config": {
+      "field": "slurm_memory_allocated",
+      "query": "max by (node) (cluster_ext_slurm_node_memory_allocated_megabytes{site=\"$cluster\"}) * 1024 * 1024",
+      "column_type": "stat",
+      "display_enabled": false,
+      "source_kind": "variable",
+      "subject_type": "node",
+      "runtime_type": "node_health",
+      "migration_group": "node_health_scheduler",
+      "preserve_template_presentation": true,
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {"scope": "subject", "callable": true, "contexts": ["node_health"], "visibility": "advanced"},
+      "sample_policy": {"history_enabled": false, "cache_only": true}
+    },
+    "priority": 244,
+    "scope_type": "node",
+    "value_type": "number",
+    "description": "节点健康模板使用的 Slurm 已分配内存变量。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "node",
+    "visibility": "advanced",
+    "editable": true,
+    "enabled": true
+  },
+  {
+    "key": "node.scheduler.total_memory_bytes",
+    "name": "调度器内存总量",
+    "unit": "B",
+    "config": {
+      "field": "slurm_memory_total",
+      "query": "max by (node) (cluster_ext_slurm_node_memory_total_megabytes{site=\"$cluster\"}) * 1024 * 1024",
+      "column_type": "stat",
+      "display_enabled": false,
+      "source_kind": "variable",
+      "subject_type": "node",
+      "runtime_type": "node_health",
+      "migration_group": "node_health_scheduler",
+      "preserve_template_presentation": true,
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {"scope": "subject", "callable": true, "contexts": ["node_health"], "visibility": "advanced"},
+      "sample_policy": {"history_enabled": false, "cache_only": true}
+    },
+    "priority": 245,
+    "scope_type": "node",
+    "value_type": "number",
+    "description": "节点健康模板使用的 Slurm 内存总量变量。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "node",
+    "visibility": "advanced",
+    "editable": true,
+    "enabled": true
+  },
+  {
+    "key": "node.scheduler.allocated_gpu_count",
+    "name": "调度器已分配 GPU",
+    "unit": "count",
+    "config": {
+      "field": "slurm_gpus_allocated",
+      "query": "max by (node) (cluster_ext_slurm_node_gpus_allocated{site=\"$cluster\"})",
+      "column_type": "stat",
+      "display_enabled": false,
+      "source_kind": "variable",
+      "subject_type": "node",
+      "runtime_type": "node_health",
+      "migration_group": "node_health_scheduler",
+      "preserve_template_presentation": true,
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {"scope": "subject", "callable": true, "contexts": ["node_health"], "visibility": "advanced"},
+      "sample_policy": {"history_enabled": false, "cache_only": true}
+    },
+    "priority": 246,
+    "scope_type": "node",
+    "value_type": "number",
+    "description": "节点健康模板使用的 Slurm 已分配 GPU 变量。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "node",
+    "visibility": "advanced",
+    "editable": true,
+    "enabled": true
+  },
+  {
+    "key": "node.scheduler.total_gpu_count",
+    "name": "调度器 GPU 总量",
+    "unit": "count",
+    "config": {
+      "field": "slurm_gpus_total",
+      "query": "max by (node) (cluster_ext_slurm_node_gpus_total{site=\"$cluster\"})",
+      "column_type": "stat",
+      "display_enabled": false,
+      "source_kind": "variable",
+      "subject_type": "node",
+      "runtime_type": "node_health",
+      "migration_group": "node_health_scheduler",
+      "preserve_template_presentation": true,
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {"scope": "subject", "callable": true, "contexts": ["node_health"], "visibility": "advanced"},
+      "sample_policy": {"history_enabled": false, "cache_only": true}
+    },
+    "priority": 247,
+    "scope_type": "node",
+    "value_type": "number",
+    "description": "节点健康模板使用的 Slurm GPU 总量变量。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "node",
+    "visibility": "advanced",
+    "editable": true,
+    "enabled": true
+  },
+  {
+    "key": "node.scheduler.gres",
+    "name": "调度器 GRES",
+    "config": {
+      "field": "slurm_gres",
+      "query": "max by (node,gres) (cluster_ext_slurm_node_gres_info{site=\"$cluster\",gres!=\"(null)\"})",
+      "value_label": "gres",
+      "column_type": "label",
+      "display_enabled": false,
+      "source_kind": "variable",
+      "subject_type": "node",
+      "runtime_type": "node_health",
+      "migration_group": "node_health_scheduler",
+      "preserve_template_presentation": true,
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {"scope": "subject", "callable": true, "contexts": ["node_health"], "visibility": "advanced"},
+      "sample_policy": {"history_enabled": false, "cache_only": true}
+    },
+    "priority": 248,
+    "scope_type": "node",
+    "value_type": "string",
+    "description": "节点健康模板使用的 Slurm GRES 变量。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "node",
+    "visibility": "advanced",
+    "editable": true,
+    "enabled": true
   }
 ]

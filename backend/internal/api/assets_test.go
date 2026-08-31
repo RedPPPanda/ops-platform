@@ -1,6 +1,13 @@
 package api
 
-import "testing"
+import (
+	"net/http/httptest"
+	"testing"
+
+	"ops-platform/backend/internal/models"
+
+	"github.com/gin-gonic/gin"
+)
 
 func TestRenderMetricQueryWithBareVariableInBraces(t *testing.T) {
 	query := `sum by (job_id) (rate(node_ext_slurm_job_cpu_seconds_total{$selector}[$rate_window]))`
@@ -23,5 +30,30 @@ func TestRenderMetricQueryWithBracedVariable(t *testing.T) {
 	expected := `sum by (job_id) (node_ext_slurm_job_processes{cluster="hanhai22"})`
 	if rendered != expected {
 		t.Fatalf("rendered query mismatch\nwant: %s\n got: %s", expected, rendered)
+	}
+}
+
+func TestSortClusterNodesByHealthPrioritizesNodeAndSlurmIssues(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("GET", "/?sort_by=health&sort_order=asc", nil)
+	nodes := []models.Node{
+		{Hostname: "f-online-no-slurm", Status: "online"},
+		{Hostname: "d-slurm-draining", Status: "online"},
+		{Hostname: "b-slurm-down", Status: "online"},
+		{Hostname: "e-online-normal", Status: "online"},
+		{Hostname: "c-node-stale", Status: "stale"},
+		{Hostname: "a-node-offline", Status: "offline"},
+	}
+	sortClusterNodes(nodes, c, map[string]string{
+		"b-slurm-down":     "down",
+		"d-slurm-draining": "draining",
+		"e-online-normal":  "mixed",
+	})
+	want := []string{"a-node-offline", "b-slurm-down", "c-node-stale", "d-slurm-draining", "e-online-normal", "f-online-no-slurm"}
+	for index, hostname := range want {
+		if nodes[index].Hostname != hostname {
+			t.Fatalf("node order mismatch at %d: want %s, got %s", index, hostname, nodes[index].Hostname)
+		}
 	}
 }

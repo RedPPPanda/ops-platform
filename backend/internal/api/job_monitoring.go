@@ -120,6 +120,10 @@ func fillJobMonitoringResponseFromArchive(repository jobmonitoring.MonitoringSto
 	}
 
 	items := archivedJobMonitoringItems(rows, config, req)
+	if err := enrichJobMonitoringItemsFromDefinitions(cluster.Code, rows, items); err != nil {
+		return false, err
+	}
+	recomputeJobMonitoringDerivedFields(items, config)
 	_ = jobmonitoring.NewIdleWindowHealthService(repository).Apply(cluster.ID, items)
 	items = filterJobMonitoringItems(items, req.State, config)
 	for _, item := range items {
@@ -176,6 +180,8 @@ func jobMonitoringItemFromArchive(row models.JobCurrent, config jobMetricConfig)
 	item.GPUUUIDs = splitNodeNamesFromAny(row.Values["gpu_uuids"])
 	item.GPUProcessNames = splitNodeNamesFromAny(row.Values["gpu_process_names"])
 	item.AllocationSource = stringFromJSONB(row.Values, "allocation_source")
+	item.AllocationAccuracy = stringFromJSONB(row.Values, "allocation_accuracy")
+	item.MemoryLimitSet = monitorDefinitionBool(row.Values["memory_limit_set"])
 	if len(item.Nodes) == 0 && strings.EqualFold(item.State, "running") {
 		for _, key := range config.View.NodeRelation.FallbackFields {
 			if values := expandSlurmNodeListValues(row.Values[key]); len(values) > 0 {
@@ -229,6 +235,10 @@ func fillJobMonitoringResponse(ctx context.Context, repository jobmonitoring.Mon
 	if err != nil {
 		return err
 	}
+	if err := enrichJobMonitoringGroupsFromDefinitions(cluster.Code, groups); err != nil {
+		return err
+	}
+	mergeJobArrayAliasGroups(groups)
 	if observedAt != nil && (response.ObservedAt == nil || observedAt.After(*response.ObservedAt)) {
 		response.ObservedAt = observedAt
 	}
@@ -237,6 +247,13 @@ func fillJobMonitoringResponse(ctx context.Context, repository jobmonitoring.Mon
 		nodeRoles = map[string]string{}
 	}
 	items := normalizeJobMonitoringGroups(groups, nodeRoles, config, req.JobID)
+	// Apply the same non-overwriting definition projection before callers archive
+	// the live result, then recompute fields whose inputs may now come from a
+	// published definition instead of a legacy query.
+	if err := enrichJobMonitoringItemsFromDefinitions(cluster.Code, nil, items); err != nil {
+		return err
+	}
+	recomputeJobMonitoringDerivedFields(items, config)
 	_ = jobmonitoring.NewIdleWindowHealthService(repository).Apply(cluster.ID, items)
 	projectJobMonitoringResponse(response, filterJobMonitoringItems(items, req.State, config), req.SortBy, req.SortOrder, req.Page, req.PageSize, config)
 	return nil

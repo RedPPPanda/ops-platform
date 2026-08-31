@@ -114,7 +114,8 @@ func ListClusterNodes(c *gin.Context) {
 	roleCounts := roleCountsFromNodes(nodes)
 	nodes = filterClusterNodesByRole(nodes, c.Query("role"))
 	slurmStates := map[string]string{}
-	if strings.TrimSpace(c.Query("slurm_state")) != "" || strings.TrimSpace(c.Query("sort_by")) == "slurm_state" {
+	sortBy := strings.TrimSpace(c.Query("sort_by"))
+	if strings.TrimSpace(c.Query("slurm_state")) != "" || sortBy == "slurm_state" || sortBy == "health" {
 		slurmStates = clusterNodeSlurmStates(c.Request.Context(), cluster, nodes)
 		nodes = filterClusterNodesBySlurmState(nodes, slurmStates, c.Query("slurm_state"))
 	}
@@ -256,6 +257,8 @@ func sortClusterNodes(nodes []models.Node, c *gin.Context, slurmStates map[strin
 			if compare == 0 {
 				compare = strings.Compare(slurmStates[left.Hostname], slurmStates[right.Hostname])
 			}
+		case "health":
+			compare = nodeHealthSortRank(left.Status, slurmStates[left.Hostname]) - nodeHealthSortRank(right.Status, slurmStates[right.Hostname])
 		default:
 			compare = strings.Compare(left.Hostname, right.Hostname)
 		}
@@ -267,6 +270,23 @@ func sortClusterNodes(nodes []models.Node, c *gin.Context, slurmStates map[strin
 		}
 		return compare < 0
 	})
+}
+
+func nodeHealthSortRank(nodeStatus, slurmState string) int {
+	nodeRank := 1
+	switch strings.ToLower(strings.TrimSpace(nodeStatus)) {
+	case "offline":
+		nodeRank = 0
+	case "online":
+		nodeRank = 2
+	case "maintenance", "stale", "unknown", "":
+		nodeRank = 1
+	}
+	slurmRank := slurmStateSortRank(slurmState)
+	if slurmRank < nodeRank {
+		return slurmRank
+	}
+	return nodeRank
 }
 
 func compareNodeObservedAt(left *time.Time, right *time.Time) int {

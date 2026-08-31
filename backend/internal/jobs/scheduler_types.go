@@ -9,19 +9,21 @@ import (
 )
 
 const (
-	TaskPrometheusStatusSync   = "prometheus_status_sync"
-	TaskMonitoringCacheWarm    = "monitoring_cache_warmup"
-	TaskPlatformVariableSample = "platform_variable_sampling"
-	TaskPlatformVariableMaint  = "platform_variable_maintenance"
-	TaskJobMonitoringArchive   = "job_monitoring_archive"
-	TaskJobAccountingArchive   = "job_accounting_archive"
-	TaskJobHistoryBackfill     = "job_history_backfill"
-	TaskJobArchiveCleanup      = "job_archive_cleanup"
-	TaskStorageQuotaArchive    = "storage_quota_archive"
-	TaskUserLoginArchive       = "user_login_archive"
-	TaskAlertRuleEvaluation    = "alert_rule_evaluation"
-	TaskAlertNotification      = "alert_notification_dispatch"
-	TaskUserEmailSync          = "user_email_sync"
+	TaskPrometheusStatusSync      = "prometheus_status_sync"
+	TaskMonitoringCacheWarm       = "monitoring_cache_warmup"
+	TaskPlatformVariableSample    = "platform_variable_sampling"
+	TaskPlatformVariableMaint     = "platform_variable_maintenance"
+	TaskJobMonitoringArchive      = "job_monitoring_archive"
+	TaskJobAccountingArchive      = "job_accounting_archive"
+	TaskJobHistoryBackfill        = "job_history_backfill"
+	TaskJobArchiveCleanup         = "job_archive_cleanup"
+	TaskStorageQuotaArchive       = "storage_quota_archive"
+	TaskUserLoginArchive          = "user_login_archive"
+	TaskAlertRuleEvaluation       = "alert_rule_evaluation"
+	TaskAlertNotification         = "alert_notification_dispatch"
+	TaskUserEmailSync             = "user_email_sync"
+	TaskMonitorDefinitionDualRead = "monitor_definition_dual_read"
+	TaskMonitorDefinitionCollect  = "monitor_definition_collect"
 )
 
 var runningTasks sync.Map
@@ -80,6 +82,7 @@ type TaskDependencyStatus struct {
 
 type taskRunResult struct {
 	Message string
+	Status  string
 }
 
 type prometheusQueryResponse struct {

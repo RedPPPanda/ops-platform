@@ -322,6 +322,66 @@ hpc_user_account_locked{cluster="hanhai22",user="alice"} 0
 - 写入临时文件后原子替换最终 `.prom` 文件。
 - 平台只从 Prometheus 查询，不直接登录登录节点或管理节点。
 
+## 登录节点审计指标（2026-08-24 已验证）
+
+瀚海 22 与瀚海 25 的登录节点审计脚本通过自定义 exporter 的 `:9108/fast` 路径暴露指标。自定义 exporter 会为原始 textfile 指标增加 `node_ext_` 前缀，因此平台查询必须使用 `node_ext_login_node_audit_*`，而不是原始的 `login_node_audit_*`。
+
+已验证的实例与抓取任务：
+
+| 集群 | 登录节点 | Prometheus instance | 用于平台查询的任务 |
+| --- | --- | --- | --- |
+| 瀚海 22 | `hanhai22-01`、`hanhai22-02` | `hanhai22-0[12]:9108` | `node-metrics-fast-hanhai22` |
+| 瀚海 25 | `hanhai25-01`、`hanhai25-02` | `hanhai25-0[12]:9108` | `node-metrics-fast-hanhai25` |
+
+当前基础指标族：
+
+- `node_ext_login_node_audit_last_run_timestamp_seconds`
+- `node_ext_login_node_audit_info{action_mode="log|kill"}`
+- `node_ext_login_node_audit_host_cpu_percent` / `node_ext_login_node_audit_host_memory_percent`
+- `node_ext_login_node_audit_host_cpu_threshold_percent` / `node_ext_login_node_audit_host_memory_threshold_percent`
+- `node_ext_login_node_audit_violating_users`
+- 有违规用户时还会出现用户违规与进程明细指标。
+
+2026-08-24 验证时，四台节点均返回 `action_mode="kill"`，违规用户数为 `0`。`last_run_timestamp_seconds` 距查询时间约 102 秒，满足建议的 180 秒脚本存活阈值。
+
+### 去重规则
+
+同一 exporter 同时被 `fast` 和 `jobs` 任务抓取。若不限制 `job`，同一节点的同一时刻样本会重复出现；平台展示、告警和归档查询必须限定 `fast` 任务，或按稳定节点标识聚合去重。推荐选择器：
+
+```promql
+{job=~"node-metrics-fast-hanhai(22|25)"}
+```
+
+例如脚本停跑检查：
+
+```promql
+time() - node_ext_login_node_audit_last_run_timestamp_seconds{
+  job=~"node-metrics-fast-hanhai(22|25)"
+} > 180
+```
+
+例如按节点查看当前违规人数：
+
+```promql
+node_ext_login_node_audit_violating_users{
+  job=~"node-metrics-fast-hanhai(22|25)"
+}
+```
+
+### 历史查询与保留边界
+
+平台已有 `GET /api/v1/monitoring/query-range`，后续可直接使用它查询趋势；Prometheus 也是这类原始时序的事实来源。已通过 Prometheus `query_range` 验证四台节点存在历史样本：最早样本在 2026-08-24 10:59–11:00（Asia/Shanghai），验证时已累计约 22–23 个分钟级样本。
+
+历史只能追溯到指标首次被 Prometheus 成功采集之后，并受 Prometheus/长期时序库保留策略限制；无法补回该时间点之前的违规事件。展示前应先确认实际保留期，不应假定永久保存。
+
+### 后续平台展示与存储建议
+
+- 当前值和趋势：优先按 `cluster`、`hostname`、`instance` 从 Prometheus 只读查询，在登录节点或集群监控模板中展示。
+- 违规事件：如后续需要长期复盘，可由平台按“开始、恢复、持续时长、峰值、规则原因”写入低基数事件表；不应每分钟复制全部原始时序到 PostgreSQL。
+- 用户与进程明细：`user`、`pid`、`starttime`，特别是 `command` 标签具有高基数和敏感性。默认不落库、不在普通页面展示完整命令行；如确有审计需求，应脱敏、限制权限并设置独立保留期。
+- 处理动作边界：`node_ext_login_node_audit_info{action_mode="kill"}` 只表示脚本配置为可清理模式，不表示已经执行过清理。当前指标集没有“已处理/已清理进程数”的专用计数器；需要复盘实际处理动作时，应以审计脚本日志为准，或后续新增低基数的 `*_actions_total{action,reason}`、`*_last_action_timestamp_seconds` 指标，避免把完整命令行写入时序标签。
+- 告警：先使用 `violating_users`、脚本存活时间和按用户聚合后的违规指标。将来接入邮件流水线时，继续以用户/节点/违规原因构成稳定去重键，避免同一 exporter 被多任务抓取造成重复通知。
+
 ## 查询与分析设计
 
 1000 节点规模不要默认全量展示。建议接口分层：

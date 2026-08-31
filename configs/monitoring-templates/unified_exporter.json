@@ -1036,6 +1036,16 @@
             "value_label": "state"
           },
           {
+            "category": "scheduler",
+            "key": "slurm_state_flags",
+            "title": "Slurm 标记",
+            "type": "label",
+            "display_type": "label",
+            "display_order": 15,
+            "query": "max by (node,flag) (cluster_ext_slurm_node_state_flag{site=\"$cluster\"} == 1)",
+            "value_label": "flag"
+          },
+          {
             "key": "slurm_cpus_allocated",
             "title": "已分配 CPU",
             "type": "stat",
