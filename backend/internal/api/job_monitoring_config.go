@@ -107,7 +107,10 @@ func parseJobMetricConfig(config models.JSONB, templateConfig models.JSONB) jobM
 	identityRules := parseJobMonitoringIdentityRules(templateJobConfig["identity_rules"])
 	queries := parseJobMonitoringExecutionQueries(executionPlan.Queries, identityRules)
 	derivedFields := parseJobMonitoringDerivedFields(templateJobConfig["derived_fields"])
-	aggregationRules := parseJobMonitoringAggregationRules(templateJobConfig["aggregation_rules"])
+	aggregationRules := resolveJobMonitoringAggregationRules(
+		parseJobMonitoringAggregationRules(templateJobConfig["aggregation_rules"]),
+		jobMonitoringAggregationRuleVariables(),
+	)
 	finalizeRules := parseJobMonitoringFinalizeRules(templateJobConfig["finalize_rules"])
 	deviceMappings := parseJobMonitoringDeviceMappings(templateJobConfig["device_mappings"])
 	supportQueries := parseJobMonitoringSupportQueries(templateJobConfig["support_queries"])

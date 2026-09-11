@@ -150,6 +150,7 @@ func mergeJobMonitoringGroupCandidateProjections(group *jobAggregation, clusterC
 		if len(fields) == 0 {
 			continue
 		}
+		missingFields := models.JSONB{}
 		for field, value := range fields {
 			if value == nil || field == "job.node" {
 				continue
@@ -164,9 +165,13 @@ func mergeJobMonitoringGroupCandidateProjections(group *jobAggregation, clusterC
 				mergeJobMonitoringGroupDefinitionCollection(group, field, value)
 				continue
 			}
+			if _, exists := group.variableValues[field]; exists {
+				continue
+			}
 			group.variableValues[field] = value
+			missingFields[field] = value
 		}
-		fillJobMonitoringTypedDefinitionFields(&group.item, fields)
+		fillJobMonitoringTypedDefinitionFields(&group.item, missingFields)
 	}
 }
 
@@ -222,6 +227,7 @@ func mergeJobMonitoringDefinitionFields(item *JobMonitoringItem, fields models.J
 	if item.Values == nil {
 		item.Values = models.JSONB{}
 	}
+	missingFields := models.JSONB{}
 	for field, value := range fields {
 		if value == nil || field == "job.id" || field == "job_id" || field == "job.nodes" || field == "nodes" || field == "job.node" {
 			continue
@@ -231,13 +237,17 @@ func mergeJobMonitoringDefinitionFields(item *JobMonitoringItem, fields models.J
 			mergeJobMonitoringItemDefinitionCollection(item, field, value)
 			continue
 		}
+		if _, exists := item.Values[field]; exists {
+			continue
+		}
 		item.Values[field] = value
+		missingFields[field] = value
 	}
 	if len(item.Nodes) == 0 {
 		item.Nodes = splitNodeNamesFromAny(fields["job.nodes"])
 	}
 	syncJobItemNodeValues(item)
-	fillJobMonitoringTypedDefinitionFields(item, fields)
+	fillJobMonitoringTypedDefinitionFields(item, missingFields)
 }
 
 func monitorDefinitionCollectionField(field string) bool {

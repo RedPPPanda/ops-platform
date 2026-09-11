@@ -9,6 +9,7 @@ export interface TrendDefinition {
   title: string
   unit: string
   query: string
+  variableKey?: string
   nodeQuery?: string
   cache_enabled?: boolean
   cache_mode?: 'prefer_cache' | 'cache_first'
@@ -68,6 +69,7 @@ export function trendDefinitionsFromBlocks(blocks: MonitoringTemplateBlock[]): T
       title: block.title || block.key,
       unit: block.unit || '',
       query: block.query || '',
+      variableKey: block.variable_key,
       nodeQuery: block.node_query || block.query || '',
       cache_enabled: block.cache_enabled,
       cache_mode: block.cache_mode,

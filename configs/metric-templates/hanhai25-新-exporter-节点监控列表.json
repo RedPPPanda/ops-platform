@@ -5,211 +5,227 @@
   "type": "node_health_table",
   "enabled": true,
   "config": {
+    "title": "节点监控列表",
     "columns": [
       {
-        "display_type": "status",
         "key": "node_up",
+        "variable_key": "node_ext.health.status",
         "type": "status",
-        "variable_key": "node_ext.health.status"
+        "display_type": "status"
       },
       {
-        "display_type": "job_relation",
         "key": "running_jobs",
-        "source": "job_current",
         "title": "运行作业",
-        "type": "job_relation"
+        "source": "job_current",
+        "type": "job_relation",
+        "display_type": "job_relation"
       },
       {
-        "display_type": "label",
-        "key": "slurm_state",
-        "variable_key": "node.scheduler.state",
+      "key": "slurm_state",
+      "variable_key": "node.scheduler.state",
         "title": "Slurm 状态",
         "type": "label",
+        "display_type": "label",
+        "query": "max by (node,state) ((cluster_ext_slurm_node_state{site=\"$cluster\"} == 1) or (cluster_ext_slurm_node_info{site=\"$cluster\"} == 1))",
         "value_label": "state"
       },
       {
         "category": "scheduler",
-        "display_type": "label",
-        "display_order": 15,
-        "key": "slurm_state_flags",
-        "variable_key": "node.scheduler.state_flags",
+      "key": "slurm_state_flags",
+      "variable_key": "node.scheduler.state_flags",
         "title": "Slurm 标记",
         "type": "label",
+        "display_type": "label",
+        "display_order": 15,
+        "query": "max by (node,flag) (cluster_ext_slurm_node_state_flag{site=\"$cluster\"} == 1)",
         "value_label": "flag"
       },
       {
-        "display_type": "stat",
-        "key": "slurm_cpus_allocated",
-        "variable_key": "node.scheduler.allocated_cpu_cores",
+      "key": "slurm_cpus_allocated",
+      "variable_key": "node.scheduler.allocated_cpu_cores",
         "title": "已分配 CPU",
-        "type": "stat"
+        "type": "stat",
+        "display_type": "stat",
+        "query": "max by (node) (cluster_ext_slurm_node_cpus_allocated{site=\"$cluster\"})"
       },
       {
-        "display_type": "stat",
-        "key": "slurm_cpus_total",
-        "variable_key": "node.scheduler.total_cpu_cores",
+      "key": "slurm_cpus_total",
+      "variable_key": "node.scheduler.total_cpu_cores",
         "title": "CPU 总量",
-        "type": "stat"
+        "type": "stat",
+        "display_type": "stat",
+        "query": "max by (node) (cluster_ext_slurm_node_cpus_total{site=\"$cluster\"})"
       },
       {
-        "display_type": "stat",
-        "key": "slurm_memory_allocated",
-        "variable_key": "node.scheduler.allocated_memory_bytes",
+      "key": "slurm_memory_allocated",
+      "variable_key": "node.scheduler.allocated_memory_bytes",
         "title": "已分配内存",
         "type": "stat",
-        "unit": "B"
+        "display_type": "stat",
+        "unit": "B",
+        "query": "max by (node) (cluster_ext_slurm_node_memory_allocated_megabytes{site=\"$cluster\"}) * 1024 * 1024"
       },
       {
-        "display_type": "stat",
-        "key": "slurm_memory_total",
-        "variable_key": "node.scheduler.total_memory_bytes",
+      "key": "slurm_memory_total",
+      "variable_key": "node.scheduler.total_memory_bytes",
         "title": "内存总量",
         "type": "stat",
-        "unit": "B"
-      },
-      {
         "display_type": "stat",
-        "key": "slurm_gpus_total",
-        "variable_key": "node.scheduler.total_gpu_count",
-        "title": "GPU 总量",
-        "type": "stat"
+        "unit": "B",
+        "query": "max by (node) (cluster_ext_slurm_node_memory_total_megabytes{site=\"$cluster\"}) * 1024 * 1024"
       },
       {
-        "display_type": "label",
-        "key": "slurm_gres",
-        "variable_key": "node.scheduler.gres",
+      "key": "slurm_gpus_allocated",
+      "variable_key": "node.scheduler.allocated_gpu_count",
+        "title": "已分配 GPU",
+        "type": "stat",
+        "display_type": "stat",
+        "query": "max by (node) (cluster_ext_slurm_node_gpus_allocated{site=\"$cluster\"})"
+      },
+      {
+      "key": "slurm_gpus_total",
+      "variable_key": "node.scheduler.total_gpu_count",
+        "title": "GPU 总量",
+        "type": "stat",
+        "display_type": "stat",
+        "query": "max by (node) (cluster_ext_slurm_node_gpus_total{site=\"$cluster\"})"
+      },
+      {
+      "key": "slurm_gres",
+      "variable_key": "node.scheduler.gres",
         "title": "GRES",
         "type": "label",
+        "display_type": "label",
+        "query": "max by (node,gres) (cluster_ext_slurm_node_gres_info{site=\"$cluster\"})",
         "value_label": "gres"
       },
       {
-        "display_type": "stat",
         "key": "cpu_usage",
+        "variable_key": "node_ext.cpu_usage_percent",
         "type": "stat",
-        "variable_key": "node_ext.cpu_usage_percent"
+        "display_type": "stat"
       },
       {
-        "display_type": "stat",
         "key": "memory_usage",
+        "variable_key": "node_ext.memory_usage_percent",
         "type": "stat",
-        "variable_key": "node_ext.memory_usage_percent"
+        "display_type": "stat"
       },
       {
-        "display_type": "stat",
         "key": "load1",
+        "variable_key": "node_ext.load1",
         "type": "stat",
-        "variable_key": "node_ext.load1"
+        "display_type": "stat"
       },
       {
-        "display_type": "stat",
         "key": "network_rx",
+        "variable_key": "node_ext.network_receive_bps",
         "type": "stat",
-        "variable_key": "node_ext.network_receive_bps"
+        "display_type": "stat"
       },
       {
-        "display_type": "stat",
         "key": "network_tx",
+        "variable_key": "node_ext.network_transmit_bps",
         "type": "stat",
-        "variable_key": "node_ext.network_transmit_bps"
+        "display_type": "stat"
       },
       {
-        "display_type": "stat",
         "key": "gpu_utilization",
+        "variable_key": "node_ext.gpu_usage_percent",
         "type": "stat",
-        "variable_key": "node_ext.gpu_usage_percent"
+        "display_type": "stat"
       },
       {
-        "display_type": "stat",
         "key": "gpu_temperature",
+        "variable_key": "node_ext.gpu_temperature_celsius",
         "type": "stat",
-        "variable_key": "node_ext.gpu_temperature_celsius"
+        "display_type": "stat"
       },
       {
-        "display_type": "stat",
         "key": "ipmi_inlet_temperature",
+        "variable_key": "node_ext.ipmi_inlet_temperature_celsius",
         "type": "stat",
-        "variable_key": "node_ext.ipmi_inlet_temperature_celsius"
+        "display_type": "stat"
       },
       {
-        "display_type": "stat",
         "key": "ipmi_outlet_temperature",
+        "variable_key": "node_ext.ipmi_outlet_temperature_celsius",
         "type": "stat",
-        "variable_key": "node_ext.ipmi_outlet_temperature_celsius"
+        "display_type": "stat"
       },
       {
-        "display_type": "stat",
         "key": "ipmi_cpu_temperature",
+        "variable_key": "node_ext.ipmi_cpu_temperature_celsius",
         "type": "stat",
-        "variable_key": "node_ext.ipmi_cpu_temperature_celsius"
+        "display_type": "stat"
       },
       {
-        "display_type": "stat",
         "key": "ipmi_power",
+        "variable_key": "node_ext.ipmi_power_watts",
         "type": "stat",
-        "variable_key": "node_ext.ipmi_power_watts"
+        "display_type": "stat"
       },
       {
-        "display_type": "stat",
         "key": "psu_power",
+        "variable_key": "node_ext.psu_power_watts",
         "type": "stat",
-        "variable_key": "node_ext.psu_power_watts"
+        "display_type": "stat"
       },
       {
-        "display_type": "stat",
         "key": "local_disk_read_iops",
+        "variable_key": "node_ext.local_disk_read_iops",
         "type": "stat",
-        "variable_key": "node_ext.local_disk_read_iops"
+        "display_type": "stat"
       },
       {
-        "display_type": "stat",
         "key": "local_disk_write_iops",
+        "variable_key": "node_ext.local_disk_write_iops",
         "type": "stat",
-        "variable_key": "node_ext.local_disk_write_iops"
+        "display_type": "stat"
       },
       {
-        "display_type": "stat",
         "key": "local_disk_read_bps",
+        "variable_key": "node_ext.local_disk_read_bps",
         "type": "stat",
-        "variable_key": "node_ext.local_disk_read_bps"
+        "display_type": "stat"
       },
       {
-        "display_type": "stat",
         "key": "local_disk_write_bps",
+        "variable_key": "node_ext.local_disk_write_bps",
         "type": "stat",
-        "variable_key": "node_ext.local_disk_write_bps"
+        "display_type": "stat"
       },
       {
-        "display_type": "stat",
         "key": "filesystem_usage",
+        "variable_key": "node_ext.filesystem_usage_percent",
         "type": "stat",
-        "variable_key": "node_ext.filesystem_usage_percent"
+        "display_type": "stat"
       },
       {
-        "display_type": "status",
         "key": "ib_up",
+        "variable_key": "node_ext.ib.status",
         "type": "status",
-        "variable_key": "node_ext.ib.status"
+        "display_type": "status"
       },
       {
-        "display_type": "status",
         "key": "service_up",
+        "variable_key": "node_ext.service.status",
         "type": "status",
-        "variable_key": "node_ext.service.status"
+        "display_type": "status"
       },
       {
-        "display_type": "stat",
         "key": "edac_errors",
+        "variable_key": "node_ext.edac_errors",
         "type": "stat",
-        "variable_key": "node_ext.edac_errors"
+        "display_type": "stat"
       },
       {
-        "display_type": "stat",
         "key": "pcie_errors",
+        "variable_key": "node_ext.pcie_errors",
         "type": "stat",
-        "variable_key": "node_ext.pcie_errors"
+        "display_type": "stat"
       }
-    ],
-    "title": "节点监控列表"
+    ]
   },
   "description": "基于 node_ext 指标展示节点级 CPU、内存、网络、GPU、IPMI 和本地 IO 列表"
 }

@@ -19,6 +19,12 @@
     },
     "accounting": {
       "enabled": true,
+      "lookback_seconds": 7200,
+      "reconciliation_enabled": true,
+      "reconciliation_lookback_seconds": 1209600,
+      "reconciliation_window_seconds": 3600,
+      "reconciliation_min_window_seconds": 900,
+      "reconciliation_windows_per_run": 2,
       "selector_labels": [
         "site",
         "cluster"

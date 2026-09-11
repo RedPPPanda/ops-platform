@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"log"
 	"time"
 
 	"ops-platform/backend/internal/database"
@@ -122,23 +123,30 @@ func evaluateVariableAlertRules(now time.Time, activeFingerprints map[string]str
 		if !alertVariableAllowed(*rule.Variable, options.VariableKeys) {
 			continue
 		}
-		evaluatedRuleIDs[rule.ID] = struct{}{}
 		result.Evaluated++
-		samples, err := latestSamplesForVariableRule(rule)
+		samples, err := samplesForVariableRule(rule, now)
 		if err != nil {
+			log.Printf("alert rule %s source unavailable: %v", rule.Key, err)
 			result.Errors++
 			continue
 		}
+		// Only a successfully and completely read source may resolve states
+		// that were not matched in this pass.
+		evaluatedRuleIDs[rule.ID] = struct{}{}
 		for _, sample := range samples {
 			if !sampleMatchesAlertRuleScope(sample, rule) {
 				continue
 			}
 			matched, numericValue, textValue := variableAlertRuleMatched(rule, *rule.Variable, sample)
-			fingerprint := variableAlertFingerprint(rule, sample)
-			if matched {
-				matchedFingerprints[fingerprint] = struct{}{}
+			if !matched {
+				// Non-matching states and events are resolved in one bounded pass
+				// after every successfully evaluated rule. Avoid one state lookup
+				// for every healthy object in the full current set.
+				continue
 			}
-			state, firing, err := updateAlertRuleState(rule, sample, fingerprint, matched, now)
+			fingerprint := variableAlertFingerprint(rule, sample)
+			matchedFingerprints[fingerprint] = struct{}{}
+			state, firing, err := updateAlertRuleState(rule, sample, fingerprint, true, now)
 			if err != nil {
 				result.Errors++
 				continue
@@ -198,7 +206,6 @@ func evaluateJobIdleWindowAlertRules(now time.Time, activeFingerprints map[strin
 		if !alertRuleAllowed(rule, options.RuleKeys) {
 			continue
 		}
-		evaluatedRuleIDs[rule.ID] = struct{}{}
 		result.Evaluated++
 
 		windowSeconds := configInt(rule.Selector, "window_seconds", 3600)
@@ -231,9 +238,13 @@ func evaluateJobIdleWindowAlertRules(now time.Time, activeFingerprints map[strin
 
 		candidates, err := jobIdleWindowCandidates(rule, now.Add(-time.Duration(windowSeconds)*time.Second), minSamples, ratioThreshold, minCoverageSeconds, minElapsedSeconds)
 		if err != nil {
+			log.Printf("alert rule %s history source unavailable: %v", rule.Key, err)
 			result.Errors++
 			continue
 		}
+		// A failed history query must not turn every existing alert into a
+		// synthetic recovery.
+		evaluatedRuleIDs[rule.ID] = struct{}{}
 		for _, item := range candidates {
 			fingerprint := alertFingerprint(rule.ID, item.ClusterID, item.JobID, rule.Key)
 			matchedFingerprints[fingerprint] = struct{}{}
@@ -309,10 +320,9 @@ func jobIdleWindowCandidates(rule models.AlertRule, cutoff time.Time, minSamples
 		Where("COALESCE(c.elapsed_seconds, 0) >= ?", minElapsedSeconds).
 		Group(`c.cluster_id, c.job_id, c."user", c.job_name, c.partition, c.state, c.elapsed_seconds`).
 		Having(`COUNT(s.id) >= ?
-			AND (COUNT(s.id) FILTER (WHERE lower(s.health) = 'idle')::float / NULLIF(COUNT(s.id), 0)) >= ?
-			AND EXTRACT(EPOCH FROM (MAX(s.observed_at) - MIN(s.observed_at))) >= ?`, minSamples, ratioThreshold, minCoverageSeconds).
-		Order("idle_ratio DESC, idle_samples DESC").
-		Limit(rule.Limit)
+				AND (COUNT(s.id) FILTER (WHERE lower(s.health) = 'idle')::float / NULLIF(COUNT(s.id), 0)) >= ?
+				AND EXTRACT(EPOCH FROM (MAX(s.observed_at) - MIN(s.observed_at))) >= ?`, minSamples, ratioThreshold, minCoverageSeconds).
+		Order("idle_ratio DESC, idle_samples DESC")
 	if rule.ClusterID != nil {
 		query = query.Where("c.cluster_id = ?", *rule.ClusterID)
 	}

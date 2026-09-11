@@ -5,16 +5,121 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"ops-platform/backend/internal/database"
 	"ops-platform/backend/internal/models"
 )
 
-func latestSamplesForVariableRule(rule models.AlertRule) ([]models.PlatformVariableSample, error) {
+// samplesForVariableRule selects the authoritative current set for the
+// variable's subject. Job alerts must be evaluated against every running job;
+// the retained latest-value projection is deliberately not a membership list
+// because it keeps the last value of finished jobs for several days.
+func samplesForVariableRule(rule models.AlertRule, now time.Time) ([]models.PlatformVariableSample, error) {
+	if rule.Variable != nil && rule.Variable.ScopeType == "job" && configString(rule.Variable.Config, "runtime_type", "") == "job_monitoring" {
+		return currentJobSamplesForVariableRule(rule, now)
+	}
+	return latestSamplesForVariableRule(rule, now)
+}
+
+func currentJobSamplesForVariableRule(rule models.AlertRule, now time.Time) ([]models.PlatformVariableSample, error) {
+	var taskState models.ScheduledTaskState
+	if err := database.DB.Where("key = ?", "job_monitoring_archive").First(&taskState).Error; err != nil {
+		return nil, fmt.Errorf("job monitoring archive state unavailable: %w", err)
+	}
+	if taskState.LastFinishedAt == nil || now.Sub(*taskState.LastFinishedAt) > jobMonitoringCurrentFreshness || (taskState.Status != "success" && taskState.Status != "running") {
+		return nil, fmt.Errorf("job monitoring archive is not fresh: status=%s last_finished_at=%v", taskState.Status, taskState.LastFinishedAt)
+	}
+
+	query := database.DB.Model(&models.JobCurrent{}).
+		Preload("Cluster").
+		Where("active = ? AND terminal = ? AND upper(state) = ?", true, false, "RUNNING")
+	switch rule.ScopeType {
+	case "cluster":
+		if rule.ClusterID != nil {
+			query = query.Where("cluster_id = ?", *rule.ClusterID)
+		}
+	case "node":
+		return nil, fmt.Errorf("job monitoring variable rule %s cannot use node scope", rule.Key)
+	}
+	var jobs []models.JobCurrent
+	if err := query.Order("cluster_id ASC, job_id ASC").Find(&jobs).Error; err != nil {
+		return nil, err
+	}
+
+	cutoff := now.Add(-jobMonitoringCurrentFreshness)
+	for _, job := range jobs {
+		if job.LastSeenAt.IsZero() || job.LastSeenAt.Before(cutoff) {
+			return nil, fmt.Errorf("job monitoring current set contains stale running job: cluster_id=%d job_id=%s last_seen_at=%s", job.ClusterID, job.JobID, job.LastSeenAt.Format(time.RFC3339))
+		}
+	}
+
+	result := make([]models.PlatformVariableSample, 0, len(jobs))
+	for _, job := range jobs {
+		sample, err := platformVariableSampleFromJobCurrent(rule, job)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, sample)
+	}
+	return result, nil
+}
+
+func platformVariableSampleFromJobCurrent(rule models.AlertRule, job models.JobCurrent) (models.PlatformVariableSample, error) {
+	if rule.Variable == nil || rule.VariableID == nil {
+		return models.PlatformVariableSample{}, fmt.Errorf("job monitoring variable rule %s has no variable", rule.Key)
+	}
+	labels := mergeJSONB(models.JSONB{}, ensureJSONB(job.Labels))
+	labels["job_id"] = job.JobID
+	labels["user"] = job.User
+	labels["job_name"] = job.JobName
+	labels["partition"] = job.Partition
+	labels["state"] = job.State
+	clusterID := job.ClusterID
+	sample := models.PlatformVariableSample{
+		VariableID:  *rule.VariableID,
+		Variable:    *rule.Variable,
+		ClusterID:   &clusterID,
+		Cluster:     &job.Cluster,
+		SubjectType: "job",
+		SubjectKey:  job.JobID,
+		Labels:      labels,
+		Status:      "normal",
+		ObservedAt:  job.LastObservedAt,
+	}
+
+	switch rule.Variable.Key {
+	case "job.health":
+		sample.ValueString = job.Health
+	case "job.cpu_usage_percent":
+		if job.AllocatedCPU != nil && *job.AllocatedCPU > 0 {
+			value := job.CPU / *job.AllocatedCPU * 100
+			sample.ValueNumber = &value
+		}
+	default:
+		return models.PlatformVariableSample{}, fmt.Errorf("job monitoring variable rule %s uses unsupported current field %s", rule.Key, rule.Variable.Key)
+	}
+	return sample, nil
+}
+
+func latestSamplesForVariableRule(rule models.AlertRule, now time.Time) ([]models.PlatformVariableSample, error) {
 	if rule.VariableID == nil {
 		return []models.PlatformVariableSample{}, nil
 	}
-	query := database.DB.Model(&models.PlatformVariableLatestSample{}).Preload("Cluster").Preload("Node").Where("variable_id = ?", *rule.VariableID)
+	refreshSeconds := 60
+	if rule.Variable != nil && rule.Variable.RefreshSeconds > 0 {
+		refreshSeconds = rule.Variable.RefreshSeconds
+	}
+	freshnessSeconds := refreshSeconds * 3
+	if freshnessSeconds < 300 {
+		freshnessSeconds = 300
+	}
+	cutoff := now.Add(-time.Duration(freshnessSeconds) * time.Second)
+	query := database.DB.Model(&models.PlatformVariableLatestSample{}).
+		Preload("Cluster").Preload("Node").
+		Where("variable_id = ?", *rule.VariableID).
+		Where("observed_at >= ?", cutoff).
+		Where("expires_at IS NULL OR expires_at > ?", now)
 	switch rule.ScopeType {
 	case "cluster":
 		if rule.ClusterID != nil {
@@ -25,16 +130,12 @@ func latestSamplesForVariableRule(rule models.AlertRule) ([]models.PlatformVaria
 			query = query.Where("node_id = ?", *rule.NodeID)
 		}
 	}
-	limit := rule.Limit
-	if limit <= 0 {
-		limit = 5000
-	}
-	if limit > 5000 {
-		limit = 5000
-	}
 	var latestRows []models.PlatformVariableLatestSample
-	if err := query.Order("observed_at DESC, id DESC").Limit(limit).Find(&latestRows).Error; err != nil {
+	if err := query.Order("observed_at DESC, id DESC").Find(&latestRows).Error; err != nil {
 		return nil, err
+	}
+	if len(latestRows) == 0 {
+		return nil, fmt.Errorf("variable alert source %s has no samples newer than %s", rule.Variable.Key, cutoff.Format(time.RFC3339))
 	}
 	result := platformVariableLatestSamplesToSamples(latestRows)
 	sort.Slice(result, func(i, j int) bool {

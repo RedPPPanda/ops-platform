@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"time"
 
 	"ops-platform/backend/internal/cache"
 	"ops-platform/backend/internal/database"
@@ -12,6 +13,13 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+// jobMonitoringCurrentFreshness is shared by current-job pages and job alert
+// evaluation. The archive task runs every minute; three minutes allows one
+// slow/overlapping run without treating ten to fifteen minutes of old data as
+// current. Keep the task interval and this contract covered together when the
+// configured cadence changes.
+const jobMonitoringCurrentFreshness = 3 * time.Minute
 
 func GetJobMonitoring(c *gin.Context) {
 	monitoringContext, err := jobMonitoringContextFromRequest(c, true)
@@ -46,7 +54,7 @@ func GetJobMonitoring(c *gin.Context) {
 		req.ExactUser = true
 	}
 
-	cacheKey := jobMonitoringCacheKey(cluster.ID, req.User, req.Node+"|state="+req.State+"|job_id="+req.JobID, req.SortBy, req.SortOrder, req.Page, req.PageSize, jobConfig.RateWindow, jobMonitoringConfigSignature(jobConfig))
+	cacheKey := jobMonitoringCacheKey(cluster.ID, req.User, req.Node+"|state="+req.State+"|job_id="+req.JobID+"|source=archive-v2", req.SortBy, req.SortOrder, req.Page, req.PageSize, jobConfig.RateWindow, jobMonitoringConfigSignature(jobConfig))
 	var cached JobMonitoringResponse
 	if ok, err := cache.GetJSON(c.Request.Context(), cacheKey, &cached); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load job monitoring cache failed"})
@@ -71,6 +79,7 @@ func GetJobMonitoring(c *gin.Context) {
 		Records:       []JobMonitoringRecord{},
 		TopResults:    map[string][]JobMonitoringRecord{},
 		Items:         []JobMonitoringItem{},
+		DataStatus:    "unavailable",
 	}
 	if !templateStatus.Configured {
 		response.Message = defaultString(templateStatus.Message, "job monitoring template is not configured")
@@ -79,27 +88,14 @@ func GetJobMonitoring(c *gin.Context) {
 	}
 	repository := jobmonitoring.NewRepository(database.DB)
 
-	if ok, err := fillJobMonitoringResponseFromArchive(repository, cluster, jobConfig, req, &response); err != nil {
+	if _, err := fillJobMonitoringResponseFromArchive(repository, cluster, jobConfig, req, &response); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load job monitoring archive failed"})
 		return
-	} else if ok {
-		response.Source = defaultString(response.Source, dataSource.Name) + " / archive"
-		if err := cache.SetJSON(c.Request.Context(), cacheKey, response, jobConfig.CacheTTL); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "cache job monitoring failed"})
-			return
-		}
-		response.CacheHit = false
-		c.JSON(http.StatusOK, response)
-		return
 	}
-
-	if err := fillJobMonitoringResponse(c.Request.Context(), repository, jobMonitoringPrometheusClient{}, dataSource, cluster, jobConfig, req, &response); err != nil {
-		response.Message = err.Error()
-		c.JSON(http.StatusOK, response)
-		return
-	}
-	if len(response.Items) == 0 && req.User == "" && req.Node == "" && req.State == "" {
-		response.Message = "no job monitoring metrics found for current filters"
+	response.Source = "database / job archive"
+	applyJobMonitoringArchiveFreshness(&response, time.Now(), loadJobMonitoringArchiveState())
+	if response.Total == 0 && response.Message == "" && req.User == "" && req.Node == "" && req.State == "" && req.JobID == "" {
+		response.Message = "当前没有运行中的作业"
 	}
 
 	if err := cache.SetJSON(c.Request.Context(), cacheKey, response, jobConfig.CacheTTL); err != nil {
@@ -110,15 +106,45 @@ func GetJobMonitoring(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
+func loadJobMonitoringArchiveState() models.ScheduledTaskState {
+	var state models.ScheduledTaskState
+	_ = database.DB.Where("key = ?", "job_monitoring_archive").Limit(1).Find(&state).Error
+	return state
+}
+
+func applyJobMonitoringArchiveFreshness(response *JobMonitoringResponse, now time.Time, state models.ScheduledTaskState) {
+	observedAt := response.ObservedAt
+	if observedAt == nil && state.LastFinishedAt != nil {
+		observedAt = state.LastFinishedAt
+		response.ObservedAt = observedAt
+	}
+	if observedAt == nil || observedAt.IsZero() {
+		response.DataStatus = "unavailable"
+		response.Message = "作业归档尚未产生可用数据"
+		return
+	}
+	age := now.Sub(*observedAt)
+	if age < 0 {
+		age = 0
+	}
+	response.DataAgeSeconds = int64(age / time.Second)
+	if age > jobMonitoringCurrentFreshness || state.Status == "failed" {
+		response.DataStatus = "stale"
+		if state.Status == "failed" && strings.TrimSpace(state.LastError) != "" {
+			response.Message = "作业归档最近一次执行失败，当前展示最后一次成功保存的数据"
+		} else {
+			response.Message = "作业归档数据已延迟，当前展示最后一次成功保存的数据"
+		}
+		return
+	}
+	response.DataStatus = "fresh"
+}
+
 func fillJobMonitoringResponseFromArchive(repository jobmonitoring.MonitoringStore, cluster models.Cluster, config jobMetricConfig, req jobMonitoringRequest, response *JobMonitoringResponse) (bool, error) {
 	rows, err := repository.FindActiveCurrents(cluster.ID)
 	if err != nil {
 		return false, err
 	}
-	if len(rows) == 0 {
-		return false, nil
-	}
-
 	items := archivedJobMonitoringItems(rows, config, req)
 	if err := enrichJobMonitoringItemsFromDefinitions(cluster.Code, rows, items); err != nil {
 		return false, err
@@ -133,7 +159,7 @@ func fillJobMonitoringResponseFromArchive(repository jobmonitoring.MonitoringSto
 	}
 
 	projectJobMonitoringResponse(response, items, req.SortBy, req.SortOrder, req.Page, req.PageSize, config)
-	if response.ObservedAt == nil {
+	if response.ObservedAt == nil && len(rows) > 0 {
 		response.ObservedAt = &rows[0].LastSeenAt
 	}
 	if len(response.Items) == 0 && req.User == "" && req.Node == "" && req.State == "" {

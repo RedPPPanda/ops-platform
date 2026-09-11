@@ -7,12 +7,16 @@ import (
 	"time"
 
 	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
 
 	"gorm.io/gorm"
 )
 
 func StartScheduler(ctx context.Context) {
+	if err := recoverInterruptedScheduledTasks(time.Now()); err != nil {
+		log.Printf("recover interrupted scheduled tasks failed: %v", err)
+	}
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	runDueTasks(ctx)
@@ -24,6 +28,20 @@ func StartScheduler(ctx context.Context) {
 			runDueTasks(ctx)
 		}
 	}
+}
+
+// recoverInterruptedScheduledTasks closes leases owned by the previous
+// backend process. The platform uses one scheduler process; after startup no
+// in-memory task can legitimately own a persisted running row.
+func recoverInterruptedScheduledTasks(now time.Time) error {
+	return database.DB.Model(&models.ScheduledTaskState{}).
+		Where("status = ? AND (last_finished_at IS NULL OR last_started_at IS NULL OR last_finished_at <= last_started_at)", "running").
+		Updates(map[string]any{
+			"status":           "failed",
+			"last_finished_at": now,
+			"last_error":       "task interrupted by backend restart",
+			"fail_count":       gorm.Expr("fail_count + 1"),
+		}).Error
 }
 
 func runDueTasks(ctx context.Context) {
@@ -99,6 +117,7 @@ func RunTask(ctx context.Context, task ScheduledTaskView) (taskRunResult, error)
 	defer cancel()
 
 	startedAt := time.Now()
+	runCtx = jobmonitoring.WithEvaluationTime(runCtx, startedAt)
 	_ = database.DB.Model(&models.ScheduledTaskState{}).Where("key = ?", task.Key).Updates(map[string]any{
 		"status":          "running",
 		"last_started_at": &startedAt,

@@ -33,6 +33,10 @@ const adminChildRoutes: RouteRecordRaw[] = [
     meta: { permissions: ['asset_read_cluster', 'monitoring_read_query'], keepAlive: true },
   },
   {
+    path: '/login-node-governance',
+	redirect: { path: '/monitoring', query: { view: 'login-node-governance' } },
+  },
+  {
     path: '/analysis',
     component: () => import('../views/Analysis.vue'),
     meta: { permissions: ['analysis_read_dashboard', 'analysis_read_template'] },

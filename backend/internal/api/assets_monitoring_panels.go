@@ -223,6 +223,8 @@ func metricPanelsFromBlocks(config models.JSONB) []metricPanelConfig {
 			Source:       source,
 			Query:        strings.TrimSpace(query),
 			TTLSeconds:   configInt(models.JSONB(blockMap), "ttl_seconds", 0),
+			VariableKey:  strings.TrimSpace(fmt.Sprint(blockMap["variable_key"])),
+			ValueLabel:   strings.TrimSpace(fmt.Sprint(blockMap["value_label"])),
 		})
 	}
 	return panels

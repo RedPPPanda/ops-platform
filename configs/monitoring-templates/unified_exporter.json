@@ -13,6 +13,7 @@
         "blocks": [
           {
             "key": "cpu_usage",
+            "variable_key": "node_ext.cpu_usage_percent",
             "variable_key": "cluster.cpu_usage_percent",
             "type": "line_chart",
             "display_type": "line_chart"
@@ -156,20 +157,6 @@
             "key": "gpfs_read_bps",
             "variable_key": "gpfs.cluster.read_bps",
             "series_label": "服务端总量",
-            "extra_queries": [
-              {
-                "key": "gpfs_client_read_bps",
-                "label": "计算节点侧",
-                "query": "sum by (site) (node_ext_gpfs_fs_read_bytes_per_second{site=\"$cluster\",filesystem=\"gpfs\",instance!~\"io[0-9]+(:.*)?\",hostname!~\"io[0-9]+\",role!~\"io|storage|mgmt\"})",
-                "unit": "B/s"
-              },
-              {
-                "key": "gpfs_storage_read_bps_estimated",
-                "label": "存储侧估算",
-                "query": "clamp_min(sum by (site) (cluster_ext_gpfs_api_cluster_read_bps{site=\"$cluster\"}) - (sum by (site) (node_ext_gpfs_fs_read_bytes_per_second{site=\"$cluster\",filesystem=\"gpfs\",instance!~\"io[0-9]+(:.*)?\",hostname!~\"io[0-9]+\",role!~\"io|storage|mgmt\"}) or on(site) (sum by (site) (cluster_ext_gpfs_api_cluster_read_bps{site=\"$cluster\"}) * 0)), 0)",
-                "unit": "B/s"
-              }
-            ],
             "type": "line_chart",
             "display_type": "line_chart"
           },
@@ -177,20 +164,6 @@
             "key": "gpfs_write_bps",
             "variable_key": "gpfs.cluster.write_bps",
             "series_label": "服务端总量",
-            "extra_queries": [
-              {
-                "key": "gpfs_client_write_bps",
-                "label": "计算节点侧",
-                "query": "sum by (site) (node_ext_gpfs_fs_write_bytes_per_second{site=\"$cluster\",filesystem=\"gpfs\",instance!~\"io[0-9]+(:.*)?\",hostname!~\"io[0-9]+\",role!~\"io|storage|mgmt\"})",
-                "unit": "B/s"
-              },
-              {
-                "key": "gpfs_storage_write_bps_estimated",
-                "label": "存储侧估算",
-                "query": "clamp_min(sum by (site) (cluster_ext_gpfs_api_cluster_write_bps{site=\"$cluster\"}) - (sum by (site) (node_ext_gpfs_fs_write_bytes_per_second{site=\"$cluster\",filesystem=\"gpfs\",instance!~\"io[0-9]+(:.*)?\",hostname!~\"io[0-9]+\",role!~\"io|storage|mgmt\"}) or on(site) (sum by (site) (cluster_ext_gpfs_api_cluster_write_bps{site=\"$cluster\"}) * 0)), 0)",
-                "unit": "B/s"
-              }
-            ],
             "type": "line_chart",
             "display_type": "line_chart"
           },
@@ -264,15 +237,15 @@
               "pool"
             ],
             "queries": {
-              "info": "cluster_ext_gpfs_api_storage_pool_info{site=\"$cluster\"}",
-              "data_total_bytes": "cluster_ext_gpfs_api_storage_pool_data_total_bytes{site=\"$cluster\"}",
-              "data_used_bytes": "cluster_ext_gpfs_api_storage_pool_data_used_bytes{site=\"$cluster\"}",
-              "data_free_bytes": "cluster_ext_gpfs_api_storage_pool_data_free_bytes{site=\"$cluster\"}",
-              "data_usage_ratio": "cluster_ext_gpfs_api_storage_pool_data_usage_ratio{site=\"$cluster\"}",
-              "metadata_total_bytes": "cluster_ext_gpfs_api_storage_pool_metadata_total_bytes{site=\"$cluster\"}",
-              "metadata_used_bytes": "cluster_ext_gpfs_api_storage_pool_metadata_used_bytes{site=\"$cluster\"}",
-              "metadata_free_bytes": "cluster_ext_gpfs_api_storage_pool_metadata_free_bytes{site=\"$cluster\"}",
-              "metadata_usage_ratio": "cluster_ext_gpfs_api_storage_pool_metadata_usage_ratio{site=\"$cluster\"}"
+			  "info": {"variable_key": "gpfs.table.storage_pool.info", "query": "cluster_ext_gpfs_api_storage_pool_info{site=\"$cluster\"}"},
+			  "data_total_bytes": {"variable_key": "gpfs.table.storage_pool.data_total_bytes", "query": "cluster_ext_gpfs_api_storage_pool_data_total_bytes{site=\"$cluster\"}"},
+			  "data_used_bytes": {"variable_key": "gpfs.table.storage_pool.data_used_bytes", "query": "cluster_ext_gpfs_api_storage_pool_data_used_bytes{site=\"$cluster\"}"},
+			  "data_free_bytes": {"variable_key": "gpfs.table.storage_pool.data_free_bytes", "query": "cluster_ext_gpfs_api_storage_pool_data_free_bytes{site=\"$cluster\"}"},
+			  "data_usage_ratio": {"variable_key": "gpfs.table.storage_pool.data_usage_ratio", "query": "cluster_ext_gpfs_api_storage_pool_data_usage_ratio{site=\"$cluster\"}"},
+			  "metadata_total_bytes": {"variable_key": "gpfs.table.storage_pool.metadata_total_bytes", "query": "cluster_ext_gpfs_api_storage_pool_metadata_total_bytes{site=\"$cluster\"}"},
+			  "metadata_used_bytes": {"variable_key": "gpfs.table.storage_pool.metadata_used_bytes", "query": "cluster_ext_gpfs_api_storage_pool_metadata_used_bytes{site=\"$cluster\"}"},
+			  "metadata_free_bytes": {"variable_key": "gpfs.table.storage_pool.metadata_free_bytes", "query": "cluster_ext_gpfs_api_storage_pool_metadata_free_bytes{site=\"$cluster\"}"},
+			  "metadata_usage_ratio": {"variable_key": "gpfs.table.storage_pool.metadata_usage_ratio", "query": "cluster_ext_gpfs_api_storage_pool_metadata_usage_ratio{site=\"$cluster\"}"}
             },
             "columns": [
               {
@@ -359,6 +332,7 @@
           },
           {
             "key": "gpfs_quota_usage",
+            "data_source": "storage_quota",
             "title": "GPFS 用户配额",
             "description": "按文件系统、Fileset 和用户展示 GPFS 容量配额和文件数配额",
             "type": "table",
@@ -381,15 +355,7 @@
             ],
             "min_uid": 1000,
             "uid_field": "object_id",
-            "queries": {
-              "info": "cluster_ext_gpfs_api_quota_info{site=\"$cluster\"}",
-              "block_usage_bytes": "cluster_ext_gpfs_api_quota_block_usage_bytes{site=\"$cluster\"}",
-              "block_quota_bytes": "cluster_ext_gpfs_api_quota_block_quota_bytes{site=\"$cluster\"}",
-              "block_limit_bytes": "cluster_ext_gpfs_api_quota_block_limit_bytes{site=\"$cluster\"}",
-              "files_usage": "cluster_ext_gpfs_api_quota_files_usage{site=\"$cluster\"}",
-              "files_quota": "cluster_ext_gpfs_api_quota_files_quota{site=\"$cluster\"}",
-              "files_limit": "cluster_ext_gpfs_api_quota_files_limit{site=\"$cluster\"}"
-            },
+            "queries": {},
             "columns": [
               {
                 "key": "filesystem",
@@ -527,16 +493,16 @@
               "pdisk"
             ],
             "queries": {
-              "info": "cluster_ext_gpfs_api_pdisk_info{site=\"$cluster\"}",
-              "ok": "cluster_ext_gpfs_api_pdisk_ok{site=\"$cluster\"}",
-              "capacity_bytes": "cluster_ext_gpfs_api_pdisk_capacity_bytes{site=\"$cluster\"}",
-              "free_bytes": "cluster_ext_gpfs_api_pdisk_free_bytes{site=\"$cluster\"}",
-              "io_errors": "cluster_ext_gpfs_api_pdisk_io_errors_total{site=\"$cluster\"}",
-              "media_errors": "cluster_ext_gpfs_api_pdisk_media_errors_total{site=\"$cluster\"}",
-              "checksum_errors": "cluster_ext_gpfs_api_pdisk_checksum_errors_total{site=\"$cluster\"}",
-              "path_errors": "cluster_ext_gpfs_api_pdisk_path_errors_total{site=\"$cluster\"}",
-              "state_metric": "cluster_ext_gpfs_api_pdisk_state{site=\"$cluster\"}",
-              "timeout_errors": "cluster_ext_gpfs_api_pdisk_io_timeouts_total{site=\"$cluster\"}"
+			  "info": {"variable_key": "gpfs.table.pdisk.info", "query": "cluster_ext_gpfs_api_pdisk_info{site=\"$cluster\"}"},
+			  "ok": {"variable_key": "gpfs.table.pdisk.ok", "query": "cluster_ext_gpfs_api_pdisk_ok{site=\"$cluster\"}"},
+			  "capacity_bytes": {"variable_key": "gpfs.table.pdisk.capacity_bytes", "query": "cluster_ext_gpfs_api_pdisk_capacity_bytes{site=\"$cluster\"}"},
+			  "free_bytes": {"variable_key": "gpfs.table.pdisk.free_bytes", "query": "cluster_ext_gpfs_api_pdisk_free_bytes{site=\"$cluster\"}"},
+			  "io_errors": {"variable_key": "gpfs.table.pdisk.io_errors", "query": "cluster_ext_gpfs_api_pdisk_io_errors_total{site=\"$cluster\"}"},
+			  "media_errors": {"variable_key": "gpfs.table.pdisk.media_errors", "query": "cluster_ext_gpfs_api_pdisk_media_errors_total{site=\"$cluster\"}"},
+			  "checksum_errors": {"variable_key": "gpfs.table.pdisk.checksum_errors", "query": "cluster_ext_gpfs_api_pdisk_checksum_errors_total{site=\"$cluster\"}"},
+			  "path_errors": {"variable_key": "gpfs.table.pdisk.path_errors", "query": "cluster_ext_gpfs_api_pdisk_path_errors_total{site=\"$cluster\"}"},
+			  "state_metric": {"variable_key": "gpfs.table.pdisk.state", "query": "cluster_ext_gpfs_api_pdisk_state{site=\"$cluster\"}"},
+			  "timeout_errors": {"variable_key": "gpfs.table.pdisk.timeout_errors", "query": "cluster_ext_gpfs_api_pdisk_io_timeouts_total{site=\"$cluster\"}"}
             },
             "columns": [
               {
@@ -713,7 +679,7 @@
           },
           {
             "key": "job_gpu_usage",
-            "variable_key": "job.cluster.gpu_usage_percent",
+            "variable_key": "gpu.cluster.usage_percent",
             "type": "line_chart",
             "display_type": "line_chart"
           },
@@ -892,7 +858,7 @@
             },
             {
               "variable_key": "job.query.cpu",
-              "enabled": true
+              "enabled": false
             },
             {
               "variable_key": "job.query.memory_rss",
@@ -1029,6 +995,7 @@
           },
           {
             "key": "slurm_state",
+            "variable_key": "node.scheduler.state",
             "title": "Slurm 状态",
             "type": "label",
             "display_type": "label",
@@ -1038,6 +1005,7 @@
           {
             "category": "scheduler",
             "key": "slurm_state_flags",
+            "variable_key": "node.scheduler.state_flags",
             "title": "Slurm 标记",
             "type": "label",
             "display_type": "label",
@@ -1047,6 +1015,7 @@
           },
           {
             "key": "slurm_cpus_allocated",
+            "variable_key": "node.scheduler.allocated_cpu_cores",
             "title": "已分配 CPU",
             "type": "stat",
             "display_type": "stat",
@@ -1054,6 +1023,7 @@
           },
           {
             "key": "slurm_cpus_total",
+            "variable_key": "node.scheduler.total_cpu_cores",
             "title": "CPU 总量",
             "type": "stat",
             "display_type": "stat",
@@ -1061,6 +1031,7 @@
           },
           {
             "key": "slurm_memory_allocated",
+            "variable_key": "node.scheduler.allocated_memory_bytes",
             "title": "已分配内存",
             "type": "stat",
             "display_type": "stat",
@@ -1069,6 +1040,7 @@
           },
           {
             "key": "slurm_memory_total",
+            "variable_key": "node.scheduler.total_memory_bytes",
             "title": "内存总量",
             "type": "stat",
             "display_type": "stat",
@@ -1077,6 +1049,7 @@
           },
           {
             "key": "slurm_gpus_allocated",
+            "variable_key": "node.scheduler.allocated_gpu_count",
             "title": "已分配 GPU",
             "type": "stat",
             "display_type": "stat",
@@ -1084,6 +1057,7 @@
           },
           {
             "key": "slurm_gpus_total",
+            "variable_key": "node.scheduler.total_gpu_count",
             "title": "GPU 总量",
             "type": "stat",
             "display_type": "stat",
@@ -1091,6 +1065,7 @@
           },
           {
             "key": "slurm_gres",
+            "variable_key": "node.scheduler.gres",
             "title": "GRES",
             "type": "label",
             "display_type": "label",
@@ -1240,163 +1215,163 @@
             "type": "stat",
             "display_type": "stat",
             "unit": "%",
-            "query": "node_ext_node_cpu_usage_ratio{site=\"$cluster\",instance=~\"$hostname:.*\"} * 100"
+            "variable_key": "node_ext.cpu_usage_percent"
           },
           {
             "key": "iowait",
+            "variable_key": "node_ext.io_wait_percent",
             "title": "IO Wait",
             "type": "stat",
             "display_type": "stat",
-            "unit": "%",
-            "query": "node_ext_node_cpu_iowait_ratio{site=\"$cluster\",instance=~\"$hostname:.*\"} * 100"
+            "unit": "%"
           },
           {
             "key": "memory_usage",
+            "variable_key": "node_ext.memory_usage_percent",
             "title": "内存使用率",
             "type": "stat",
             "display_type": "stat",
-            "unit": "%",
-            "query": "node_ext_node_memory_usage_ratio{site=\"$cluster\",instance=~\"$hostname:.*\"} * 100"
+            "unit": "%"
           },
           {
             "key": "swap_used",
+            "variable_key": "node_ext.swap_used_bytes",
             "title": "Swap 使用",
             "type": "stat",
             "display_type": "stat",
-            "unit": "B",
-            "query": "node_ext_node_swap_used_bytes{site=\"$cluster\",instance=~\"$hostname:.*\"}"
+            "unit": "B"
           },
           {
             "key": "load1",
+            "variable_key": "node_ext.load1",
             "title": "Load1",
             "type": "stat",
             "display_type": "stat",
-            "unit": "",
-            "query": "node_ext_node_load1{site=\"$cluster\",instance=~\"$hostname:.*\"}"
+            "unit": ""
           },
           {
             "key": "processes",
+            "variable_key": "node_ext.processes_total",
             "title": "进程数",
             "type": "stat",
             "display_type": "stat",
-            "unit": "",
-            "query": "node_ext_node_processes_total{site=\"$cluster\",instance=~\"$hostname:.*\"}"
+            "unit": ""
           },
           {
             "key": "zombies",
+            "variable_key": "node_ext.zombie_processes",
             "title": "僵尸进程",
             "type": "stat",
             "display_type": "stat",
-            "unit": "",
-            "query": "node_ext_node_processes_zombie{site=\"$cluster\",instance=~\"$hostname:.*\"}"
+            "unit": ""
           },
           {
             "key": "network_rx",
+            "variable_key": "node_ext.network_receive_bps",
             "title": "接收带宽",
             "type": "stat",
             "display_type": "stat",
-            "unit": "B/s",
-            "query": "sum (node_ext_node_network_receive_bytes_per_second{site=\"$cluster\",instance=~\"$hostname:.*\",device!~\"lo|docker.*|veth.*|br.*\"})"
+            "unit": "B/s"
           },
           {
             "key": "network_tx",
+            "variable_key": "node_ext.network_transmit_bps",
             "title": "发送带宽",
             "type": "stat",
             "display_type": "stat",
-            "unit": "B/s",
-            "query": "sum (node_ext_node_network_transmit_bytes_per_second{site=\"$cluster\",instance=~\"$hostname:.*\",device!~\"lo|docker.*|veth.*|br.*\"})"
+            "unit": "B/s"
           },
           {
             "key": "disk_read",
+            "variable_key": "node_ext.local_disk_read_bps",
             "title": "本地盘读取",
             "type": "stat",
             "display_type": "stat",
-            "unit": "B/s",
-            "query": "sum (rate(node_ext_node_disk_read_bytes_total{site=\"$cluster\",instance=~\"$hostname:.*\",device!~\"loop.*|dm-.*|ram.*\"}[5m]))"
+            "unit": "B/s"
           },
           {
             "key": "disk_write",
+            "variable_key": "node_ext.local_disk_write_bps",
             "title": "本地盘写入",
             "type": "stat",
             "display_type": "stat",
-            "unit": "B/s",
-            "query": "sum (rate(node_ext_node_disk_written_bytes_total{site=\"$cluster\",instance=~\"$hostname:.*\",device!~\"loop.*|dm-.*|ram.*\"}[5m]))"
+            "unit": "B/s"
           },
           {
             "key": "ib_up",
+            "variable_key": "node_ext.ib.status",
             "title": "IB 端口在线",
             "type": "status",
             "display_type": "status",
-            "unit": "",
-            "query": "max (node_ext_ib_port_up{site=\"$cluster\",instance=~\"$hostname:.*\"})"
+            "unit": ""
           },
           {
             "key": "gpu_utilization",
+            "variable_key": "node_ext.gpu_usage_percent",
             "title": "GPU 利用率",
             "type": "stat",
             "display_type": "stat",
-            "unit": "%",
-            "query": "avg (node_ext_gpu_utilization_ratio{site=\"$cluster\",instance=~\"$hostname:.*\"} * 100)"
+            "unit": "%"
           },
           {
             "key": "gpu_memory_usage",
+            "variable_key": "node_ext.gpu_memory_usage_percent",
             "title": "显存使用率",
             "type": "stat",
             "display_type": "stat",
-            "unit": "%",
-            "query": "(sum (node_ext_gpu_memory_used_bytes{site=\"$cluster\",instance=~\"$hostname:.*\"}) / sum (node_ext_gpu_memory_total_bytes{site=\"$cluster\",instance=~\"$hostname:.*\"})) * 100"
+            "unit": "%"
           },
           {
             "key": "gpu_temperature",
+            "variable_key": "node_ext.gpu_temperature_celsius",
             "title": "GPU 温度",
             "type": "stat",
             "display_type": "stat",
-            "unit": "C",
-            "query": "avg (node_ext_gpu_temperature_celsius{site=\"$cluster\",instance=~\"$hostname:.*\"})"
+            "unit": "C"
           },
           {
             "key": "node_power",
+            "variable_key": "node_ext.ipmi_power_watts",
             "title": "整机功耗",
             "type": "stat",
             "display_type": "stat",
             "unit": "W",
-            "query": "avg (node_ext_ipmi_power_watts{site=\"$cluster\",instance=~\"$hostname:.*\",name=~\".*Total.*Power.*|.*total.*power.*|Sys_Total_Power\"})",
             "ttl_seconds": 1800
           },
           {
             "key": "psu_power",
+            "variable_key": "node_ext.psu_power_watts",
             "title": "PSU 功耗",
             "type": "stat",
             "display_type": "stat",
             "unit": "W",
-            "query": "avg (node_ext_ipmi_power_watts{site=\"$cluster\",instance=~\"$hostname:.*\",name=~\".*PSU.*Power.*|.*PwrSupply.*|Power[0-9]+\"})",
             "ttl_seconds": 1800
           },
           {
             "key": "inlet_temperature",
+            "variable_key": "node_ext.ipmi_inlet_temperature_celsius",
             "title": "进风温度",
             "type": "stat",
             "display_type": "stat",
             "unit": "C",
-            "query": "avg (node_ext_ipmi_temperature_celsius{site=\"$cluster\",instance=~\"$hostname:.*\",name=~\".*Inlet.*Temp.*|.*inlet.*temp.*\"})",
             "ttl_seconds": 1800
           },
           {
             "key": "outlet_temperature",
+            "variable_key": "node_ext.ipmi_outlet_temperature_celsius",
             "title": "出风温度",
             "type": "stat",
             "display_type": "stat",
             "unit": "C",
-            "query": "avg (node_ext_ipmi_temperature_celsius{site=\"$cluster\",instance=~\"$hostname:.*\",name=~\".*Outlet.*Temp.*|.*outlet.*temp.*\"})",
             "ttl_seconds": 1800
           },
           {
             "key": "collector_failures",
+            "variable_key": "node_ext.collector_failures",
             "title": "采集器失败数",
             "type": "stat",
             "display_type": "stat",
-            "unit": "",
-            "query": "count (node_ext_exporter_collector_up{site=\"$cluster\",instance=~\"$hostname:.*\"} == 0) or vector(0)"
+            "unit": ""
           }
         ]
       }

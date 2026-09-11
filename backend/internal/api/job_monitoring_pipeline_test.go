@@ -214,13 +214,30 @@ func TestArchivedJobMonitoringItemsPreservesAccessAndTextFilters(t *testing.T) {
 	}
 }
 
-func TestFillJobMonitoringResponseFromArchiveReportsMissingArchive(t *testing.T) {
+func TestFillJobMonitoringResponseFromArchiveTreatsEmptyArchiveAsAuthoritative(t *testing.T) {
 	store := &fakeMonitoringStore{}
 	response := JobMonitoringResponse{}
 
 	found, err := fillJobMonitoringResponseFromArchive(store, models.Cluster{ID: 7}, jobMetricConfig{}, jobMonitoringRequest{Page: 1, PageSize: 50}, &response)
-	if err != nil || found {
-		t.Fatalf("fillJobMonitoringResponseFromArchive() = (%t, %v), want (false, nil)", found, err)
+	if err != nil || !found {
+		t.Fatalf("fillJobMonitoringResponseFromArchive() = (%t, %v), want (true, nil)", found, err)
+	}
+}
+
+func TestApplyJobMonitoringArchiveFreshness(t *testing.T) {
+	now := time.Date(2026, 9, 8, 12, 0, 0, 0, time.UTC)
+	freshAt := now.Add(-2 * time.Minute)
+	response := JobMonitoringResponse{}
+	applyJobMonitoringArchiveFreshness(&response, now, models.ScheduledTaskState{Status: "success", LastFinishedAt: &freshAt})
+	if response.DataStatus != "fresh" || response.DataAgeSeconds != 120 || response.ObservedAt == nil {
+		t.Fatalf("unexpected fresh response: %#v", response)
+	}
+
+	staleAt := now.Add(-jobMonitoringCurrentFreshness - time.Second)
+	response = JobMonitoringResponse{ObservedAt: &staleAt}
+	applyJobMonitoringArchiveFreshness(&response, now, models.ScheduledTaskState{Status: "success", LastFinishedAt: &freshAt})
+	if response.DataStatus != "stale" || response.Message == "" {
+		t.Fatalf("unexpected stale response: %#v", response)
 	}
 }
 

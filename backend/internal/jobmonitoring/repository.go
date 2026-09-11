@@ -99,7 +99,11 @@ func (repository *Repository) SaveArchiveBatch(batch ArchiveBatch, finalize func
 			if len(batch.SeenJobIDs) > 0 {
 				query = query.Where("job_id NOT IN ?", batch.SeenJobIDs)
 			}
-			query = query.Where("NOT (values->>'backfill.source' = ? AND last_seen_at >= ?)", "prometheus_missing_current", batch.ObservedAt.Add(-10*time.Minute))
+			// PostgreSQL's three-valued boolean logic makes NOT (NULL AND ...)
+			// evaluate to NULL. Most ordinary jobs do not carry backfill.source,
+			// so the previous predicate accidentally kept missing jobs active.
+			// Only the explicitly backfilled, still-protected rows are exempt.
+			query = query.Where("COALESCE(values->>'backfill.source', '') <> ? OR last_seen_at < ?", "prometheus_missing_current", batch.ObservedAt.Add(-10*time.Minute))
 			if err := query.Updates(map[string]any{"active": false, "updated_at": batch.ObservedAt}).Error; err != nil {
 				return err
 			}
@@ -132,6 +136,7 @@ func (repository *Repository) FindHistoryBackfillCandidates(clusterID uint, cuto
 	err := repository.db.Where("cluster_id = ? AND start_time IS NOT NULL AND end_observed_at IS NOT NULL AND end_observed_at >= ?", clusterID, cutoff).
 		Where("end_observed_at > start_time").Where("EXTRACT(EPOCH FROM (end_observed_at - start_time)) <= ?", maxWindowSeconds).
 		Where(`NOT EXISTS (SELECT 1 FROM job_history_samples WHERE job_history_samples.cluster_id = job_histories.cluster_id AND job_history_samples.job_id = job_histories.job_id)`).
+		Where(`NOT EXISTS (SELECT 1 FROM job_resource_hourly_rollups WHERE job_resource_hourly_rollups.cluster_id = job_histories.cluster_id AND job_resource_hourly_rollups.job_id = job_histories.job_id)`).
 		Order("(end_observed_at - start_time) DESC").Order("end_observed_at DESC").Limit(limit).Find(&rows).Error
 	return rows, err
 }
@@ -158,6 +163,9 @@ func (repository *Repository) SaveBackfillSamples(samples []models.JobHistorySam
 		return nil
 	}
 	return repository.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "job_resource_rollup").Error; err != nil {
+			return err
+		}
 		if len(samples) > 0 {
 			if err := tx.CreateInBatches(&samples, 1000).Error; err != nil {
 				return err
@@ -170,6 +178,22 @@ func (repository *Repository) SaveBackfillSamples(samples []models.JobHistorySam
 		}
 		return nil
 	})
+}
+
+func (repository *Repository) RollupAndCleanup(policy CleanupPolicy, now time.Time) (int64, error) {
+	var cleaned int64
+	err := repository.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext(?))", "job_resource_rollup").Error; err != nil {
+			return err
+		}
+		if err := rollupJobResourceHours(tx, now.UTC().Truncate(time.Hour)); err != nil {
+			return err
+		}
+		result, err := CleanupArchive(tx, policy, now)
+		cleaned = result
+		return err
+	})
+	return cleaned, err
 }
 
 func (repository *Repository) FindActiveGapCandidates(clusterID uint, cutoff time.Time, minGapSeconds, limit int) ([]ActiveGapCandidate, error) {
@@ -215,6 +239,59 @@ func (repository *Repository) FindAccountingState(clusterID uint, jobID string) 
 		return AccountingState{History: &history}, nil
 	}
 	return AccountingState{}, nil
+}
+
+// FindAccountingStates loads reconciliation state in bounded batches. The
+// accounting exporter can expose tens of thousands of completed jobs, so doing
+// two point queries per job makes a scheduled run slower than its own interval.
+func (repository *Repository) FindAccountingStates(clusterID uint, jobIDs []string) (map[string]AccountingState, error) {
+	states := make(map[string]AccountingState, len(jobIDs))
+	const batchSize = 5000
+	for start := 0; start < len(jobIDs); start += batchSize {
+		end := start + batchSize
+		if end > len(jobIDs) {
+			end = len(jobIDs)
+		}
+		batch := jobIDs[start:end]
+		var currents []models.JobCurrent
+		if err := repository.db.Where("cluster_id = ? AND job_id IN ?", clusterID, batch).Find(&currents).Error; err != nil {
+			return nil, err
+		}
+		for index := range currents {
+			item := currents[index]
+			state := states[item.JobID]
+			state.Current = &item
+			states[item.JobID] = state
+		}
+		var histories []models.JobHistory
+		if err := repository.db.Where("cluster_id = ? AND job_id IN ?", clusterID, batch).Find(&histories).Error; err != nil {
+			return nil, err
+		}
+		for index := range histories {
+			item := histories[index]
+			state := states[item.JobID]
+			state.History = &item
+			states[item.JobID] = state
+		}
+	}
+	return states, nil
+}
+
+func AccountingHistoriesEqual(left, right models.JobHistory) bool {
+	return historiesEqual(left, right)
+}
+
+func (repository *Repository) LoadAccountingReconciliationCursor(dataSourceID uint, clusterID uint, initial time.Time) (models.JobAccountingReconciliationCursor, error) {
+	cursor := models.JobAccountingReconciliationCursor{DataSourceID: dataSourceID, ClusterID: clusterID, CursorAt: initial}
+	err := repository.db.Where("data_source_id = ? AND cluster_id = ?", dataSourceID, clusterID).FirstOrCreate(&cursor).Error
+	return cursor, err
+}
+
+func (repository *Repository) AdvanceAccountingReconciliationCursor(id uint, cursorAt time.Time, succeededAt time.Time) error {
+	return repository.db.Model(&models.JobAccountingReconciliationCursor{}).Where("id = ?", id).Updates(map[string]any{
+		"cursor_at":       cursorAt,
+		"last_success_at": &succeededAt,
+	}).Error
 }
 
 // SaveAccounting persists one accounting reconciliation atomically.

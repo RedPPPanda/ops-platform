@@ -14,23 +14,25 @@ type JobMonitoringItem = jobmonitoring.Item
 type JobMonitoringRecord = jobmonitoring.Record
 
 type JobMonitoringResponse struct {
-	ClusterID     uint                             `json:"cluster_id"`
-	Source        string                           `json:"source"`
-	CacheKey      string                           `json:"cache_key"`
-	CacheHit      bool                             `json:"cache_hit"`
-	ObservedAt    *time.Time                       `json:"observed_at"`
-	RateWindow    string                           `json:"rate_window"`
-	Total         int                              `json:"total"`
-	Page          int                              `json:"page"`
-	PageSize      int                              `json:"page_size"`
-	Summary       JobMonitoringSummary             `json:"summary"`
-	SummaryValues models.JSONB                     `json:"summary_values"`
-	Config        JobMonitoringViewConfig          `json:"config"`
-	ConfigStatus  configStatusResponse             `json:"config_status"`
-	Records       []JobMonitoringRecord            `json:"records"`
-	TopResults    map[string][]JobMonitoringRecord `json:"top_results"`
-	Items         []JobMonitoringItem              `json:"-"`
-	Message       string                           `json:"message"`
+	ClusterID      uint                             `json:"cluster_id"`
+	Source         string                           `json:"source"`
+	CacheKey       string                           `json:"cache_key"`
+	CacheHit       bool                             `json:"cache_hit"`
+	ObservedAt     *time.Time                       `json:"observed_at"`
+	DataStatus     string                           `json:"data_status"`
+	DataAgeSeconds int64                            `json:"data_age_seconds"`
+	RateWindow     string                           `json:"rate_window"`
+	Total          int                              `json:"total"`
+	Page           int                              `json:"page"`
+	PageSize       int                              `json:"page_size"`
+	Summary        JobMonitoringSummary             `json:"summary"`
+	SummaryValues  models.JSONB                     `json:"summary_values"`
+	Config         JobMonitoringViewConfig          `json:"config"`
+	ConfigStatus   configStatusResponse             `json:"config_status"`
+	Records        []JobMonitoringRecord            `json:"records"`
+	TopResults     map[string][]JobMonitoringRecord `json:"top_results"`
+	Items          []JobMonitoringItem              `json:"-"`
+	Message        string                           `json:"message"`
 }
 
 type jobMetricConfig struct {

@@ -23,7 +23,7 @@
     },
     "policy": {
       "cleanup_expired_samples": true,
-      "cleanup_disabled_samples": true,
+      "cleanup_disabled_samples": false,
       "cleanup_expired_latest": true,
       "cleanup_disabled_latest": false,
       "cleanup_batch_size": 10000,

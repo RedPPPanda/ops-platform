@@ -14,8 +14,13 @@ import (
 func withMonitorDefinitionDualReadRunner(t *testing.T, runner func(context.Context, uint, string) (gin.H, error)) {
 	t.Helper()
 	previous := runMonitorDefinitionCurrentJobDualRead
+	previousWait := waitForJobMonitoringArchive
 	runMonitorDefinitionCurrentJobDualRead = runner
-	t.Cleanup(func() { runMonitorDefinitionCurrentJobDualRead = previous })
+	waitForJobMonitoringArchive = func(context.Context) error { return nil }
+	t.Cleanup(func() {
+		runMonitorDefinitionCurrentJobDualRead = previous
+		waitForJobMonitoringArchive = previousWait
+	})
 }
 
 func TestRunMonitorDefinitionDualReadPropagatesGateStatus(t *testing.T) {
@@ -62,6 +67,19 @@ func TestRunMonitorDefinitionDualReadPropagatesExecutionError(t *testing.T) {
 	})
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("runMonitorDefinitionDualRead() error = %v, want %v", err, wantErr)
+	}
+}
+
+func TestRunMonitorDefinitionDualReadStopsWhenArchiveIsNotReady(t *testing.T) {
+	previousWait := waitForJobMonitoringArchive
+	waitForJobMonitoringArchive = func(context.Context) error { return errors.New("archive failed") }
+	t.Cleanup(func() { waitForJobMonitoringArchive = previousWait })
+
+	_, err := runMonitorDefinitionDualRead(context.Background(), models.JSONB{
+		"query": models.JSONB{"monitor_definition_id": 42}, "policy": models.JSONB{"enabled": true},
+	})
+	if err == nil || !strings.Contains(err.Error(), "archive failed") {
+		t.Fatalf("runMonitorDefinitionDualRead() error = %v", err)
 	}
 }
 

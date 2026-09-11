@@ -26,6 +26,145 @@ func TestCollectVariableReferenceKeysFindsJSONBAndInputKeys(t *testing.T) {
 	}
 }
 
+func TestValidatePlatformVariableStorageAuthorityRejectsPersistentAlias(t *testing.T) {
+	builder := &configDiagnosticsBuilder{}
+	builder.validatePlatformVariableStorageAuthority(models.PlatformVariable{
+		Key:        "metric.alias",
+		Enabled:    true,
+		SourceType: "prometheus",
+		Config: models.JSONB{
+			"source_variable_key": "metric.authority",
+			"query":               "sum(example_metric)",
+			"sample_policy": models.JSONB{
+				"history_enabled": true,
+				"cache_only":      false,
+			},
+		},
+	}, map[string]string{})
+	if len(builder.errors) != 1 || builder.errors[0].Message != "compatibility alias must not persist an independent copy" {
+		t.Fatalf("expected persistent alias error, got %#v", builder.errors)
+	}
+}
+
+func TestValidatePlatformVariableStorageAuthorityWarnsDuplicateWriter(t *testing.T) {
+	builder := &configDiagnosticsBuilder{}
+	stored := map[string]string{}
+	for _, key := range []string{"metric.first", "metric.second"} {
+		builder.validatePlatformVariableStorageAuthority(models.PlatformVariable{
+			Key:        key,
+			Enabled:    true,
+			SourceType: "prometheus",
+			Config: models.JSONB{
+				"runtime_type": "promql",
+				"subject_type": "cluster",
+				"query":        "sum(  example_metric )",
+				"sample_policy": models.JSONB{
+					"history_enabled": true,
+				},
+			},
+		}, stored)
+	}
+	if len(builder.warnings) != 1 || builder.warnings[0].Message != "identical query has more than one persistent writer" {
+		t.Fatalf("expected duplicate writer warning, got %#v", builder.warnings)
+	}
+}
+
+func TestValidatePlatformVariableStorageAuthorityRejectsCollapsedTableIdentity(t *testing.T) {
+	builder := &configDiagnosticsBuilder{}
+	builder.validatePlatformVariableStorageAuthority(models.PlatformVariable{
+		Key:        "gpfs.table.pdisk.ok",
+		Enabled:    true,
+		SourceType: "prometheus",
+		Config: models.JSONB{
+			"display_type": "table_metric",
+			"query":        "pdisk_ok",
+			"row_key":      []any{"recovery_group", "pdisk"},
+			"extract_rule": models.JSONB{"subject_key": "{{labels.site}}"},
+			"sample_policy": models.JSONB{
+				"latest_enabled":  true,
+				"history_enabled": false,
+			},
+		},
+	}, map[string]string{})
+	if len(builder.errors) != 2 {
+		t.Fatalf("expected one error per missing row key, got %#v", builder.errors)
+	}
+}
+
+func TestValidatePlatformVariableStorageAuthorityRejectsMissingProjection(t *testing.T) {
+	builder := &configDiagnosticsBuilder{}
+	builder.validatePlatformVariableStorageAuthority(models.PlatformVariable{
+		Key:        "node.network.receive",
+		Enabled:    true,
+		SourceType: "variable",
+		Config: models.JSONB{
+			"query": "node_network_receive_bytes_total",
+			"sample_policy": models.JSONB{
+				"history_enabled": false,
+			},
+		},
+	}, map[string]string{})
+	if len(builder.errors) != 1 || builder.errors[0].Message != "enabled persistent variable has no storage projection" {
+		t.Fatalf("expected missing projection error, got %#v", builder.errors)
+	}
+}
+
+func TestValidatePlatformVariableNodeMetricSourceRejectsAmbiguousScrapeAndDiskPartitions(t *testing.T) {
+	builder := &configDiagnosticsBuilder{}
+	builder.validatePlatformVariableNodeMetricSource(models.PlatformVariable{
+		Key:     "node_ext.local_disk_read_bps",
+		Enabled: true,
+		Config: models.JSONB{
+			"query": "sum(rate(node_ext_node_disk_read_bytes_total{site=\"$cluster\",device!=\"loop0\"}[5m]))",
+		},
+	})
+	if len(builder.errors) != 2 {
+		t.Fatalf("expected canonical scrape and whole-device errors, got %#v", builder.errors)
+	}
+}
+
+func TestValidatePlatformVariableNodeMetricSourceAllowsCanonicalWholeDisks(t *testing.T) {
+	builder := &configDiagnosticsBuilder{}
+	builder.validatePlatformVariableNodeMetricSource(models.PlatformVariable{
+		Key:     "node_ext.local_disk_read_bps",
+		Enabled: true,
+		Config: models.JSONB{
+			"query": "sum(rate(node_ext_node_disk_read_bytes_total{job=\"node-metrics-fast-$cluster\",device=~\"nvme[0-9]+n[0-9]+\"}[5m]))",
+		},
+	})
+	if len(builder.errors) != 0 {
+		t.Fatalf("expected canonical whole-disk query to pass, got %#v", builder.errors)
+	}
+}
+
+func TestValidateMetricTemplateReadModelRejectsDirectProductQuery(t *testing.T) {
+	builder := &configDiagnosticsBuilder{}
+	builder.validateMetricTemplateReadModel("node-detail", models.MetricTemplate{
+		Enabled: true,
+		Type:    "node_panel",
+		Config: models.JSONB{"blocks": []any{
+			map[string]any{"key": "cpu", "display_type": "stat", "query": "up"},
+		}},
+	})
+	if len(builder.errors) != 1 || builder.errors[0].Message != "product monitoring block must reference a database variable" {
+		t.Fatalf("expected direct-query diagnostic, got %#v", builder.errors)
+	}
+}
+
+func TestValidateMetricTemplateReadModelAllowsCanonicalQuotaSource(t *testing.T) {
+	builder := &configDiagnosticsBuilder{}
+	builder.validateMetricTemplateReadModel("storage", models.MetricTemplate{
+		Enabled: true,
+		Type:    "storage_panel",
+		Config: models.JSONB{"blocks": []any{
+			map[string]any{"key": "quota", "display_type": "table", "data_source": "storage_quota"},
+		}},
+	})
+	if len(builder.errors) != 0 {
+		t.Fatalf("expected canonical quota source to pass, got %#v", builder.errors)
+	}
+}
+
 func TestValidateJobMonitoringVariablesWarnsMissingPlatformAggregationRule(t *testing.T) {
 	variables := []models.PlatformVariable{
 		{

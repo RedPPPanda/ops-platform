@@ -168,9 +168,12 @@ func discoverTables() ([]tableInfo, error) {
 		EstimatedRows int64
 	}
 	rows := []row{}
+	// Tables without updated_at are append-only from the archive's point of
+	// view. Advancing them by primary key avoids repeatedly sorting large
+	// sample tables by (created_at, id), while still exporting every row once.
 	query := `SELECT t.tablename AS name,
 		CASE WHEN EXISTS (SELECT 1 FROM information_schema.columns c WHERE c.table_schema='public' AND c.table_name=t.tablename AND c.column_name='updated_at') THEN 'updated_at'
-			WHEN EXISTS (SELECT 1 FROM information_schema.columns c WHERE c.table_schema='public' AND c.table_name=t.tablename AND c.column_name='created_at') THEN 'created_at' ELSE '' END AS time_column,
+			ELSE '' END AS time_column,
 		GREATEST(c.reltuples, 0)::bigint AS estimated_rows
 	FROM pg_tables t
 	JOIN pg_namespace n ON n.nspname=t.schemaname

@@ -6,6 +6,7 @@
       :selected-cluster="selectedCluster"
       :clusters="clusters"
       :clusters-loading="clustersLoading"
+      :allow-all-clusters="monitorMode === 'governance'"
       @cluster-change="handleClusterChange"
     />
 
@@ -106,6 +107,14 @@
               />
             </div>
           </el-tab-pane>
+
+          <el-tab-pane label="登录节点治理" name="governance">
+            <LoginNodeGovernance
+              :cluster-id="selectedClusterID"
+              :active="monitorMode === 'governance'"
+              :refresh-seconds="autoRefreshSeconds"
+            />
+          </el-tab-pane>
         </el-tabs>
     </section>
   </div>
@@ -119,6 +128,7 @@ import MonitoringIssuesTabs from '../components/monitoring/MonitoringIssuesTabs.
 import MonitoringSummaryCards from '../components/monitoring/MonitoringSummaryCards.vue'
 import MonitoringTrendToolbar from '../components/monitoring/MonitoringTrendToolbar.vue'
 import MonitoringTrendPanel from '../components/monitoring/MonitoringTrendPanel.vue'
+import LoginNodeGovernance from './LoginNodeGovernance.vue'
 import { useMonitoringPage } from '../modules/monitoring/useMonitoringPage'
 
 const {

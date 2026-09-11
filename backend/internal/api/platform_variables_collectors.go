@@ -45,8 +45,11 @@ func collectJobMonitoringVariablesSamples(ctx context.Context, variables []model
 	response := JobMonitoringResponse{Records: []JobMonitoringRecord{}}
 	ginCtx := &gin.Context{Request: &http.Request{}}
 	req := jobMonitoringRequest{SortBy: "cpu", SortOrder: "desc", Page: 1, PageSize: limit}
-	if err := fillJobMonitoringResponse(ginCtx.Request.Context(), jobmonitoring.NewRepository(database.DB), jobMonitoringPrometheusClient{}, dataSource, cluster, jobConfig, req, &response); err != nil {
+	if err := fillJobMonitoringResponse(ginCtx.Request.Context(), jobmonitoring.NewRepository(database.DB), newFixedTimeJobMonitoringPrometheusClient(time.Now()), dataSource, cluster, jobConfig, req, &response); err != nil {
 		return nil, err
+	}
+	if limit > 0 && response.Total > limit {
+		return nil, fmt.Errorf("job monitoring source returned %d jobs, exceeding complete-snapshot limit %d", response.Total, limit)
 	}
 	clusterIDValue := cluster.ID
 	samples := directSamples
@@ -152,7 +155,7 @@ func collectJobMonitoringMetricQueryVariableSamples(ctx context.Context, variabl
 		previewSamples = append(previewSamples, platformVariableSample(variable, &clusterID, nil, defaultString(identity.SubjectType, "job"), subjectKey, labels, &normalizedValue, text, nil, observedAt))
 	}
 	if limit > 0 && len(previewSamples) > limit {
-		previewSamples = previewSamples[:limit]
+		return nil, fmt.Errorf("platform variable %s returned %d series, exceeding complete-snapshot limit %d", variable.Key, len(previewSamples), limit)
 	}
 	return platformVariablePreviewSamplesToModels(variable, previewSamples), nil
 }
@@ -226,13 +229,20 @@ func collectNodeHealthVariablesSamples(ctx context.Context, variables []models.P
 	var nodes []models.Node
 	query := database.DB.Where("cluster_id = ?", cluster.ID).Order("hostname ASC")
 	if limit > 0 {
-		query = query.Limit(limit)
+		query = query.Limit(limit + 1)
 	}
 	if err := query.Find(&nodes).Error; err != nil {
 		return nil, err
 	}
+	if limit > 0 && len(nodes) > limit {
+		return nil, fmt.Errorf("cluster %s has more than %d nodes; refusing an incomplete node-health snapshot", cluster.Code, limit)
+	}
 	columns, templateSource := nodeHealthTableColumns(cluster, nodes, config)
-	response, _ := buildNodeTableMetricsResponse(ctx, cluster, nodes, dataSource, config, columns, templateSource, "")
+	columns = nodeHealthColumnsForVariables(columns, variables)
+	// A sampler must read the upstream source. Reusing the latest projection
+	// here creates a feedback loop in which old observations are written back
+	// indefinitely and the configured sampling interval is never honored.
+	response, _ := buildNodeTableMetricsResponseWithLatest(ctx, cluster, nodes, dataSource, config, columns, templateSource, "", false)
 	clusterIDValue := cluster.ID
 	samples := []models.PlatformVariableSample{}
 	for _, variable := range variables {
@@ -254,7 +264,7 @@ func collectNodeHealthVariablesSamples(ctx context.Context, variables []models.P
 			if value.ObservedAt != nil {
 				observedAt = *value.ObservedAt
 			}
-			text := value.Status
+			text := nodeTableMetricSampleText(value)
 			if value.Message != "" {
 				labels["message"] = value.Message
 			}
@@ -263,6 +273,67 @@ func collectNodeHealthVariablesSamples(ctx context.Context, variables []models.P
 		samples = append(samples, platformVariablePreviewSamplesToModels(variable, previewSamples)...)
 	}
 	return samples, nil
+}
+
+func nodeTableMetricSampleText(value NodeTableMetricValue) string {
+	if text := strings.TrimSpace(value.Text); text != "" {
+		return text
+	}
+	return strings.TrimSpace(value.Status)
+}
+
+func nodeHealthColumnsForVariables(columns []metricPanelConfig, variables []models.PlatformVariable) []metricPanelConfig {
+	wanted := map[string]struct{}{}
+	matchedVariables := map[string]struct{}{}
+	for _, variable := range variables {
+		if field := strings.TrimSpace(configString(variable.Config, "field", "")); field != "" {
+			wanted[field] = struct{}{}
+		}
+		if key := strings.TrimSpace(variable.Key); key != "" {
+			wanted[key] = struct{}{}
+		}
+	}
+	result := make([]metricPanelConfig, 0, len(columns))
+	for _, column := range columns {
+		if _, ok := wanted[strings.TrimSpace(column.Key)]; ok {
+			result = append(result, column)
+			matchedVariables[strings.TrimSpace(column.Key)] = struct{}{}
+			matchedVariables[strings.TrimSpace(column.VariableKey)] = struct{}{}
+			continue
+		}
+		if _, ok := wanted[strings.TrimSpace(column.VariableKey)]; ok {
+			result = append(result, column)
+			matchedVariables[strings.TrimSpace(column.Key)] = struct{}{}
+			matchedVariables[strings.TrimSpace(column.VariableKey)] = struct{}{}
+		}
+	}
+	// Node-detail-only variables are not necessarily visible in the node list
+	// template. They still belong to the same node-health upstream collector,
+	// so synthesize collector columns from their canonical variable definitions.
+	for _, variable := range variables {
+		field := strings.TrimSpace(configString(variable.Config, "field", ""))
+		if _, ok := matchedVariables[variable.Key]; ok {
+			continue
+		}
+		if _, ok := matchedVariables[field]; ok {
+			continue
+		}
+		query := strings.TrimSpace(configString(variable.Config, "query", ""))
+		if field == "" || query == "" {
+			continue
+		}
+		result = append(result, metricPanelConfig{
+			Key:         field,
+			Title:       variable.Name,
+			Type:        defaultString(configString(variable.Config, "column_type", ""), "stat"),
+			Unit:        variable.Unit,
+			Query:       query,
+			VariableKey: variable.Key,
+			ValueLabel:  configString(variable.Config, "value_label", ""),
+			TTLSeconds:  configInt(variable.Config, "ttl_seconds", 0),
+		})
+	}
+	return result
 }
 
 func nodeTableMetricValueIsError(value NodeTableMetricValue) bool {

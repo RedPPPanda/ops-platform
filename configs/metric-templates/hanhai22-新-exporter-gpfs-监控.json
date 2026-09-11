@@ -5,162 +5,80 @@
   "type": "storage_panel",
   "enabled": true,
   "config": {
+    "title": "存储和文件系统监控",
     "blocks": [
       {
-        "display_type": "line_chart",
-        "extra_queries": [
-          {
-            "key": "gpfs_client_read_bps",
-            "label": "计算节点侧",
-            "query": "sum by (site) (node_ext_gpfs_fs_read_bytes_per_second{site=\"$cluster\",filesystem=\"gpfs\",instance!~\"io[0-9]+(:.*)?\",hostname!~\"io[0-9]+\",role!~\"io|storage|mgmt\"})",
-            "unit": "B/s"
-          },
-          {
-            "key": "gpfs_storage_read_bps_estimated",
-            "label": "存储侧估算",
-            "query": "clamp_min(sum by (site) (cluster_ext_gpfs_api_cluster_read_bps{site=\"$cluster\"}) - (sum by (site) (node_ext_gpfs_fs_read_bytes_per_second{site=\"$cluster\",filesystem=\"gpfs\",instance!~\"io[0-9]+(:.*)?\",hostname!~\"io[0-9]+\",role!~\"io|storage|mgmt\"}) or on(site) (sum by (site) (cluster_ext_gpfs_api_cluster_read_bps{site=\"$cluster\"}) * 0)), 0)",
-            "unit": "B/s"
-          }
-        ],
         "key": "gpfs_read_bps",
+        "variable_key": "gpfs.cluster.read_bps",
         "series_label": "服务端总量",
         "type": "line_chart",
-        "variable_key": "gpfs.cluster.read_bps"
+        "display_type": "line_chart"
       },
       {
-        "display_type": "line_chart",
-        "extra_queries": [
-          {
-            "key": "gpfs_client_write_bps",
-            "label": "计算节点侧",
-            "query": "sum by (site) (node_ext_gpfs_fs_write_bytes_per_second{site=\"$cluster\",filesystem=\"gpfs\",instance!~\"io[0-9]+(:.*)?\",hostname!~\"io[0-9]+\",role!~\"io|storage|mgmt\"})",
-            "unit": "B/s"
-          },
-          {
-            "key": "gpfs_storage_write_bps_estimated",
-            "label": "存储侧估算",
-            "query": "clamp_min(sum by (site) (cluster_ext_gpfs_api_cluster_write_bps{site=\"$cluster\"}) - (sum by (site) (node_ext_gpfs_fs_write_bytes_per_second{site=\"$cluster\",filesystem=\"gpfs\",instance!~\"io[0-9]+(:.*)?\",hostname!~\"io[0-9]+\",role!~\"io|storage|mgmt\"}) or on(site) (sum by (site) (cluster_ext_gpfs_api_cluster_write_bps{site=\"$cluster\"}) * 0)), 0)",
-            "unit": "B/s"
-          }
-        ],
         "key": "gpfs_write_bps",
+        "variable_key": "gpfs.cluster.write_bps",
         "series_label": "服务端总量",
         "type": "line_chart",
-        "variable_key": "gpfs.cluster.write_bps"
+        "display_type": "line_chart"
       },
       {
-        "display_type": "line_chart",
         "key": "gpfs_overall_bps",
+        "variable_key": "gpfs.cluster.overall_bps",
         "type": "line_chart",
-        "variable_key": "gpfs.cluster.overall_bps"
+        "display_type": "line_chart"
       },
       {
-        "display_type": "line_chart",
         "key": "gpfs_read_iops",
+        "variable_key": "gpfs.cluster.read_iops",
         "type": "line_chart",
-        "variable_key": "gpfs.cluster.read_iops"
+        "display_type": "line_chart"
       },
       {
-        "display_type": "line_chart",
         "key": "gpfs_write_iops",
+        "variable_key": "gpfs.cluster.write_iops",
         "type": "line_chart",
-        "variable_key": "gpfs.cluster.write_iops"
+        "display_type": "line_chart"
       },
       {
-        "display_type": "line_chart",
         "key": "gpfs_overall_iops",
+        "variable_key": "gpfs.cluster.overall_iops",
         "type": "line_chart",
-        "variable_key": "gpfs.cluster.overall_iops"
+        "display_type": "line_chart"
       },
       {
+        "key": "gpfs_pool_data_usage",
+        "variable_key": "gpfs.storage_pool.data_usage_percent",
+        "type": "line_chart",
+        "display_type": "line_chart"
+      },
+      {
+        "key": "gpfs_pool_metadata_usage",
+        "variable_key": "gpfs.storage_pool.metadata_usage_percent",
+        "type": "line_chart",
+        "display_type": "line_chart"
+      },
+      {
+        "key": "gpfs_pool_data_free",
+        "variable_key": "gpfs.storage_pool.data_free_bytes",
+        "type": "line_chart",
+        "display_type": "line_chart"
+      },
+      {
+        "key": "gpfs_pool_metadata_free",
+        "variable_key": "gpfs.storage_pool.metadata_free_bytes",
+        "type": "line_chart",
+        "display_type": "line_chart"
+      },
+      {
+        "key": "gpfs_storage_pools",
+        "title": "GPFS Storage Pool 容量",
+        "description": "来自 cluster_ext_gpfs_api_storage_pool_*，按文件系统和 Pool 展示 Data/Meta 容量",
+        "type": "table",
+        "display_type": "table",
         "cache_enabled": true,
         "cache_mode": "cache_first",
         "cache_ttl_seconds": 60,
-        "columns": [
-          {
-            "format": "text",
-            "key": "filesystem",
-            "label": "filesystem",
-            "sortable": true,
-            "source": "label",
-            "title": "文件系统"
-          },
-          {
-            "format": "text",
-            "key": "pool",
-            "label": "pool",
-            "sortable": true,
-            "source": "label",
-            "title": "Pool"
-          },
-          {
-            "format": "ratio_percent",
-            "key": "data_usage_ratio",
-            "query": "data_usage_ratio",
-            "sortable": true,
-            "source": "metric",
-            "title": "Data 使用率"
-          },
-          {
-            "format": "bytes",
-            "key": "data_total_bytes",
-            "query": "data_total_bytes",
-            "sortable": true,
-            "source": "metric",
-            "title": "Data 总量"
-          },
-          {
-            "format": "bytes",
-            "key": "data_used_bytes",
-            "query": "data_used_bytes",
-            "sortable": true,
-            "source": "metric",
-            "title": "Data 已用"
-          },
-          {
-            "format": "bytes",
-            "key": "data_free_bytes",
-            "query": "data_free_bytes",
-            "sortable": true,
-            "source": "metric",
-            "title": "Data 可用"
-          },
-          {
-            "format": "ratio_percent",
-            "key": "metadata_usage_ratio",
-            "query": "metadata_usage_ratio",
-            "sortable": true,
-            "source": "metric",
-            "title": "Meta 使用率"
-          },
-          {
-            "format": "bytes",
-            "key": "metadata_total_bytes",
-            "query": "metadata_total_bytes",
-            "sortable": true,
-            "source": "metric",
-            "title": "Meta 总量"
-          },
-          {
-            "format": "bytes",
-            "key": "metadata_used_bytes",
-            "query": "metadata_used_bytes",
-            "sortable": true,
-            "source": "metric",
-            "title": "Meta 已用"
-          },
-          {
-            "format": "bytes",
-            "key": "metadata_free_bytes",
-            "query": "metadata_free_bytes",
-            "sortable": true,
-            "source": "metric",
-            "title": "Meta 可用"
-          }
-        ],
-        "description": "来自 cluster_ext_gpfs_api_storage_pool_*，按文件系统和 Pool 展示 Data/Meta 容量",
-        "display_type": "table",
-        "key": "gpfs_storage_pools",
+        "stale_ttl_seconds": 1800,
         "page_size": 20,
         "page_sizes": [
           10,
@@ -168,27 +86,134 @@
           50,
           100
         ],
-        "queries": {
-          "data_free_bytes": "cluster_ext_gpfs_api_storage_pool_data_free_bytes{site=\"$cluster\"}",
-          "data_total_bytes": "cluster_ext_gpfs_api_storage_pool_data_total_bytes{site=\"$cluster\"}",
-          "data_usage_ratio": "cluster_ext_gpfs_api_storage_pool_data_usage_ratio{site=\"$cluster\"}",
-          "data_used_bytes": "cluster_ext_gpfs_api_storage_pool_data_used_bytes{site=\"$cluster\"}",
-          "info": "cluster_ext_gpfs_api_storage_pool_info{site=\"$cluster\"}",
-          "metadata_free_bytes": "cluster_ext_gpfs_api_storage_pool_metadata_free_bytes{site=\"$cluster\"}",
-          "metadata_total_bytes": "cluster_ext_gpfs_api_storage_pool_metadata_total_bytes{site=\"$cluster\"}",
-          "metadata_usage_ratio": "cluster_ext_gpfs_api_storage_pool_metadata_usage_ratio{site=\"$cluster\"}",
-          "metadata_used_bytes": "cluster_ext_gpfs_api_storage_pool_metadata_used_bytes{site=\"$cluster\"}"
-        },
         "row_key": [
           "filesystem",
           "pool"
         ],
-        "stale_ttl_seconds": 1800,
-        "title": "GPFS Storage Pool 容量",
-        "type": "table"
+        "queries": {
+          "info": {
+            "variable_key": "gpfs.table.storage_pool.info",
+            "query": "cluster_ext_gpfs_api_storage_pool_info{site=\"$cluster\"}"
+          },
+          "data_total_bytes": {
+            "variable_key": "gpfs.table.storage_pool.data_total_bytes",
+            "query": "cluster_ext_gpfs_api_storage_pool_data_total_bytes{site=\"$cluster\"}"
+          },
+          "data_used_bytes": {
+            "variable_key": "gpfs.table.storage_pool.data_used_bytes",
+            "query": "cluster_ext_gpfs_api_storage_pool_data_used_bytes{site=\"$cluster\"}"
+          },
+          "data_free_bytes": {
+            "variable_key": "gpfs.table.storage_pool.data_free_bytes",
+            "query": "cluster_ext_gpfs_api_storage_pool_data_free_bytes{site=\"$cluster\"}"
+          },
+          "data_usage_ratio": {
+            "variable_key": "gpfs.table.storage_pool.data_usage_ratio",
+            "query": "cluster_ext_gpfs_api_storage_pool_data_usage_ratio{site=\"$cluster\"}"
+          },
+          "metadata_total_bytes": {
+            "variable_key": "gpfs.table.storage_pool.metadata_total_bytes",
+            "query": "cluster_ext_gpfs_api_storage_pool_metadata_total_bytes{site=\"$cluster\"}"
+          },
+          "metadata_used_bytes": {
+            "variable_key": "gpfs.table.storage_pool.metadata_used_bytes",
+            "query": "cluster_ext_gpfs_api_storage_pool_metadata_used_bytes{site=\"$cluster\"}"
+          },
+          "metadata_free_bytes": {
+            "variable_key": "gpfs.table.storage_pool.metadata_free_bytes",
+            "query": "cluster_ext_gpfs_api_storage_pool_metadata_free_bytes{site=\"$cluster\"}"
+          },
+          "metadata_usage_ratio": {
+            "variable_key": "gpfs.table.storage_pool.metadata_usage_ratio",
+            "query": "cluster_ext_gpfs_api_storage_pool_metadata_usage_ratio{site=\"$cluster\"}"
+          }
+        },
+        "columns": [
+          {
+            "key": "filesystem",
+            "title": "文件系统",
+            "source": "label",
+            "label": "filesystem",
+            "format": "text",
+            "sortable": true
+          },
+          {
+            "key": "pool",
+            "title": "Pool",
+            "source": "label",
+            "label": "pool",
+            "format": "text",
+            "sortable": true
+          },
+          {
+            "key": "data_usage_ratio",
+            "title": "Data 使用率",
+            "source": "metric",
+            "query": "data_usage_ratio",
+            "format": "ratio_percent",
+            "sortable": true
+          },
+          {
+            "key": "data_total_bytes",
+            "title": "Data 总量",
+            "source": "metric",
+            "query": "data_total_bytes",
+            "format": "bytes",
+            "sortable": true
+          },
+          {
+            "key": "data_used_bytes",
+            "title": "Data 已用",
+            "source": "metric",
+            "query": "data_used_bytes",
+            "format": "bytes",
+            "sortable": true
+          },
+          {
+            "key": "data_free_bytes",
+            "title": "Data 可用",
+            "source": "metric",
+            "query": "data_free_bytes",
+            "format": "bytes",
+            "sortable": true
+          },
+          {
+            "key": "metadata_usage_ratio",
+            "title": "Meta 使用率",
+            "source": "metric",
+            "query": "metadata_usage_ratio",
+            "format": "ratio_percent",
+            "sortable": true
+          },
+          {
+            "key": "metadata_total_bytes",
+            "title": "Meta 总量",
+            "source": "metric",
+            "query": "metadata_total_bytes",
+            "format": "bytes",
+            "sortable": true
+          },
+          {
+            "key": "metadata_used_bytes",
+            "title": "Meta 已用",
+            "source": "metric",
+            "query": "metadata_used_bytes",
+            "format": "bytes",
+            "sortable": true
+          },
+          {
+            "key": "metadata_free_bytes",
+            "title": "Meta 可用",
+            "source": "metric",
+            "query": "metadata_free_bytes",
+            "format": "bytes",
+            "sortable": true
+          }
+        ]
       },
       {
         "key": "gpfs_quota_usage",
+        "data_source": "storage_quota",
         "title": "GPFS 用户配额",
         "description": "按文件系统、Fileset 和用户展示 GPFS 容量配额和文件数配额",
         "type": "table",
@@ -211,15 +236,7 @@
         ],
         "min_uid": 1000,
         "uid_field": "object_id",
-        "queries": {
-          "info": "cluster_ext_gpfs_api_quota_info{site=\"$cluster\"}",
-          "block_usage_bytes": "clamp_min(cluster_ext_gpfs_api_quota_block_usage_bytes{site=\"$cluster\"}, 0)",
-          "block_quota_bytes": "cluster_ext_gpfs_api_quota_block_quota_bytes{site=\"$cluster\"}",
-          "block_limit_bytes": "cluster_ext_gpfs_api_quota_block_limit_bytes{site=\"$cluster\"}",
-          "files_usage": "clamp_min(cluster_ext_gpfs_api_quota_files_usage{site=\"$cluster\"}, 0)",
-          "files_quota": "cluster_ext_gpfs_api_quota_files_quota{site=\"$cluster\"}",
-          "files_limit": "cluster_ext_gpfs_api_quota_files_limit{site=\"$cluster\"}"
-        },
+        "queries": {},
         "columns": [
           {
             "key": "filesystem",
@@ -228,7 +245,7 @@
             "label": "filesystem",
             "format": "text",
             "sortable": true,
-            "min_width": 76
+            "min_width": 100
           },
           {
             "key": "fileset",
@@ -237,7 +254,7 @@
             "label": "fileset",
             "format": "text",
             "sortable": true,
-            "min_width": 92
+            "min_width": 100
           },
           {
             "key": "object_name",
@@ -246,7 +263,7 @@
             "label": "object_name",
             "format": "text",
             "sortable": true,
-            "min_width": 110
+            "min_width": 140
           },
           {
             "key": "object_id",
@@ -255,175 +272,96 @@
             "label": "object_id",
             "format": "text",
             "sortable": true,
-            "min_width": 72
+            "min_width": 100
           },
           {
             "key": "block_usage_bytes",
-            "title": "已用",
+            "title": "容量已用",
             "source": "metric",
             "query": "block_usage_bytes",
             "format": "bytes",
             "sortable": true,
-            "min_width": 92
+            "min_width": 120
           },
           {
             "key": "block_quota_bytes",
-            "title": "软配额",
+            "title": "容量软配额",
             "source": "metric",
             "query": "block_quota_bytes",
             "format": "bytes",
             "sortable": true,
-            "min_width": 92
+            "min_width": 120
           },
           {
             "key": "block_limit_bytes",
-            "title": "硬限额",
+            "title": "容量硬限额",
             "source": "metric",
             "query": "block_limit_bytes",
             "format": "bytes",
             "sortable": true,
-            "min_width": 92
+            "min_width": 120
           },
           {
             "key": "block_usage_ratio",
-            "title": "容量率",
+            "title": "容量使用率",
             "source": "computed",
             "compute": "ratio",
             "numerator": "block_usage_bytes",
             "denominator": "block_limit_bytes",
             "format": "ratio_percent",
             "sortable": true,
-            "min_width": 92
+            "min_width": 120
           },
           {
             "key": "files_usage",
-            "title": "文件已用",
+            "title": "文件数已用",
             "source": "metric",
             "query": "files_usage",
             "format": "integer",
             "sortable": true,
-            "min_width": 92
+            "min_width": 120
           },
           {
             "key": "files_quota",
-            "title": "文件软额",
+            "title": "文件数软配额",
             "source": "metric",
             "query": "files_quota",
             "format": "integer",
             "sortable": true,
-            "min_width": 92
+            "min_width": 130
           },
           {
             "key": "files_limit",
-            "title": "文件硬额",
+            "title": "文件数硬限额",
             "source": "metric",
             "query": "files_limit",
             "format": "integer",
             "sortable": true,
-            "min_width": 92
+            "min_width": 130
           },
           {
             "key": "files_usage_ratio",
-            "title": "文件率",
+            "title": "文件数使用率",
             "source": "computed",
             "compute": "ratio",
             "numerator": "files_usage",
             "denominator": "files_limit",
             "format": "ratio_percent",
             "sortable": true,
-            "min_width": 92
+            "min_width": 130
           }
         ]
       },
       {
+        "key": "gpfs_pdisk_status",
+        "title": "GPFS 物理盘状态",
+        "description": "来自 cluster_ext_gpfs_api_pdisk_*，按 Recovery Group 和 Pdisk 展示磁盘状态",
+        "type": "table",
+        "display_type": "table",
         "cache_enabled": true,
         "cache_mode": "cache_first",
         "cache_ttl_seconds": 60,
-        "columns": [
-          {
-            "format": "text",
-            "key": "recovery_group",
-            "label": "recovery_group",
-            "sortable": true,
-            "source": "label",
-            "title": "RG",
-            "width": 90
-          },
-          {
-            "format": "text",
-            "key": "pdisk",
-            "label": "pdisk",
-            "sortable": true,
-            "source": "label",
-            "title": "Pdisk",
-            "width": 96
-          },
-          {
-            "format": "text",
-            "key": "state",
-            "label": "state",
-            "sortable": true,
-            "source": "label",
-            "title": "状态",
-            "width": 86
-          },
-          {
-            "format": "text",
-            "key": "health_state",
-            "label": "health_state",
-            "sortable": true,
-            "source": "label",
-            "title": "健康",
-            "width": 86
-          },
-          {
-            "format": "bytes",
-            "key": "capacity_bytes",
-            "query": "capacity_bytes",
-            "sortable": true,
-            "source": "metric",
-            "title": "容量",
-            "width": 98
-          },
-          {
-            "format": "bytes",
-            "key": "free_bytes",
-            "query": "free_bytes",
-            "sortable": true,
-            "source": "metric",
-            "title": "可用",
-            "width": 98
-          },
-          {
-            "format": "text",
-            "key": "server",
-            "label": "server",
-            "sortable": true,
-            "source": "label",
-            "title": "Server",
-            "width": 96
-          },
-          {
-            "format": "text",
-            "key": "location",
-            "label": "location",
-            "min_width": 280,
-            "sortable": true,
-            "source": "label",
-            "title": "Location"
-          },
-          {
-            "format": "text",
-            "key": "state_info",
-            "label": "state_info",
-            "sortable": true,
-            "source": "label",
-            "title": "说明"
-          }
-        ],
-        "description": "来自 cluster_ext_gpfs_api_pdisk_*，按 Recovery Group 和 Pdisk 展示磁盘状态",
-        "display_type": "table",
-        "key": "gpfs_pdisk_status",
+        "stale_ttl_seconds": 1800,
         "page_size": 50,
         "page_sizes": [
           20,
@@ -431,28 +369,143 @@
           100,
           200
         ],
-        "queries": {
-          "capacity_bytes": "cluster_ext_gpfs_api_pdisk_capacity_bytes{site=\"$cluster\"}",
-          "checksum_errors": "cluster_ext_gpfs_api_pdisk_checksum_errors_total{site=\"$cluster\"}",
-          "free_bytes": "cluster_ext_gpfs_api_pdisk_free_bytes{site=\"$cluster\"}",
-          "info": "cluster_ext_gpfs_api_pdisk_info{site=\"$cluster\"}",
-          "io_errors": "cluster_ext_gpfs_api_pdisk_io_errors_total{site=\"$cluster\"}",
-          "media_errors": "cluster_ext_gpfs_api_pdisk_media_errors_total{site=\"$cluster\"}",
-          "ok": "cluster_ext_gpfs_api_pdisk_ok{site=\"$cluster\"}",
-          "path_errors": "cluster_ext_gpfs_api_pdisk_path_errors_total{site=\"$cluster\"}",
-          "state_metric": "cluster_ext_gpfs_api_pdisk_state{site=\"$cluster\"}",
-          "timeout_errors": "cluster_ext_gpfs_api_pdisk_io_timeouts_total{site=\"$cluster\"}"
-        },
         "row_key": [
           "recovery_group",
           "pdisk"
         ],
-        "stale_ttl_seconds": 1800,
-        "title": "GPFS 物理盘状态",
-        "type": "table"
+        "queries": {
+          "info": {
+            "variable_key": "gpfs.table.pdisk.info",
+            "query": "cluster_ext_gpfs_api_pdisk_info{site=\"$cluster\"}"
+          },
+          "ok": {
+            "variable_key": "gpfs.table.pdisk.ok",
+            "query": "cluster_ext_gpfs_api_pdisk_ok{site=\"$cluster\"}"
+          },
+          "capacity_bytes": {
+            "variable_key": "gpfs.table.pdisk.capacity_bytes",
+            "query": "cluster_ext_gpfs_api_pdisk_capacity_bytes{site=\"$cluster\"}"
+          },
+          "free_bytes": {
+            "variable_key": "gpfs.table.pdisk.free_bytes",
+            "query": "cluster_ext_gpfs_api_pdisk_free_bytes{site=\"$cluster\"}"
+          },
+          "io_errors": {
+            "variable_key": "gpfs.table.pdisk.io_errors",
+            "query": "cluster_ext_gpfs_api_pdisk_io_errors_total{site=\"$cluster\"}"
+          },
+          "media_errors": {
+            "variable_key": "gpfs.table.pdisk.media_errors",
+            "query": "cluster_ext_gpfs_api_pdisk_media_errors_total{site=\"$cluster\"}"
+          },
+          "checksum_errors": {
+            "variable_key": "gpfs.table.pdisk.checksum_errors",
+            "query": "cluster_ext_gpfs_api_pdisk_checksum_errors_total{site=\"$cluster\"}"
+          },
+          "path_errors": {
+            "variable_key": "gpfs.table.pdisk.path_errors",
+            "query": "cluster_ext_gpfs_api_pdisk_path_errors_total{site=\"$cluster\"}"
+          },
+          "state_metric": {
+            "variable_key": "gpfs.table.pdisk.state",
+            "query": "cluster_ext_gpfs_api_pdisk_state{site=\"$cluster\"}"
+          },
+          "timeout_errors": {
+            "variable_key": "gpfs.table.pdisk.timeout_errors",
+            "query": "cluster_ext_gpfs_api_pdisk_io_timeouts_total{site=\"$cluster\"}"
+          }
+        },
+        "columns": [
+          {
+            "key": "recovery_group",
+            "title": "Recovery Group",
+            "source": "label",
+            "label": "recovery_group",
+            "format": "text",
+            "sortable": true
+          },
+          {
+            "key": "pdisk",
+            "title": "Pdisk",
+            "source": "label",
+            "label": "pdisk",
+            "format": "text",
+            "sortable": true
+          },
+          {
+            "key": "state",
+            "title": "状态",
+            "source": "label",
+            "label": "state",
+            "format": "text",
+            "sortable": true
+          },
+          {
+            "key": "health_state",
+            "title": "健康",
+            "source": "label",
+            "label": "health_state",
+            "format": "text",
+            "sortable": true
+          },
+          {
+            "key": "capacity_bytes",
+            "title": "容量",
+            "source": "metric",
+            "query": "capacity_bytes",
+            "format": "bytes",
+            "sortable": true
+          },
+          {
+            "key": "free_bytes",
+            "title": "可用",
+            "source": "metric",
+            "query": "free_bytes",
+            "format": "bytes",
+            "sortable": true
+          },
+          {
+            "key": "errors_total",
+            "title": "错误",
+            "source": "computed",
+            "compute": "sum",
+            "fields": [
+              "io_errors",
+              "media_errors",
+              "checksum_errors",
+              "path_errors",
+              "timeout_errors"
+            ],
+            "format": "number",
+            "sortable": true
+          },
+          {
+            "key": "server",
+            "title": "Server",
+            "source": "label",
+            "label": "server",
+            "format": "text",
+            "sortable": true
+          },
+          {
+            "key": "location",
+            "title": "Location",
+            "source": "label",
+            "label": "location",
+            "format": "text",
+            "sortable": true
+          },
+          {
+            "key": "state_info",
+            "title": "说明",
+            "source": "label",
+            "label": "state_info",
+            "format": "text",
+            "sortable": true
+          }
+        ]
       }
-    ],
-    "title": "存储和文件系统监控"
+    ]
   },
   "description": "基于 cluster_ext_gpfs_api 指标展示 GPFS 集群吞吐、IOPS 和容量"
 }

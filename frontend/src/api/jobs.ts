@@ -159,6 +159,8 @@ export interface JobMonitoringResponse {
   cache_key: string
   cache_hit: boolean
   observed_at?: string
+  data_status: 'fresh' | 'stale' | 'unavailable'
+  data_age_seconds: number
   rate_window: string
   total: number
   page: number

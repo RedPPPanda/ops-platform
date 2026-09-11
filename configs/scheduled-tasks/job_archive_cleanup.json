@@ -59,8 +59,13 @@
       "missing_final_state": "ENDED",
       "cleanup_expired": true,
       "retention_seconds": 604800,
+      "current_retention_seconds": 604800,
+      "unarchived_current_retention_seconds": 63072000,
+      "history_retention_seconds": 63072000,
+      "event_retention_seconds": 7776000,
       "sample_retention_seconds": 604800,
       "node_sample_retention_seconds": 604800,
+      "hourly_rollup_retention_seconds": 63072000,
       "max_jobs_per_cluster": 5000,
       "cleanup_batch_size": 5000,
       "max_run_seconds": 600

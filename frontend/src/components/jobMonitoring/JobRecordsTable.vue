@@ -128,7 +128,8 @@
       <div class="meta-line">
         <span>来源：{{ response?.source || '-' }}</span>
         <span>窗口：{{ response?.rate_window || '5m' }}</span>
-        <span>{{ response?.cache_hit ? '缓存命中' : '实时查询' }}</span>
+        <span>{{ response?.cache_hit ? '缓存命中' : '数据库读取' }}</span>
+        <span v-if="response?.data_status === 'stale'">数据延迟</span>
         <span>观测时间：{{ formatTime(response?.observed_at) }}</span>
       </div>
     </div>

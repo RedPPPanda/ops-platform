@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"ops-platform/backend/internal/cache"
@@ -72,7 +73,7 @@ func GetClusterMetrics(c *gin.Context) {
 		return
 	}
 
-	dataSource, config, ok, err := clusterMonitoringDataSource(cluster)
+	_, config, ok, err := clusterMonitoringDataSource(cluster)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster monitoring data source failed"})
 		return
@@ -84,24 +85,23 @@ func GetClusterMetrics(c *gin.Context) {
 
 	panels := metricPanelsFrom(config, "cluster_panels")
 	if len(panels) == 0 {
-		c.JSON(http.StatusOK, ClusterMetricsResponse{ClusterID: cluster.ID, Source: "prometheus", CacheKey: cacheKey, Panels: []NodeMetricPanel{}})
+		c.JSON(http.StatusOK, ClusterMetricsResponse{ClusterID: cluster.ID, Source: "database", CacheKey: cacheKey, Panels: []NodeMetricPanel{}})
 		return
 	}
 
 	now := time.Now()
 	response := ClusterMetricsResponse{
-		ClusterID:  cluster.ID,
-		Source:     "prometheus",
-		ObservedAt: &now,
-		CacheKey:   cacheKey,
-		Panels:     make([]NodeMetricPanel, 0, len(panels)),
+		ClusterID: cluster.ID,
+		Source:    "database",
+		CacheKey:  cacheKey,
+		Panels:    make([]NodeMetricPanel, 0, len(panels)),
 	}
 	ttl := monitoringConfigCacheTTL(config, 60)
-
-	for _, panel := range panels {
-		renderedQuery := renderMetricQuery(panel.Query, cluster.Code, "", "")
-		item := queryMetricPanel(c.Request.Context(), dataSource, panel, renderedQuery)
-		response.Panels = append(response.Panels, item)
+	response.Panels = clusterMetricPanelsFromLatest(cluster.ID, panels, now)
+	for _, panel := range response.Panels {
+		if panel.ObservedAt != nil && (response.ObservedAt == nil || panel.ObservedAt.After(*response.ObservedAt)) {
+			response.ObservedAt = panel.ObservedAt
+		}
 	}
 
 	if err := cache.SetJSON(c.Request.Context(), cacheKey, response, ttl); err != nil {
@@ -110,4 +110,68 @@ func GetClusterMetrics(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, response)
+}
+
+func clusterMetricPanelsFromLatest(clusterID uint, panels []metricPanelConfig, now time.Time) []NodeMetricPanel {
+	keys := make([]string, 0, len(panels))
+	seen := map[string]struct{}{}
+	for _, panel := range panels {
+		key := strings.TrimSpace(panel.VariableKey)
+		if key == "" {
+			continue
+		}
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		keys = append(keys, key)
+	}
+	latestByKey := map[string]models.PlatformVariableLatestSample{}
+	var latestErr error
+	if len(keys) > 0 {
+		var samples []models.PlatformVariableLatestSample
+		latestErr = database.DB.Preload("Variable").
+			Joins("JOIN platform_variables ON platform_variables.id = platform_variable_latest_samples.variable_id").
+			Where("platform_variables.key IN ? AND platform_variable_latest_samples.cluster_id = ?", keys, clusterID).
+			Order("platform_variable_latest_samples.observed_at DESC, platform_variable_latest_samples.id DESC").
+			Find(&samples).Error
+		if latestErr == nil {
+			for _, sample := range samples {
+				key := strings.TrimSpace(sample.Variable.Key)
+				if _, exists := latestByKey[key]; exists || !nodeTableLatestSampleFresh(sample, now) {
+					continue
+				}
+				latestByKey[key] = sample
+			}
+		}
+	}
+
+	result := make([]NodeMetricPanel, 0, len(panels))
+	for _, panel := range panels {
+		item := NodeMetricPanel{Key: panel.Key, Title: panel.Title, Type: defaultString(panel.Type, "stat"), Unit: panel.Unit, Status: "no_data", Message: "数据库中暂无新鲜采样"}
+		if latestErr != nil {
+			item.Status = "error"
+			item.Message = "读取数据库采样失败"
+			result = append(result, item)
+			continue
+		}
+		key := strings.TrimSpace(panel.VariableKey)
+		if key == "" {
+			item.Status = "error"
+			item.Message = "监控面板未绑定平台变量"
+			result = append(result, item)
+			continue
+		}
+		if sample, exists := latestByKey[key]; exists {
+			item.Status = defaultString(sample.Status, "normal")
+			item.Message = ""
+			item.ObservedAt = &sample.ObservedAt
+			if sample.ValueNumber != nil {
+				value := normalizeMetricValue(panel.Unit, *sample.ValueNumber)
+				item.Value = &value
+			}
+		}
+		result = append(result, item)
+	}
+	return result
 }

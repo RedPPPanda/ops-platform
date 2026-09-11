@@ -6,7 +6,8 @@
     </div>
     <div class="monitor-context">
       <span>集群</span>
-      <el-select v-model="clusterIdModel" placeholder="选择集群" filterable class="cluster-select" :loading="clustersLoading" @change="emit('cluster-change')">
+      <el-select v-model="clusterIdModel" :placeholder="allowAllClusters ? '全部集群' : '选择集群'" filterable class="cluster-select" :loading="clustersLoading" @change="emit('cluster-change')">
+        <el-option v-if="allowAllClusters" label="全部集群" :value="0" />
         <el-option v-for="cluster in clusters" :key="cluster.id" :label="cluster.name" :value="cluster.id" />
       </el-select>
       <span>自动刷新</span>
@@ -29,6 +30,7 @@ const props = defineProps<{
   selectedCluster?: ClusterItem
   clusters: ClusterItem[]
   clustersLoading: boolean
+  allowAllClusters?: boolean
   clusterId?: number
   autoRefreshSeconds: number
 }>()

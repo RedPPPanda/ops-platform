@@ -30,6 +30,10 @@ func QueryMonitoringInstant(c *gin.Context) {
 	variables := monitoringRangeVariables(clusterID, nodeID, config)
 	renderedQuery := renderMetricQueryWithVariables(query, variables)
 	unit := strings.TrimSpace(c.Query("unit"))
+	if variableKey := strings.TrimSpace(c.Query("variable_key")); variableKey != "" {
+		queryMonitoringInstantFromDatabase(c, dataSource, clusterID, nodeID, variableKey, renderedQuery)
+		return
+	}
 	cachePolicy := monitoringQueryCachePolicyFromRequest(c, monitoringInstantCacheTTL(config))
 	cacheKey := cache.MonitoringInstantKey(
 		dataSource.ID,
@@ -146,6 +150,10 @@ func QueryMonitoringRange(c *gin.Context) {
 	renderedQuery := renderMetricQueryWithVariables(query, variables)
 	start, end = alignedMonitoringRange(start, end, step)
 	unit := strings.TrimSpace(c.Query("unit"))
+	if variableKey := strings.TrimSpace(c.Query("variable_key")); variableKey != "" {
+		queryMonitoringRangeFromDatabase(c, dataSource, clusterID, nodeID, variableKey, renderedQuery, start, end, step)
+		return
+	}
 	cachePolicy := monitoringQueryCachePolicyFromRequest(c, monitoringRangeCacheTTL(start, end))
 	cacheKey := cache.MonitoringRangeKey(
 		dataSource.ID,

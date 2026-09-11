@@ -201,7 +201,7 @@ func shouldArchiveJobNodeHistorySample(latest map[string]time.Time, key string, 
 }
 
 func jobCurrentFromItem(clusterID uint, item JobMonitoringItem, record JobMonitoringRecord, observedAt time.Time, seenAt time.Time) models.JobCurrent {
-	return models.JobCurrent{
+	current := models.JobCurrent{
 		ClusterID:       clusterID,
 		JobID:           item.JobID,
 		User:            item.User,
@@ -234,6 +234,25 @@ func jobCurrentFromItem(clusterID uint, item JobMonitoringItem, record JobMonito
 		Active:          true,
 		Terminal:        terminalJobState(item.State),
 	}
+	return normalizeJobCurrentTimes(current)
+}
+
+// normalizeJobCurrentTimes keeps Slurm's predicted start timestamp for queued
+// jobs out of the actual lifecycle fields. For every state, a start or submit
+// timestamp after the observation cannot be an observed lifecycle event.
+func normalizeJobCurrentTimes(current models.JobCurrent) models.JobCurrent {
+	current.Values = ensureJSONB(current.Values)
+	state := strings.ToUpper(strings.TrimSpace(current.State))
+	invalidStart := state == "PENDING" || (current.StartTime != nil && !current.LastObservedAt.IsZero() && current.StartTime.After(current.LastObservedAt))
+	if invalidStart {
+		current.StartTime = nil
+		delete(current.Values, "job.start_time")
+	}
+	if current.SubmitTime != nil && !current.LastObservedAt.IsZero() && current.SubmitTime.After(current.LastObservedAt) {
+		current.SubmitTime = nil
+		delete(current.Values, "job.submit_time")
+	}
+	return current
 }
 
 func jobCurrentArchiveValues(values models.JSONB) models.JSONB {
@@ -540,9 +559,11 @@ func normalizeJobHistoryTimes(history models.JobHistory) models.JobHistory {
 	history.Values = syncJobHistoryHealthValues(history.Values, history.Health)
 	if history.StartTime != nil && !history.EndObservedAt.IsZero() && history.StartTime.After(history.EndObservedAt) {
 		history.StartTime = nil
+		delete(history.Values, "job.start_time")
 	}
 	if history.SubmitTime != nil && history.StartTime != nil && history.SubmitTime.After(*history.StartTime) {
 		history.SubmitTime = nil
+		delete(history.Values, "job.submit_time")
 	}
 	history.FirstObservedAt = earliestArchiveTime(history.FirstObservedAt, history.SubmitTime, history.StartTime, &history.EndObservedAt)
 	return history

@@ -68,7 +68,7 @@ if rg -n '"cluster_code(s)?"[[:space:]]*:[[:space:]]*("hanhai|\[[^]]*hanhai)' "$
   echo "Release configs still contain deployment-specific cluster bindings" >&2
   exit 1
 fi
-cp "$repo_dir/docs/binary-deployment.md" "$release_dir/DEPLOYMENT.md"
+cp "$repo_dir/docs/operations/binary-deployment.md" "$release_dir/DEPLOYMENT.md"
 cp "$repo_dir/deploy/binary/bundle.env.example" "$release_dir/deploy/"
 cp "$repo_dir/deploy/binary/Dockerfile.backend" "$release_dir/deploy/"
 cp "$repo_dir/deploy/binary/docker-compose.bundle.yml" "$release_dir/deploy/docker-compose.yml"

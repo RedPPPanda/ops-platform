@@ -1454,8 +1454,8 @@
       },
       "runtime_type": "job_monitoring",
       "sample_policy": {
-        "history_enabled": true,
-        "history_interval_seconds": 60
+        "history_enabled": false,
+        "cache_only": true
       }
     },
     "priority": 10,
@@ -2213,8 +2213,8 @@
       },
       "runtime_type": "job_monitoring",
       "sample_policy": {
-        "history_enabled": true,
-        "history_interval_seconds": 60
+        "history_enabled": false,
+        "cache_only": true
       }
     },
     "priority": 22,
@@ -4811,7 +4811,7 @@
     "name": "实际 CPU 使用核数",
     "config": {
       "kind": "cpu",
-      "query": "sum by (job_id,array_display_id,array_job_id,array_task_id) (rate(node_ext_slurm_job_process_cpu_seconds_total{$unified_node_selector}[$rate_window]))",
+      "query": "sum by (job_id,array_display_id,array_job_id,array_task_id) (clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{$unified_node_selector}[$rate_window]), 0))",
       "display_order": 120,
       "preview_field": "cpu",
       "display_enabled": true,
@@ -4847,7 +4847,7 @@
     "priority": 120,
     "scope_type": "job",
     "value_type": "query",
-    "description": "节点 exporter 采集的 Job CPU seconds rate。",
+    "description": "兼容旧执行计划的 Job CPU 查询定义；当前执行计划已停用，权威结果由 job.runtime_cpu 发布定义提供。",
     "source_type": "variable",
     "refresh_seconds": 60,
     "retention_seconds": 604800,
@@ -5854,7 +5854,7 @@
     "name": "程序信息",
     "config": {
       "kind": "program_info",
-      "query": "label_replace(label_replace(max by (jobid,jobname,user,state,program,node,role,source) (node_ext_slurm_real_program_local_job_info{site=\"$cluster\"}), \"job_id\", \"$1\", \"jobid\", \"(.+)\"), \"job_name\", \"$1\", \"jobname\", \"(.+)\")",
+      "query": "label_replace(label_replace(max by (jobid,jobname,user,state,program,node,role,source) (node_ext_slurm_real_program_local_job_info{site=\"$cluster\",job=\"node-metrics-jobs-$cluster\"}), \"job_id\", \"$1\", \"jobid\", \"(.+)\"), \"job_name\", \"$1\", \"jobname\", \"(.+)\")",
       "display_order": 140,
       "preview_field": "job_name",
       "display_enabled": true,
@@ -5883,10 +5883,8 @@
       },
       "runtime_type": "job_monitoring",
       "sample_policy": {
-        "history_enabled": true,
-        "cache_only": false,
-        "history_interval_seconds": 60,
-        "range_lookback_seconds": 300
+        "history_enabled": false,
+        "cache_only": true
       }
     },
     "priority": 140,
@@ -6059,7 +6057,7 @@
     "name": "在线",
     "config": {
       "field": "node_up",
-      "query": "node_ext_exporter_collector_up{site=\"$cluster\",collector=\"system\"}",
+      "query": "node_ext_exporter_collector_up{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",collector=\"system\"}",
       "column_type": "status",
       "ttl_seconds": 60,
       "display_order": 200,
@@ -6078,8 +6076,10 @@
       },
       "runtime_type": "node_health",
       "sample_policy": {
-        "history_enabled": true,
-        "history_interval_seconds": 60
+        "latest_enabled": true,
+        "history_enabled": false,
+        "latest_interval_seconds": 60,
+        "history_interval_seconds": 300
       }
     },
     "priority": 200,
@@ -6179,7 +6179,7 @@
     "unit": "%",
     "config": {
       "field": "cpu_usage",
-      "query": "node_ext_node_cpu_usage_ratio{site=\"$cluster\"} * 100",
+      "query": "node_ext_node_cpu_usage_ratio{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"} * 100",
       "column_type": "stat",
       "ttl_seconds": 60,
       "display_order": 201,
@@ -6198,8 +6198,10 @@
       },
       "runtime_type": "node_health",
       "sample_policy": {
-        "history_enabled": true,
-        "history_interval_seconds": 60
+        "latest_enabled": true,
+        "history_enabled": false,
+        "latest_interval_seconds": 60,
+        "history_interval_seconds": 300
       }
     },
     "priority": 201,
@@ -6229,7 +6231,7 @@
     "unit": "%",
     "config": {
       "field": "memory_usage",
-      "query": "node_ext_node_memory_usage_ratio{site=\"$cluster\"} * 100",
+      "query": "node_ext_node_memory_usage_ratio{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"} * 100",
       "column_type": "stat",
       "ttl_seconds": 60,
       "display_order": 202,
@@ -6248,8 +6250,10 @@
       },
       "runtime_type": "node_health",
       "sample_policy": {
-        "history_enabled": true,
-        "history_interval_seconds": 60
+        "latest_enabled": true,
+        "history_enabled": false,
+        "latest_interval_seconds": 60,
+        "history_interval_seconds": 300
       }
     },
     "priority": 202,
@@ -6278,7 +6282,7 @@
     "name": "Load1",
     "config": {
       "field": "load1",
-      "query": "node_ext_node_load1{site=\"$cluster\"}",
+      "query": "node_ext_node_load1{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"}",
       "column_type": "stat",
       "ttl_seconds": 60,
       "display_order": 203,
@@ -6297,8 +6301,10 @@
       },
       "runtime_type": "node_health",
       "sample_policy": {
-        "history_enabled": true,
-        "history_interval_seconds": 60
+        "latest_enabled": true,
+        "history_enabled": false,
+        "latest_interval_seconds": 60,
+        "history_interval_seconds": 300
       }
     },
     "priority": 203,
@@ -6328,7 +6334,7 @@
     "unit": "B/s",
     "config": {
       "field": "network_rx",
-      "query": "sum by (instance) (node_ext_node_network_receive_bytes_per_second{site=\"$cluster\",device!~\"lo|docker.*|veth.*|br.*\"})",
+      "query": "sum by (instance) (node_ext_node_network_receive_bytes_per_second{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",device!~\"lo|docker.*|veth.*|br.*\"})",
       "column_type": "stat",
       "ttl_seconds": 60,
       "display_order": 204,
@@ -6347,14 +6353,16 @@
       },
       "runtime_type": "node_health",
       "sample_policy": {
-        "history_enabled": true,
+        "latest_enabled": true,
+        "history_enabled": false,
+        "latest_interval_seconds": 60,
         "history_interval_seconds": 300
       }
     },
     "priority": 204,
     "scope_type": "node",
     "value_type": "number",
-    "description": "接收带宽节点健康变量，适配 node_ext exporter。",
+    "description": "节点物理网络接口接收带宽合计；固定使用 fast 节点采集通道，避免作业采集通道重复累加。",
     "source_type": "variable",
     "refresh_seconds": 60,
     "retention_seconds": 604800,
@@ -6378,7 +6386,7 @@
     "unit": "B/s",
     "config": {
       "field": "network_tx",
-      "query": "sum by (instance) (node_ext_node_network_transmit_bytes_per_second{site=\"$cluster\",device!~\"lo|docker.*|veth.*|br.*\"})",
+      "query": "sum by (instance) (node_ext_node_network_transmit_bytes_per_second{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",device!~\"lo|docker.*|veth.*|br.*\"})",
       "column_type": "stat",
       "ttl_seconds": 60,
       "display_order": 205,
@@ -6397,14 +6405,16 @@
       },
       "runtime_type": "node_health",
       "sample_policy": {
-        "history_enabled": true,
+        "latest_enabled": true,
+        "history_enabled": false,
+        "latest_interval_seconds": 60,
         "history_interval_seconds": 300
       }
     },
     "priority": 205,
     "scope_type": "node",
     "value_type": "number",
-    "description": "发送带宽节点健康变量，适配 node_ext exporter。",
+    "description": "节点物理网络接口发送带宽合计；固定使用 fast 节点采集通道，避免作业采集通道重复累加。",
     "source_type": "variable",
     "refresh_seconds": 60,
     "retention_seconds": 604800,
@@ -6498,7 +6508,7 @@
     "unit": "%",
     "config": {
       "field": "gpu_utilization",
-      "query": "avg by (instance) (node_ext_gpu_utilization_ratio{site=\"$cluster\"} * 100)",
+      "query": "avg by (instance) (node_ext_gpu_utilization_ratio{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"} * 100)",
       "column_type": "stat",
       "ttl_seconds": 60,
       "display_order": 210,
@@ -6517,7 +6527,9 @@
       },
       "runtime_type": "node_health",
       "sample_policy": {
-        "history_enabled": true,
+        "latest_enabled": true,
+        "history_enabled": false,
+        "latest_interval_seconds": 60,
         "history_interval_seconds": 300
       }
     },
@@ -6618,7 +6630,7 @@
     "unit": "C",
     "config": {
       "field": "gpu_temperature",
-      "query": "avg by (instance) (node_ext_gpu_temperature_celsius{site=\"$cluster\"})",
+      "query": "avg by (instance) (node_ext_gpu_temperature_celsius{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"})",
       "column_type": "stat",
       "ttl_seconds": 60,
       "display_order": 211,
@@ -6637,7 +6649,9 @@
       },
       "runtime_type": "node_health",
       "sample_policy": {
-        "history_enabled": true,
+        "latest_enabled": true,
+        "history_enabled": false,
+        "latest_interval_seconds": 60,
         "history_interval_seconds": 300
       }
     },
@@ -6668,7 +6682,7 @@
     "unit": "C",
     "config": {
       "field": "ipmi_inlet_temperature",
-      "query": "avg by (instance) (node_ext_ipmi_temperature_celsius{site=\"$cluster\",name=~\".*Inlet.*Temp.*|.*inlet.*temp.*\"})",
+      "query": "avg by (instance) (node_ext_ipmi_temperature_celsius{site=\"$cluster\",job=\"node-metrics-long-$cluster\",name=~\".*Inlet.*Temp.*|.*inlet.*temp.*\"})",
       "column_type": "stat",
       "ttl_seconds": 1800,
       "display_order": 220,
@@ -6687,7 +6701,9 @@
       },
       "runtime_type": "node_health",
       "sample_policy": {
-        "history_enabled": true,
+        "latest_enabled": true,
+        "history_enabled": false,
+        "latest_interval_seconds": 60,
         "history_interval_seconds": 300
       }
     },
@@ -6718,7 +6734,7 @@
     "unit": "C",
     "config": {
       "field": "ipmi_outlet_temperature",
-      "query": "avg by (instance) (node_ext_ipmi_temperature_celsius{site=\"$cluster\",name=~\".*Outlet.*Temp.*|.*outlet.*temp.*\"})",
+      "query": "avg by (instance) (node_ext_ipmi_temperature_celsius{site=\"$cluster\",job=\"node-metrics-long-$cluster\",name=~\".*Outlet.*Temp.*|.*outlet.*temp.*\"})",
       "column_type": "stat",
       "ttl_seconds": 1800,
       "display_order": 221,
@@ -6737,7 +6753,9 @@
       },
       "runtime_type": "node_health",
       "sample_policy": {
-        "history_enabled": true,
+        "latest_enabled": true,
+        "history_enabled": false,
+        "latest_interval_seconds": 60,
         "history_interval_seconds": 300
       }
     },
@@ -6768,7 +6786,7 @@
     "unit": "C",
     "config": {
       "field": "ipmi_cpu_temperature",
-      "query": "avg by (instance) (node_ext_ipmi_temperature_celsius{site=\"$cluster\",name=~\"CPU.*Temp.*|.*CPU.*Temp.*\"})",
+      "query": "avg by (instance) (node_ext_ipmi_temperature_celsius{site=\"$cluster\",job=\"node-metrics-long-$cluster\",name=~\"CPU.*Temp.*|.*CPU.*Temp.*\"})",
       "column_type": "stat",
       "ttl_seconds": 1800,
       "display_order": 222,
@@ -6787,7 +6805,9 @@
       },
       "runtime_type": "node_health",
       "sample_policy": {
-        "history_enabled": true,
+        "latest_enabled": true,
+        "history_enabled": false,
+        "latest_interval_seconds": 60,
         "history_interval_seconds": 300
       }
     },
@@ -6818,7 +6838,7 @@
     "unit": "W",
     "config": {
       "field": "ipmi_power",
-      "query": "avg by (instance) (node_ext_ipmi_power_watts{site=\"$cluster\",name=~\".*Total.*Power.*|.*total.*power.*|Sys_Total_Power\"})",
+      "query": "avg by (instance) (node_ext_ipmi_power_watts{site=\"$cluster\",job=\"node-metrics-long-$cluster\",name=~\".*Total.*Power.*|.*total.*power.*|Sys_Total_Power\"})",
       "column_type": "stat",
       "ttl_seconds": 1800,
       "display_order": 223,
@@ -6837,7 +6857,9 @@
       },
       "runtime_type": "node_health",
       "sample_policy": {
-        "history_enabled": true,
+        "latest_enabled": true,
+        "history_enabled": false,
+        "latest_interval_seconds": 60,
         "history_interval_seconds": 300
       }
     },
@@ -6868,7 +6890,7 @@
     "unit": "W",
     "config": {
       "field": "psu_power",
-      "query": "avg by (instance) (node_ext_ipmi_power_watts{site=\"$cluster\",name=~\".*PSU.*Power.*|.*PwrSupply.*|Power[0-9]+\"})",
+      "query": "sum by (instance) (node_ext_ipmi_power_watts{site=\"$cluster\",job=\"node-metrics-long-$cluster\",name=~\"PSU[0-9]+_(PIN|Pin)\"})",
       "column_type": "stat",
       "ttl_seconds": 1800,
       "display_order": 224,
@@ -6887,14 +6909,16 @@
       },
       "runtime_type": "node_health",
       "sample_policy": {
-        "history_enabled": true,
+        "latest_enabled": true,
+        "history_enabled": false,
+        "latest_interval_seconds": 60,
         "history_interval_seconds": 300
       }
     },
     "priority": 224,
     "scope_type": "node",
     "value_type": "number",
-    "description": "PSU 功耗节点健康变量，适配 node_ext exporter。",
+    "description": "节点各 PSU 输入功率合计；仅在 BMC 提供 PSU*_PIN/Pin 传感器时展示。",
     "source_type": "variable",
     "refresh_seconds": 1800,
     "retention_seconds": 604800,
@@ -6918,7 +6942,7 @@
     "unit": "IOPS",
     "config": {
       "field": "local_disk_read_iops",
-      "query": "sum by (instance) (rate(node_ext_node_disk_reads_completed_total{site=\"$cluster\",device!~\"loop.*|dm-.*|ram.*\"}[5m]))",
+      "query": "sum by (instance) (rate(node_ext_node_disk_reads_completed_total{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",device=~\"(sd|vd|xvd)[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+\"}[5m]))",
       "column_type": "stat",
       "ttl_seconds": 60,
       "display_order": 230,
@@ -6937,14 +6961,16 @@
       },
       "runtime_type": "node_health",
       "sample_policy": {
-        "history_enabled": true,
+        "latest_enabled": true,
+        "history_enabled": false,
+        "latest_interval_seconds": 60,
         "history_interval_seconds": 300
       }
     },
     "priority": 230,
     "scope_type": "node",
     "value_type": "number",
-    "description": "本地盘读 IOPS节点健康变量，适配 node_ext exporter。",
+    "description": "本地物理整盘读 IOPS 合计，不重复累加整盘、分区和作业采集通道。",
     "source_type": "variable",
     "refresh_seconds": 60,
     "retention_seconds": 604800,
@@ -6968,7 +6994,7 @@
     "unit": "IOPS",
     "config": {
       "field": "local_disk_write_iops",
-      "query": "sum by (instance) (rate(node_ext_node_disk_writes_completed_total{site=\"$cluster\",device!~\"loop.*|dm-.*|ram.*\"}[5m]))",
+      "query": "sum by (instance) (rate(node_ext_node_disk_writes_completed_total{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",device=~\"(sd|vd|xvd)[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+\"}[5m]))",
       "column_type": "stat",
       "ttl_seconds": 60,
       "display_order": 231,
@@ -6987,14 +7013,16 @@
       },
       "runtime_type": "node_health",
       "sample_policy": {
-        "history_enabled": true,
+        "latest_enabled": true,
+        "history_enabled": false,
+        "latest_interval_seconds": 60,
         "history_interval_seconds": 300
       }
     },
     "priority": 231,
     "scope_type": "node",
     "value_type": "number",
-    "description": "本地盘写 IOPS节点健康变量，适配 node_ext exporter。",
+    "description": "本地物理整盘写 IOPS 合计，不重复累加整盘、分区和作业采集通道。",
     "source_type": "variable",
     "refresh_seconds": 60,
     "retention_seconds": 604800,
@@ -7018,7 +7046,7 @@
     "unit": "B/s",
     "config": {
       "field": "local_disk_read_bps",
-      "query": "sum by (instance) (rate(node_ext_node_disk_read_bytes_total{site=\"$cluster\",device!~\"loop.*|dm-.*|ram.*\"}[5m]))",
+      "query": "sum by (instance) (rate(node_ext_node_disk_read_bytes_total{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",device=~\"(sd|vd|xvd)[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+\"}[5m]))",
       "column_type": "stat",
       "ttl_seconds": 60,
       "display_order": 232,
@@ -7037,14 +7065,16 @@
       },
       "runtime_type": "node_health",
       "sample_policy": {
-        "history_enabled": true,
+        "latest_enabled": true,
+        "history_enabled": false,
+        "latest_interval_seconds": 60,
         "history_interval_seconds": 300
       }
     },
     "priority": 232,
     "scope_type": "node",
     "value_type": "number",
-    "description": "本地盘读取节点健康变量，适配 node_ext exporter。",
+    "description": "本地物理整盘读取带宽合计，不重复累加整盘、分区和作业采集通道。",
     "source_type": "variable",
     "refresh_seconds": 60,
     "retention_seconds": 604800,
@@ -7068,7 +7098,7 @@
     "unit": "B/s",
     "config": {
       "field": "local_disk_write_bps",
-      "query": "sum by (instance) (rate(node_ext_node_disk_written_bytes_total{site=\"$cluster\",device!~\"loop.*|dm-.*|ram.*\"}[5m]))",
+      "query": "sum by (instance) (rate(node_ext_node_disk_written_bytes_total{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",device=~\"(sd|vd|xvd)[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+\"}[5m]))",
       "column_type": "stat",
       "ttl_seconds": 60,
       "display_order": 233,
@@ -7087,14 +7117,16 @@
       },
       "runtime_type": "node_health",
       "sample_policy": {
-        "history_enabled": true,
+        "latest_enabled": true,
+        "history_enabled": false,
+        "latest_interval_seconds": 60,
         "history_interval_seconds": 300
       }
     },
     "priority": 233,
     "scope_type": "node",
     "value_type": "number",
-    "description": "本地盘写入节点健康变量，适配 node_ext exporter。",
+    "description": "本地物理整盘写入带宽合计，不重复累加整盘、分区和作业采集通道。",
     "source_type": "variable",
     "refresh_seconds": 60,
     "retention_seconds": 604800,
@@ -7118,7 +7150,7 @@
     "unit": "%",
     "config": {
       "field": "filesystem_usage",
-      "query": "max by (instance) (node_ext_node_filesystem_usage_ratio{site=\"$cluster\",mountpoint!~\"/run.*|/sys.*|/var/lib/docker.*\"} * 100)",
+      "query": "max by (instance) (node_ext_node_filesystem_usage_ratio{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",fstype=~\"ext4|xfs|btrfs\",mountpoint!~\"/run.*|/sys.*|/var/lib/docker.*\"} * 100)",
       "column_type": "stat",
       "ttl_seconds": 60,
       "display_order": 234,
@@ -7137,14 +7169,16 @@
       },
       "runtime_type": "node_health",
       "sample_policy": {
-        "history_enabled": true,
+        "latest_enabled": true,
+        "history_enabled": false,
+        "latest_interval_seconds": 60,
         "history_interval_seconds": 300
       }
     },
     "priority": 234,
     "scope_type": "node",
     "value_type": "number",
-    "description": "本地文件系统节点健康变量，适配 node_ext exporter。",
+    "description": "本地块设备文件系统最大使用率，仅统计 ext4、xfs、btrfs，不包含 GPFS 等共享文件系统。",
     "source_type": "variable",
     "refresh_seconds": 60,
     "retention_seconds": 604800,
@@ -7167,7 +7201,7 @@
     "name": "IB",
     "config": {
       "field": "ib_up",
-      "query": "max by (instance) (node_ext_ib_port_up{site=\"$cluster\"})",
+      "query": "max by (instance) (node_ext_ib_port_up{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"})",
       "column_type": "status",
       "ttl_seconds": 60,
       "display_order": 240,
@@ -7186,7 +7220,9 @@
       },
       "runtime_type": "node_health",
       "sample_policy": {
-        "history_enabled": true,
+        "latest_enabled": true,
+        "history_enabled": false,
+        "latest_interval_seconds": 60,
         "history_interval_seconds": 300
       }
     },
@@ -7216,7 +7252,7 @@
     "name": "服务",
     "config": {
       "field": "service_up",
-      "query": "min by (instance) (node_ext_service_up{site=\"$cluster\"})",
+      "query": "min by (instance) (node_ext_service_up{site=\"$cluster\",job=\"node-metrics-slow-$cluster\"})",
       "column_type": "status",
       "ttl_seconds": 60,
       "display_order": 241,
@@ -7235,7 +7271,9 @@
       },
       "runtime_type": "node_health",
       "sample_policy": {
-        "history_enabled": true,
+        "latest_enabled": true,
+        "history_enabled": false,
+        "latest_interval_seconds": 60,
         "history_interval_seconds": 300
       }
     },
@@ -7266,7 +7304,7 @@
     "unit": "count",
     "config": {
       "field": "edac_errors",
-      "query": "sum by (instance) (node_ext_edac_memory_ce_count_total{site=\"$cluster\"} + node_ext_edac_memory_ue_count_total{site=\"$cluster\"})",
+      "query": "sum by (instance) (node_ext_edac_memory_ce_count_total{site=\"$cluster\",job=\"node-metrics-long-$cluster\"} + node_ext_edac_memory_ue_count_total{site=\"$cluster\",job=\"node-metrics-long-$cluster\"})",
       "column_type": "stat",
       "ttl_seconds": 60,
       "display_order": 250,
@@ -7285,7 +7323,9 @@
       },
       "runtime_type": "node_health",
       "sample_policy": {
-        "history_enabled": true,
+        "latest_enabled": true,
+        "history_enabled": false,
+        "latest_interval_seconds": 60,
         "history_interval_seconds": 300
       }
     },
@@ -7316,7 +7356,7 @@
     "unit": "count",
     "config": {
       "field": "pcie_errors",
-      "query": "sum by (instance) (node_ext_pcie_aer_correctable_total{site=\"$cluster\"})",
+      "query": "sum by (instance) (node_ext_pcie_aer_correctable_total{site=\"$cluster\",job=\"node-metrics-long-$cluster\"})",
       "column_type": "stat",
       "ttl_seconds": 60,
       "display_order": 251,
@@ -7335,7 +7375,9 @@
       },
       "runtime_type": "node_health",
       "sample_policy": {
-        "history_enabled": true,
+        "latest_enabled": true,
+        "history_enabled": false,
+        "latest_interval_seconds": 60,
         "history_interval_seconds": 300
       }
     },
@@ -7365,9 +7407,9 @@
     "name": "集群 GPU 利用率",
     "unit": "%",
     "config": {
-      "query": "avg by (site) (node_ext_gpu_utilization_ratio{site=\"$cluster\"} * 100)",
+      "query": "avg by (site) (node_ext_gpu_utilization_ratio{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"} * 100)",
       "block_key": "gpu_utilization",
-      "node_query": "avg (node_ext_gpu_utilization_ratio{site=\"$cluster\",instance=~\"$hostname:.*\"} * 100)",
+      "node_query": "avg (node_ext_gpu_utilization_ratio{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\"} * 100)",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -7396,8 +7438,11 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 300,
@@ -10456,9 +10501,9 @@
     "name": "集群平均 CPU 使用率",
     "unit": "%",
     "config": {
-      "query": "avg by (site) (node_ext_node_cpu_usage_ratio{site=\"$cluster\"} * 100)",
+      "query": "sum by (site) (node_ext_node_cpu_usage_ratio{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"} * on(site,instance) node_ext_node_cpu_online_cores{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"}) / sum by (site) (node_ext_node_cpu_online_cores{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"}) * 100",
       "block_key": "cpu_usage",
-      "node_query": "avg (node_ext_node_cpu_usage_ratio{site=\"$cluster\",instance=~\"$hostname:.*\"} * 100)",
+      "node_query": "avg (node_ext_node_cpu_usage_ratio{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\"} * 100)",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -10486,14 +10531,17 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 400,
     "scope_type": "cluster",
     "value_type": "number",
-    "description": "集群平均 CPU 使用率监控变量。",
+    "description": "按节点在线 CPU 核数加权的集群 CPU 使用率，即估算忙核数占全部在线核数的比例。",
     "source_type": "prometheus",
     "refresh_seconds": 60,
     "retention_seconds": 604800,
@@ -10516,9 +10564,9 @@
     "name": "集群平均内存使用率",
     "unit": "%",
     "config": {
-      "query": "avg by (site) (node_ext_node_memory_usage_ratio{site=\"$cluster\"} * 100)",
+      "query": "sum by (site) (node_ext_node_memory_usage_ratio{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"} * on(site,instance) node_ext_node_memory_total_bytes{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"}) / sum by (site) (node_ext_node_memory_total_bytes{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"}) * 100",
       "block_key": "memory_usage",
-      "node_query": "avg (node_ext_node_memory_usage_ratio{site=\"$cluster\",instance=~\"$hostname:.*\"} * 100)",
+      "node_query": "avg (node_ext_node_memory_usage_ratio{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\"} * 100)",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -10546,14 +10594,17 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 401,
     "scope_type": "cluster",
     "value_type": "number",
-    "description": "集群平均内存使用率监控变量。",
+    "description": "按节点物理内存容量加权的集群内存使用率，即已用内存占集群总内存的比例。",
     "source_type": "prometheus",
     "refresh_seconds": 60,
     "retention_seconds": 604800,
@@ -10575,9 +10626,9 @@
     "key": "cluster.load1",
     "name": "集群平均 Load1",
     "config": {
-      "query": "avg by (site) (node_ext_node_load1{site=\"$cluster\"})",
+      "query": "avg by (site) (node_ext_node_load1{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"})",
       "block_key": "load1",
-      "node_query": "node_ext_node_load1{site=\"$cluster\",instance=~\"$hostname:.*\"}",
+      "node_query": "node_ext_node_load1{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\"}",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -10605,8 +10656,11 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 402,
@@ -10635,9 +10689,9 @@
     "name": "集群总接收带宽",
     "unit": "B/s",
     "config": {
-      "query": "sum by (site) (node_ext_node_network_receive_bytes_per_second{site=\"$cluster\",device!~\"lo|docker.*|veth.*|br.*\"})",
+      "query": "sum by (site) (node_ext_node_network_receive_bytes_per_second{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",device!~\"lo|docker.*|veth.*|br.*\"})",
       "block_key": "network_rx",
-      "node_query": "sum (node_ext_node_network_receive_bytes_per_second{site=\"$cluster\",instance=~\"$hostname:.*\",device!~\"lo|docker.*|veth.*|br.*\"})",
+      "node_query": "sum (node_ext_node_network_receive_bytes_per_second{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\",device!~\"lo|docker.*|veth.*|br.*\"})",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -10665,8 +10719,11 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 403,
@@ -10695,9 +10752,9 @@
     "name": "集群总发送带宽",
     "unit": "B/s",
     "config": {
-      "query": "sum by (site) (node_ext_node_network_transmit_bytes_per_second{site=\"$cluster\",device!~\"lo|docker.*|veth.*|br.*\"})",
+      "query": "sum by (site) (node_ext_node_network_transmit_bytes_per_second{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",device!~\"lo|docker.*|veth.*|br.*\"})",
       "block_key": "network_tx",
-      "node_query": "sum (node_ext_node_network_transmit_bytes_per_second{site=\"$cluster\",instance=~\"$hostname:.*\",device!~\"lo|docker.*|veth.*|br.*\"})",
+      "node_query": "sum (node_ext_node_network_transmit_bytes_per_second{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\",device!~\"lo|docker.*|veth.*|br.*\"})",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -10725,8 +10782,11 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 404,
@@ -10755,9 +10815,9 @@
     "name": "集群平均 IO Wait",
     "unit": "%",
     "config": {
-      "query": "avg by (site) (node_ext_node_cpu_iowait_ratio{site=\"$cluster\"} * 100)",
+      "query": "avg by (site) (node_ext_node_cpu_iowait_ratio{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"} * 100)",
       "block_key": "io_wait",
-      "node_query": "avg (node_ext_node_cpu_iowait_ratio{site=\"$cluster\",instance=~\"$hostname:.*\"} * 100)",
+      "node_query": "avg (node_ext_node_cpu_iowait_ratio{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\"} * 100)",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -10785,8 +10845,11 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 405,
@@ -10815,9 +10878,9 @@
     "name": "GPU 平均温度",
     "unit": "C",
     "config": {
-      "query": "avg by (site) (node_ext_gpu_temperature_celsius{site=\"$cluster\"})",
+      "query": "avg by (site) (node_ext_gpu_temperature_celsius{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"})",
       "block_key": "gpu_temperature",
-      "node_query": "avg (node_ext_gpu_temperature_celsius{site=\"$cluster\",instance=~\"$hostname:.*\"})",
+      "node_query": "avg (node_ext_gpu_temperature_celsius{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\"})",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -10845,8 +10908,11 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 405,
@@ -10875,9 +10941,9 @@
     "name": "GPU 平均功率",
     "unit": "W",
     "config": {
-      "query": "avg by (site) (node_ext_gpu_power_watts{site=\"$cluster\"})",
+      "query": "avg by (site) (node_ext_gpu_power_watts{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"})",
       "block_key": "gpu_power",
-      "node_query": "avg (node_ext_gpu_power_watts{site=\"$cluster\",instance=~\"$hostname:.*\"})",
+      "node_query": "avg (node_ext_gpu_power_watts{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\"})",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -10905,8 +10971,11 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 406,
@@ -10935,9 +11004,9 @@
     "name": "显存使用率",
     "unit": "%",
     "config": {
-      "query": "(sum by (site) (node_ext_gpu_memory_used_bytes{site=\"$cluster\"}) / sum by (site) (node_ext_gpu_memory_total_bytes{site=\"$cluster\"})) * 100",
+      "query": "(sum by (site) (node_ext_gpu_memory_used_bytes{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"}) / sum by (site) (node_ext_gpu_memory_total_bytes{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"})) * 100",
       "block_key": "gpu_memory_usage",
-      "node_query": "(sum (node_ext_gpu_memory_used_bytes{site=\"$cluster\",instance=~\"$hostname:.*\"}) / sum (node_ext_gpu_memory_total_bytes{site=\"$cluster\",instance=~\"$hostname:.*\"})) * 100",
+      "node_query": "(sum (node_ext_gpu_memory_used_bytes{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\"}) / sum (node_ext_gpu_memory_total_bytes{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\"})) * 100",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -10965,8 +11034,11 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 407,
@@ -10995,9 +11067,9 @@
     "name": "风扇转速",
     "unit": "RPM",
     "config": {
-      "query": "avg by (site) (node_ext_ipmi_fan_speed_rpm{site=\"$cluster\"})",
+      "query": "avg by (site) (node_ext_ipmi_fan_speed_rpm{site=\"$cluster\",job=\"node-metrics-long-$cluster\"})",
       "block_key": "fan_speed",
-      "node_query": "avg (node_ext_ipmi_fan_speed_rpm{site=\"$cluster\",instance=~\"$hostname:.*\"})",
+      "node_query": "avg (node_ext_ipmi_fan_speed_rpm{site=\"$cluster\",job=\"node-metrics-long-$cluster\",instance=~\"$hostname:.*\"})",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -11025,8 +11097,11 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 407,
@@ -11055,9 +11130,9 @@
     "name": "平均整机功耗",
     "unit": "W",
     "config": {
-      "query": "avg by (site) (node_ext_ipmi_power_watts{site=\"$cluster\",name=~\".*Total.*Power.*|.*total.*power.*|Sys_Total_Power|Total_Power\"})",
+      "query": "avg by (site) (node_ext_ipmi_power_watts{site=\"$cluster\",job=\"node-metrics-long-$cluster\",name=~\".*Total.*Power.*|.*total.*power.*|Sys_Total_Power|Total_Power\"})",
       "block_key": "node_power",
-      "node_query": "avg (node_ext_ipmi_power_watts{site=\"$cluster\",instance=~\"$hostname:.*\",name=~\".*Total.*Power.*|.*total.*power.*|Sys_Total_Power|Total_Power\"})",
+      "node_query": "avg (node_ext_ipmi_power_watts{site=\"$cluster\",job=\"node-metrics-long-$cluster\",instance=~\"$hostname:.*\",name=~\".*Total.*Power.*|.*total.*power.*|Sys_Total_Power|Total_Power\"})",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -11085,8 +11160,11 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 408,
@@ -11115,9 +11193,9 @@
     "name": "CPU 温度",
     "unit": "C",
     "config": {
-      "query": "avg by (site) (node_ext_ipmi_temperature_celsius{site=\"$cluster\",name=~\"CPU.*Temp.*|.*CPU.*Temp.*|CPU.*DTS\"})",
+      "query": "avg by (site) (node_ext_ipmi_temperature_celsius{site=\"$cluster\",job=\"node-metrics-long-$cluster\",name=~\"CPU.*Temp.*|.*CPU.*Temp.*|CPU.*DTS\"})",
       "block_key": "cpu_temperature",
-      "node_query": "avg (node_ext_ipmi_temperature_celsius{site=\"$cluster\",instance=~\"$hostname:.*\",name=~\"CPU.*Temp.*|.*CPU.*Temp.*|CPU.*DTS\"})",
+      "node_query": "avg (node_ext_ipmi_temperature_celsius{site=\"$cluster\",job=\"node-metrics-long-$cluster\",instance=~\"$hostname:.*\",name=~\"CPU.*Temp.*|.*CPU.*Temp.*|CPU.*DTS\"})",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -11145,8 +11223,11 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 409,
@@ -11175,9 +11256,9 @@
     "name": "GPU 图形频率",
     "unit": "MHz",
     "config": {
-      "query": "avg by (site) (node_ext_gpu_clock_graphics_mhz{site=\"$cluster\"})",
+      "query": "avg by (site) (node_ext_gpu_clock_graphics_mhz{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"})",
       "block_key": "gpu_graphics_clock",
-      "node_query": "avg (node_ext_gpu_clock_graphics_mhz{site=\"$cluster\",instance=~\"$hostname:.*\"})",
+      "node_query": "avg (node_ext_gpu_clock_graphics_mhz{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\"})",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -11205,8 +11286,11 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 410,
@@ -11235,9 +11319,9 @@
     "name": "出风温度",
     "unit": "C",
     "config": {
-      "query": "avg by (site) (node_ext_ipmi_temperature_celsius{site=\"$cluster\",name=~\".*Outlet.*Temp.*|.*outlet.*temp.*|Outlet_Temp\"})",
+      "query": "avg by (site) (node_ext_ipmi_temperature_celsius{site=\"$cluster\",job=\"node-metrics-long-$cluster\",name=~\".*Outlet.*Temp.*|.*outlet.*temp.*|Outlet_Temp\"})",
       "block_key": "outlet_temperature",
-      "node_query": "avg (node_ext_ipmi_temperature_celsius{site=\"$cluster\",instance=~\"$hostname:.*\",name=~\".*Outlet.*Temp.*|.*outlet.*temp.*|Outlet_Temp\"})",
+      "node_query": "avg (node_ext_ipmi_temperature_celsius{site=\"$cluster\",job=\"node-metrics-long-$cluster\",instance=~\"$hostname:.*\",name=~\".*Outlet.*Temp.*|.*outlet.*temp.*|Outlet_Temp\"})",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -11265,8 +11349,11 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 410,
@@ -11295,9 +11382,9 @@
     "name": "GPU 进程显存",
     "unit": "B",
     "config": {
-      "query": "sum by (site) (node_ext_gpu_process_memory_used_bytes{site=\"$cluster\"})",
+      "query": "sum by (site) (node_ext_gpu_process_memory_used_bytes{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"})",
       "block_key": "gpu_process_memory",
-      "node_query": "sum (node_ext_gpu_process_memory_used_bytes{site=\"$cluster\",instance=~\"$hostname:.*\"})",
+      "node_query": "sum (node_ext_gpu_process_memory_used_bytes{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\"})",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -11325,8 +11412,11 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 411,
@@ -11355,9 +11445,9 @@
     "name": "进风温度",
     "unit": "C",
     "config": {
-      "query": "avg by (site) (node_ext_ipmi_temperature_celsius{site=\"$cluster\",name=~\".*Inlet.*Temp.*|.*inlet.*temp.*|Inlet_Temp\"})",
+      "query": "avg by (site) (node_ext_ipmi_temperature_celsius{site=\"$cluster\",job=\"node-metrics-long-$cluster\",name=~\".*Inlet.*Temp.*|.*inlet.*temp.*|Inlet_Temp\"})",
       "block_key": "inlet_temperature",
-      "node_query": "avg (node_ext_ipmi_temperature_celsius{site=\"$cluster\",instance=~\"$hostname:.*\",name=~\".*Inlet.*Temp.*|.*inlet.*temp.*|Inlet_Temp\"})",
+      "node_query": "avg (node_ext_ipmi_temperature_celsius{site=\"$cluster\",job=\"node-metrics-long-$cluster\",instance=~\"$hostname:.*\",name=~\".*Inlet.*Temp.*|.*inlet.*temp.*|Inlet_Temp\"})",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -11385,8 +11475,11 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 414,
@@ -11415,9 +11508,9 @@
     "name": "PSU 温度",
     "unit": "C",
     "config": {
-      "query": "avg by (site) (node_ext_ipmi_temperature_celsius{site=\"$cluster\",name=~\".*PSU.*Temp.*\"})",
+      "query": "avg by (site) (node_ext_ipmi_temperature_celsius{site=\"$cluster\",job=\"node-metrics-long-$cluster\",name=~\".*PSU.*Temp.*\"})",
       "block_key": "psu_temperature",
-      "node_query": "avg (node_ext_ipmi_temperature_celsius{site=\"$cluster\",instance=~\"$hostname:.*\",name=~\".*PSU.*Temp.*\"})",
+      "node_query": "avg (node_ext_ipmi_temperature_celsius{site=\"$cluster\",job=\"node-metrics-long-$cluster\",instance=~\"$hostname:.*\",name=~\".*PSU.*Temp.*\"})",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -11445,8 +11538,11 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 417,
@@ -11475,9 +11571,9 @@
     "name": "Swap 使用",
     "unit": "B",
     "config": {
-      "query": "sum by (site) (node_ext_node_swap_used_bytes{site=\"$cluster\"})",
+      "query": "sum by (site) (node_ext_node_swap_used_bytes{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"})",
       "block_key": "swap_used",
-      "node_query": "node_ext_node_swap_used_bytes{site=\"$cluster\",instance=~\"$hostname:.*\"}",
+      "node_query": "node_ext_node_swap_used_bytes{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\"}",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -11535,9 +11631,9 @@
     "name": "进程数",
     "unit": "count",
     "config": {
-      "query": "sum by (site) (node_ext_node_processes_total{site=\"$cluster\"})",
+      "query": "sum by (site) (node_ext_node_processes_total{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"})",
       "block_key": "processes",
-      "node_query": "node_ext_node_processes_total{site=\"$cluster\",instance=~\"$hostname:.*\"}",
+      "node_query": "node_ext_node_processes_total{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\"}",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -11595,9 +11691,9 @@
     "name": "僵尸进程",
     "unit": "count",
     "config": {
-      "query": "sum by (site) (node_ext_node_processes_zombie{site=\"$cluster\"})",
+      "query": "sum by (site) (node_ext_node_processes_zombie{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"})",
       "block_key": "zombies",
-      "node_query": "node_ext_node_processes_zombie{site=\"$cluster\",instance=~\"$hostname:.*\"}",
+      "node_query": "node_ext_node_processes_zombie{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\"}",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -11655,9 +11751,9 @@
     "name": "CPU Pressure 10s",
     "unit": "%",
     "config": {
-      "query": "avg by (site) (node_ext_node_pressure_avg10{site=\"$cluster\",resource=\"cpu\",type=\"some\"})",
+      "query": "avg by (site) (node_ext_node_pressure_avg10{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",resource=\"cpu\",type=\"some\"})",
       "block_key": "pressure_cpu",
-      "node_query": "node_ext_node_pressure_avg10{site=\"$cluster\",instance=~\"$hostname:.*\",resource=\"cpu\",type=\"some\"}",
+      "node_query": "node_ext_node_pressure_avg10{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\",resource=\"cpu\",type=\"some\"}",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -11715,9 +11811,9 @@
     "name": "内存 Pressure 10s",
     "unit": "%",
     "config": {
-      "query": "avg by (site) (node_ext_node_pressure_avg10{site=\"$cluster\",resource=\"memory\",type=\"some\"})",
+      "query": "avg by (site) (node_ext_node_pressure_avg10{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",resource=\"memory\",type=\"some\"})",
       "block_key": "pressure_memory",
-      "node_query": "node_ext_node_pressure_avg10{site=\"$cluster\",instance=~\"$hostname:.*\",resource=\"memory\",type=\"some\"}",
+      "node_query": "node_ext_node_pressure_avg10{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\",resource=\"memory\",type=\"some\"}",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -11775,9 +11871,9 @@
     "name": "IO Pressure 10s",
     "unit": "%",
     "config": {
-      "query": "avg by (site) (node_ext_node_pressure_avg10{site=\"$cluster\",resource=\"io\",type=\"some\"})",
+      "query": "avg by (site) (node_ext_node_pressure_avg10{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",resource=\"io\",type=\"some\"})",
       "block_key": "pressure_io",
-      "node_query": "node_ext_node_pressure_avg10{site=\"$cluster\",instance=~\"$hostname:.*\",resource=\"io\",type=\"some\"}",
+      "node_query": "node_ext_node_pressure_avg10{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\",resource=\"io\",type=\"some\"}",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -11835,9 +11931,9 @@
     "name": "网络错误",
     "unit": "ops/s",
     "config": {
-      "query": "sum by (site) (rate(node_ext_node_network_receive_errors_total{site=\"$cluster\"}[5m]) + rate(node_ext_node_network_transmit_errors_total{site=\"$cluster\"}[5m]))",
+      "query": "sum by (site) (rate(node_ext_node_network_receive_errors_total{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"}[5m]) + rate(node_ext_node_network_transmit_errors_total{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"}[5m]))",
       "block_key": "network_errors",
-      "node_query": "sum (rate(node_ext_node_network_receive_errors_total{site=\"$cluster\",instance=~\"$hostname:.*\"}[5m]) + rate(node_ext_node_network_transmit_errors_total{site=\"$cluster\",instance=~\"$hostname:.*\"}[5m]))",
+      "node_query": "sum (rate(node_ext_node_network_receive_errors_total{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\"}[5m]) + rate(node_ext_node_network_transmit_errors_total{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\"}[5m]))",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -11895,9 +11991,9 @@
     "name": "TCP 重传",
     "unit": "ops/s",
     "config": {
-      "query": "sum by (site) (rate(node_ext_node_netstat_tcp_retranssegs{site=\"$cluster\"}[5m]))",
+      "query": "sum by (site) (rate(node_ext_node_netstat_tcp_retranssegs{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"}[5m]))",
       "block_key": "tcp_retrans",
-      "node_query": "sum (rate(node_ext_node_netstat_tcp_retranssegs{site=\"$cluster\",instance=~\"$hostname:.*\"}[5m]))",
+      "node_query": "sum (rate(node_ext_node_netstat_tcp_retranssegs{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\"}[5m]))",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -11955,9 +12051,9 @@
     "name": "磁盘繁忙时间",
     "unit": "s/s",
     "config": {
-      "query": "sum by (site) (rate(node_ext_node_disk_io_time_seconds_total{site=\"$cluster\",device!~\"loop.*|dm-.*|ram.*\"}[5m]))",
+      "query": "sum by (site) (rate(node_ext_node_disk_io_time_seconds_total{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",device=~\"(sd|vd|xvd)[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+\"}[5m]))",
       "block_key": "disk_busy",
-      "node_query": "sum (rate(node_ext_node_disk_io_time_seconds_total{site=\"$cluster\",instance=~\"$hostname:.*\",device!~\"loop.*|dm-.*|ram.*\"}[5m]))",
+      "node_query": "sum (rate(node_ext_node_disk_io_time_seconds_total{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\",device=~\"(sd|vd|xvd)[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+\"}[5m]))",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -12533,8 +12629,11 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 500,
@@ -12593,8 +12692,11 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 501,
@@ -12653,8 +12755,11 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 502,
@@ -12713,8 +12818,11 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 503,
@@ -12773,8 +12881,11 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 504,
@@ -12833,8 +12944,11 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 505,
@@ -12893,8 +13007,11 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 506,
@@ -12953,8 +13070,11 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": false,
-        "cache_only": true
+        "history_enabled": true,
+        "history_interval_seconds": 300,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
       }
     },
     "priority": 507,
@@ -12983,9 +13103,9 @@
     "name": "Job 实际 CPU",
     "unit": "cores",
     "config": {
-      "query": "sum by (site) (rate(node_ext_slurm_job_process_cpu_seconds_total{site=\"$cluster\"}[5m]))",
+      "query": "sum by (site) (clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\",job=\"node-metrics-jobs-$cluster\"}[5m]), 0))",
       "block_key": "job_cpu_rate",
-      "node_query": "sum (rate(node_ext_slurm_job_process_cpu_seconds_total{site=\"$cluster\",instance=~\"$hostname:.*\"}[5m]))",
+      "node_query": "sum (clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\",job=\"node-metrics-jobs-$cluster\",instance=~\"$hostname:.*\"}[5m]), 0))",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -13043,9 +13163,9 @@
     "name": "Job RSS 内存",
     "unit": "B",
     "config": {
-      "query": "sum by (site) (node_ext_slurm_job_memory_rss_bytes{site=\"$cluster\"})",
+      "query": "sum by (site) (node_ext_slurm_job_memory_rss_bytes{site=\"$cluster\",job=\"node-metrics-jobs-$cluster\"})",
       "block_key": "job_memory_rss",
-      "node_query": "sum (node_ext_slurm_job_memory_rss_bytes{site=\"$cluster\",instance=~\"$hostname:.*\"})",
+      "node_query": "sum (node_ext_slurm_job_memory_rss_bytes{site=\"$cluster\",job=\"node-metrics-jobs-$cluster\",instance=~\"$hostname:.*\"})",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -13103,9 +13223,9 @@
     "name": "Job 读取",
     "unit": "B/s",
     "config": {
-      "query": "sum by (site) (rate(node_ext_slurm_job_read_bytes_total{site=\"$cluster\"}[5m]))",
+      "query": "sum by (site) (rate(node_ext_slurm_job_read_bytes_total{site=\"$cluster\",job=\"node-metrics-jobs-$cluster\"}[5m]))",
       "block_key": "job_io_read",
-      "node_query": "sum (rate(node_ext_slurm_job_read_bytes_total{site=\"$cluster\",instance=~\"$hostname:.*\"}[5m]))",
+      "node_query": "sum (rate(node_ext_slurm_job_read_bytes_total{site=\"$cluster\",job=\"node-metrics-jobs-$cluster\",instance=~\"$hostname:.*\"}[5m]))",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -13163,9 +13283,9 @@
     "name": "Job 写入",
     "unit": "B/s",
     "config": {
-      "query": "sum by (site) (rate(node_ext_slurm_job_write_bytes_total{site=\"$cluster\"}[5m]))",
+      "query": "sum by (site) (rate(node_ext_slurm_job_write_bytes_total{site=\"$cluster\",job=\"node-metrics-jobs-$cluster\"}[5m]))",
       "block_key": "job_io_write",
-      "node_query": "sum (rate(node_ext_slurm_job_write_bytes_total{site=\"$cluster\",instance=~\"$hostname:.*\"}[5m]))",
+      "node_query": "sum (rate(node_ext_slurm_job_write_bytes_total{site=\"$cluster\",job=\"node-metrics-jobs-$cluster\",instance=~\"$hostname:.*\"}[5m]))",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -13224,9 +13344,9 @@
     "unit": "%",
     "config": {
       "source_variable_key": "gpu.cluster.usage_percent",
-      "query": "avg by (site) (node_ext_gpu_utilization_ratio{site=\"$cluster\"} * 100)",
+      "query": "avg by (site) (node_ext_gpu_utilization_ratio{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"} * 100)",
       "block_key": "job_gpu_usage",
-      "node_query": "avg (node_ext_gpu_utilization_ratio{site=\"$cluster\",instance=~\"$hostname:.*\"} * 100)",
+      "node_query": "avg (node_ext_gpu_utilization_ratio{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\"} * 100)",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -13254,14 +13374,15 @@
       },
       "runtime_type": "promql",
       "sample_policy": {
-        "history_enabled": true,
-        "history_interval_seconds": 300
+        "history_enabled": false,
+        "latest_enabled": false,
+        "cache_only": true
       }
     },
     "priority": 524,
     "scope_type": "cluster",
     "value_type": "number",
-    "description": "Job GPU 利用率监控变量。",
+    "description": "兼容旧配置的 GPU 利用率别名；数据统一由 gpu.cluster.usage_percent 提供，不独立采集或存储。",
     "source_type": "prometheus",
     "refresh_seconds": 60,
     "retention_seconds": 604800,
@@ -13284,9 +13405,9 @@
     "name": "Job GPU 显存",
     "unit": "B",
     "config": {
-      "query": "sum by (site) (node_ext_slurm_job_gpu_memory_used_bytes{site=\"$cluster\"})",
+      "query": "sum by (site) (node_ext_slurm_job_gpu_memory_used_bytes{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"})",
       "block_key": "job_gpu_memory",
-      "node_query": "sum (node_ext_slurm_job_gpu_memory_used_bytes{site=\"$cluster\",instance=~\"$hostname:.*\"})",
+      "node_query": "sum (node_ext_slurm_job_gpu_memory_used_bytes{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\"})",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -13344,9 +13465,9 @@
     "name": "Job GPU 进程",
     "unit": "count",
     "config": {
-      "query": "sum by (site) (node_ext_slurm_job_gpu_processes{site=\"$cluster\"})",
+      "query": "sum by (site) (node_ext_slurm_job_gpu_processes{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"})",
       "block_key": "job_gpu_processes",
-      "node_query": "sum (node_ext_slurm_job_gpu_processes{site=\"$cluster\",instance=~\"$hostname:.*\"})",
+      "node_query": "sum (node_ext_slurm_job_gpu_processes{site=\"$cluster\",job=\"node-metrics-fast-$cluster\",instance=~\"$hostname:.*\"})",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",
@@ -13531,7 +13652,7 @@
       "display_type": "table_metric",
       "extract_rule": {
         "value": "{{value}}",
-        "subject_key": "{{labels.site}}",
+        "subject_key": "{{labels.site}}/{{labels.filesystem}}/{{labels.pool}}",
         "subject_type": "cluster",
         "include_raw_labels": true
       },
@@ -13553,7 +13674,8 @@
       "runtime_type": "promql",
       "sample_policy": {
         "history_enabled": false,
-        "cache_only": true
+        "cache_only": false,
+        "latest_enabled": true
       }
     },
     "priority": 700,
@@ -13590,7 +13712,7 @@
       "display_type": "table_metric",
       "extract_rule": {
         "value": "{{value}}",
-        "subject_key": "{{labels.site}}",
+        "subject_key": "{{labels.site}}/{{labels.filesystem}}/{{labels.pool}}",
         "subject_type": "cluster",
         "include_raw_labels": true
       },
@@ -13650,7 +13772,7 @@
       "display_type": "table_metric",
       "extract_rule": {
         "value": "{{value}}",
-        "subject_key": "{{labels.site}}",
+        "subject_key": "{{labels.site}}/{{labels.filesystem}}/{{labels.pool}}",
         "subject_type": "cluster",
         "include_raw_labels": true
       },
@@ -13710,7 +13832,7 @@
       "display_type": "table_metric",
       "extract_rule": {
         "value": "{{value}}",
-        "subject_key": "{{labels.site}}",
+        "subject_key": "{{labels.site}}/{{labels.filesystem}}/{{labels.pool}}",
         "subject_type": "cluster",
         "include_raw_labels": true
       },
@@ -13770,7 +13892,7 @@
       "display_type": "table_metric",
       "extract_rule": {
         "value": "{{value}}",
-        "subject_key": "{{labels.site}}",
+        "subject_key": "{{labels.site}}/{{labels.filesystem}}/{{labels.pool}}",
         "subject_type": "cluster",
         "include_raw_labels": true
       },
@@ -13830,7 +13952,7 @@
       "display_type": "table_metric",
       "extract_rule": {
         "value": "{{value}}",
-        "subject_key": "{{labels.site}}",
+        "subject_key": "{{labels.site}}/{{labels.filesystem}}/{{labels.pool}}",
         "subject_type": "cluster",
         "include_raw_labels": true
       },
@@ -13890,7 +14012,7 @@
       "display_type": "table_metric",
       "extract_rule": {
         "value": "{{value}}",
-        "subject_key": "{{labels.site}}",
+        "subject_key": "{{labels.site}}/{{labels.filesystem}}/{{labels.pool}}",
         "subject_type": "cluster",
         "include_raw_labels": true
       },
@@ -13950,7 +14072,7 @@
       "display_type": "table_metric",
       "extract_rule": {
         "value": "{{value}}",
-        "subject_key": "{{labels.site}}",
+        "subject_key": "{{labels.site}}/{{labels.filesystem}}/{{labels.pool}}",
         "subject_type": "cluster",
         "include_raw_labels": true
       },
@@ -14010,7 +14132,7 @@
       "display_type": "table_metric",
       "extract_rule": {
         "value": "{{value}}",
-        "subject_key": "{{labels.site}}",
+        "subject_key": "{{labels.site}}/{{labels.filesystem}}/{{labels.pool}}",
         "subject_type": "cluster",
         "include_raw_labels": true
       },
@@ -14069,7 +14191,7 @@
       "display_type": "table_metric",
       "extract_rule": {
         "value": "{{value}}",
-        "subject_key": "{{labels.site}}",
+        "subject_key": "{{labels.site}}/{{labels.recovery_group}}/{{labels.pdisk}}",
         "subject_type": "cluster",
         "include_raw_labels": true
       },
@@ -14092,7 +14214,8 @@
       "sample_policy": {
         "history_enabled": false,
         "history_interval_seconds": 300,
-        "cache_only": true
+        "cache_only": false,
+        "latest_enabled": true
       }
     },
     "priority": 720,
@@ -14128,7 +14251,7 @@
       "display_type": "table_metric",
       "extract_rule": {
         "value": "{{value}}",
-        "subject_key": "{{labels.site}}",
+        "subject_key": "{{labels.site}}/{{labels.recovery_group}}/{{labels.pdisk}}",
         "subject_type": "cluster",
         "include_raw_labels": true
       },
@@ -14150,7 +14273,8 @@
       "runtime_type": "promql",
       "sample_policy": {
         "history_enabled": false,
-        "cache_only": true
+        "cache_only": false,
+        "latest_enabled": true
       }
     },
     "priority": 721,
@@ -14186,7 +14310,7 @@
       "display_type": "table_metric",
       "extract_rule": {
         "value": "{{value}}",
-        "subject_key": "{{labels.site}}",
+        "subject_key": "{{labels.site}}/{{labels.recovery_group}}/{{labels.pdisk}}",
         "subject_type": "cluster",
         "include_raw_labels": true
       },
@@ -14208,7 +14332,8 @@
       "runtime_type": "promql",
       "sample_policy": {
         "history_enabled": false,
-        "cache_only": true
+        "cache_only": false,
+        "latest_enabled": true
       }
     },
     "priority": 722,
@@ -14245,7 +14370,7 @@
       "display_type": "table_metric",
       "extract_rule": {
         "value": "{{value}}",
-        "subject_key": "{{labels.site}}",
+        "subject_key": "{{labels.site}}/{{labels.recovery_group}}/{{labels.pdisk}}",
         "subject_type": "cluster",
         "include_raw_labels": true
       },
@@ -14268,7 +14393,8 @@
       "sample_policy": {
         "history_enabled": false,
         "history_interval_seconds": 1800,
-        "cache_only": true
+        "cache_only": false,
+        "latest_enabled": true
       }
     },
     "priority": 723,
@@ -14305,7 +14431,7 @@
       "display_type": "table_metric",
       "extract_rule": {
         "value": "{{value}}",
-        "subject_key": "{{labels.site}}",
+        "subject_key": "{{labels.site}}/{{labels.recovery_group}}/{{labels.pdisk}}",
         "subject_type": "cluster",
         "include_raw_labels": true
       },
@@ -14328,7 +14454,8 @@
       "sample_policy": {
         "history_enabled": false,
         "history_interval_seconds": 1800,
-        "cache_only": true
+        "cache_only": false,
+        "latest_enabled": true
       }
     },
     "priority": 724,
@@ -14365,7 +14492,7 @@
       "display_type": "table_metric",
       "extract_rule": {
         "value": "{{value}}",
-        "subject_key": "{{labels.site}}",
+        "subject_key": "{{labels.site}}/{{labels.recovery_group}}/{{labels.pdisk}}",
         "subject_type": "cluster",
         "include_raw_labels": true
       },
@@ -14388,7 +14515,8 @@
       "sample_policy": {
         "history_enabled": false,
         "history_interval_seconds": 1800,
-        "cache_only": true
+        "cache_only": false,
+        "latest_enabled": true
       }
     },
     "priority": 725,
@@ -14425,7 +14553,7 @@
       "display_type": "table_metric",
       "extract_rule": {
         "value": "{{value}}",
-        "subject_key": "{{labels.site}}",
+        "subject_key": "{{labels.site}}/{{labels.recovery_group}}/{{labels.pdisk}}",
         "subject_type": "cluster",
         "include_raw_labels": true
       },
@@ -14448,7 +14576,8 @@
       "sample_policy": {
         "history_enabled": false,
         "history_interval_seconds": 1800,
-        "cache_only": true
+        "cache_only": false,
+        "latest_enabled": true
       }
     },
     "priority": 726,
@@ -14485,7 +14614,7 @@
       "display_type": "table_metric",
       "extract_rule": {
         "value": "{{value}}",
-        "subject_key": "{{labels.site}}",
+        "subject_key": "{{labels.site}}/{{labels.recovery_group}}/{{labels.pdisk}}",
         "subject_type": "cluster",
         "include_raw_labels": true
       },
@@ -14508,7 +14637,8 @@
       "sample_policy": {
         "history_enabled": false,
         "history_interval_seconds": 1800,
-        "cache_only": true
+        "cache_only": false,
+        "latest_enabled": true
       }
     },
     "priority": 727,
@@ -14545,7 +14675,7 @@
       "display_type": "table_metric",
       "extract_rule": {
         "value": "{{value}}",
-        "subject_key": "{{labels.site}}",
+        "subject_key": "{{labels.site}}/{{labels.recovery_group}}/{{labels.pdisk}}",
         "subject_type": "cluster",
         "include_raw_labels": true
       },
@@ -14568,7 +14698,8 @@
       "sample_policy": {
         "history_enabled": false,
         "history_interval_seconds": 1800,
-        "cache_only": true
+        "cache_only": false,
+        "latest_enabled": true
       }
     },
     "priority": 728,
@@ -14605,7 +14736,7 @@
       "display_type": "table_metric",
       "extract_rule": {
         "value": "{{value}}",
-        "subject_key": "{{labels.site}}",
+        "subject_key": "{{labels.site}}/{{labels.recovery_group}}/{{labels.pdisk}}",
         "subject_type": "cluster",
         "include_raw_labels": true
       },
@@ -14628,7 +14759,8 @@
       "sample_policy": {
         "history_enabled": false,
         "history_interval_seconds": 1800,
-        "cache_only": true
+        "cache_only": false,
+        "latest_enabled": true
       }
     },
     "priority": 729,
@@ -15497,7 +15629,7 @@
       "parameter_kind": "object_field",
       "parameter_role": "field",
       "availability": {"scope": "subject", "callable": true, "contexts": ["node_health"], "visibility": "advanced"},
-      "sample_policy": {"history_enabled": false, "cache_only": true}
+      "sample_policy": {"history_enabled": false, "latest_enabled": true, "latest_interval_seconds": 60, "cache_only": false}
     },
     "priority": 240,
     "scope_type": "node",
@@ -15529,7 +15661,7 @@
       "parameter_kind": "object_field",
       "parameter_role": "field",
       "availability": {"scope": "subject", "callable": true, "contexts": ["node_health"], "visibility": "advanced"},
-      "sample_policy": {"history_enabled": false, "cache_only": true}
+      "sample_policy": {"history_enabled": false, "latest_enabled": true, "latest_interval_seconds": 60, "cache_only": false}
     },
     "priority": 241,
     "scope_type": "node",
@@ -15561,7 +15693,7 @@
       "parameter_kind": "object_field",
       "parameter_role": "field",
       "availability": {"scope": "subject", "callable": true, "contexts": ["node_health"], "visibility": "advanced"},
-      "sample_policy": {"history_enabled": false, "cache_only": true}
+      "sample_policy": {"history_enabled": false, "latest_enabled": true, "latest_interval_seconds": 60, "cache_only": false}
     },
     "priority": 242,
     "scope_type": "node",
@@ -15593,7 +15725,7 @@
       "parameter_kind": "object_field",
       "parameter_role": "field",
       "availability": {"scope": "subject", "callable": true, "contexts": ["node_health"], "visibility": "advanced"},
-      "sample_policy": {"history_enabled": false, "cache_only": true}
+      "sample_policy": {"history_enabled": false, "latest_enabled": true, "latest_interval_seconds": 60, "cache_only": false}
     },
     "priority": 243,
     "scope_type": "node",
@@ -15625,7 +15757,7 @@
       "parameter_kind": "object_field",
       "parameter_role": "field",
       "availability": {"scope": "subject", "callable": true, "contexts": ["node_health"], "visibility": "advanced"},
-      "sample_policy": {"history_enabled": false, "cache_only": true}
+      "sample_policy": {"history_enabled": false, "latest_enabled": true, "latest_interval_seconds": 60, "cache_only": false}
     },
     "priority": 244,
     "scope_type": "node",
@@ -15657,7 +15789,7 @@
       "parameter_kind": "object_field",
       "parameter_role": "field",
       "availability": {"scope": "subject", "callable": true, "contexts": ["node_health"], "visibility": "advanced"},
-      "sample_policy": {"history_enabled": false, "cache_only": true}
+      "sample_policy": {"history_enabled": false, "latest_enabled": true, "latest_interval_seconds": 60, "cache_only": false}
     },
     "priority": 245,
     "scope_type": "node",
@@ -15689,7 +15821,7 @@
       "parameter_kind": "object_field",
       "parameter_role": "field",
       "availability": {"scope": "subject", "callable": true, "contexts": ["node_health"], "visibility": "advanced"},
-      "sample_policy": {"history_enabled": false, "cache_only": true}
+      "sample_policy": {"history_enabled": false, "latest_enabled": true, "latest_interval_seconds": 60, "cache_only": false}
     },
     "priority": 246,
     "scope_type": "node",
@@ -15721,7 +15853,7 @@
       "parameter_kind": "object_field",
       "parameter_role": "field",
       "availability": {"scope": "subject", "callable": true, "contexts": ["node_health"], "visibility": "advanced"},
-      "sample_policy": {"history_enabled": false, "cache_only": true}
+      "sample_policy": {"history_enabled": false, "latest_enabled": true, "latest_interval_seconds": 60, "cache_only": false}
     },
     "priority": 247,
     "scope_type": "node",
@@ -15734,6 +15866,53 @@
     "category": "node",
     "visibility": "advanced",
     "editable": true,
+    "enabled": true
+  },
+  {
+    "key": "login_node.governance_metrics",
+    "name": "登录节点治理指标",
+    "unit": "",
+    "config": {
+      "query": "{__name__=~\"node_ext_login_node_audit_(info|last_run_timestamp_seconds|host_cpu_percent|host_memory_percent|host_cpu_threshold_percent|host_memory_threshold_percent|violating_users|user_violation|user_cpu_percent|user_memory_percent|user_processes|user_violation_seconds|process_info|process_cpu_cores_percent|process_cpu_host_percent|process_memory_percent|process_rss_bytes|actions_total|last_action_timestamp_seconds|last_action_success)\",job=~\"node-metrics-fast-.*\",site=\"$cluster\"}",
+      "display_enabled": false,
+      "source_kind": "prometheus",
+      "subject_type": "login_node_metric",
+      "extract_rule": {
+        "value": "{{value}}",
+        "subject_key": "{{labels.hostname}}/{{labels.__name__}}/{{labels.user}}/{{labels.uid}}/{{labels.pid}}/{{labels.starttime}}/{{labels.type}}/{{labels.action}}/{{labels.result}}/{{labels.reason}}",
+        "subject_type": "login_node_metric",
+        "node_key": "{{labels.hostname}}",
+        "include_raw_labels": true
+      },
+      "runtime_type": "promql",
+      "parameter_kind": "metric_query",
+      "parameter_role": "field",
+      "limit": 1000,
+      "availability": {
+        "scope": "subject",
+        "callable": true,
+        "contexts": ["login_node_governance"],
+        "visibility": "advanced"
+      },
+      "sample_policy": {
+        "history_enabled": true,
+        "history_interval_seconds": 60,
+        "latest_enabled": true,
+        "latest_interval_seconds": 60,
+        "cache_only": false
+      }
+    },
+    "priority": 249,
+    "scope_type": "login_node_metric",
+    "value_type": "number",
+    "description": "登录节点治理页面的数据库读模型来源；页面不直接查询 Prometheus。",
+    "source_type": "prometheus",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "login_node",
+    "visibility": "advanced",
+    "editable": false,
     "enabled": true
   },
   {
@@ -15753,12 +15932,189 @@
       "parameter_kind": "object_field",
       "parameter_role": "field",
       "availability": {"scope": "subject", "callable": true, "contexts": ["node_health"], "visibility": "advanced"},
-      "sample_policy": {"history_enabled": false, "cache_only": true}
+      "sample_policy": {"history_enabled": false, "latest_enabled": true, "latest_interval_seconds": 60, "cache_only": false}
     },
     "priority": 248,
     "scope_type": "node",
     "value_type": "string",
     "description": "节点健康模板使用的 Slurm GRES 变量。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "node",
+    "visibility": "advanced",
+    "editable": true,
+    "enabled": true
+  },
+  {
+    "key": "node_ext.io_wait_percent",
+    "name": "IO Wait",
+    "unit": "%",
+    "config": {
+      "field": "iowait",
+      "query": "node_ext_node_cpu_iowait_ratio{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"} * 100",
+      "column_type": "stat",
+      "display_enabled": false,
+      "source_kind": "variable",
+      "subject_type": "node",
+      "runtime_type": "node_health",
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {"scope": "subject", "callable": true, "contexts": ["node_detail"], "visibility": "advanced"},
+      "sample_policy": {"history_enabled": false, "latest_enabled": true, "latest_interval_seconds": 60, "cache_only": false}
+    },
+    "priority": 250,
+    "scope_type": "node",
+    "value_type": "number",
+    "description": "节点详情使用的 IO Wait 当前值。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "node",
+    "visibility": "advanced",
+    "editable": true,
+    "enabled": true
+  },
+  {
+    "key": "node_ext.swap_used_bytes",
+    "name": "Swap 使用",
+    "unit": "B",
+    "config": {
+      "field": "swap_used",
+      "query": "node_ext_node_swap_used_bytes{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"}",
+      "column_type": "stat",
+      "display_enabled": false,
+      "source_kind": "variable",
+      "subject_type": "node",
+      "runtime_type": "node_health",
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {"scope": "subject", "callable": true, "contexts": ["node_detail"], "visibility": "advanced"},
+      "sample_policy": {"history_enabled": false, "latest_enabled": true, "latest_interval_seconds": 60, "cache_only": false}
+    },
+    "priority": 251,
+    "scope_type": "node",
+    "value_type": "number",
+    "description": "节点详情使用的 Swap 当前用量。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "node",
+    "visibility": "advanced",
+    "editable": true,
+    "enabled": true
+  },
+  {
+    "key": "node_ext.processes_total",
+    "name": "进程数",
+    "config": {
+      "field": "processes",
+      "query": "node_ext_node_processes_total{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"}",
+      "column_type": "stat",
+      "display_enabled": false,
+      "source_kind": "variable",
+      "subject_type": "node",
+      "runtime_type": "node_health",
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {"scope": "subject", "callable": true, "contexts": ["node_detail"], "visibility": "advanced"},
+      "sample_policy": {"history_enabled": false, "latest_enabled": true, "latest_interval_seconds": 60, "cache_only": false}
+    },
+    "priority": 252,
+    "scope_type": "node",
+    "value_type": "number",
+    "description": "节点详情使用的当前进程数。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "node",
+    "visibility": "advanced",
+    "editable": true,
+    "enabled": true
+  },
+  {
+    "key": "node_ext.zombie_processes",
+    "name": "僵尸进程",
+    "config": {
+      "field": "zombies",
+      "query": "node_ext_node_processes_zombie{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"}",
+      "column_type": "stat",
+      "display_enabled": false,
+      "source_kind": "variable",
+      "subject_type": "node",
+      "runtime_type": "node_health",
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {"scope": "subject", "callable": true, "contexts": ["node_detail"], "visibility": "advanced"},
+      "sample_policy": {"history_enabled": false, "latest_enabled": true, "latest_interval_seconds": 60, "cache_only": false}
+    },
+    "priority": 253,
+    "scope_type": "node",
+    "value_type": "number",
+    "description": "节点详情使用的当前僵尸进程数。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "node",
+    "visibility": "advanced",
+    "editable": true,
+    "enabled": true
+  },
+  {
+    "key": "node_ext.gpu_memory_usage_percent",
+    "name": "显存使用率",
+    "unit": "%",
+    "config": {
+      "field": "gpu_memory_usage",
+      "query": "sum by (instance) (node_ext_gpu_memory_used_bytes{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"}) / sum by (instance) (node_ext_gpu_memory_total_bytes{site=\"$cluster\",job=\"node-metrics-fast-$cluster\"}) * 100",
+      "column_type": "stat",
+      "display_enabled": false,
+      "source_kind": "variable",
+      "subject_type": "node",
+      "runtime_type": "node_health",
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {"scope": "subject", "callable": true, "contexts": ["node_detail"], "visibility": "advanced"},
+      "sample_policy": {"history_enabled": false, "latest_enabled": true, "latest_interval_seconds": 60, "cache_only": false}
+    },
+    "priority": 254,
+    "scope_type": "node",
+    "value_type": "number",
+    "description": "节点详情使用的当前显存使用率。",
+    "source_type": "variable",
+    "refresh_seconds": 60,
+    "retention_seconds": 604800,
+    "managed_by": "config",
+    "category": "node",
+    "visibility": "advanced",
+    "editable": true,
+    "enabled": true
+  },
+  {
+    "key": "node_ext.collector_failures",
+    "name": "采集器失败数",
+    "config": {
+      "field": "collector_failures",
+      "query": "count by (instance) (node_ext_exporter_collector_up{site=\"$cluster\",job!~\"node-metrics-jobs-.*\"} == 0) or on(instance) (max by (instance) (node_ext_exporter_collector_up{site=\"$cluster\",job!~\"node-metrics-jobs-.*\"}) * 0)",
+      "column_type": "stat",
+      "display_enabled": false,
+      "source_kind": "variable",
+      "subject_type": "node",
+      "runtime_type": "node_health",
+      "parameter_kind": "object_field",
+      "parameter_role": "field",
+      "availability": {"scope": "subject", "callable": true, "contexts": ["node_detail"], "visibility": "advanced"},
+      "sample_policy": {"history_enabled": false, "latest_enabled": true, "latest_interval_seconds": 60, "cache_only": false}
+    },
+    "priority": 255,
+    "scope_type": "node",
+    "value_type": "number",
+    "description": "节点详情使用的采集器失败当前计数；无失败序列时页面显示暂无数据而不伪造零值。",
     "source_type": "variable",
     "refresh_seconds": 60,
     "retention_seconds": 604800,

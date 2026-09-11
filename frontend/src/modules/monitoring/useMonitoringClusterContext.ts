@@ -39,6 +39,11 @@ export function useMonitoringClusterContext(options: UseMonitoringClusterContext
       dataSources.value = dataSourceRes.items
       if (!selectedClusterID.value && clusters.value.length) {
         const storedClusterID = storedNumber(monitoringClusterStorageKey)
+        if (storedClusterID === 0) {
+          selectedClusterID.value = 0
+          applyDataSourceAutoRefresh()
+          return
+        }
         const storedCluster = clusters.value.find((item) => item.id === storedClusterID)
         selectedClusterID.value = storedCluster?.id || clusters.value[0].id
         persistSelectedCluster()
@@ -52,7 +57,7 @@ export function useMonitoringClusterContext(options: UseMonitoringClusterContext
   }
 
   function persistSelectedCluster() {
-    if (selectedClusterID.value) storeNumber(monitoringClusterStorageKey, selectedClusterID.value)
+    storeNumber(monitoringClusterStorageKey, selectedClusterID.value ?? 0)
   }
 
   function applyDataSourceAutoRefresh() {

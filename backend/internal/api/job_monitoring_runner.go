@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"ops-platform/backend/internal/database"
@@ -56,8 +57,19 @@ func (backend jobMonitoringBackend) ArchiveCluster(ctx context.Context, cluster 
 	response := JobMonitoringResponse{Records: []JobMonitoringRecord{}, TopResults: map[string][]JobMonitoringRecord{}, SummaryValues: models.JSONB{}}
 	startedAt := time.Now()
 	req := jobMonitoringRequest{SortBy: configuredJobMonitoringDefaultSort(jobConfig), SortOrder: "desc", Page: 1, PageSize: maxJobs}
-	if err := fillJobMonitoringResponse(ctx, backend.repository, backend.prometheus, dataSource, cluster, jobConfig, req, &response); err != nil {
+	queryClient := backend.prometheus
+	if _, isDefaultClient := backend.prometheus.(jobMonitoringPrometheusClient); isDefaultClient {
+		evaluationTime := time.Now()
+		if taskTime, ok := jobmonitoring.EvaluationTime(ctx); ok {
+			evaluationTime = taskTime
+		}
+		queryClient = newFixedTimeJobMonitoringPrometheusClient(evaluationTime)
+	}
+	if err := fillJobMonitoringResponse(ctx, backend.repository, queryClient, dataSource, cluster, jobConfig, req, &response); err != nil {
 		return result, err
+	}
+	if response.Total > maxJobs {
+		return result, fmt.Errorf("cluster %s has %d active jobs, exceeding complete archive limit %d", cluster.Code, response.Total, maxJobs)
 	}
 	result.QueryDurationMS = time.Since(startedAt).Milliseconds()
 	startedAt = time.Now()
@@ -151,7 +163,7 @@ func (backend jobMonitoringBackend) ArchiveAccountingCluster(ctx context.Context
 }
 
 func (backend jobMonitoringBackend) CleanupArchive(config models.JSONB) (int64, error) {
-	return backend.repository.Cleanup(jobmonitoring.ParseCleanupPolicy(config), time.Now())
+	return backend.repository.RollupAndCleanup(jobmonitoring.ParseCleanupPolicy(config), time.Now())
 }
 
 func jobMonitoringSourceAllowed(key string, allowed map[string]struct{}) bool {

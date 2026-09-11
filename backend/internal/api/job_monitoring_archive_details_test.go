@@ -2,6 +2,7 @@ package api
 
 import (
 	"testing"
+	"time"
 
 	"ops-platform/backend/internal/models"
 )
@@ -22,6 +23,33 @@ func TestJobCurrentArchiveValuesKeepsNamespacedDetails(t *testing.T) {
 	}
 	if values["job.time_limit_seconds"] != 3600.0 || values["job.reason"] != "(Priority)" {
 		t.Fatalf("stable definition fields were not retained: %#v", values)
+	}
+}
+
+func TestNormalizeJobCurrentTimesDropsPredictedPendingStart(t *testing.T) {
+	observedAt := time.Unix(1788860000, 0).UTC()
+	predicted := observedAt.Add(12 * time.Hour)
+	current := normalizeJobCurrentTimes(models.JobCurrent{
+		State: "PENDING", StartTime: &predicted, LastObservedAt: observedAt,
+		Values: models.JSONB{"job.start_time": float64(predicted.Unix())},
+	})
+	if current.StartTime != nil {
+		t.Fatalf("pending predicted start was retained: %v", current.StartTime)
+	}
+	if _, exists := current.Values["job.start_time"]; exists {
+		t.Fatalf("pending predicted start remained in values: %#v", current.Values)
+	}
+}
+
+func TestNormalizeJobCurrentTimesKeepsObservedRunningStart(t *testing.T) {
+	observedAt := time.Unix(1788860000, 0).UTC()
+	startedAt := observedAt.Add(-time.Hour)
+	current := normalizeJobCurrentTimes(models.JobCurrent{
+		State: "RUNNING", StartTime: &startedAt, LastObservedAt: observedAt,
+		Values: models.JSONB{"job.start_time": float64(startedAt.Unix())},
+	})
+	if current.StartTime == nil || !current.StartTime.Equal(startedAt) {
+		t.Fatalf("valid running start was removed: %v", current.StartTime)
 	}
 }
 

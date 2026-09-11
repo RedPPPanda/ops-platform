@@ -221,6 +221,19 @@ func TestMonitorDefinitionComparisonJobIDUsesNormalizedStableID(t *testing.T) {
 	}
 }
 
+func TestMonitorDefinitionArrayTaskDisplayID(t *testing.T) {
+	if got := monitorDefinitionArrayTaskDisplayID(map[string]string{
+		"job.id": "231343", "job.array_job_id": "231343", "job.array_task_id": "37",
+	}); got != "231343_37" {
+		t.Fatalf("display ID = %q, want 231343_37", got)
+	}
+	if got := monitorDefinitionArrayTaskDisplayID(map[string]string{
+		"job.id": "231343_37", "job.array_job_id": "231343", "job.array_task_id": "37",
+	}); got != "" {
+		t.Fatalf("already normalized job unexpectedly produced %q", got)
+	}
+}
+
 func TestMonitorDefinitionRuntimeIdentityUsesConfiguredUniqueFields(t *testing.T) {
 	mappings := []models.MonitorFieldMapping{
 		{FieldKey: "cluster.code", UniqueKeyPart: true},

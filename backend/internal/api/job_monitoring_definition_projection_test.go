@@ -42,6 +42,35 @@ func TestFillJobMonitoringTypedDefinitionRuntimeFields(t *testing.T) {
 	}
 }
 
+func TestMergeJobMonitoringGroupProjectionDoesNotOverrideLiveValue(t *testing.T) {
+	group := &jobAggregation{
+		item:           JobMonitoringItem{JobID: "42", CPU: 2},
+		variableValues: models.JSONB{"job.cpu_usage_cores": 2.0},
+		variableSets:   map[string]map[string]struct{}{},
+		nodes:          map[string]struct{}{},
+	}
+	mergeJobMonitoringGroupCandidateProjections(group, "cluster-a", []string{"42"}, map[string]models.JSONB{
+		monitorDefinitionIdentityKey("cluster-a", "42"): {"job.cpu_usage_cores": 999.0, "job.memory_bytes": 1024.0},
+	})
+	if group.variableValues["job.cpu_usage_cores"] != 2.0 || group.item.CPU != 2 {
+		t.Fatalf("materialized projection overrode live CPU: values=%#v item=%#v", group.variableValues, group.item)
+	}
+	if group.variableValues["job.memory_bytes"] != 1024.0 || group.item.Memory != 1024 {
+		t.Fatalf("materialized projection did not fill missing memory: values=%#v item=%#v", group.variableValues, group.item)
+	}
+}
+
+func TestMergeJobMonitoringDefinitionFieldsDoesNotOverrideExistingValue(t *testing.T) {
+	item := JobMonitoringItem{CPU: 2, Values: models.JSONB{"job.cpu_usage_cores": 2.0}}
+	mergeJobMonitoringDefinitionFields(&item, models.JSONB{"job.cpu_usage_cores": 999.0, "job.memory_bytes": 1024.0})
+	if item.Values["job.cpu_usage_cores"] != 2.0 || item.CPU != 2 {
+		t.Fatalf("definition projection overrode current CPU: %#v", item)
+	}
+	if item.Values["job.memory_bytes"] != 1024.0 || item.Memory != 1024 {
+		t.Fatalf("definition projection did not fill missing memory: %#v", item)
+	}
+}
+
 func TestMergeJobMonitoringDefinitionFieldsFillsMissingNodes(t *testing.T) {
 	item := JobMonitoringItem{Values: models.JSONB{}}
 	mergeJobMonitoringDefinitionFields(&item, models.JSONB{"job.nodes": []string{"node02", "node01"}})

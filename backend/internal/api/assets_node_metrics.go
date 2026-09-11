@@ -64,7 +64,7 @@ func GetNodeMetrics(c *gin.Context) {
 		return
 	}
 
-	dataSource, config, ok, err := nodeMonitoringDataSource(node)
+	_, config, ok, err := nodeMonitoringDataSource(node)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load node monitoring data source failed"})
 		return
@@ -79,24 +79,43 @@ func GetNodeMetrics(c *gin.Context) {
 		panels = metricPanels(config)
 	}
 	if len(panels) == 0 {
-		c.JSON(http.StatusOK, NodeMetricsResponse{NodeID: node.ID, Source: "prometheus", CacheKey: cacheKey, Panels: []NodeMetricPanel{}})
+		c.JSON(http.StatusOK, NodeMetricsResponse{NodeID: node.ID, Source: "database", CacheKey: cacheKey, Panels: []NodeMetricPanel{}})
 		return
 	}
 
 	now := time.Now()
-	instance := firstNodeInstance(node)
 	response := NodeMetricsResponse{
-		NodeID:     node.ID,
-		Source:     "prometheus",
-		ObservedAt: &now,
-		CacheKey:   cacheKey,
-		Panels:     make([]NodeMetricPanel, 0, len(panels)),
+		NodeID:   node.ID,
+		Source:   "database",
+		CacheKey: cacheKey,
+		Panels:   make([]NodeMetricPanel, 0, len(panels)),
 	}
 	ttl := monitoringConfigCacheTTL(config, 60)
-
+	latestValues, latestErr := loadNodeTableLatestValues(node.ClusterID, []models.Node{node}, panels, now)
 	for _, panel := range panels {
-		renderedQuery := renderMetricQuery(panel.Query, node.Cluster.Code, node.Hostname, instance)
-		item := queryMetricPanel(c.Request.Context(), dataSource, panel, renderedQuery)
+		item := NodeMetricPanel{
+			Key:     panel.Key,
+			Title:   panel.Title,
+			Type:    defaultString(panel.Type, "stat"),
+			Unit:    panel.Unit,
+			Status:  "no_data",
+			Message: "数据库中暂无新鲜采样",
+		}
+		if latestErr != nil {
+			item.Status = "error"
+			item.Message = "读取数据库采样失败"
+		} else if panel.VariableKey == "" {
+			item.Status = "error"
+			item.Message = "监控面板未绑定平台变量"
+		} else if value, exists := latestValues[panel.VariableKey][node.ID]; exists {
+			item.Value = value.Value
+			item.Status = defaultString(value.Status, "normal")
+			item.Message = value.Message
+			item.ObservedAt = value.ObservedAt
+			if response.ObservedAt == nil || (value.ObservedAt != nil && value.ObservedAt.After(*response.ObservedAt)) {
+				response.ObservedAt = value.ObservedAt
+			}
+		}
 		response.Panels = append(response.Panels, item)
 	}
 

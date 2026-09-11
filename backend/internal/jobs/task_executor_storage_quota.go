@@ -44,6 +44,7 @@ func archiveStorageQuotas(ctx context.Context, config models.JSONB) (taskRunResu
 
 	var clusters int
 	var rows int
+	emptyClusters := make([]string, 0)
 	for _, dataSource := range dataSources {
 		for _, cluster := range dataSource.Clusters {
 			if len(clusterCodes) > 0 {
@@ -56,6 +57,7 @@ func archiveStorageQuotas(ctx context.Context, config models.JSONB) (taskRunResu
 				return taskRunResult{}, fmt.Errorf("%s: %w", cluster.Code, err)
 			}
 			if len(items) == 0 {
+				emptyClusters = append(emptyClusters, cluster.Code)
 				clusters++
 				continue
 			}
@@ -75,7 +77,11 @@ func archiveStorageQuotas(ctx context.Context, config models.JSONB) (taskRunResu
 			database.DB.Where("last_collected_at < ?", now.Add(-retention)).Limit(batchSize).Delete(&models.StorageQuotaSample{})
 		}
 	}
-	return taskRunResult{Message: fmt.Sprintf("archived storage quotas clusters=%d rows=%d cache_ttl=%s", clusters, rows, cacheTTL)}, nil
+	message := fmt.Sprintf("archived storage quotas clusters=%d rows=%d cache_ttl=%s", clusters, rows, cacheTTL)
+	if len(emptyClusters) > 0 {
+		return taskRunResult{Message: message}, fmt.Errorf("storage quota source returned no rows for clusters: %s", strings.Join(emptyClusters, ","))
+	}
+	return taskRunResult{Message: message}, nil
 }
 
 func collectStorageQuotaSamples(ctx context.Context, dataSource models.DataSource, cluster models.Cluster, config models.JSONB, collectedAt time.Time) ([]models.StorageQuotaSample, error) {

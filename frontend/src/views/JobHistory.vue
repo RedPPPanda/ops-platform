@@ -64,6 +64,7 @@
       :samples="samples"
       :selected-job="selectedJob"
       :trend-samples="trendSamples"
+      :uses-hourly-rollup="usesHourlyRollup"
     />
   </div>
 </template>
@@ -137,6 +138,7 @@ const {
   samples,
   selectedJob,
   trendSamples,
+  usesHourlyRollup,
 } = useJobArchiveAnalysis()
 
 const route = useRoute()

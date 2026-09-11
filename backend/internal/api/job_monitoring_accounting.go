@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -23,6 +24,18 @@ type jobAccountingRecord struct {
 }
 
 func archiveAccountingJobHistories(repository *jobmonitoring.Repository, prometheus jobmonitoring.PrometheusClient, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, accountingConfig models.JSONB) (int, error) {
+	count, err := archiveAccountingJobHistoriesWindow(repository, prometheus, ctx, dataSource, cluster, accountingConfig, nil)
+	if err != nil {
+		return count, err
+	}
+	if !configBool(accountingConfig, "reconciliation_enabled", false) {
+		return count, nil
+	}
+	reconciled, err := reconcileHistoricalAccountingJobHistories(repository, prometheus, ctx, dataSource, cluster, accountingConfig)
+	return count + reconciled, err
+}
+
+func archiveAccountingJobHistoriesWindow(repository *jobmonitoring.Repository, prometheus jobmonitoring.PrometheusClient, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, accountingConfig models.JSONB, evaluationAt *time.Time) (int, error) {
 	if !configBool(accountingConfig, "enabled", true) {
 		return 0, nil
 	}
@@ -31,7 +44,19 @@ func archiveAccountingJobHistories(repository *jobmonitoring.Repository, prometh
 		selectorLabels = []string{"site", "cluster"}
 	}
 	infoMetric := configString(accountingConfig, "info_metric", "cluster_ext_slurm_acct_job_info")
-	infoResult, selectorLabel, err := queryAccountingInfo(prometheus, ctx, dataSource, cluster.Code, infoMetric, selectorLabels)
+	endMetric := configString(accountingConfig, "end_metric", "cluster_ext_slurm_acct_job_end_timestamp_seconds")
+	lookbackSeconds := configInt(accountingConfig, "lookback_seconds", 0)
+	if lookbackSeconds < 0 {
+		lookbackSeconds = 0
+	}
+	if lookbackSeconds > 31*24*60*60 {
+		lookbackSeconds = 31 * 24 * 60 * 60
+	}
+	queryDataSource := dataSource
+	if evaluationAt != nil && queryDataSource.TimeoutSeconds < 30 {
+		queryDataSource.TimeoutSeconds = 30
+	}
+	infoResult, selectorLabel, err := queryAccountingInfo(prometheus, ctx, queryDataSource, cluster.Code, infoMetric, endMetric, selectorLabels, lookbackSeconds, evaluationAt)
 	if err != nil {
 		return 0, err
 	}
@@ -45,7 +70,7 @@ func archiveAccountingJobHistories(repository *jobmonitoring.Repository, prometh
 	metricNames := map[string]string{
 		"submit":        configString(accountingConfig, "submit_metric", "cluster_ext_slurm_acct_job_submit_timestamp_seconds"),
 		"start":         configString(accountingConfig, "start_metric", "cluster_ext_slurm_acct_job_start_timestamp_seconds"),
-		"end":           configString(accountingConfig, "end_metric", "cluster_ext_slurm_acct_job_end_timestamp_seconds"),
+		"end":           endMetric,
 		"elapsed":       configString(accountingConfig, "elapsed_metric", "cluster_ext_slurm_acct_job_elapsed_seconds"),
 		"allocated_cpu": configString(accountingConfig, "alloc_cpus_metric", "cluster_ext_slurm_acct_job_alloc_cpus"),
 	}
@@ -53,11 +78,21 @@ func archiveAccountingJobHistories(repository *jobmonitoring.Repository, prometh
 		if strings.TrimSpace(metric) == "" {
 			continue
 		}
-		result, err := prometheus.Query(ctx, dataSource, accountingQuery(metric, selectorLabel, cluster.Code))
+		result, err := prometheus.Query(ctx, queryDataSource, accountingLookbackQuery(metric, endMetric, selectorLabel, cluster.Code, lookbackSeconds, evaluationAt))
 		if err != nil {
 			return 0, err
 		}
 		applyAccountingNumericMetric(records, key, result.Data.Result)
+	}
+	jobIDs := make([]string, 0, len(records))
+	for jobID := range records {
+		if strings.TrimSpace(jobID) != "" {
+			jobIDs = append(jobIDs, jobID)
+		}
+	}
+	accountingStates, err := repository.FindAccountingStates(cluster.ID, jobIDs)
+	if err != nil {
+		return 0, err
 	}
 	count := 0
 	for _, record := range records {
@@ -71,10 +106,8 @@ func archiveAccountingJobHistories(repository *jobmonitoring.Repository, prometh
 		if !terminalJobState(state) || state == "ENDED" {
 			continue
 		}
-		history, current, hasCurrent, err := accountingHistory(repository, cluster.ID, record, state)
-		if err != nil {
-			return count, err
-		}
+		accountingState := accountingStates[record.JobID]
+		history, current, hasCurrent := accountingHistoryFromState(accountingState, cluster.ID, record, state)
 		preparedHistory, err := prepareJobHistory(history)
 		if err != nil {
 			return count, err
@@ -90,6 +123,9 @@ func archiveAccountingJobHistories(repository *jobmonitoring.Repository, prometh
 				event = &nextEvent
 			}
 		}
+		if !hasCurrent && accountingState.History != nil && jobmonitoring.AccountingHistoriesEqual(*accountingState.History, preparedHistory) {
+			continue
+		}
 		if err := repository.SaveAccounting(preparedHistory, currentID, currentUpdates, event); err != nil {
 			return count, err
 		}
@@ -98,14 +134,148 @@ func archiveAccountingJobHistories(repository *jobmonitoring.Repository, prometh
 	return count, nil
 }
 
-func queryAccountingInfo(prometheus jobmonitoring.PrometheusClient, ctx context.Context, dataSource models.DataSource, clusterCode string, metric string, selectorLabels []string) (PrometheusQueryResponse, string, error) {
+func reconcileHistoricalAccountingJobHistories(repository *jobmonitoring.Repository, prometheus jobmonitoring.PrometheusClient, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, accountingConfig models.JSONB) (int, error) {
+	now := time.Now().UTC().Truncate(time.Minute)
+	infoMetric := configString(accountingConfig, "info_metric", "cluster_ext_slurm_acct_job_info")
+	selectorLabels := configStringList(accountingConfig, "selector_labels")
+	if len(selectorLabels) == 0 {
+		selectorLabels = []string{"site", "cluster"}
+	}
+	sourceAvailable, err := accountingSourceHasSeries(prometheus, ctx, dataSource, cluster.Code, infoMetric, selectorLabels)
+	if err != nil {
+		return 0, err
+	}
+	if !sourceAvailable {
+		// Do not consume reconciliation windows while the accounting exporter is
+		// absent for this cluster. Once the source appears, the same cursor is
+		// retried and the configured lookback can still be recovered.
+		return 0, nil
+	}
+	lookbackSeconds := configInt(accountingConfig, "reconciliation_lookback_seconds", 14*24*60*60)
+	windowSeconds := configInt(accountingConfig, "reconciliation_window_seconds", 60*60)
+	minimumWindowSeconds := configInt(accountingConfig, "reconciliation_min_window_seconds", 15*60)
+	windowsPerRun := configInt(accountingConfig, "reconciliation_windows_per_run", 1)
+	if lookbackSeconds < windowSeconds {
+		lookbackSeconds = windowSeconds
+	}
+	if lookbackSeconds > 31*24*60*60 {
+		lookbackSeconds = 31 * 24 * 60 * 60
+	}
+	if windowSeconds < 15*60 {
+		windowSeconds = 15 * 60
+	}
+	if windowSeconds > 6*60*60 {
+		windowSeconds = 6 * 60 * 60
+	}
+	if minimumWindowSeconds < 5*60 {
+		minimumWindowSeconds = 5 * 60
+	}
+	if minimumWindowSeconds > windowSeconds {
+		minimumWindowSeconds = windowSeconds
+	}
+	if windowsPerRun < 1 {
+		windowsPerRun = 1
+	}
+	if windowsPerRun > 4 {
+		windowsPerRun = 4
+	}
+	recentLookback := configInt(accountingConfig, "lookback_seconds", 2*60*60)
+	upperBound := now.Add(-time.Duration(recentLookback) * time.Second)
+	initial := now.Add(-time.Duration(lookbackSeconds) * time.Second)
+	cursor, err := repository.LoadAccountingReconciliationCursor(dataSource.ID, cluster.ID, initial)
+	if err != nil {
+		return 0, err
+	}
+	total := 0
+	for index := 0; index < windowsPerRun; index++ {
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
+		start := cursor.CursorAt
+		if start.IsZero() || !start.Before(upperBound) {
+			start = initial
+		}
+		attemptWindowSeconds := windowSeconds
+		end := start.Add(time.Duration(attemptWindowSeconds) * time.Second)
+		if end.After(upperBound) {
+			end = upperBound
+		}
+		if !end.After(start) {
+			break
+		}
+		var count int
+		for {
+			windowConfig := cloneJSONB(accountingConfig)
+			windowConfig["lookback_seconds"] = int(end.Sub(start) / time.Second)
+			windowConfig["reconciliation_enabled"] = false
+			count, err = archiveAccountingJobHistoriesWindow(repository, prometheus, ctx, dataSource, cluster, windowConfig, &end)
+			if err == nil {
+				break
+			}
+			currentWindowSeconds := int(end.Sub(start) / time.Second)
+			if !retryableAccountingWindowError(err) || currentWindowSeconds <= minimumWindowSeconds {
+				return total, err
+			}
+			attemptWindowSeconds = currentWindowSeconds / 2
+			if attemptWindowSeconds < minimumWindowSeconds {
+				attemptWindowSeconds = minimumWindowSeconds
+			}
+			end = start.Add(time.Duration(attemptWindowSeconds) * time.Second)
+		}
+		total += count
+		if err := repository.AdvanceAccountingReconciliationCursor(cursor.ID, end, time.Now()); err != nil {
+			return total, err
+		}
+		cursor.CursorAt = end
+	}
+	return total, nil
+}
+
+func accountingSourceHasSeries(prometheus jobmonitoring.PrometheusClient, ctx context.Context, dataSource models.DataSource, clusterCode string, metric string, selectorLabels []string) (bool, error) {
+	for _, label := range selectorLabels {
+		label = strings.TrimSpace(label)
+		if label == "" {
+			continue
+		}
+		query := fmt.Sprintf("count(%s)", accountingQuery(metric, label, clusterCode))
+		result, err := prometheus.Query(ctx, dataSource, query)
+		if err != nil {
+			return false, err
+		}
+		if len(result.Data.Result) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func retryableAccountingWindowError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "deadline exceeded") || strings.Contains(message, "timeout") || strings.Contains(message, "timed out")
+}
+
+func cloneJSONB(source models.JSONB) models.JSONB {
+	result := make(models.JSONB, len(source))
+	for key, value := range source {
+		result[key] = value
+	}
+	return result
+}
+
+func queryAccountingInfo(prometheus jobmonitoring.PrometheusClient, ctx context.Context, dataSource models.DataSource, clusterCode string, metric string, endMetric string, selectorLabels []string, lookbackSeconds int, evaluationAt *time.Time) (PrometheusQueryResponse, string, error) {
 	var last PrometheusQueryResponse
 	for _, label := range selectorLabels {
 		label = strings.TrimSpace(label)
 		if label == "" {
 			continue
 		}
-		result, err := prometheus.Query(ctx, dataSource, accountingQuery(metric, label, clusterCode))
+		result, err := prometheus.Query(ctx, dataSource, accountingLookbackQuery(metric, endMetric, label, clusterCode, lookbackSeconds, evaluationAt))
 		if err != nil {
 			return result, label, err
 		}
@@ -115,10 +285,27 @@ func queryAccountingInfo(prometheus jobmonitoring.PrometheusClient, ctx context.
 		last = result
 	}
 	if len(selectorLabels) == 0 {
-		result, err := prometheus.Query(ctx, dataSource, strings.TrimSpace(metric))
+		result, err := prometheus.Query(ctx, dataSource, accountingLookbackQuery(metric, endMetric, "", "", lookbackSeconds, evaluationAt))
 		return result, "", err
 	}
 	return last, strings.TrimSpace(selectorLabels[0]), nil
+}
+
+func accountingLookbackQuery(metric string, endMetric string, selectorLabel string, clusterCode string, lookbackSeconds int, evaluationAt *time.Time) string {
+	query := accountingQuery(metric, selectorLabel, clusterCode)
+	if lookbackSeconds <= 0 || strings.TrimSpace(query) == "" {
+		return query
+	}
+	endQuery := accountingQuery(endMetric, selectorLabel, clusterCode)
+	if strings.TrimSpace(endQuery) == "" {
+		return fmt.Sprintf("last_over_time(%s[%ds])", query, lookbackSeconds)
+	}
+	if evaluationAt != nil && !evaluationAt.IsZero() {
+		evaluationUnix := evaluationAt.Unix()
+		windowStartUnix := evaluationUnix - int64(lookbackSeconds)
+		return fmt.Sprintf("last_over_time(%s[%ds] @ %d) and on(job_id) (last_over_time(%s[%ds] @ %d) >= %d)", query, lookbackSeconds, evaluationUnix, endQuery, lookbackSeconds, evaluationUnix, windowStartUnix)
+	}
+	return fmt.Sprintf("last_over_time(%s[%ds]) and on(job_id) (last_over_time(%s[%ds]) >= time()-%d)", query, lookbackSeconds, endQuery, lookbackSeconds, lookbackSeconds)
 }
 
 func accountingQuery(metric string, selectorLabel string, clusterCode string) string {
@@ -188,6 +375,11 @@ func accountingHistory(repository *jobmonitoring.Repository, clusterID uint, rec
 	if err != nil {
 		return models.JobHistory{}, models.JobCurrent{}, false, err
 	}
+	history, current, hasCurrent := accountingHistoryFromState(accountingState, clusterID, record, state)
+	return history, current, hasCurrent, nil
+}
+
+func accountingHistoryFromState(accountingState jobmonitoring.AccountingState, clusterID uint, record *jobAccountingRecord, state string) (models.JobHistory, models.JobCurrent, bool) {
 	var current models.JobCurrent
 	hasCurrent := accountingState.Current != nil
 	history := models.JobHistory{ClusterID: clusterID, JobID: record.JobID}
@@ -238,7 +430,7 @@ func accountingHistory(repository *jobmonitoring.Repository, clusterID uint, rec
 	if history.Health == "" {
 		history.Health = "normal"
 	}
-	return history, current, hasCurrent, nil
+	return history, current, hasCurrent
 }
 
 func accountingCurrentUpdates(current models.JobCurrent, history models.JobHistory) map[string]any {

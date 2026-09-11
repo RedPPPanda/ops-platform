@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"errors"
 	"regexp"
 	"strconv"
@@ -60,38 +59,6 @@ func jsonMap(value any) (map[string]any, bool) {
 	default:
 		return nil, false
 	}
-}
-
-func queryMetricPanel(ctx context.Context, dataSource models.DataSource, panel metricPanelConfig, renderedQuery string) NodeMetricPanel {
-	item := NodeMetricPanel{
-		Key:    panel.Key,
-		Title:  panel.Title,
-		Type:   defaultString(panel.Type, "stat"),
-		Unit:   panel.Unit,
-		Status: "normal",
-	}
-	if strings.TrimSpace(renderedQuery) == "" {
-		item.Status = "error"
-		item.Message = "指标查询为空"
-		return item
-	}
-
-	queryResult, err := queryPrometheus(ctx, dataSource, renderedQuery)
-	if err != nil {
-		item.Status = "error"
-		item.Message = safeMetricErrorMessage(err.Error())
-		return item
-	}
-	if len(queryResult.Data.Result) == 0 {
-		item.Status = "no_data"
-		item.Message = "no data"
-		return item
-	}
-
-	value := normalizeMetricValue(panel.Unit, prometheusSampleValue(queryResult.Data.Result[0]))
-	item.Value = &value
-	item.ObservedAt = prometheusSampleTimestamp(queryResult.Data.Result[0])
-	return item
 }
 
 func normalizeMetricValue(unit string, value float64) float64 {

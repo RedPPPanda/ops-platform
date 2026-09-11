@@ -52,6 +52,7 @@ func GetClusterMonitoring(c *gin.Context) {
 }
 
 func BuildClusterMonitoringSummary(ctx context.Context, cluster models.Cluster) (ClusterMonitoringSummary, time.Duration, error) {
+	_ = ctx
 	var nodes []models.Node
 	if err := database.DB.Where("cluster_id = ?", cluster.ID).Order("hostname ASC").Find(&nodes).Error; err != nil {
 		return ClusterMonitoringSummary{}, 0, err
@@ -61,7 +62,6 @@ func BuildClusterMonitoringSummary(ctx context.Context, cluster models.Cluster) 
 	response := ClusterMonitoringSummary{
 		ClusterID:        cluster.ID,
 		Source:           "database",
-		ObservedAt:       &now,
 		StatusCounts:     []ClusterStatusCount{},
 		OfflineNodes:     []ClusterMonitoringNode{},
 		StaleNodes:       []ClusterMonitoringNode{},
@@ -81,19 +81,12 @@ func BuildClusterMonitoringSummary(ctx context.Context, cluster models.Cluster) 
 		observedAfter = 30 * time.Minute
 	}
 
-	liveNodes := map[string]observedNodeStatus{}
-	if ok {
-		response.Source = "prometheus"
-		liveNodes = liveClusterNodeStatuses(ctx, cluster, config)
-	}
-
 	statusCounts := map[string]int64{"online": 0, "stale": 0, "offline": 0, "unknown": 0, "maintenance": 0}
 	for _, node := range nodes {
 		effectiveStatus := defaultString(node.Status, "unknown")
 		effectiveObservedAt := node.LastObservedAt
-		if live, ok := liveNodes[node.Hostname]; ok {
-			effectiveStatus = live.Status
-			effectiveObservedAt = live.ObservedAt
+		if effectiveObservedAt != nil && (response.ObservedAt == nil || effectiveObservedAt.After(*response.ObservedAt)) {
+			response.ObservedAt = effectiveObservedAt
 		}
 		statusCounts[effectiveStatus]++
 		item := monitoringNode(node, effectiveStatus, effectiveObservedAt, now, observedAfter)
@@ -116,9 +109,7 @@ func BuildClusterMonitoringSummary(ctx context.Context, cluster models.Cluster) 
 	response.OldObservedNodes = limitMonitoringNodes(response.OldObservedNodes, 10)
 	response.StatusCounts = monitoringStatusCountsFromMap(statusCounts)
 
-	if ok {
-		response.MetricAlerts = clusterMetricAlerts(ctx, cluster, config)
-	}
+	response.MetricAlerts = clusterMetricAlertsFromDatabase(cluster.ID)
 	return response, ttl, nil
 }
 

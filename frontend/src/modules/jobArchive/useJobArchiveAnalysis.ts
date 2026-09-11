@@ -13,7 +13,6 @@ import {
   type JobNodeArchiveSample,
 } from '../../api/jobArchive'
 import {
-  average,
   defaultAnalysisTimeRange,
   displayValue,
   formatBytesValue,
@@ -82,6 +81,8 @@ export function useJobArchiveAnalysis() {
       .map((item) => normalizeTrendSample(item)),
   )
 
+  const usesHourlyRollup = computed(() => samples.value.some((item) => item.values?.['rollup.resolution'] === '1h'))
+
   const executionRows = computed(() => {
     const values = selectedJob.value?.values || {}
     return [
@@ -95,18 +96,18 @@ export function useJobArchiveAnalysis() {
   })
 
   const sampleStats = computed(() => {
-    const cpuAvg = average(samples.value.map((item) => item.cpu))
-    const cpuMax = maximum(samples.value.map((item) => item.cpu))
+    const cpuAvg = weightedSampleAverage(samples.value, (item) => item.cpu)
+    const cpuMax = maximum(samples.value.map((item) => sampleMaximum(item, 'cpu', item.cpu)))
     const allocatedCPU = maximum(samples.value.map((item) => positiveNumber(item.allocated_cpu)))
-    const memoryAvg = average(samples.value.map((item) => item.memory))
-    const memoryMax = maximum(samples.value.map((item) => item.memory))
+    const memoryAvg = weightedSampleAverage(samples.value, (item) => item.memory)
+    const memoryMax = maximum(samples.value.map((item) => sampleMaximum(item, 'memory', item.memory)))
     const allocatedMemory = maximum(samples.value.map((item) => positiveNumber(item.allocated_memory)))
-    const readMax = maximum(samples.value.map((item) => item.read_bps))
-    const writeMax = maximum(samples.value.map((item) => item.write_bps))
-    const gpuMemoryMax = maximum(samples.value.map((item) => item.gpu_memory))
-    const gpuProcessesMax = maximum(samples.value.map((item) => item.gpu_processes))
-    const gpuUsageAvg = average(samples.value.map((item) => item.gpu_usage_percent))
-    const gpuUsageMax = maximum(samples.value.map((item) => item.gpu_usage_percent))
+    const readMax = maximum(samples.value.map((item) => sampleMaximum(item, 'read_bps', item.read_bps)))
+    const writeMax = maximum(samples.value.map((item) => sampleMaximum(item, 'write_bps', item.write_bps)))
+    const gpuMemoryMax = maximum(samples.value.map((item) => sampleMaximum(item, 'gpu_memory', item.gpu_memory)))
+    const gpuProcessesMax = maximum(samples.value.map((item) => sampleMaximum(item, 'gpu_processes', item.gpu_processes)))
+    const gpuUsageAvg = weightedSampleAverage(samples.value, (item) => item.gpu_usage_percent)
+    const gpuUsageMax = maximum(samples.value.map((item) => sampleMaximum(item, 'gpu_usage_percent', item.gpu_usage_percent)))
     return {
       cpuAvg,
       cpuMax,
@@ -334,7 +335,33 @@ export function useJobArchiveAnalysis() {
     samples,
     selectedJob,
     trendSamples,
+    usesHourlyRollup,
   }
+}
+
+function sampleWeight(item: JobArchiveSample) {
+  const value = Number(item.values?.['rollup.sample_count'])
+  return Number.isFinite(value) && value > 0 ? value : 1
+}
+
+function weightedSampleAverage(items: JobArchiveSample[], valueOf: (item: JobArchiveSample) => unknown) {
+  let total = 0
+  let weightTotal = 0
+  for (const item of items) {
+    const value = Number(valueOf(item))
+    if (!Number.isFinite(value)) continue
+    const weight = sampleWeight(item)
+    total += value * weight
+    weightTotal += weight
+  }
+  return weightTotal > 0 ? total / weightTotal : undefined
+}
+
+function sampleMaximum(item: JobArchiveSample, key: string, fallback: unknown) {
+  const rollupValue = Number(item.values?.[`rollup.${key}_max`])
+  if (Number.isFinite(rollupValue)) return rollupValue
+  const value = Number(fallback)
+  return Number.isFinite(value) ? value : undefined
 }
 
 function firstValue(values: Record<string, unknown>, keys: string[]) {

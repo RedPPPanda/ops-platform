@@ -149,6 +149,13 @@ func CompareMonitorDefinitionCurrentJobs(c *gin.Context) {
 	} else if baseline != "" && baseline != "platform_archive" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "baseline must be platform_archive or legacy_query"})
 		return
+	} else {
+		at, snapshotErr := monitorDefinitionLastCompletedJobArchiveStart()
+		if snapshotErr != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": fmt.Sprintf("load completed job archive snapshot failed: %v", snapshotErr)})
+			return
+		}
+		evaluationTime = &at
 	}
 	result, err := queryPrometheusAt(c.Request.Context(), source, query, evaluationTime)
 	if err != nil {
@@ -231,7 +238,10 @@ func CompareMonitorDefinitionCurrentJobs(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("load time-aligned legacy jobs failed: %v", err)})
 			return
 		}
-	} else if err := database.DB.Where("active = ?", true).Order("updated_at DESC").Limit(20000).Find(&currents).Error; err != nil {
+	} else if err := database.DB.
+		Where("(first_observed_at IS NULL OR first_observed_at <= ?)", *evaluationTime).
+		Where("COALESCE(last_seen_at, last_observed_at, updated_at, created_at) >= ?", *evaluationTime).
+		Order("updated_at DESC").Limit(20000).Find(&currents).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load platform current jobs failed"})
 		return
 	}
@@ -283,7 +293,16 @@ func CompareMonitorDefinitionCurrentJobs(c *gin.Context) {
 				appendJobArrayDiagnosticSample(&samples, gin.H{"status": "unknown_platform_cluster", "job_id": jobID, "cluster_code": clusterCode, "raw": rawSamples[0]})
 				continue
 			}
-			rows = currentByClusterAndJobID[monitorDefinitionClusterJobKey(clusterID, jobID)]
+			if displayID := monitorDefinitionArrayTaskDisplayID(rawSamples[0].Fields); displayID != "" {
+				rows = currentByClusterAndJobID[monitorDefinitionClusterJobKey(clusterID, displayID)]
+			}
+			if len(rows) == 0 {
+				rows = currentByClusterAndJobID[monitorDefinitionClusterJobKey(clusterID, jobID)]
+			}
+		} else if displayID := monitorDefinitionArrayTaskDisplayID(rawSamples[0].Fields); displayID != "" {
+			if displayRows := currentByJobID[displayID]; len(displayRows) > 0 {
+				rows = displayRows
+			}
 		}
 		if len(rows) == 0 {
 			missingInPlatform++
@@ -425,6 +444,24 @@ func CompareMonitorDefinitionCurrentJobs(c *gin.Context) {
 			jobArrayComparisonClusterNote(hasClusterMapping, clusterMapping),
 		},
 	})
+}
+
+func monitorDefinitionLastCompletedJobArchiveStart() (time.Time, error) {
+	var state models.ScheduledTaskState
+	if err := database.DB.Where("key = ?", "job_monitoring_archive").First(&state).Error; err != nil {
+		return time.Time{}, err
+	}
+	return monitorDefinitionCompletedTaskStart(state)
+}
+
+func monitorDefinitionCompletedTaskStart(state models.ScheduledTaskState) (time.Time, error) {
+	if state.LastFinishedAt == nil {
+		return time.Time{}, fmt.Errorf("job monitoring archive has no completed run")
+	}
+	if state.LastDurationMS < 0 {
+		return time.Time{}, fmt.Errorf("job monitoring archive has invalid duration %dms", state.LastDurationMS)
+	}
+	return state.LastFinishedAt.UTC().Add(-time.Duration(state.LastDurationMS) * time.Millisecond), nil
 }
 
 func matchedCurrentIDsContains(values map[uint]struct{}, id uint) bool {
@@ -584,6 +621,16 @@ func monitorDefinitionComparisonJobID(fields map[string]string) string {
 	// direct identities such as pending summaries (1137162_[86]) and also
 	// bypasses the current-table internal-ID alias for running array children.
 	return strings.TrimSpace(fields["job.id"])
+}
+
+func monitorDefinitionArrayTaskDisplayID(fields map[string]string) string {
+	jobID := strings.TrimSpace(fields["job.id"])
+	arrayJobID := strings.TrimSpace(fields["job.array_job_id"])
+	arrayTaskID := strings.TrimSpace(fields["job.array_task_id"])
+	if jobID == "" || jobID != arrayJobID || arrayTaskID == "" {
+		return ""
+	}
+	return arrayJobID + "_" + arrayTaskID
 }
 
 func monitorDefinitionRawSamplesConflict(samples []monitorDefinitionJobSample, fields []string) bool {

@@ -31,7 +31,8 @@
     },
     "runtime_type": "promql",
     "sample_policy": {
-      "history_enabled": true,
+      "latest_enabled": true,
+      "history_enabled": false,
       "history_interval_seconds": 60,
       "cache_only": false
     }

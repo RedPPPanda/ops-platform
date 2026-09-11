@@ -171,6 +171,9 @@ export interface ListResponse<T> {
   items: T[]
   total: number
   limit: number
+  resolutions?: string[]
+  step_seconds?: number
+	truncated?: boolean
 }
 
 export interface MonitoringRangePoint {
@@ -202,6 +205,7 @@ export interface JobArchiveNodeUtilization {
   step: string
   metrics: JobArchiveNodeUtilizationMetric[]
   message?: string
+	truncated?: boolean
 }
 
 export interface JobArchiveGPUDetailValue {
@@ -249,6 +253,7 @@ export interface JobArchiveGPUDetail {
   rows: JobArchiveGPUDetailRow[]
   queries: JobArchiveGPUDetailQuery[]
   message?: string
+	truncated?: boolean
 }
 
 export function getJobArchiveCurrent(params: JobArchiveCurrentQuery) {
