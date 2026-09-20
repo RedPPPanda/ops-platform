@@ -45,6 +45,32 @@ export interface ExtensionConfigView {
   schema: ExtensionConfigSchema
 }
 
+export interface ExtensionRuleConditionPreview {
+  metric_key: string
+  operator: string
+  value: unknown
+}
+
+export interface ExtensionRulePreview {
+  contract_version: string
+  key: string
+  name: string
+  extension_key: string
+  object_type: string
+  enabled: boolean
+  conditions: ExtensionRuleConditionPreview[]
+}
+
+export type ExtensionConfigurationMode = 'generic' | 'custom' | 'readonly' | 'disabled' | string
+
+export interface ExtensionUICapabilities {
+  configuration: ExtensionConfigurationMode
+  runtime: boolean
+  shadow: boolean
+  diagnostics: boolean
+  notification_outcomes: boolean
+}
+
 export interface ExtensionRuntimeStatus {
   enabled: boolean
   cluster: string
@@ -88,6 +114,8 @@ export interface ExtensionPlatformItem {
   shadow_enabled: boolean
   notification_failure_count: number
   updated_at?: string
+  ui: ExtensionUICapabilities
+  rule_preview?: ExtensionRulePreview
   config: ExtensionConfigView
   runtime: ExtensionRuntimeStatus
 }

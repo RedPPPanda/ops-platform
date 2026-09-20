@@ -108,7 +108,7 @@
             </div>
           </el-tab-pane>
 
-          <el-tab-pane label="登录节点治理" name="governance">
+          <el-tab-pane v-if="loginNodeGovernanceEnabled" label="登录节点治理" name="governance" lazy>
             <LoginNodeGovernance
               :cluster-id="selectedClusterID"
               :active="monitorMode === 'governance'"
@@ -128,8 +128,10 @@ import MonitoringIssuesTabs from '../components/monitoring/MonitoringIssuesTabs.
 import MonitoringSummaryCards from '../components/monitoring/MonitoringSummaryCards.vue'
 import MonitoringTrendToolbar from '../components/monitoring/MonitoringTrendToolbar.vue'
 import MonitoringTrendPanel from '../components/monitoring/MonitoringTrendPanel.vue'
-import LoginNodeGovernance from './LoginNodeGovernance.vue'
+import { defineAsyncComponent } from 'vue'
 import { useMonitoringPage } from '../modules/monitoring/useMonitoringPage'
+
+const LoginNodeGovernance = defineAsyncComponent(() => import('./LoginNodeGovernance.vue'))
 
 const {
   activeNodeRole,
@@ -147,6 +149,7 @@ const {
   handleClusterChange,
   handleMonitorModeChange,
   handleTableBlockSort,
+  loginNodeGovernanceEnabled,
   loadMonitoring,
   loadNodes,
   loadTableBlock,

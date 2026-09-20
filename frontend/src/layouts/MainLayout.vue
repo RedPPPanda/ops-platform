@@ -87,8 +87,9 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter, type RouteLocationNormalizedLoaded } from 'vue-router'
 import { Bell, Coin, Connection, DataAnalysis, FolderOpened, Grid, List, Lock, Message, Monitor, Operation, Share, SwitchButton, Tickets, Timer, TrendCharts, User, Warning } from '@element-plus/icons-vue'
-import { getNavigation, type NavigationItem } from '../api/navigation'
+import type { NavigationItem } from '../api/navigation'
 import { useAuthStore } from '../stores/auth'
+import { useUiCapabilitiesStore } from '../stores/uiCapabilities'
 import { getMyMessageSummary } from '../api/messages'
 
 const routeCacheTtlMs = 3 * 60 * 1000
@@ -96,6 +97,7 @@ const maxCachedRoutes = 24
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const uiCapabilities = useUiCapabilitiesStore()
 const navigationItems = ref<NavigationItem[]>([])
 const unreadMessages = ref(0)
 const menuRef = ref()
@@ -133,7 +135,7 @@ onMounted(() => {
 
 async function loadNavigation() {
   try {
-    const response = await getNavigation('admin')
+    const response = await uiCapabilities.ensureLoaded()
     navigationItems.value = response.items || []
     await nextTick()
     openActiveMenu()

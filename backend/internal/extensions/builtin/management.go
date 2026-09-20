@@ -20,24 +20,31 @@ import (
 // it does not contain extension-specific key switches.
 func NewManagementRegistry() *extensions.ManagementRegistry {
 	registry := extensions.NewManagementRegistry()
-	register := func(provider extensions.Provider, bindingKey, editorMode, editor string, adapter extensions.ManagementAdapter) {
+	register := func(provider extensions.Provider, bindingKey, editorMode, editor string, ui extensions.ExtensionUICapabilities, adapter extensions.ManagementAdapter) {
 		binding := &extensions.ExecutionBinding{Kind: extensions.ExecutionBindingScheduledTask, Key: bindingKey}
 		if err := registry.Register(extensions.ExtensionRegistration{
-			Manifest:     provider.Manifest(),
-			Binding:      binding,
-			EditorMode:   editorMode,
-			ConfigEditor: editor,
-			Management:   adapter,
+			Manifest:       provider.Manifest(),
+			Binding:        binding,
+			EditorMode:     editorMode,
+			ConfigEditor:   editor,
+			UICapabilities: ui,
+			Management:     adapter,
 		}); err != nil {
 			panic(err)
 		}
 	}
 
-	register(NewStorageQuotaProvider(), "storage_quota_alert", extensions.ConfigEditorModeGeneric, "", storageQuotaManagementAdapter{})
-	register(NewSlurmOOMRiskProvider(), "slurm_oom_risk_alert", extensions.ConfigEditorModeGeneric, "", slurmOOMRiskManagementAdapter{})
+	register(NewStorageQuotaProvider(), "storage_quota_alert", extensions.ConfigEditorModeGeneric, "", extensions.ExtensionUICapabilities{
+		Configuration: extensions.ConfigEditorModeGeneric, Runtime: true, Shadow: true, NotificationOutcomes: true,
+	}, storageQuotaManagementAdapter{})
+	register(NewSlurmOOMRiskProvider(), "slurm_oom_risk_alert", extensions.ConfigEditorModeGeneric, "", extensions.ExtensionUICapabilities{
+		Configuration: extensions.ConfigEditorModeGeneric, Runtime: true, Shadow: true, Diagnostics: true, NotificationOutcomes: true,
+	}, slurmOOMRiskManagementAdapter{})
 	// Job health already implements the common Provider contract. It is exposed
 	// as a read-only registered extension until it contributes its own editor.
-	register(NewJobHealthProvider(), "job_health_alert", extensions.ConfigEditorModeGeneric, "", readOnlyManagementAdapter{
+	register(NewJobHealthProvider(), "job_health_alert", extensions.ConfigEditorModeGeneric, "", extensions.ExtensionUICapabilities{
+		Configuration: extensions.ConfigEditorModeReadOnly, Runtime: true, NotificationOutcomes: true,
+	}, readOnlyManagementAdapter{
 		defaultConfig: models.JSONB{
 			"enabled": true, "cluster": "", "check_interval_seconds": 60,
 			"cooldown_seconds": 604800, "notification_enabled": true,

@@ -9,7 +9,7 @@
         <el-select v-model="importClusterID" placeholder="选择集群" filterable class="header-cluster-select">
           <el-option v-for="cluster in clusters" :key="cluster.id" :label="cluster.name" :value="cluster.id" />
         </el-select>
-        <el-button :loading="importing" @click="importUnifiedExporterTemplates">迁移新 Exporter 模板</el-button>
+        <el-button :loading="importing" @click="importUnifiedExporterTemplates">导入标准监控模板</el-button>
         <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
         <el-button type="primary" @click="openTemplateCreate">新建模板</el-button>
         <el-button @click="openBindingCreate">新建绑定</el-button>

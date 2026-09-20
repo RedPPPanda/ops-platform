@@ -146,9 +146,9 @@
       }
     },
     {
-      "name": "{{prefix}} 新 Exporter GPFS 监控",
+      "name": "{{prefix}} GPFS 存储监控模板",
       "type": "storage_panel",
-      "description": "基于 cluster_ext_gpfs_api 指标展示 GPFS 集群吞吐、IOPS 和容量",
+      "description": "展示 GPFS 集群吞吐、IOPS、容量和文件系统运行情况",
       "priority": 140,
       "config": {
         "title": "存储和文件系统监控",
@@ -218,7 +218,7 @@
           {
             "key": "gpfs_storage_pools",
             "title": "GPFS Storage Pool 容量",
-            "description": "来自 cluster_ext_gpfs_api_storage_pool_*，按文件系统和 Pool 展示 Data/Meta 容量",
+            "description": "按文件系统和存储池展示数据区与元数据区的容量、使用量和可用量",
             "type": "table",
             "display_type": "table",
             "cache_enabled": true,
@@ -334,7 +334,7 @@
             "key": "gpfs_quota_usage",
             "data_source": "storage_quota",
             "title": "GPFS 用户配额",
-            "description": "按文件系统、Fileset 和用户展示 GPFS 容量配额和文件数配额",
+            "description": "展示文件系统、Fileset 和用户的容量及文件数配额使用情况",
             "type": "table",
             "display_type": "table",
             "cache_enabled": true,
@@ -474,7 +474,7 @@
           {
             "key": "gpfs_pdisk_status",
             "title": "GPFS 物理盘状态",
-            "description": "来自 cluster_ext_gpfs_api_pdisk_*，按 Recovery Group 和 Pdisk 展示磁盘状态",
+            "description": "展示恢复组和物理盘的容量、可用空间、错误及运行状态",
             "type": "table",
             "display_type": "table",
             "cache_enabled": true,

@@ -15,6 +15,7 @@ export interface NavigationItem {
 export interface NavigationResponse {
   portal: string
   version: number
+  features?: Record<string, boolean>
   items: NavigationItem[]
 }
 
