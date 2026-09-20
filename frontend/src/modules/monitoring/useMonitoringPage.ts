@@ -33,7 +33,12 @@ export function useMonitoringPage() {
 	const route = useRoute()
   const loading = ref(false)
   const storedMode = storedString(monitoringModeStorageKey, 'cluster')
-  const requestedMode = route.query.view === 'login-node-governance' ? 'governance' : storedMode
+  const requestedView = routeQueryString(route, 'view')
+  const requestedMode = requestedView === 'login-node-governance'
+    ? 'governance'
+    : requestedView === 'node'
+      ? 'node'
+      : storedMode
   const monitorMode = ref<'cluster' | 'node' | 'governance'>(requestedMode === 'node' || requestedMode === 'governance' ? requestedMode : 'cluster')
   const autoRefreshSeconds = ref(storedNonNegativeNumber(monitoringAutoRefreshStorageKey) ?? 0)
   const monitoring = ref<ClusterMonitoringSummary | null>(null)
@@ -84,6 +89,8 @@ export function useMonitoringPage() {
     slurmIssueTooltip,
     summaryNodeMetricColumns,
   } = useMonitoringNodes({ selectedClusterID })
+  const requestedNode = routeQueryString(route, 'node').trim()
+  if (requestedNode) nodeKeyword.value = requestedNode
   const {
     activeTableBlocks,
     activeTrendGroup,
@@ -246,8 +253,18 @@ export function useMonitoringPage() {
     resetAutoRefreshTimer()
   })
 
+  function applyRouteCluster() {
+    const queryClusterID = Number(routeQueryString(route, 'cluster_id'))
+    if (!Number.isFinite(queryClusterID) || queryClusterID <= 0) return
+    if (!clusters.value.some((cluster) => cluster.id === queryClusterID)) return
+    selectedClusterID.value = queryClusterID
+    persistSelectedCluster()
+    applyDataSourceAutoRefresh()
+  }
+
   onMounted(async () => {
     await loadClusters()
+    applyRouteCluster()
     if (selectedClusterID.value) await loadMonitoring()
     resetAutoRefreshTimer()
   })
@@ -323,4 +340,10 @@ export function useMonitoringPage() {
     trendRange,
     trendsLoading,
   }
+}
+
+function routeQueryString(route: ReturnType<typeof useRoute>, key: string) {
+  const value = route.query[key]
+  if (Array.isArray(value)) return value[0] || ''
+  return value ? String(value) : ''
 }

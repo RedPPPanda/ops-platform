@@ -116,18 +116,16 @@ func (integration *AutomationIntegration) SendNotification(ctx context.Context, 
 	}
 	channel.Config = cloneNotificationConfig(channel.Config)
 	applyAutomationRecipient(&channel, request.Recipient, request.Subject)
+	if request.RecipientOnly {
+		applyAutomationRecipientOnly(&channel)
+	}
 	if strings.TrimSpace(request.ContentType) != "" {
 		channel.Config["content_type"] = request.ContentType
 	}
 	if len(request.InlineImages) > 0 {
 		channel.Config["inline_images"] = request.InlineImages
 	}
-	payload, err := json.Marshal(models.JSONB{
-		"subject": request.Subject,
-		"text":    request.Content,
-		"user":    request.Recipient,
-		"source":  "automation",
-	})
+	payload, err := json.Marshal(automationNotificationPayload(channel, request))
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +136,10 @@ func (integration *AutomationIntegration) SendNotification(ctx context.Context, 
 	}
 	result, err := executeAlertNotificationDelivery(ctx, channel, delivery, time.Now())
 	if err != nil {
-		return nil, err
+		// The delivery row is still useful on failure: callers that persist
+		// extension delivery outcomes need the HTTP/provider status and the
+		// durable delivery id even when the sender returns an error.
+		return automationNotificationSendOutput(result), err
 	}
 	if request.RepeatIntervalSeconds > 0 && strings.TrimSpace(request.CooldownKey) != "" && result.Delivery.Status == "success" {
 		sentAt := time.Now()
@@ -156,11 +157,42 @@ func (integration *AutomationIntegration) SendNotification(ctx context.Context, 
 			return nil, err
 		}
 	}
+	return automationNotificationSendOutput(result), nil
+}
+
+func automationNotificationPayload(channel models.AlertNotificationChannel, request automation.NotificationRequest) models.JSONB {
+	config := ensureJSONB(channel.Config)
+	payload := models.JSONB{
+		"subject": request.Subject,
+		"text":    request.Content,
+		"user":    request.Recipient,
+		"source":  "automation",
+	}
+	if !strings.EqualFold(strings.TrimSpace(channel.Type), "webhook") {
+		return payload
+	}
+
+	// The regular alert-event path renders the configured Feishu template.
+	// Automation notifications do not have an AlertEvent to render, so use
+	// the same Feishu bot envelope when the webhook configuration declares a
+	// msg_type template. Other webhook consumers keep the historical generic
+	// automation payload unchanged.
+	template := strings.ToLower(configString(config, "template", ""))
+	if !strings.Contains(strings.ToLower(strings.TrimSpace(channel.Key)), "feishu") && !strings.Contains(template, "msg_type") {
+		return payload
+	}
+	text := strings.TrimSpace(request.Content)
+	if subject := strings.TrimSpace(request.Subject); subject != "" {
+		if text != "" {
+			text = subject + "\n\n" + text
+		} else {
+			text = subject
+		}
+	}
 	return models.JSONB{
-		"delivery_id":     result.Delivery.ID,
-		"status":          result.Delivery.Status,
-		"response_status": result.ResponseStatus,
-	}, nil
+		"msg_type": "text",
+		"content":  models.JSONB{"text": text},
+	}
 }
 
 func applyAutomationRecipient(channel *models.AlertNotificationChannel, recipient, subject string) {
@@ -174,6 +206,17 @@ func applyAutomationRecipient(channel *models.AlertNotificationChannel, recipien
 	}
 }
 
+func applyAutomationRecipientOnly(channel *models.AlertNotificationChannel) {
+	if !strings.EqualFold(strings.TrimSpace(channel.Type), "email") {
+		return
+	}
+	// Some configured email channels may carry operational cc/bcc values.
+	// A caller that explicitly requests recipient-only delivery must not
+	// inherit those additional recipients.
+	channel.Config["cc"] = []string{}
+	channel.Config["bcc"] = []string{}
+}
+
 func cloneNotificationConfig(source models.JSONB) models.JSONB {
 	result := models.JSONB{}
 	for key, value := range source {
@@ -184,4 +227,19 @@ func cloneNotificationConfig(source models.JSONB) models.JSONB {
 
 func automationNotificationOutput(delivery models.AlertNotificationDelivery) models.JSONB {
 	return models.JSONB{"delivery_id": delivery.ID, "status": delivery.Status, "response_status": delivery.ResponseStatus}
+}
+
+func automationNotificationSendOutput(result AlertNotificationSendResult) models.JSONB {
+	output := models.JSONB{
+		"delivery_id":     result.Delivery.ID,
+		"status":          result.Delivery.Status,
+		"response_status": result.ResponseStatus,
+	}
+	if strings.TrimSpace(result.ResponseBody) != "" {
+		output["response_body"] = result.ResponseBody
+	}
+	if strings.TrimSpace(result.Error) != "" {
+		output["error"] = result.Error
+	}
+	return output
 }

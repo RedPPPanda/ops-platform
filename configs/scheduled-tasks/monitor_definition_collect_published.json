@@ -6,13 +6,13 @@
   "interval_seconds": 60,
   "config": {
     "policy": {
-      "enabled": true,
-      "cleanup_run_logs": true,
-      "success_retention_seconds": 86400,
-      "failure_retention_seconds": 2592000,
-      "dual_read_retention_seconds": 2592000,
       "cleanup_batch_size": 2000,
-      "cleanup_max_batches": 5
+      "cleanup_max_batches": 5,
+      "cleanup_run_logs": true,
+      "dual_read_retention_seconds": 2592000,
+      "enabled": true,
+      "failure_retention_seconds": 2592000,
+      "success_retention_seconds": 86400
     }
   }
 }

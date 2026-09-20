@@ -47,6 +47,17 @@ cp -a "$repo_dir/configs" "$release_dir/configs"
 # installation depend on clusters that only exist in the source environment.
 rm -f "$release_dir/configs/alert-channels/email-example.json"
 rm -f "$release_dir/configs/alert-channels/feishu-webhook.json"
+# The loopback GPFS collector is a development-only channel. Do not ship the
+# channel or leave the scheduled task pointing at it in a formal bundle.
+rm -f "$release_dir/configs/alert-channels/gpfs-storage-quota-webhook.json"
+if [[ -f "$release_dir/configs/scheduled-tasks/storage_quota_alert.json" ]]; then
+  sed -i 's/"channel_key"[[:space:]]*:[[:space:]]*"gpfs-storage-quota-webhook"/"channel_key": "ops-email"/' \
+    "$release_dir/configs/scheduled-tasks/storage_quota_alert.json"
+fi
+if [[ -f "$release_dir/configs/scheduled-tasks/slurm_oom_risk_alert.json" ]]; then
+  sed -i 's/"channel_key"[[:space:]]*:[[:space:]]*"feishu-webhook"/"channel_key": "ops-email"/' \
+    "$release_dir/configs/scheduled-tasks/slurm_oom_risk_alert.json"
+fi
 for config_file in "$release_dir"/configs/alert-rules/*.json; do
   [[ -f "$config_file" ]] || continue
   if grep -Eq '"cluster_code"[[:space:]]*:[[:space:]]*"[^[:space:]"]+' "$config_file"; then

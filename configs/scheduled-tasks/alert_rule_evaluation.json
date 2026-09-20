@@ -5,28 +5,28 @@
   "enabled": true,
   "interval_seconds": 60,
   "config": {
-    "source": {
-      "kind": "prometheus",
-      "data_source_keys": [],
-      "cluster_codes": []
+    "policy": {
+      "evaluate_promql_rules": true,
+      "evaluate_variable_rules": true
     },
     "query": {
       "mode": "alert_rule_evaluation",
-      "template": "",
       "rule_keys": [],
+      "template": "",
       "variable_keys": []
-    },
-    "transform": {
-      "mode": "stateful_threshold"
     },
     "sink": {
       "kind": "database",
       "target": "alert_events",
       "ttl_seconds": 604800
     },
-    "policy": {
-      "evaluate_promql_rules": true,
-      "evaluate_variable_rules": true
+    "source": {
+      "cluster_codes": [],
+      "data_source_keys": [],
+      "kind": "prometheus"
+    },
+    "transform": {
+      "mode": "stateful_threshold"
     }
   }
 }

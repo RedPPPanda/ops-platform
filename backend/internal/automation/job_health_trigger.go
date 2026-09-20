@@ -35,6 +35,10 @@ func (executor *Executor) TriggerJobHealthEvents(limit int) (int, error) {
 	}
 	started := 0
 	for _, event := range events {
+		if jobHealthEventOwnedByExtension(event) {
+			cursor.LastID = event.ID
+			continue
+		}
 		for _, workflow := range workflows {
 			matched, matchErr := executor.workflowMatchesJobHealth(workflow, event)
 			if matchErr != nil {
@@ -61,6 +65,12 @@ func (executor *Executor) TriggerJobHealthEvents(limit int) (int, error) {
 		cursor.LastID = event.ID
 	}
 	return started, executor.repository.SaveTriggerCursor(cursor)
+}
+
+func jobHealthEventOwnedByExtension(event models.AlertEventHistory) bool {
+	selector := event.AlertRule.Selector
+	owner := strings.ToLower(strings.TrimSpace(fmt.Sprint(selector["notification_owner"])))
+	return owner == "extension" || owner == "provider"
 }
 
 // jobHealthWorkflowCooling stops a notification workflow before any job lookup,

@@ -6,6 +6,7 @@ export interface UserStorageQuotaItem {
   cluster_code: string
   filesystem: string
   fileset: string
+  quota_scope?: string | null
   object_name: string
   object_id: string
   block_usage_bytes?: number | null

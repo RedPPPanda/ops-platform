@@ -23,6 +23,7 @@ type UserStorageQuotaRow struct {
 	ClusterCode     string     `json:"cluster_code"`
 	Filesystem      string     `json:"filesystem"`
 	Fileset         string     `json:"fileset"`
+	QuotaScope      string     `json:"quota_scope"`
 	ObjectName      string     `json:"object_name"`
 	ObjectID        string     `json:"object_id"`
 	BlockUsageBytes *float64   `json:"block_usage_bytes"`
@@ -183,6 +184,7 @@ func storageQuotaRow(item models.StorageQuotaSample) UserStorageQuotaRow {
 		ClusterCode:     item.Cluster.Code,
 		Filesystem:      item.Filesystem,
 		Fileset:         item.Fileset,
+		QuotaScope:      item.QuotaScope,
 		ObjectName:      item.ObjectName,
 		ObjectID:        item.ObjectID,
 		BlockUsageBytes: nonNegativeFloatPtr(item.BlockUsageBytes),

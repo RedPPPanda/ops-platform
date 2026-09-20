@@ -133,6 +133,16 @@ const adminChildRoutes: RouteRecordRaw[] = [
     meta: { permissions: ['system_task_read'] },
   },
   {
+    path: '/extensions',
+    component: () => import('../views/Extensions.vue'),
+    meta: { permissions: ['system_task_read'] },
+  },
+  {
+    path: '/extensions/:extensionKey',
+    component: () => import('../views/ExtensionDetail.vue'),
+    meta: { permissions: ['system_task_read'] },
+  },
+  {
     path: '/data-storage',
     component: () => import('../views/DataStorage.vue'),
     meta: { permissions: ['system_read_cache'] },

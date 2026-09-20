@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/extensions"
 	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
 
@@ -45,6 +46,11 @@ func recoverInterruptedScheduledTasks(now time.Time) error {
 }
 
 func runDueTasks(ctx context.Context) {
+	// Configuration mutation and task reservation share this short lock. This
+	// closes the cutover race where a mode update observes no running task just
+	// before the scheduler enqueues the old configuration.
+	scheduledTaskConfigMu.Lock()
+	defer scheduledTaskConfigMu.Unlock()
 	if err := syncScheduledTaskStateFromFile(); err != nil {
 		log.Printf("sync scheduled tasks failed: %v", err)
 		return
@@ -74,9 +80,12 @@ func runDueTasks(ctx context.Context) {
 		if task.LastStartedAt != nil && now.Sub(*task.LastStartedAt) < time.Duration(task.IntervalSeconds)*time.Second {
 			continue
 		}
+		if !reserveScheduledTask(task.Key) {
+			continue
+		}
 		task := task
 		go func() {
-			if _, err := RunTask(ctx, task); err != nil {
+			if _, err := runReservedTask(ctx, task); err != nil {
 				log.Printf("scheduled task %s failed: %v", task.Key, err)
 			}
 		}()
@@ -109,9 +118,24 @@ func scheduledTaskRunningLease(task ScheduledTaskView) time.Duration {
 }
 
 func RunTask(ctx context.Context, task ScheduledTaskView) (taskRunResult, error) {
-	if _, loaded := runningTasks.LoadOrStore(task.Key, struct{}{}); loaded {
+	if !reserveScheduledTask(task.Key) {
 		return taskRunResult{}, fmt.Errorf("task is already running")
 	}
+	return runReservedTask(ctx, task)
+}
+
+func reserveScheduledTask(key string) bool {
+	if _, loaded := runningTasks.LoadOrStore(key, struct{}{}); loaded {
+		return false
+	}
+	return true
+}
+
+// runReservedTask is used by the scheduler after it has reserved the task
+// under scheduledTaskConfigMu. Keeping the reservation until this function
+// returns makes mode changes and execution mutually exclusive without adding
+// another scheduler or distributed lock.
+func runReservedTask(ctx context.Context, task ScheduledTaskView) (taskRunResult, error) {
 	defer runningTasks.Delete(task.Key)
 	runCtx, cancel := context.WithTimeout(ctx, scheduledTaskRunningLease(task))
 	defer cancel()
@@ -140,6 +164,7 @@ func RunTask(ctx context.Context, task ScheduledTaskView) (taskRunResult, error)
 		"last_finished_at": &finishedAt,
 		"last_duration_ms": finishedAt.Sub(startedAt).Milliseconds(),
 		"last_message":     truncateTaskMessage(result.Message),
+		"last_details":     result.Details,
 		"run_count":        gorm.Expr("run_count + 1"),
 	}
 	if result.Status != "" {
@@ -155,38 +180,10 @@ func RunTask(ctx context.Context, task ScheduledTaskView) (taskRunResult, error)
 }
 
 func executeTask(ctx context.Context, task ScheduledTaskView) (taskRunResult, error) {
-	switch task.Type {
-	case TaskPrometheusStatusSync:
-		return syncPrometheusStatus(ctx, task.Config)
-	case TaskMonitoringCacheWarm:
-		return warmMonitoringCache(ctx, task.Config)
-	case TaskPlatformVariableSample:
-		return samplePlatformVariables(ctx, task.Config)
-	case TaskPlatformVariableMaint:
-		return maintainPlatformVariables(ctx, task.Config)
-	case TaskJobMonitoringArchive:
-		return archiveJobMonitoring(ctx, task.Config)
-	case TaskJobAccountingArchive:
-		return archiveJobAccounting(ctx, task.Config)
-	case TaskJobHistoryBackfill:
-		return backfillJobHistory(ctx, task.Config)
-	case TaskJobArchiveCleanup:
-		return cleanupJobArchive(ctx, task.Config)
-	case TaskStorageQuotaArchive:
-		return archiveStorageQuotas(ctx, task.Config)
-	case TaskUserLoginArchive:
-		return archiveUserLogins(ctx, task.Config)
-	case TaskAlertRuleEvaluation:
-		return evaluateAlertRules(ctx, task.Config)
-	case TaskAlertNotification:
-		return dispatchAlertNotifications(ctx, task.Config)
-	case TaskUserEmailSync:
-		return syncUserEmails(ctx, task.Config)
-	case TaskMonitorDefinitionDualRead:
-		return runMonitorDefinitionDualRead(ctx, task.Config)
-	case TaskMonitorDefinitionCollect:
-		return runMonitorDefinitionCollect(ctx, task.Config)
-	default:
+	handler, ok := taskHandlerRegistry.Get(task.Type)
+	if !ok {
 		return taskRunResult{}, fmt.Errorf("unsupported task type: %s", task.Type)
 	}
+	result, err := handler.Execute(ctx, extensions.TaskRequest{Key: task.Key, Config: task.Config})
+	return taskRunResult{Message: result.Message, Status: result.Status, Details: result.Details}, err
 }

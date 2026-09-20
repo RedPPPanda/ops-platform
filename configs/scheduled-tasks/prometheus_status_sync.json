@@ -5,25 +5,25 @@
   "enabled": true,
   "interval_seconds": 60,
   "config": {
-    "source": {
-      "kind": "prometheus",
-      "data_source_keys": [],
-      "cluster_codes": []
+    "policy": {
+      "sync_cluster_status": true
     },
     "query": {
       "mode": "status_sync",
       "template": "up{${cluster_label}=\"$cluster\"}"
-    },
-    "transform": {
-      "mode": "none"
     },
     "sink": {
       "kind": "cache",
       "target": "cluster_summary",
       "ttl_seconds": 120
     },
-    "policy": {
-      "sync_cluster_status": true
+    "source": {
+      "cluster_codes": [],
+      "data_source_keys": [],
+      "kind": "prometheus"
+    },
+    "transform": {
+      "mode": "none"
     }
   }
 }

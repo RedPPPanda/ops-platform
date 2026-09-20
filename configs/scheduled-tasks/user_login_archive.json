@@ -5,38 +5,38 @@
   "enabled": true,
   "interval_seconds": 300,
   "config": {
-    "source": {
-      "kind": "prometheus",
-      "data_source_keys": [],
-      "cluster_codes": []
+    "policy": {
+      "cleanup_batch_size": 5000,
+      "cleanup_expired": true,
+      "inactive_threshold_days": 90,
+      "retention_seconds": 604800,
+      "session_retention_seconds": 86400
     },
     "query": {
-      "mode": "user_login_archive",
-      "selector_label": "site",
-      "login_role_regex": "login",
-      "session_total_metric": "node_ext_user_login_sessions_total",
-      "session_metric": "node_ext_user_login_sessions",
-      "session_info_metric": "node_ext_user_login_session_info",
-      "session_start_metric": "node_ext_user_login_session_start_timestamp_seconds",
       "history_sessions_metric": "node_ext_user_login_history_sessions",
       "last_login_metric": "node_ext_user_last_login_timestamp_seconds",
+      "login_role_regex": "login",
+      "mode": "user_login_archive",
+      "selector_label": "site",
+      "session_info_metric": "node_ext_user_login_session_info",
+      "session_metric": "node_ext_user_login_sessions",
+      "session_start_metric": "node_ext_user_login_session_start_timestamp_seconds",
+      "session_total_metric": "node_ext_user_login_sessions_total",
       "zombie_process_metric": "node_ext_user_zombie_processes_total"
+    },
+    "sink": {
+      "cache_ttl_seconds": 600,
+      "kind": "database",
+      "target": "user_login_snapshots",
+      "ttl_seconds": 604800
+    },
+    "source": {
+      "cluster_codes": [],
+      "data_source_keys": [],
+      "kind": "prometheus"
     },
     "transform": {
       "mode": "user_login_snapshot"
-    },
-    "sink": {
-      "kind": "database",
-      "target": "user_login_snapshots",
-      "ttl_seconds": 604800,
-      "cache_ttl_seconds": 600
-    },
-    "policy": {
-      "inactive_threshold_days": 90,
-      "cleanup_expired": true,
-      "retention_seconds": 604800,
-      "session_retention_seconds": 86400,
-      "cleanup_batch_size": 5000
     }
   }
 }

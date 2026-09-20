@@ -6,8 +6,10 @@
   "operator": ">=",
   "threshold": 0.6,
   "for_seconds": 0,
-  "selector": {
-    "window_seconds": 21600,
+	"selector": {
+	"notification_owner": "extension",
+	"extension_key": "job-health-alert",
+	"window_seconds": 21600,
 	"min_elapsed_seconds": 21600,
     "idle_ratio_threshold": 0.6,
     "min_samples": 60,

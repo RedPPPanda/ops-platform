@@ -265,6 +265,7 @@ export function useStorageMonitoringPage() {
           key: `${item.filesystem}/${item.fileset}/${item.object_name}`,
           filesystem: item.filesystem,
           fileset: item.fileset,
+          quota_scope: item.quota_scope ?? undefined,
           object_name: item.object_name,
           object_id: item.object_id,
           block_usage_bytes: item.block_usage_bytes ?? undefined,

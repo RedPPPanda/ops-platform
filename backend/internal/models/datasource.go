@@ -40,10 +40,13 @@ type ScheduledTaskState struct {
 	LastDurationMS int64      `json:"last_duration_ms"`
 	LastMessage    string     `gorm:"size:1024" json:"last_message"`
 	LastError      string     `gorm:"size:1024" json:"last_error"`
-	RunCount       int64      `json:"run_count"`
-	FailCount      int64      `json:"fail_count"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	// LastDetails is the latest structured task result. Historical shadow and
+	// delivery facts remain in their append-only stores.
+	LastDetails JSONB     `gorm:"type:jsonb;default:'{}'" json:"last_details"`
+	RunCount    int64     `json:"run_count"`
+	FailCount   int64     `json:"fail_count"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 type DataFileArchiveConfig struct {

@@ -119,6 +119,16 @@
           "enabled": true
         },
         {
+          "key": "extensions",
+          "title": "扩展平台",
+          "path": "/extensions",
+          "icon": "Grid",
+          "component_key": "Extensions",
+          "permissions": ["system_task_read"],
+          "order": 42,
+          "enabled": true
+        },
+        {
           "key": "config_projections",
           "title": "配置投影",
           "path": "/config-projections",

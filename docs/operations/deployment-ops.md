@@ -7,7 +7,7 @@ pitfalls that should be checked before updating the deployment host.
 
 ## Hosts and Paths
 
-- Jump host: `root@47.109.177.47`, SSH port `32133`
+- Jump host: `root@129.211.212.18`, SSH port `32133`
 - Deploy host from the jump host: `root@114.214.240.90`, SSH port `10022`
 - Deploy root: `/prometheus/ops-platform/ops-platform-main`
 - Backend binary: `/prometheus/ops-platform/ops-platform-main/backend/ops-platform-server`
@@ -80,13 +80,13 @@ scp -i /root/.ssh/id_ed25519_ops_tunnel \
   -o StrictHostKeyChecking=accept-new \
   -P 32133 \
   /tmp/ops-frontend-dist.tgz \
-  root@47.109.177.47:/tmp/ops-frontend-dist.tgz
+  root@129.211.212.18:/tmp/ops-frontend-dist.tgz
 
 ssh -tt -i /root/.ssh/id_ed25519_ops_tunnel \
   -o IdentitiesOnly=yes \
   -o StrictHostKeyChecking=accept-new \
   -p 32133 \
-  root@47.109.177.47
+  root@129.211.212.18
 ```
 
 Then on the jump host:
@@ -126,7 +126,7 @@ scp -i /root/.ssh/id_ed25519_ops_tunnel \
   -o StrictHostKeyChecking=accept-new \
   -P 32133 \
   /tmp/ops-platform-server \
-  root@47.109.177.47:/tmp/ops-platform-server.deploy
+  root@129.211.212.18:/tmp/ops-platform-server.deploy
 ```
 
 Then on the jump host, stop the running backend before overwriting the binary.

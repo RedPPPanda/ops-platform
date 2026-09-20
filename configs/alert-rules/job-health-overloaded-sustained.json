@@ -9,6 +9,10 @@
   "for_seconds": 1800,
   "severity": "critical",
   "unit": "",
+  "selector": {
+    "notification_owner": "extension",
+    "extension_key": "job-health-alert"
+  },
   "limit": 100,
   "priority": 90,
   "enabled": true,

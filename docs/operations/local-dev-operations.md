@@ -12,6 +12,8 @@ responses.
 - Backend: `http://127.0.0.1:8080`
 - Backend health: `http://127.0.0.1:8080/health`
 - Email lookup mock: `http://127.0.0.1:38080/portal/api/email_by_account`
+- GPFS alert webhook mock: `http://127.0.0.1:38081/alerts/gpfs-storage-quota`
+- GPFS webhook events: `http://127.0.0.1:38081/events`
 - PostgreSQL container: `ops-postgres`
 - Redis container: `ops-redis`
 
@@ -35,11 +37,17 @@ Use the helper when starting from a stopped local environment:
 ```
 
 This starts Docker dependencies, the Prometheus tunnel if available, the local
-email lookup mock, backend, and frontend. The mock source is expected at
+email lookup mock, the loopback-only GPFS webhook collector, backend, and frontend. The mock source is expected at
 `/root/ops/jiekou/local_email_api.py` and returns `jiahao@runyuchina.com` for
 every account. It is a development-only simulator for the `ustc-email-lookup`
 connector and binds only to `127.0.0.1`; production must use its real user
 email service instead.
+
+The GPFS webhook collector is expected at `/root/ops/jiekou/local_webhook_api.py`.
+It also binds only to `127.0.0.1`, never forwards requests, and appends received
+JSON payloads to `/root/ops/jiekou/local_webhook_events.jsonl`. Use `/events` to
+inspect recent payloads. It is only for local observation; do not carry the
+`gpfs-storage-quota-webhook` channel into production.
 
 To check it independently:
 
@@ -47,8 +55,35 @@ To check it independently:
 curl -fsS 'http://127.0.0.1:38080/portal/api/email_by_account?account=healthcheck'
 ```
 
-Override its location or port for a custom local setup with `EMAIL_MOCK_DIR`,
-`EMAIL_MOCK_PORT`, or `EMAIL_MOCK_URL` before running `./scripts/dev.sh start`.
+## GPFS 用户存储用量告警
+
+`storage_quota_alert` 任务读取 `storage_quota_archive` 已归档的
+`storage_quota_samples`，默认每 6 小时评估一次；阈值、7 天冷静期和数据最大时效均在
+`configs/scheduled-tasks/storage_quota_alert.json` 中配置，状态持久化在
+`storage_quota_alert_states`，按集群、文件系统、Fileset、用户分别保存。
+
+开发机当前将告警通知出口切到现有的 `feishu-webhook`，用于观察实际飞书投递；告警状态机与邮件通路保持相同。此前的
+`gpfs-storage-quota-webhook` 回环接收器仍可用于本地传输测试，但不再是当前任务的通知出口。切换开发通路前已经存在的
+高使用率状态应先做一次基线抑制，避免首轮把历史高值全部推送；后续只有重新观察到低于
+阈值并再次达到阈值的用户才进入新的投递周期。
+
+当前开发配置不执行用户邮箱查询，GPFS 和 Slurm OOM 风险告警均通过 `feishu-webhook` 投递。
+后续切换为邮件时，开发机仍必须使用回环邮箱接口并固定收件人为
+`jiahao@runyuchina.com`；正式环境再由现有用户邮箱接口获取真实收件人。
+
+## Slurm 作业内存耗尽风险告警
+
+`slurm_oom_risk_alert` 任务默认每 5 分钟执行一次，使用
+`configs/scheduled-tasks/slurm_oom_risk_alert.json` 中的 Grafana 同源 PromQL：最近 10 分钟趋势、未来 40 分钟预测、节点整体内存使用率大于 60%、节点可用内存不足预测，以及具体作业近期内存仍在增长。它不会把“节点内存使用率高”单独当作 OOM 风险。
+
+告警状态持久化在 `slurm_oom_risk_alert_states`，以集群和展示语义的 JobID 为身份；数组作业使用 `array_display_id`，内部任务号仅保留在风险详情中。多节点按 JobID 合并，同一集群同一用户的一轮风险作业合并为一条通知，单个 JobID 的成功通知冷静期为 12 小时。查询结果必须覆盖最近 10 分钟（允许配置的 60 秒边界容差），失败通知也会持久化最小重试间隔。
+
+开发机当前两条告警均直接使用 `feishu-webhook`，不会查询或使用真实用户邮箱。若切换 OOM
+告警为邮件通道，邮箱连接器指向回环地址时仍固定发送到 `jiahao@runyuchina.com`；正式环境使用非回环连接器时，才通过现有用户邮箱接口按用户名查询，查询不到有效邮箱则跳过本轮发送。
+
+Override the mock locations or ports for a custom local setup with `EMAIL_MOCK_DIR`,
+`EMAIL_MOCK_PORT`, `EMAIL_MOCK_URL`, `WEBHOOK_MOCK_DIR`, `WEBHOOK_MOCK_PORT`,
+`WEBHOOK_MOCK_URL`, or `WEBHOOK_MOCK_OUTPUT` before running `./scripts/dev.sh start`.
 
 ## Restart Backend After Code Changes
 

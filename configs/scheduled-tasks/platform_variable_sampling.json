@@ -5,40 +5,40 @@
   "enabled": true,
   "interval_seconds": 60,
   "config": {
-    "source": {
-      "kind": "prometheus",
-      "data_source_keys": [],
-      "cluster_codes": []
+    "policy": {
+      "cleanup_batch_size": 500,
+      "cleanup_expired_samples": false,
+      "cleanup_max_batches": 1,
+      "cleanup_max_duration_ms": 2000,
+      "max_samples_per_variable": 5000,
+      "respect_variable_refresh": true
     },
     "query": {
+      "availability_contexts": [],
       "mode": "platform_variable_sampling",
-      "template": "",
-      "variable_keys": [],
-      "source_types": [],
       "parameter_kinds": [],
       "runtime_types": [],
+      "source_types": [],
       "subject_types": [],
-      "availability_contexts": []
+      "template": "",
+      "variable_keys": []
+    },
+    "sink": {
+      "cleanup_batch_size": 500,
+      "cleanup_expired_samples": false,
+      "cleanup_max_batches": 1,
+      "cleanup_max_duration_ms": 2000,
+      "kind": "sample_table",
+      "target": "platform_variable_samples",
+      "ttl_seconds": 604800
+    },
+    "source": {
+      "cluster_codes": [],
+      "data_source_keys": [],
+      "kind": "prometheus"
     },
     "transform": {
       "mode": "sample"
-    },
-    "sink": {
-      "kind": "sample_table",
-      "target": "platform_variable_samples",
-      "ttl_seconds": 604800,
-      "cleanup_expired_samples": false,
-      "cleanup_batch_size": 500,
-      "cleanup_max_batches": 1,
-      "cleanup_max_duration_ms": 2000
-    },
-    "policy": {
-      "max_samples_per_variable": 5000,
-      "respect_variable_refresh": true,
-      "cleanup_expired_samples": false,
-      "cleanup_batch_size": 500,
-      "cleanup_max_batches": 1,
-      "cleanup_max_duration_ms": 2000
     }
   }
 }

@@ -137,6 +137,13 @@ func DispatchAlertNotificationsNow(ctx context.Context, options AlertNotificatio
 	now := time.Now()
 	digestGroups := map[string]*alertNotificationDigestGroup{}
 	for _, event := range events {
+		if alertEventNotificationOwnedByExtension(event) {
+			// Extension-owned findings remain visible in the alert center, but
+			// their user delivery is handled by the extension runtime. Keeping
+			// them out of this generic dispatcher prevents duplicate sends.
+			result.Skipped++
+			continue
+		}
 		if event.Status != "firing" {
 			if event.Status == "resolved" {
 				if _, err := updatePlatformMessagesForResolvedAlert(event, now); err != nil {
@@ -200,6 +207,12 @@ func DispatchAlertNotificationsNow(ctx context.Context, options AlertNotificatio
 		result.Sent++
 	}
 	return result, nil
+}
+
+func alertEventNotificationOwnedByExtension(event models.AlertEvent) bool {
+	selector := ensureJSONB(event.AlertRule.Selector)
+	owner := strings.ToLower(strings.TrimSpace(fmt.Sprint(selector["notification_owner"])))
+	return owner == "extension" || owner == "provider"
 }
 
 func alertNotificationPolicyAllowed(policy models.AlertNotificationPolicy, allowed map[string]struct{}) bool {

@@ -9,6 +9,7 @@ import (
 type NotificationRequest struct {
 	ChannelKey            string
 	Recipient             string
+	RecipientOnly         bool
 	Subject               string
 	Content               string
 	IdempotencyKey        string
