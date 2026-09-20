@@ -5,32 +5,32 @@
   "enabled": true,
   "interval_seconds": 60,
   "config": {
-    "source": {
-      "kind": "database",
-      "cluster_codes": [],
-      "data_source_keys": []
+    "policy": {
+      "enabled": true,
+      "limit": 200
     },
     "query": {
+      "channel_keys": [],
       "mode": "alert_events",
       "policy_keys": [],
-      "channel_keys": [],
       "statuses": [
         "firing",
         "acknowledged",
         "resolved"
       ]
     },
-    "transform": {
-      "mode": "policy_match"
-    },
     "sink": {
       "kind": "notification_delivery",
       "target": "alert_notification_deliveries",
       "ttl_seconds": 120
     },
-    "policy": {
-      "enabled": true,
-      "limit": 200
+    "source": {
+      "cluster_codes": [],
+      "data_source_keys": [],
+      "kind": "database"
+    },
+    "transform": {
+      "mode": "policy_match"
     }
   }
 }

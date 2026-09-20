@@ -27,12 +27,12 @@
         "on": [
           "firing"
         ],
-        "repeat_interval_seconds": 0,
+        "repeat_interval_seconds": 604800,
         "template": "【{{severity}}】{{rule_name}}\n状态：{{status}}\n集群：{{cluster}}\n对象：{{hostname}}\n说明：{{message}}"
       }
     ]
   },
   "priority": 10,
-  "repeat_interval_seconds": 0,
-  "description": "所有告警事件 firing 时发送到平台消息中心；恢复时由后端回写原消息为已恢复，不再创建二次通知。"
+  "repeat_interval_seconds": 604800,
+  "description": "所有告警事件 firing 时发送到平台消息中心；持续未恢复时默认每 7 天提醒一次，恢复时由后端回写原消息为已恢复。"
 }

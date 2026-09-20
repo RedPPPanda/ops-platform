@@ -203,6 +203,7 @@ import {
   type NodeItem,
   type NodePayload,
 } from '../api/assets'
+import { useDebouncedCallback } from '../composables/useDebouncedCallback'
 
 const router = useRouter()
 const pageSize = 20
@@ -467,12 +468,21 @@ function handleNodeSortChange(event: { prop?: string; order?: string | null }) {
   loadNodes().catch(() => ElMessage.error('加载节点失败'))
 }
 
-watch([clusterKeyword], () => {
+const reloadClustersForKeyword = useDebouncedCallback(() => {
   clusterPage.value = 1
   loadClusters().catch(() => ElMessage.error('加载集群失败'))
 })
 
-watch([nodeKeyword, nodeClusterID, nodeStatus], () => {
+const reloadNodesForKeyword = useDebouncedCallback(() => {
+  nodePage.value = 1
+  loadNodes().catch(() => ElMessage.error('加载节点失败'))
+})
+
+watch(clusterKeyword, reloadClustersForKeyword)
+
+watch(nodeKeyword, reloadNodesForKeyword)
+
+watch([nodeClusterID, nodeStatus], () => {
   nodePage.value = 1
   loadNodes().catch(() => ElMessage.error('加载节点失败'))
 })

@@ -40,10 +40,38 @@ type ScheduledTaskState struct {
 	LastDurationMS int64      `json:"last_duration_ms"`
 	LastMessage    string     `gorm:"size:1024" json:"last_message"`
 	LastError      string     `gorm:"size:1024" json:"last_error"`
-	RunCount       int64      `json:"run_count"`
-	FailCount      int64      `json:"fail_count"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	// LastDetails is the latest structured task result. Historical shadow and
+	// delivery facts remain in their append-only stores.
+	LastDetails JSONB     `gorm:"type:jsonb;default:'{}'" json:"last_details"`
+	RunCount    int64     `json:"run_count"`
+	FailCount   int64     `json:"fail_count"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+type DataFileArchiveConfig struct {
+	ID              uint       `gorm:"primaryKey" json:"id"`
+	Enabled         bool       `gorm:"default:false;index" json:"enabled"`
+	Path            string     `gorm:"size:1024" json:"path"`
+	IntervalSeconds int        `gorm:"default:3600" json:"interval_seconds"`
+	BatchSize       int        `gorm:"default:2000" json:"batch_size"`
+	MaxRowsPerRun   int        `gorm:"default:50000" json:"max_rows_per_run"`
+	LastStartedAt   *time.Time `json:"last_started_at"`
+	LastFinishedAt  *time.Time `json:"last_finished_at"`
+	LastStatus      string     `gorm:"size:32" json:"last_status"`
+	LastMessage     string     `gorm:"size:1024" json:"last_message"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
+}
+
+type DataFileArchiveCursor struct {
+	ID           uint      `gorm:"primaryKey" json:"id"`
+	TableName    string    `gorm:"size:128;not null;uniqueIndex" json:"table_name"`
+	CursorAt     time.Time `gorm:"index" json:"cursor_at"`
+	CursorID     uint64    `json:"cursor_id"`
+	ExportedRows uint64    `gorm:"default:0" json:"exported_rows"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 type MetricTemplate struct {

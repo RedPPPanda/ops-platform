@@ -1,0 +1,146 @@
+package builtin
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"ops-platform/backend/internal/extensions"
+	"ops-platform/backend/internal/models"
+)
+
+type countingStorageQuotaSource struct {
+	record extensions.StorageQuotaAlertRecord
+	calls  int
+}
+
+func (source *countingStorageQuotaSource) Query(context.Context, extensions.StorageQuotaAlertQuery) (extensions.StorageQuotaAlertQueryResult, error) {
+	source.calls++
+	return extensions.StorageQuotaAlertQueryResult{Records: []extensions.StorageQuotaAlertRecord{source.record}}, nil
+}
+
+type countingOOMSource struct {
+	result extensions.SlurmOOMRiskQueryResult
+	calls  int
+}
+
+func (source *countingOOMSource) Query(context.Context, extensions.SlurmOOMRiskQuery) (extensions.SlurmOOMRiskQueryResult, error) {
+	source.calls++
+	return source.result, nil
+}
+
+func TestGPFSShadowComparisonUsesOneSourceSnapshotAndMatchesThreshold(t *testing.T) {
+	now := time.Date(2026, 9, 14, 12, 0, 0, 0, time.UTC)
+	source := &countingStorageQuotaSource{record: extensions.StorageQuotaAlertRecord{
+		Sample: models.StorageQuotaSample{
+			ClusterID: 25, Cluster: models.Cluster{ID: 25, Code: "hanhai25"},
+			Filesystem: "gpfs", Fileset: "home", QuotaScope: models.StorageQuotaScopeFileset, ObjectType: "user", ObjectName: "alice",
+		},
+		Ratio: 0.8, ObservedAt: now,
+		IdentityKey: "cluster=25/filesystem=gpfs/fileset=home/object_type=user/object_name=alice",
+	}}
+	result, err := extensions.NewShadowEngine(NewProviderRegistry()).Evaluate(context.Background(), extensions.EvaluationRequest{
+		ExtensionKey: StorageQuotaExtensionKey,
+		Now:          now,
+		Runtime:      extensions.Runtime{StorageQuota: source, State: newProviderTestStateStore()},
+		Config: models.JSONB{
+			"policy": models.JSONB{"enabled": true, "threshold_ratio": 0.8, "sample_max_age_seconds": 900, "cooldown_seconds": 604800},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if source.calls != 1 {
+		t.Fatalf("source query calls = %d, want one shared legacy/rule snapshot", source.calls)
+	}
+	if len(result.Objects) != 1 || result.Stats["mismatches"] != 0 {
+		t.Fatalf("unexpected GPFS shadow result: %#v", result)
+	}
+	if len(result.ClusterStats) != 1 || result.ClusterStats[0].ClusterID != 25 || result.ClusterStats[0].EvaluationCount != 1 {
+		t.Fatalf("unexpected GPFS cluster shadow statistics: %#v", result.ClusterStats)
+	}
+	object := result.Objects[0]
+	if !object.LegacyResult || !object.RuleResult || object.Mismatch {
+		t.Fatalf("GPFS threshold result is not equivalent: %#v", object)
+	}
+	if object.ObjectIdentity.Fields["user"] != "alice" {
+		t.Fatalf("unexpected canonical GPFS identity: %#v", object.ObjectIdentity)
+	}
+
+	source.record.Ratio = 0.79
+	below, err := extensions.NewShadowEngine(NewProviderRegistry()).Evaluate(context.Background(), extensions.EvaluationRequest{
+		ExtensionKey: StorageQuotaExtensionKey,
+		Now:          now,
+		Runtime:      extensions.Runtime{StorageQuota: source, State: newProviderTestStateStore()},
+		Config: models.JSONB{
+			"policy": models.JSONB{"enabled": true, "threshold_ratio": 0.8, "sample_max_age_seconds": 900, "cooldown_seconds": 604800},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if source.calls != 2 || len(below.Objects) != 1 || below.Stats["mismatches"] != 0 || below.Objects[0].LegacyResult || below.Objects[0].RuleResult {
+		t.Fatalf("below-threshold GPFS result is not equivalent: %#v", below)
+	}
+}
+
+func TestOOMShadowComparisonUsesDerivedRiskAsMigrationBaseline(t *testing.T) {
+	now := time.Date(2026, 9, 14, 12, 0, 0, 0, time.UTC)
+	current := 700.0
+	usage := 0.95
+	available := 100.0
+	source := &countingOOMSource{result: extensions.SlurmOOMRiskQueryResult{Records: []extensions.SlurmOOMRiskRecord{{
+		ClusterID: 25, ClusterCode: "hanhai25", JobID: "123456", User: "alice", JobName: "train", Partition: "gpu", ObservedAt: now,
+		RunningStateObservedAt: now.Add(-time.Second),
+		Nodes:                  []extensions.SlurmOOMRiskNode{{Node: "cnode01", PredictedGrowthBytes: 200, CurrentMemoryBytes: &current, NodeMemoryUsageRatio: &usage, NodeMemoryAvailableBytes: &available, ObservedAt: now}},
+	}}, NodeRisks: []extensions.SlurmOOMNodeRiskRecord{
+		nodeRiskTestRecord(now, 0.95, 0.89, true, nodeRiskTestJob("123456", "alice", current)),
+	}}}
+	result, err := extensions.NewShadowEngine(NewProviderRegistry()).Evaluate(context.Background(), extensions.EvaluationRequest{
+		ExtensionKey: SlurmOOMRiskExtensionKey,
+		Now:          now,
+		Runtime:      extensions.Runtime{SlurmOOMRisk: source, State: newProviderTestStateStore()},
+		Config:       models.JSONB{"policy": models.JSONB{"enabled": true, "max_sample_age_seconds": 180, "cooldown_seconds": 43200}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if source.calls != 1 || len(result.Objects) != 1 || result.Stats["mismatches"] != 0 {
+		t.Fatalf("unexpected OOM shadow result: calls=%d result=%#v", source.calls, result)
+	}
+	if len(result.Supplements) != 1 || result.Supplements[0].Key != slurmNodeRiskSupplementKey || result.Supplements[0].Stats["critical_hits"] != 1 {
+		t.Fatalf("node-risk shadow supplement was not evaluated beside OOM rule shadow: %#v", result.Supplements)
+	}
+	if len(result.ClusterStats) != 1 || result.ClusterStats[0].ClusterID != 25 || result.ClusterStats[0].RuleMatchCount != 1 {
+		t.Fatalf("unexpected OOM cluster shadow statistics: %#v", result.ClusterStats)
+	}
+	if result.Objects[0].ObjectIdentity.Fields["cluster_id"] != uint(25) || result.Objects[0].ObjectIdentity.Fields["job_id"] != "123456" {
+		t.Fatalf("unexpected OOM canonical identity: %#v", result.Objects[0].ObjectIdentity)
+	}
+}
+
+func TestOOMShadowPartialQueryDoesNotInventRiskOrRecovery(t *testing.T) {
+	now := time.Date(2026, 9, 14, 12, 0, 0, 0, time.UTC)
+	source := &countingOOMSource{result: extensions.SlurmOOMRiskQueryResult{
+		Stats: models.JSONB{"cluster_ids": []any{float64(25)}},
+		Quality: []extensions.DataQuality{{
+			Status: extensions.DataQualityPartial, Code: "prometheus_query_failed",
+			Scope: models.JSONB{"cluster_id": uint(25)},
+		}},
+	}}
+	result, err := extensions.NewShadowEngine(NewProviderRegistry()).Evaluate(context.Background(), extensions.EvaluationRequest{
+		ExtensionKey: SlurmOOMRiskExtensionKey,
+		Now:          now,
+		Runtime:      extensions.Runtime{SlurmOOMRisk: source, State: newProviderTestStateStore()},
+		Config:       models.JSONB{"policy": models.JSONB{"enabled": true, "max_sample_age_seconds": 180, "cooldown_seconds": 43200}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Objects) != 0 || result.Stats["rule_matches"] != 0 {
+		t.Fatalf("partial query data must not invent a risk or recovery object: %#v", result)
+	}
+	if len(result.ClusterStats) != 1 || result.ClusterStats[0].ClusterID != 25 || result.ClusterStats[0].PartialDataCount != 1 || result.ClusterStats[0].QueryFailureCount != 1 {
+		t.Fatalf("partial/query failure was not scoped to hanhai25: %#v", result.ClusterStats)
+	}
+}

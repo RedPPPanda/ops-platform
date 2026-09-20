@@ -1,33 +1,45 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"strings"
+	"time"
 
 	"ops-platform/backend/internal/cache"
 	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
 
 	"github.com/gin-gonic/gin"
 )
 
+// jobMonitoringCurrentFreshness is shared by current-job pages and job alert
+// evaluation. The archive task runs every minute; three minutes allows one
+// slow/overlapping run without treating ten to fifteen minutes of old data as
+// current. Keep the task interval and this contract covered together when the
+// configured cadence changes.
+const jobMonitoringCurrentFreshness = 3 * time.Minute
+
 func GetJobMonitoring(c *gin.Context) {
-	cluster, dataSource, config, ok, err := jobMonitoringDataSource(c)
+	monitoringContext, err := jobMonitoringContextFromRequest(c, true)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if !ok {
+	if !monitoringContext.DataSourceFound {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "cluster monitoring data source not found"})
 		return
 	}
+	cluster := monitoringContext.Cluster
+	dataSource := monitoringContext.DataSource
 	if dataSource.Type != "prometheus" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported data source type"})
 		return
 	}
 
-	templateConfig, templateStatus := jobMonitoringTemplateConfig(cluster)
-	jobConfig := parseJobMetricConfig(config, templateConfig)
+	templateStatus := monitoringContext.TemplateStatus
+	jobConfig := parseJobMetricConfig(monitoringContext.DataSourceConfig, monitoringContext.TemplateConfig)
 	req, err := parseJobMonitoringRequest(c, jobConfig)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -39,9 +51,10 @@ func GetJobMonitoring(c *gin.Context) {
 	}
 	if scope.SelfOnly {
 		req.User = scope.Username
+		req.ExactUser = true
 	}
 
-	cacheKey := jobMonitoringCacheKey(cluster.ID, req.User, req.Node+"|state="+req.State+"|job_id="+req.JobID, req.SortBy, req.SortOrder, req.Page, req.PageSize, jobConfig.RateWindow, jobMonitoringConfigSignature(jobConfig))
+	cacheKey := jobMonitoringCacheKey(cluster.ID, req.User, req.Node+"|state="+req.State+"|job_id="+req.JobID+"|source=archive-v2", req.SortBy, req.SortOrder, req.Page, req.PageSize, jobConfig.RateWindow, jobMonitoringConfigSignature(jobConfig))
 	var cached JobMonitoringResponse
 	if ok, err := cache.GetJSON(c.Request.Context(), cacheKey, &cached); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load job monitoring cache failed"})
@@ -66,34 +79,23 @@ func GetJobMonitoring(c *gin.Context) {
 		Records:       []JobMonitoringRecord{},
 		TopResults:    map[string][]JobMonitoringRecord{},
 		Items:         []JobMonitoringItem{},
+		DataStatus:    "unavailable",
 	}
 	if !templateStatus.Configured {
 		response.Message = defaultString(templateStatus.Message, "job monitoring template is not configured")
 		c.JSON(http.StatusOK, response)
 		return
 	}
+	repository := jobmonitoring.NewRepository(database.DB)
 
-	if ok, err := fillJobMonitoringResponseFromArchive(cluster, jobConfig, req.JobID, req.User, scope.SelfOnly, req.Node, req.State, req.SortBy, req.SortOrder, req.Page, req.PageSize, &response); err != nil {
+	if _, err := fillJobMonitoringResponseFromArchive(repository, cluster, jobConfig, req, &response); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load job monitoring archive failed"})
 		return
-	} else if ok {
-		response.Source = defaultString(response.Source, dataSource.Name) + " / archive"
-		if err := cache.SetJSON(c.Request.Context(), cacheKey, response, jobConfig.CacheTTL); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "cache job monitoring failed"})
-			return
-		}
-		response.CacheHit = false
-		c.JSON(http.StatusOK, response)
-		return
 	}
-
-	if err := fillJobMonitoringResponse(c, dataSource, cluster, jobConfig, req.JobID, req.User, req.Node, req.State, req.SortBy, req.SortOrder, req.Page, req.PageSize, &response); err != nil {
-		response.Message = err.Error()
-		c.JSON(http.StatusOK, response)
-		return
-	}
-	if len(response.Items) == 0 && req.User == "" && req.Node == "" && req.State == "" {
-		response.Message = "no job monitoring metrics found for current filters"
+	response.Source = "database / job archive"
+	applyJobMonitoringArchiveFreshness(&response, time.Now(), loadJobMonitoringArchiveState())
+	if response.Total == 0 && response.Message == "" && req.User == "" && req.Node == "" && req.State == "" && req.JobID == "" {
+		response.Message = "当前没有运行中的作业"
 	}
 
 	if err := cache.SetJSON(c.Request.Context(), cacheKey, response, jobConfig.CacheTTL); err != nil {
@@ -104,106 +106,108 @@ func GetJobMonitoring(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
-func fillJobMonitoringResponseFromArchive(cluster models.Cluster, config jobMetricConfig, jobID string, user string, exactUser bool, node string, state string, sortBy string, sortOrder string, page int, pageSize int, response *JobMonitoringResponse) (bool, error) {
-	var rows []models.JobCurrent
-	if err := database.DB.
-		Where("cluster_id = ? AND active = ?", cluster.ID, true).
-		Order("last_seen_at DESC").
-		Find(&rows).Error; err != nil {
+func loadJobMonitoringArchiveState() models.ScheduledTaskState {
+	var state models.ScheduledTaskState
+	_ = database.DB.Where("key = ?", "job_monitoring_archive").Limit(1).Find(&state).Error
+	return state
+}
+
+func applyJobMonitoringArchiveFreshness(response *JobMonitoringResponse, now time.Time, state models.ScheduledTaskState) {
+	observedAt := response.ObservedAt
+	if observedAt == nil && state.LastFinishedAt != nil {
+		observedAt = state.LastFinishedAt
+		response.ObservedAt = observedAt
+	}
+	if observedAt == nil || observedAt.IsZero() {
+		response.DataStatus = "unavailable"
+		response.Message = "作业归档尚未产生可用数据"
+		return
+	}
+	age := now.Sub(*observedAt)
+	if age < 0 {
+		age = 0
+	}
+	response.DataAgeSeconds = int64(age / time.Second)
+	if age > jobMonitoringCurrentFreshness || state.Status == "failed" {
+		response.DataStatus = "stale"
+		if state.Status == "failed" && strings.TrimSpace(state.LastError) != "" {
+			response.Message = "作业归档最近一次执行失败，当前展示最后一次成功保存的数据"
+		} else {
+			response.Message = "作业归档数据已延迟，当前展示最后一次成功保存的数据"
+		}
+		return
+	}
+	response.DataStatus = "fresh"
+}
+
+func fillJobMonitoringResponseFromArchive(repository jobmonitoring.MonitoringStore, cluster models.Cluster, config jobMetricConfig, req jobMonitoringRequest, response *JobMonitoringResponse) (bool, error) {
+	rows, err := repository.FindActiveCurrents(cluster.ID)
+	if err != nil {
 		return false, err
 	}
-	if len(rows) == 0 {
-		return false, nil
+	items := archivedJobMonitoringItems(rows, config, req)
+	if err := enrichJobMonitoringItemsFromDefinitions(cluster.Code, rows, items); err != nil {
+		return false, err
+	}
+	recomputeJobMonitoringDerivedFields(items, config)
+	_ = jobmonitoring.NewIdleWindowHealthService(repository).Apply(cluster.ID, items)
+	items = filterJobMonitoringItems(items, req.State, config)
+	for _, item := range items {
+		if item.ObservedAt != nil && (response.ObservedAt == nil || item.ObservedAt.After(*response.ObservedAt)) {
+			response.ObservedAt = item.ObservedAt
+		}
 	}
 
+	projectJobMonitoringResponse(response, items, req.SortBy, req.SortOrder, req.Page, req.PageSize, config)
+	if response.ObservedAt == nil && len(rows) > 0 {
+		response.ObservedAt = &rows[0].LastSeenAt
+	}
+	if len(response.Items) == 0 && req.User == "" && req.Node == "" && req.State == "" {
+		response.Message = "no job monitoring archive found for current filters"
+	}
+	return true, nil
+}
+
+func archivedJobMonitoringItems(rows []models.JobCurrent, config jobMetricConfig, req jobMonitoringRequest) []JobMonitoringItem {
 	items := make([]JobMonitoringItem, 0, len(rows))
 	for _, row := range rows {
 		item := jobMonitoringItemFromArchive(row, config)
 		if jobMonitoringResidualNodeProgramItem(item) {
 			continue
 		}
-		if !jobArchiveTextFilterMatches(item.JobID, jobID) {
+		if !jobArchiveTextFilterMatches(item.JobID, req.JobID) {
 			continue
 		}
-		if exactUser && item.User != user {
+		if req.ExactUser && item.User != req.User {
 			continue
 		}
-		if !exactUser && !jobArchiveTextFilterMatches(item.User, user) {
+		if !req.ExactUser && !jobArchiveTextFilterMatches(item.User, req.User) {
 			continue
 		}
-		if !jobMonitoringItemFilterMatches(item, state, config) {
+		if !jobMonitoringItemFilterMatches(item, req.State, config) {
 			continue
 		}
-		if !jobArchiveNodeFilterMatches(item.Nodes, node) {
+		if !jobArchiveNodeFilterMatches(item.Nodes, req.Node) {
 			continue
 		}
 		items = append(items, item)
 	}
-	applyJobIdleWindowHealth(cluster.ID, items)
-	filtered := make([]JobMonitoringItem, 0, len(items))
-	for _, item := range items {
-		if !jobMonitoringItemFilterMatches(item, state, config) {
-			continue
-		}
-		filtered = append(filtered, item)
-		if item.ObservedAt != nil && (response.ObservedAt == nil || item.ObservedAt.After(*response.ObservedAt)) {
-			response.ObservedAt = item.ObservedAt
-		}
-	}
-	items = filtered
-
-	applyJobSummaryConfigs(&response.Summary, items, config)
-	response.Total = len(items)
-	response.SummaryValues = jobMonitoringSummaryValues(items, config)
-	response.TopResults = jobMonitoringTopResults(items, config)
-	response.Items = pageJobs(sortJobs(items, sortBy, sortOrder, config), page, pageSize)
-	response.Records = jobMonitoringRecords(response.Items, config)
-	if response.ObservedAt == nil && len(rows) > 0 {
-		response.ObservedAt = &rows[0].LastSeenAt
-	}
-	if len(response.Items) == 0 && user == "" && node == "" && state == "" {
-		response.Message = "no job monitoring archive found for current filters"
-	}
-	return true, nil
+	return items
 }
 
 func jobMonitoringItemFromArchive(row models.JobCurrent, config jobMetricConfig) JobMonitoringItem {
-	item := JobMonitoringItem{
-		JobID:            row.JobID,
-		User:             row.User,
-		JobName:          row.JobName,
-		State:            strings.ToLower(row.State),
-		Reason:           row.Reason,
-		Partition:        row.Partition,
-		CPU:              row.CPU,
-		AllocatedCPU:     row.AllocatedCPU,
-		Memory:           row.Memory,
-		AllocatedMemory:  row.AllocatedMemory,
-		ReadBPS:          row.ReadBPS,
-		WriteBPS:         row.WriteBPS,
-		Processes:        row.Processes,
-		AllocatedGPU:     row.AllocatedGPU,
-		GPUMemory:        row.GPUMemory,
-		GPUProcesses:     row.GPUProcesses,
-		GPUUsagePercent:  row.GPUUsagePercent,
-		SubmitTime:       row.SubmitTime,
-		StartTime:        row.StartTime,
-		ElapsedSeconds:   row.ElapsedSeconds,
-		QueueSeconds:     row.QueueSeconds,
-		Health:           row.Health,
-		HealthMessage:    row.HealthMessage,
-		ObservedAt:       &row.LastObservedAt,
-		Values:           ensureJSONB(row.Values),
-		Users:            splitNodeNamesFromAny(row.Values["users"]),
-		Nodes:            splitNodeNamesFromAny(row.Values["nodes"]),
-		Roles:            splitNodeNamesFromAny(row.Values["roles"]),
-		Programs:         splitNodeNamesFromAny(row.Values["programs"]),
-		Sources:          splitNodeNamesFromAny(row.Values["sources"]),
-		GPUIndexes:       splitNodeNamesFromAny(row.Values["gpu_indexes"]),
-		GPUUUIDs:         splitNodeNamesFromAny(row.Values["gpu_uuids"]),
-		GPUProcessNames:  splitNodeNamesFromAny(row.Values["gpu_process_names"]),
-		AllocationSource: stringFromJSONB(row.Values, "allocation_source"),
-	}
+	item := jobmonitoring.ItemFromCurrent(row)
+	item.Users = splitNodeNamesFromAny(row.Values["users"])
+	item.Nodes = splitNodeNamesFromAny(row.Values["nodes"])
+	item.Roles = splitNodeNamesFromAny(row.Values["roles"])
+	item.Programs = splitNodeNamesFromAny(row.Values["programs"])
+	item.Sources = splitNodeNamesFromAny(row.Values["sources"])
+	item.GPUIndexes = splitNodeNamesFromAny(row.Values["gpu_indexes"])
+	item.GPUUUIDs = splitNodeNamesFromAny(row.Values["gpu_uuids"])
+	item.GPUProcessNames = splitNodeNamesFromAny(row.Values["gpu_process_names"])
+	item.AllocationSource = stringFromJSONB(row.Values, "allocation_source")
+	item.AllocationAccuracy = stringFromJSONB(row.Values, "allocation_accuracy")
+	item.MemoryLimitSet = monitorDefinitionBool(row.Values["memory_limit_set"])
 	if len(item.Nodes) == 0 && strings.EqualFold(item.State, "running") {
 		for _, key := range config.View.NodeRelation.FallbackFields {
 			if values := expandSlurmNodeListValues(row.Values[key]); len(values) > 0 {
@@ -252,101 +256,32 @@ func jobArchiveNodeFilterMatches(nodes []string, filter string) bool {
 	return false
 }
 
-func fillJobMonitoringResponse(c *gin.Context, dataSource models.DataSource, cluster models.Cluster, config jobMetricConfig, jobID string, user string, node string, state string, sortBy string, sortOrder string, page int, pageSize int, response *JobMonitoringResponse) error {
-	groups := map[string]*jobAggregation{}
-	deviceSnapshots := queryDeviceSnapshots(c, dataSource, cluster.Code, node, config)
-
-	for _, item := range config.Queries {
-		if !item.Enabled || strings.TrimSpace(item.Kind) == "" || strings.TrimSpace(item.Query) == "" {
-			continue
-		}
-		query := renderJobMonitoringQuery(item.Query, cluster.Code, config, user, node)
-		result, err := queryPrometheus(c.Request.Context(), dataSource, query)
-		if err != nil {
-			return err
-		}
-		rule := config.AggregationRules[item.VariableKey]
-		if len(rule.Actions) == 0 {
-			rule = config.AggregationRules[item.Kind]
-		}
-		for _, sample := range result.Data.Result {
-			applyJobMetricSample(groups, config, item.Kind, sample, deviceSnapshots, rule)
-			if observedAt := prometheusSampleTimestamp(sample); observedAt != nil {
-				if response.ObservedAt == nil || observedAt.After(*response.ObservedAt) {
-					response.ObservedAt = observedAt
-				}
-			}
-		}
+func fillJobMonitoringResponse(ctx context.Context, repository jobmonitoring.MonitoringStore, prometheus jobmonitoring.PrometheusClient, dataSource models.DataSource, cluster models.Cluster, config jobMetricConfig, req jobMonitoringRequest, response *JobMonitoringResponse) error {
+	groups, observedAt, err := executeJobMonitoringQueryPlan(ctx, prometheus, dataSource, cluster.Code, req.User, req.Node, config)
+	if err != nil {
+		return err
+	}
+	if err := enrichJobMonitoringGroupsFromDefinitions(cluster.Code, groups); err != nil {
+		return err
 	}
 	mergeJobArrayAliasGroups(groups)
-
-	hasSchedulerJobInfo := false
-	for _, group := range groups {
-		if group.item.State != "" {
-			hasSchedulerJobInfo = true
-			break
-		}
+	if observedAt != nil && (response.ObservedAt == nil || observedAt.After(*response.ObservedAt)) {
+		response.ObservedAt = observedAt
 	}
-
-	items := make([]JobMonitoringItem, 0, len(groups))
-	nodeRoles := jobNodeRoles(cluster.ID)
-	for _, group := range groups {
-		if group.item.JobID == "" || !group.touched {
-			continue
-		}
-		if hasSchedulerJobInfo && group.item.State == "" {
-			continue
-		}
-		if group.item.Processes <= 0 && len(group.nodes) == 0 && strings.TrimSpace(group.item.State) == "" {
-			continue
-		}
-		group.item.Users = sortedSet(group.users)
-		group.item.Nodes = sortedSet(group.nodes)
-		group.item.Roles = jobRolesForNodes(group.nodes, nodeRoles, group.roles)
-		group.item.Programs = sortedSet(group.programs)
-		group.item.Sources = sortedSet(group.sources)
-		group.item.GPUIndexes = sortedSet(group.gpuIdx)
-		group.item.GPUUUIDs = sortedSet(group.gpus)
-		group.item.GPUProcessNames = sortedSet(group.gpuProcs)
-		group.item.GPUUsagePercent = averageGPUUtilization(group.gpuUtil)
-		setJobAggregationFinalVariableValues(group, config)
-		clearJobAggregationRuntimeUsageIfNotRunning(group)
-		normalizeJobItemNodes(&group.item, config.View.NodeRelation)
-		clearJobAggregationReasonIfItIsNodeList(group, config)
-		if group.item.User == "" && len(group.item.Users) > 0 {
-			group.item.User = group.item.Users[0]
-		}
-		group.item.Values = mergeJobMonitoringValues(group.item.Values, group.variableValues)
-		normalizeJobItemNodes(&group.item, config.View.NodeRelation)
-		clearJobReasonIfItIsNodeList(&group.item, config)
-		clearJobAggregationRuntimeUsageIfNotRunning(group)
-		applyJobDerivedFields(&group.item, config)
-		group.item.Values = mergeJobMonitoringValues(jobMonitoringItemValues(group.item, config), group.variableValues)
-		normalizeJobItemNodes(&group.item, config.View.NodeRelation)
-		clearJobReasonIfItIsNodeList(&group.item, config)
-		if jobMonitoringResidualNodeProgramItem(group.item) {
-			continue
-		}
-		if !jobArchiveTextFilterMatches(group.item.JobID, jobID) {
-			continue
-		}
-		items = append(items, group.item)
+	nodeRoles, err := repository.FindNodeRoles(cluster.ID)
+	if err != nil {
+		nodeRoles = map[string]string{}
 	}
-	applyJobIdleWindowHealth(cluster.ID, items)
-	filtered := make([]JobMonitoringItem, 0, len(items))
-	for _, item := range items {
-		if !jobMonitoringItemFilterMatches(item, state, config) {
-			continue
-		}
-		filtered = append(filtered, item)
+	items := normalizeJobMonitoringGroups(groups, nodeRoles, config, req.JobID)
+	// Apply the same non-overwriting definition projection before callers archive
+	// the live result, then recompute fields whose inputs may now come from a
+	// published definition instead of a legacy query.
+	if err := enrichJobMonitoringItemsFromDefinitions(cluster.Code, nil, items); err != nil {
+		return err
 	}
-	items = filtered
-	applyJobSummaryConfigs(&response.Summary, items, config)
-	response.Total = len(items)
-	response.SummaryValues = jobMonitoringSummaryValues(items, config)
-	response.TopResults = jobMonitoringTopResults(items, config)
-	response.Items = pageJobs(sortJobs(items, sortBy, sortOrder, config), page, pageSize)
-	response.Records = jobMonitoringRecords(response.Items, config)
+	recomputeJobMonitoringDerivedFields(items, config)
+	_ = jobmonitoring.NewIdleWindowHealthService(repository).Apply(cluster.ID, items)
+	projectJobMonitoringResponse(response, filterJobMonitoringItems(items, req.State, config), req.SortBy, req.SortOrder, req.Page, req.PageSize, config)
 	return nil
 }
 

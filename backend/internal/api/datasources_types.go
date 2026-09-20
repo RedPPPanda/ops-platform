@@ -3,6 +3,7 @@ package api
 import (
 	"time"
 
+	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
 )
 
@@ -44,20 +45,8 @@ type DataSourceResponse struct {
 	UpdatedAt        time.Time        `json:"updated_at"`
 }
 
-type PrometheusQueryResponse struct {
-	Status string `json:"status"`
-	Data   struct {
-		ResultType string                  `json:"resultType"`
-		Result     []PrometheusQueryResult `json:"result"`
-	} `json:"data"`
-	Error string `json:"error"`
-}
-
-type PrometheusQueryResult struct {
-	Metric map[string]string `json:"metric"`
-	Value  []any             `json:"value"`
-	Values [][]any           `json:"values"`
-}
+type PrometheusQueryResponse = jobmonitoring.PrometheusResponse
+type PrometheusQueryResult = jobmonitoring.PrometheusResult
 
 type DataSourceSyncResult struct {
 	DataSourceID uint `json:"data_source_id"`

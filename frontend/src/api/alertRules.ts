@@ -119,6 +119,39 @@ export interface AlertEvaluationResult {
   errors: number
 }
 
+export interface AlertRuleImpactSampleStatus {
+  count: number
+  latest_observed_at?: string
+}
+
+export interface AlertRuleImpactItem {
+  rule_id: number
+  rule_key: string
+  rule_name: string
+  rule_type: AlertRuleItem['rule_type']
+  enabled: boolean
+  direct_variable?: string
+  variables?: string[]
+  stable_fields?: string[]
+  derived_variables?: string[]
+  monitor_definitions?: string[]
+  runtime_stages?: string[]
+  legacy_producer_variables?: string[]
+  migration_status: string
+  requires_consumer_switch: boolean
+  sample_status: AlertRuleImpactSampleStatus
+}
+
+export interface AlertRuleImpactResponse {
+  mode: 'read_only_impact_audit'
+  runtime_effect: 'read_only'
+  items: AlertRuleImpactItem[]
+  total: number
+  job_related_rules: number
+  legacy_dependency_rules: number
+  rules_requiring_consumer_switch: number
+}
+
 export async function getAlertRules(params: {
   page: number
   page_size: number
@@ -143,6 +176,10 @@ export async function deleteAlertRule(id: number): Promise<{ deleted: boolean }>
 
 export async function evaluateAlertRules(): Promise<AlertEvaluationResult> {
   return request.post('/api/v1/alert-rules/evaluate', undefined, { timeout: 120000 })
+}
+
+export async function getAlertRuleImpact(): Promise<AlertRuleImpactResponse> {
+  return request.get('/api/v1/alert-rules/impact')
 }
 
 export async function getAlertEvents(params: {

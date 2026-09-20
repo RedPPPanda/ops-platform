@@ -1,243 +1,14 @@
 package api
 
 import (
-	"context"
 	"fmt"
-	"net/http"
-	"reflect"
 	"strings"
 	"time"
 
 	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
-
-	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
-
-type JobMonitoringArchiveResult struct {
-	Clusters              int
-	Jobs                  int
-	Events                int
-	Histories             int
-	Samples               int
-	NodeSamples           int
-	SkippedSamples        int
-	SkippedNodeSamples    int
-	BackfilledJobs        int
-	BackfilledSamples     int
-	BackfilledNodeSamples int
-	BackfillErrors        int
-	MissingCurrentJobs    int
-	MissingCurrentSkipped int
-	MissingCurrentErrors  int
-	Cleaned               int64
-	Skipped               int
-	QueryDurationMS       int64
-	ArchiveDurationMS     int64
-	AccountingDurationMS  int64
-	CleanupDurationMS     int64
-}
-
-func ArchiveJobMonitoring(ctx context.Context, taskConfig models.JSONB) (JobMonitoringArchiveResult, error) {
-	sourceConfig := configObjectFromJSONB(taskConfig, "source")
-	policyConfig := configObjectFromJSONB(taskConfig, "policy")
-	if err := SyncDataSourceConfigProjection(); err != nil {
-		return JobMonitoringArchiveResult{}, err
-	}
-	if err := syncMetricTemplateBindingConfigProjection(); err != nil {
-		return JobMonitoringArchiveResult{}, err
-	}
-	clusters, err := jobArchiveClusters(sourceConfig)
-	if err != nil {
-		return JobMonitoringArchiveResult{}, err
-	}
-	if len(clusters) == 0 {
-		return JobMonitoringArchiveResult{}, fmt.Errorf("no clusters matched for job monitoring archive")
-	}
-	result := JobMonitoringArchiveResult{}
-	maxJobs := configInt(policyConfig, "max_jobs_per_cluster", 5000)
-	if maxJobs <= 0 {
-		maxJobs = 5000
-	}
-	if maxJobs > 20000 {
-		maxJobs = 20000
-	}
-	dataSourceKeys := stringSet(configStringList(sourceConfig, "data_source_keys"))
-	for _, cluster := range clusters {
-		dataSource, dsConfig, ok, err := clusterMonitoringDataSource(cluster)
-		if err != nil {
-			return result, err
-		}
-		if !ok || (len(dataSourceKeys) > 0 && !dataSourceKeys[dataSource.DefinitionKey]) {
-			result.Skipped++
-			continue
-		}
-		templateConfig, status := jobMonitoringTemplateConfig(cluster)
-		if !status.Configured {
-			result.Skipped++
-			continue
-		}
-		jobConfig := parseJobMetricConfig(dsConfig, templateConfig)
-		response := JobMonitoringResponse{Records: []JobMonitoringRecord{}, TopResults: map[string][]JobMonitoringRecord{}, SummaryValues: models.JSONB{}}
-		request := (&http.Request{}).WithContext(ctx)
-		ginCtx := &gin.Context{Request: request}
-		queryStartedAt := time.Now()
-		if err := fillJobMonitoringResponse(ginCtx, dataSource, cluster, jobConfig, "", "", "", "", configuredJobMonitoringDefaultSort(jobConfig), "desc", 1, maxJobs, &response); err != nil {
-			return result, err
-		}
-		result.QueryDurationMS += time.Since(queryStartedAt).Milliseconds()
-		archiveStartedAt := time.Now()
-		archiveResult, err := archiveJobMonitoringItems(cluster, jobConfig, response.Items, policyConfig)
-		if err != nil {
-			return result, err
-		}
-		result.ArchiveDurationMS += time.Since(archiveStartedAt).Milliseconds()
-		if configBool(policyConfig, "archive_history", true) && configBool(policyConfig, "archive_accounting", true) {
-			accountingStartedAt := time.Now()
-			accountingHistories, err := archiveAccountingJobHistories(ctx, dataSource, cluster, configObjectFromJSONB(taskConfig, "accounting"))
-			if err != nil {
-				return result, err
-			}
-			result.AccountingDurationMS += time.Since(accountingStartedAt).Milliseconds()
-			archiveResult.Histories += accountingHistories
-		}
-		result.Clusters++
-		result.Jobs += archiveResult.Jobs
-		result.Events += archiveResult.Events
-		result.Histories += archiveResult.Histories
-		result.Samples += archiveResult.Samples
-		result.NodeSamples += archiveResult.NodeSamples
-		result.SkippedSamples += archiveResult.SkippedSamples
-		result.SkippedNodeSamples += archiveResult.SkippedNodeSamples
-		if configBool(policyConfig, "run_backfill_inline", false) {
-			backfillResult, err := backfillJobHistorySamples(ctx, dataSource, cluster, configObjectFromJSONB(taskConfig, "backfill"))
-			if err != nil {
-				return result, err
-			}
-			result.BackfilledJobs += backfillResult.Jobs
-			result.BackfilledSamples += backfillResult.Samples
-			result.BackfilledNodeSamples += backfillResult.NodeSamples
-			result.BackfillErrors += backfillResult.Errors
-		}
-	}
-	cleanupStartedAt := time.Now()
-	cleaned, err := cleanupJobArchive(policyConfig)
-	if err != nil {
-		return result, err
-	}
-	result.CleanupDurationMS += time.Since(cleanupStartedAt).Milliseconds()
-	result.Cleaned = cleaned
-	return result, nil
-}
-
-func BackfillJobHistory(ctx context.Context, taskConfig models.JSONB) (JobMonitoringArchiveResult, error) {
-	sourceConfig := configObjectFromJSONB(taskConfig, "source")
-	backfillConfig := configObjectFromJSONB(taskConfig, "backfill")
-	if err := SyncDataSourceConfigProjection(); err != nil {
-		return JobMonitoringArchiveResult{}, err
-	}
-	if err := syncMetricTemplateBindingConfigProjection(); err != nil {
-		return JobMonitoringArchiveResult{}, err
-	}
-	clusters, err := jobArchiveClusters(sourceConfig)
-	if err != nil {
-		return JobMonitoringArchiveResult{}, err
-	}
-	if len(clusters) == 0 {
-		return JobMonitoringArchiveResult{}, fmt.Errorf("no clusters matched for job history backfill")
-	}
-	result := JobMonitoringArchiveResult{}
-	dataSourceKeys := stringSet(configStringList(sourceConfig, "data_source_keys"))
-	for _, cluster := range clusters {
-		dataSource, _, ok, err := clusterMonitoringDataSource(cluster)
-		if err != nil {
-			return result, err
-		}
-		if !ok || (len(dataSourceKeys) > 0 && !dataSourceKeys[dataSource.DefinitionKey]) {
-			result.Skipped++
-			continue
-		}
-		backfillResult, err := backfillJobHistorySamples(ctx, dataSource, cluster, backfillConfig)
-		if err != nil {
-			return result, err
-		}
-		missingCurrentResult, err := backfillMissingRunningJobCurrents(ctx, dataSource, cluster, backfillConfig)
-		if err != nil {
-			return result, err
-		}
-		result.Clusters++
-		result.BackfilledJobs += backfillResult.Jobs
-		result.BackfilledSamples += backfillResult.Samples
-		result.BackfilledNodeSamples += backfillResult.NodeSamples
-		result.BackfillErrors += backfillResult.Errors
-		result.MissingCurrentJobs += missingCurrentResult.Jobs
-		result.MissingCurrentSkipped += missingCurrentResult.Skipped
-		result.MissingCurrentErrors += missingCurrentResult.Errors
-	}
-	return result, nil
-}
-
-func ArchiveJobAccounting(ctx context.Context, taskConfig models.JSONB) (JobMonitoringArchiveResult, error) {
-	sourceConfig := configObjectFromJSONB(taskConfig, "source")
-	accountingConfig := configObjectFromJSONB(taskConfig, "accounting")
-	if err := SyncDataSourceConfigProjection(); err != nil {
-		return JobMonitoringArchiveResult{}, err
-	}
-	clusters, err := jobArchiveClusters(sourceConfig)
-	if err != nil {
-		return JobMonitoringArchiveResult{}, err
-	}
-	if len(clusters) == 0 {
-		return JobMonitoringArchiveResult{}, fmt.Errorf("no clusters matched for job accounting archive")
-	}
-	result := JobMonitoringArchiveResult{}
-	dataSourceKeys := stringSet(configStringList(sourceConfig, "data_source_keys"))
-	for _, cluster := range clusters {
-		dataSource, _, ok, err := clusterMonitoringDataSource(cluster)
-		if err != nil {
-			return result, err
-		}
-		if !ok || (len(dataSourceKeys) > 0 && !dataSourceKeys[dataSource.DefinitionKey]) {
-			result.Skipped++
-			continue
-		}
-		startedAt := time.Now()
-		histories, err := archiveAccountingJobHistories(ctx, dataSource, cluster, accountingConfig)
-		if err != nil {
-			return result, err
-		}
-		result.Clusters++
-		result.Histories += histories
-		result.AccountingDurationMS += time.Since(startedAt).Milliseconds()
-	}
-	return result, nil
-}
-
-func CleanupJobArchive(ctx context.Context, taskConfig models.JSONB) (JobMonitoringArchiveResult, error) {
-	if err := ctx.Err(); err != nil {
-		return JobMonitoringArchiveResult{}, err
-	}
-	policyConfig := configObjectFromJSONB(taskConfig, "policy")
-	cleaned, err := cleanupJobArchive(policyConfig)
-	if err != nil {
-		return JobMonitoringArchiveResult{}, err
-	}
-	return JobMonitoringArchiveResult{Cleaned: cleaned}, nil
-}
-
-func jobArchiveClusters(sourceConfig models.JSONB) ([]models.Cluster, error) {
-	query := database.DB.Order("id ASC")
-	if codes := configStringList(sourceConfig, "cluster_codes"); len(codes) > 0 {
-		query = query.Where("code IN ?", codes)
-	}
-	var clusters []models.Cluster
-	if err := query.Find(&clusters).Error; err != nil {
-		return nil, err
-	}
-	return clusters, nil
-}
 
 type jobArchiveClusterResult struct {
 	Jobs               int
@@ -249,7 +20,7 @@ type jobArchiveClusterResult struct {
 	SkippedNodeSamples int
 }
 
-func archiveJobMonitoringItems(cluster models.Cluster, config jobMetricConfig, items []JobMonitoringItem, policyConfig models.JSONB) (jobArchiveClusterResult, error) {
+func archiveJobMonitoringItems(repository *jobmonitoring.Repository, cluster models.Cluster, config jobMetricConfig, items []JobMonitoringItem, policyConfig models.JSONB) (jobArchiveClusterResult, error) {
 	result := jobArchiveClusterResult{}
 	now := time.Now()
 	seen := make([]string, 0, len(items))
@@ -273,14 +44,14 @@ func archiveJobMonitoringItems(cluster models.Cluster, config jobMetricConfig, i
 	latestNodeSampleTimes := map[string]time.Time{}
 	if archiveSamples && historySampleInterval > 0 && len(seen) > 0 {
 		var err error
-		latestSampleTimes, err = latestJobHistorySampleTimes(cluster.ID, seen)
+		latestSampleTimes, err = repository.LatestHistorySampleTimes(cluster.ID, seen)
 		if err != nil {
 			return result, err
 		}
 	}
 	if archiveNodeSamples && nodeHistorySampleInterval > 0 && len(seen) > 0 {
 		var err error
-		latestNodeSampleTimes, err = latestJobNodeHistorySampleTimes(cluster.ID, seen)
+		latestNodeSampleTimes, err = repository.LatestNodeHistorySampleTimes(cluster.ID, seen)
 		if err != nil {
 			return result, err
 		}
@@ -288,8 +59,8 @@ func archiveJobMonitoringItems(cluster models.Cluster, config jobMetricConfig, i
 
 	existingByJobID := map[string]models.JobCurrent{}
 	if len(seen) > 0 {
-		var existingRows []models.JobCurrent
-		if err := database.DB.Where("cluster_id = ? AND job_id IN ?", cluster.ID, seen).Find(&existingRows).Error; err != nil {
+		existingRows, err := repository.FindCurrents(cluster.ID, seen)
+		if err != nil {
 			return result, err
 		}
 		for _, row := range existingRows {
@@ -316,6 +87,9 @@ func archiveJobMonitoringItems(cluster models.Cluster, config jobMetricConfig, i
 		isNew := !exists
 		if shouldSkipPostTerminalJobArchive(existing, isNew, item) {
 			continue
+		}
+		if exists {
+			preserveActiveJobDetails(&current, existing)
 		}
 		if archiveCurrent {
 			if isNew {
@@ -352,7 +126,7 @@ func archiveJobMonitoringItems(cluster models.Cluster, config jobMetricConfig, i
 		if archiveNodeSamples {
 			nextNodeSamples := jobNodeHistorySamplesFromCurrent(current, observedAt)
 			for _, sample := range nextNodeSamples {
-				sampleKey := jobNodeSampleKey(sample.JobID, sample.Node)
+				sampleKey := jobmonitoring.NodeSampleKey(sample.JobID, sample.Node)
 				if shouldArchiveJobNodeHistorySample(latestNodeSampleTimes, sampleKey, sample.ObservedAt, nodeHistorySampleInterval) {
 					nodeSamples = append(nodeSamples, sample)
 					result.NodeSamples++
@@ -364,46 +138,26 @@ func archiveJobMonitoringItems(cluster models.Cluster, config jobMetricConfig, i
 		}
 	}
 
-	err := database.DB.Transaction(func(tx *gorm.DB) error {
-		if archiveCurrent && len(currents) > 0 {
-			if err := upsertJobCurrents(tx, currents); err != nil {
-				return err
-			}
+	for index := range histories {
+		prepared, err := prepareJobHistory(histories[index])
+		if err != nil {
+			return result, err
 		}
-		if len(events) > 0 {
-			if err := tx.CreateInBatches(&events, 500).Error; err != nil {
-				return err
-			}
-		}
-		if len(histories) > 0 {
-			for _, history := range histories {
-				if err := upsertJobHistoryWithDB(tx, history); err != nil {
-					return err
-				}
-			}
-		}
-		if len(samples) > 0 {
-			if err := tx.CreateInBatches(&samples, 1000).Error; err != nil {
-				return err
-			}
-		}
-		if len(nodeSamples) > 0 {
-			if err := tx.CreateInBatches(&nodeSamples, 1000).Error; err != nil {
-				return err
-			}
-		}
-		if archiveCurrent {
-			query := tx.Model(&models.JobCurrent{}).Where("cluster_id = ? AND active = ?", cluster.ID, true)
-			if len(seen) > 0 {
-				query = query.Where("job_id NOT IN ?", seen)
-			}
-			query = query.Where("NOT (values->>'backfill.source' = ? AND last_seen_at >= ?)", "prometheus_missing_current", now.Add(-10*time.Minute))
-			if err := query.Updates(map[string]any{"active": false, "updated_at": now}).Error; err != nil {
-				return err
-			}
-		}
+		histories[index] = prepared
+	}
+	err := repository.SaveArchiveBatch(jobmonitoring.ArchiveBatch{
+		ClusterID:      cluster.ID,
+		SeenJobIDs:     seen,
+		ObservedAt:     now,
+		ArchiveCurrent: archiveCurrent,
+		Currents:       currents,
+		Events:         events,
+		Histories:      histories,
+		Samples:        samples,
+		NodeSamples:    nodeSamples,
+	}, func(transaction *jobmonitoring.Repository) error {
 		if archiveHistory {
-			missingHistories, err := archiveMissingJobHistoriesWithDB(tx, cluster.ID, seen, policyConfig, now)
+			missingHistories, err := archiveMissingJobHistoriesWithRepository(transaction, cluster.ID, seen, policyConfig, now)
 			if err != nil {
 				return err
 			}
@@ -417,101 +171,11 @@ func archiveJobMonitoringItems(cluster models.Cluster, config jobMetricConfig, i
 	return result, nil
 }
 
-func upsertJobCurrents(db *gorm.DB, items []models.JobCurrent) error {
-	return db.Clauses(clause.OnConflict{
-		Columns: []clause.Column{
-			{Name: "cluster_id"},
-			{Name: "job_id"},
-		},
-		DoUpdates: clause.AssignmentColumns([]string{
-			"user",
-			"job_name",
-			"state",
-			"reason",
-			"partition",
-			"health",
-			"health_message",
-			"cpu",
-			"allocated_cpu",
-			"memory",
-			"allocated_memory",
-			"read_bps",
-			"write_bps",
-			"processes",
-			"allocated_gpu",
-			"gpu_memory",
-			"gpu_processes",
-			"gpu_usage_percent",
-			"submit_time",
-			"start_time",
-			"elapsed_seconds",
-			"queue_seconds",
-			"values",
-			"first_observed_at",
-			"last_observed_at",
-			"last_seen_at",
-			"active",
-			"terminal",
-			"updated_at",
-		}),
-	}).CreateInBatches(&items, 500).Error
-}
-
 func shouldSkipPostTerminalJobArchive(existing models.JobCurrent, isNew bool, item JobMonitoringItem) bool {
 	if isNew || !existing.Terminal {
 		return false
 	}
 	return !terminalJobState(item.State)
-}
-
-type jobLatestSampleTimeRow struct {
-	JobID      string
-	Node       string
-	ObservedAt time.Time
-}
-
-func latestJobHistorySampleTimes(clusterID uint, jobIDs []string) (map[string]time.Time, error) {
-	result := map[string]time.Time{}
-	if len(jobIDs) == 0 {
-		return result, nil
-	}
-	var rows []jobLatestSampleTimeRow
-	err := database.DB.Model(&models.JobHistorySample{}).
-		Select("job_id, MAX(observed_at) AS observed_at").
-		Where("cluster_id = ? AND job_id IN ?", clusterID, jobIDs).
-		Group("job_id").
-		Scan(&rows).Error
-	if err != nil {
-		return result, err
-	}
-	for _, row := range rows {
-		if row.JobID != "" && !row.ObservedAt.IsZero() {
-			result[row.JobID] = row.ObservedAt
-		}
-	}
-	return result, nil
-}
-
-func latestJobNodeHistorySampleTimes(clusterID uint, jobIDs []string) (map[string]time.Time, error) {
-	result := map[string]time.Time{}
-	if len(jobIDs) == 0 {
-		return result, nil
-	}
-	var rows []jobLatestSampleTimeRow
-	err := database.DB.Model(&models.JobNodeHistorySample{}).
-		Select("job_id, node, MAX(observed_at) AS observed_at").
-		Where("cluster_id = ? AND job_id IN ?", clusterID, jobIDs).
-		Group("job_id, node").
-		Scan(&rows).Error
-	if err != nil {
-		return result, err
-	}
-	for _, row := range rows {
-		if row.JobID != "" && row.Node != "" && !row.ObservedAt.IsZero() {
-			result[jobNodeSampleKey(row.JobID, row.Node)] = row.ObservedAt
-		}
-	}
-	return result, nil
 }
 
 func shouldArchiveJobHistorySample(latest map[string]time.Time, jobID string, observedAt time.Time, intervalSeconds int) bool {
@@ -536,12 +200,8 @@ func shouldArchiveJobNodeHistorySample(latest map[string]time.Time, key string, 
 	return observedAt.Sub(previous) >= time.Duration(intervalSeconds)*time.Second
 }
 
-func jobNodeSampleKey(jobID string, node string) string {
-	return jobID + "\x00" + node
-}
-
 func jobCurrentFromItem(clusterID uint, item JobMonitoringItem, record JobMonitoringRecord, observedAt time.Time, seenAt time.Time) models.JobCurrent {
-	return models.JobCurrent{
+	current := models.JobCurrent{
 		ClusterID:       clusterID,
 		JobID:           item.JobID,
 		User:            item.User,
@@ -574,6 +234,25 @@ func jobCurrentFromItem(clusterID uint, item JobMonitoringItem, record JobMonito
 		Active:          true,
 		Terminal:        terminalJobState(item.State),
 	}
+	return normalizeJobCurrentTimes(current)
+}
+
+// normalizeJobCurrentTimes keeps Slurm's predicted start timestamp for queued
+// jobs out of the actual lifecycle fields. For every state, a start or submit
+// timestamp after the observation cannot be an observed lifecycle event.
+func normalizeJobCurrentTimes(current models.JobCurrent) models.JobCurrent {
+	current.Values = ensureJSONB(current.Values)
+	state := strings.ToUpper(strings.TrimSpace(current.State))
+	invalidStart := state == "PENDING" || (current.StartTime != nil && !current.LastObservedAt.IsZero() && current.StartTime.After(current.LastObservedAt))
+	if invalidStart {
+		current.StartTime = nil
+		delete(current.Values, "job.start_time")
+	}
+	if current.SubmitTime != nil && !current.LastObservedAt.IsZero() && current.SubmitTime.After(current.LastObservedAt) {
+		current.SubmitTime = nil
+		delete(current.Values, "job.submit_time")
+	}
+	return current
 }
 
 func jobCurrentArchiveValues(values models.JSONB) models.JSONB {
@@ -587,14 +266,23 @@ func jobCurrentArchiveValues(values models.JSONB) models.JSONB {
 		"sources",
 		"gpu_indexes",
 		"gpu_uuids",
+		"job.gpu_indexes",
+		"job.gpu_uuids",
+		"job.gpu_identity",
 		"gpu_process_names",
 		"account",
+		"job.account",
 		"command",
+		"job.command",
 		"workdir",
+		"job.workdir",
 		"stdout",
+		"job.stdout",
 		"stderr",
+		"job.stderr",
 		"allocation_source",
 		"allocation_accuracy",
+		"memory_limit_set",
 		"allocation_help",
 		"record_type",
 		"record_type_label",
@@ -603,15 +291,72 @@ func jobCurrentArchiveValues(values models.JSONB) models.JSONB {
 		"array_display_id",
 		"internal_job_id",
 		"job.internal_id",
+		"job.user",
+		"job.name",
+		"job.partition",
+		"job.state",
+		"job.reason",
+		"job.allocation_source",
+		"job.allocation_accuracy",
+		"job.memory_limit_set",
+		"job.nodes",
 		"job.array_job_id",
 		"job.array_task_id",
+		"job.allocated_cpu_cores",
+		"job.allocated_memory_bytes",
+		"job.allocated_gpu_count",
+		"job.cpu_usage_cores",
+		"job.memory_bytes",
+		"job.read_bps",
+		"job.write_bps",
+		"job.processes",
+		"job.gpu_memory_bytes",
+		"job.gpu_processes",
+		"job.submit_time",
+		"job.start_time",
+		"job.elapsed_seconds",
+		"job.queue_seconds",
+		"job.time_limit_seconds",
+		"job.time_left_seconds",
 		"time_limit_seconds",
 	} {
 		if value, ok := source[key]; ok {
+			if value == nil {
+				continue
+			}
+			if key == "job.reason" && jobArchiveDetailValueEmpty(value) {
+				continue
+			}
 			next[key] = value
 		}
 	}
 	return next
+}
+
+func preserveActiveJobDetails(current *models.JobCurrent, existing models.JobCurrent) {
+	if current == nil || !existing.Active || existing.Terminal {
+		return
+	}
+	current.Values = ensureJSONB(current.Values)
+	existing.Values = ensureJSONB(existing.Values)
+	for _, key := range []string{
+		"command", "job.command", "workdir", "job.workdir",
+		"stdout", "job.stdout", "stderr", "job.stderr",
+	} {
+		if jobArchiveDetailValueEmpty(current.Values[key]) && !jobArchiveDetailValueEmpty(existing.Values[key]) {
+			current.Values[key] = existing.Values[key]
+		}
+	}
+	currentSources := configStringListValue(current.Values["sources"])
+	existingSources := configStringListValue(existing.Values["sources"])
+	if merged := uniqueNonEmptyStrings(append(currentSources, existingSources...)); len(merged) > 0 {
+		current.Values["sources"] = merged
+	}
+}
+
+func jobArchiveDetailValueEmpty(value any) bool {
+	text := strings.TrimSpace(fmt.Sprint(value))
+	return text == "" || text == "<nil>" || strings.EqualFold(text, "null")
 }
 
 func jobEventsForChange(clusterID uint, item JobMonitoringItem, record JobMonitoringRecord, existing models.JobCurrent, isNew bool, observedAt time.Time) []models.JobEvent {
@@ -624,7 +369,7 @@ func jobEventsForChange(clusterID uint, item JobMonitoringItem, record JobMonito
 	if strings.TrimSpace(existing.State) != state {
 		events = append(events, jobEvent(clusterID, item.JobID, "state_change", existing.State, state, item.Reason, item.Health, "作业状态变化", record, observedAt))
 	}
-	if strings.TrimSpace(existing.Reason) != strings.TrimSpace(item.Reason) {
+	if normalizedJobArchiveReason(existing.Reason) != normalizedJobArchiveReason(item.Reason) {
 		events = append(events, jobEvent(clusterID, item.JobID, "reason_change", existing.State, state, item.Reason, item.Health, "作业原因变化", record, observedAt))
 	}
 	if strings.TrimSpace(existing.Health) != strings.TrimSpace(item.Health) {
@@ -634,6 +379,14 @@ func jobEventsForChange(clusterID uint, item JobMonitoringItem, record JobMonito
 		events = append(events, event)
 	}
 	return events
+}
+
+func normalizedJobArchiveReason(reason string) string {
+	reason = strings.TrimSpace(reason)
+	if reason == "<nil>" || strings.EqualFold(reason, "null") {
+		return ""
+	}
+	return reason
 }
 
 func jobEvent(clusterID uint, jobID string, eventType string, fromState string, toState string, reason string, health string, message string, record JobMonitoringRecord, observedAt time.Time) models.JobEvent {
@@ -786,53 +539,19 @@ func jsonString(values models.JSONB, keys ...string) string {
 }
 
 func upsertJobHistory(history models.JobHistory) error {
-	return upsertJobHistoryWithDB(database.DB, history)
+	prepared, err := prepareJobHistory(history)
+	if err != nil {
+		return err
+	}
+	return jobmonitoring.NewRepository(database.DB).UpsertHistory(prepared)
 }
 
-func upsertJobHistoryWithDB(db *gorm.DB, history models.JobHistory) error {
+func prepareJobHistory(history models.JobHistory) (models.JobHistory, error) {
+	if !terminalJobState(history.FinalState) {
+		return models.JobHistory{}, fmt.Errorf("refuse to archive non-terminal job %s with state %q", history.JobID, history.FinalState)
+	}
 	history = normalizeJobHistoryTimes(history)
-	var existing models.JobHistory
-	existingQuery := db.Where("cluster_id = ? AND job_id = ?", history.ClusterID, history.JobID).Limit(1).Find(&existing)
-	if existingQuery.Error != nil {
-		return existingQuery.Error
-	}
-	if existingQuery.RowsAffected == 0 {
-		return db.Create(&history).Error
-	}
-	history.ID = existing.ID
-	history.CreatedAt = existing.CreatedAt
-	if existing.FirstObservedAt.Before(history.FirstObservedAt) {
-		history.FirstObservedAt = existing.FirstObservedAt
-	}
-	if jobHistoryEquivalent(existing, history) {
-		return nil
-	}
-	return db.Save(&history).Error
-}
-
-func jobHistoryEquivalent(left models.JobHistory, right models.JobHistory) bool {
-	return left.ClusterID == right.ClusterID &&
-		left.JobID == right.JobID &&
-		left.User == right.User &&
-		left.JobName == right.JobName &&
-		left.FinalState == right.FinalState &&
-		left.Reason == right.Reason &&
-		left.Partition == right.Partition &&
-		left.Health == right.Health &&
-		sameOptionalTime(left.SubmitTime, right.SubmitTime) &&
-		sameOptionalTime(left.StartTime, right.StartTime) &&
-		left.EndObservedAt.Equal(right.EndObservedAt) &&
-		left.FirstObservedAt.Equal(right.FirstObservedAt) &&
-		left.LastSeenAt.Equal(right.LastSeenAt) &&
-		reflect.DeepEqual(left.Labels, right.Labels) &&
-		reflect.DeepEqual(left.Values, right.Values)
-}
-
-func sameOptionalTime(left *time.Time, right *time.Time) bool {
-	if left == nil || right == nil {
-		return left == nil && right == nil
-	}
-	return left.Equal(*right)
+	return history, nil
 }
 
 func normalizeJobHistoryTimes(history models.JobHistory) models.JobHistory {
@@ -840,9 +559,11 @@ func normalizeJobHistoryTimes(history models.JobHistory) models.JobHistory {
 	history.Values = syncJobHistoryHealthValues(history.Values, history.Health)
 	if history.StartTime != nil && !history.EndObservedAt.IsZero() && history.StartTime.After(history.EndObservedAt) {
 		history.StartTime = nil
+		delete(history.Values, "job.start_time")
 	}
 	if history.SubmitTime != nil && history.StartTime != nil && history.SubmitTime.After(*history.StartTime) {
 		history.SubmitTime = nil
+		delete(history.Values, "job.submit_time")
 	}
 	history.FirstObservedAt = earliestArchiveTime(history.FirstObservedAt, history.SubmitTime, history.StartTime, &history.EndObservedAt)
 	return history
@@ -892,10 +613,10 @@ func earliestArchiveTime(current time.Time, values ...*time.Time) time.Time {
 }
 
 func archiveMissingJobHistories(clusterID uint, seen []string, policyConfig models.JSONB, now time.Time) (int, error) {
-	return archiveMissingJobHistoriesWithDB(database.DB, clusterID, seen, policyConfig, now)
+	return archiveMissingJobHistoriesWithRepository(jobmonitoring.NewRepository(database.DB), clusterID, seen, policyConfig, now)
 }
 
-func archiveMissingJobHistoriesWithDB(db *gorm.DB, clusterID uint, seen []string, policyConfig models.JSONB, now time.Time) (int, error) {
+func archiveMissingJobHistoriesWithRepository(repository *jobmonitoring.Repository, clusterID uint, seen []string, policyConfig models.JSONB, now time.Time) (int, error) {
 	if !configBool(policyConfig, "archive_missing_as_history", true) {
 		return 0, nil
 	}
@@ -904,14 +625,8 @@ func archiveMissingJobHistoriesWithDB(db *gorm.DB, clusterID uint, seen []string
 		graceSeconds = 0
 	}
 	cutoff := now.Add(-time.Duration(graceSeconds) * time.Second)
-	query := db.
-		Where("cluster_id = ? AND terminal = ? AND last_seen_at <= ?", clusterID, false, cutoff).
-		Where("(active = ? OR active = ?)", false, true)
-	if len(seen) > 0 {
-		query = query.Where("job_id NOT IN ?", seen)
-	}
-	var rows []models.JobCurrent
-	if err := query.Find(&rows).Error; err != nil {
+	rows, err := repository.FindMissingCurrents(clusterID, seen, cutoff)
+	if err != nil {
 		return 0, err
 	}
 	count := 0
@@ -919,18 +634,14 @@ func archiveMissingJobHistoriesWithDB(db *gorm.DB, clusterID uint, seen []string
 		history := jobHistoryFromCurrent(row)
 		history.FinalState = missingJobFinalState(row, policyConfig)
 		history.Reason = missingJobReason(row)
-		if err := upsertJobHistoryWithDB(db, history); err != nil {
+		prepared, err := prepareJobHistory(history)
+		if err != nil {
 			return count, err
 		}
-		if err := db.Model(&models.JobCurrent{}).
-			Where("id = ?", row.ID).
-			Updates(map[string]any{
-				"active":     false,
-				"terminal":   true,
-				"state":      history.FinalState,
-				"reason":     history.Reason,
-				"updated_at": now,
-			}).Error; err != nil {
+		if err := repository.UpsertHistory(prepared); err != nil {
+			return count, err
+		}
+		if err := repository.MarkCurrentTerminal(row.ID, history.FinalState, history.Reason, now); err != nil {
 			return count, err
 		}
 		count++
@@ -957,50 +668,30 @@ func missingJobReason(row models.JobCurrent) string {
 	return reason
 }
 
-func cleanupJobArchive(policyConfig models.JSONB) (int64, error) {
-	if !configBool(policyConfig, "cleanup_expired", true) {
-		return 0, nil
-	}
-	retention := configInt(policyConfig, "retention_seconds", 604800)
-	if retention <= 0 {
-		retention = 604800
-	}
-	cutoff := time.Now().Add(-time.Duration(retention) * time.Second)
-	sampleRetention := configInt(policyConfig, "sample_retention_seconds", retention)
-	if sampleRetention <= 0 {
-		sampleRetention = retention
-	}
-	sampleCutoff := time.Now().Add(-time.Duration(sampleRetention) * time.Second)
-	nodeSampleRetention := configInt(policyConfig, "node_sample_retention_seconds", sampleRetention)
-	if nodeSampleRetention <= 0 {
-		nodeSampleRetention = sampleRetention
-	}
-	nodeSampleCutoff := time.Now().Add(-time.Duration(nodeSampleRetention) * time.Second)
-	var cleaned int64
-	for _, item := range []struct {
-		name  string
-		query *gorm.DB
-	}{
-		{"job_events", database.DB.Where("observed_at < ?", cutoff).Delete(&models.JobEvent{})},
-		{"job_history", database.DB.Where("last_seen_at < ?", cutoff).Delete(&models.JobHistory{})},
-		{"job_current", database.DB.Where("active = ? AND last_seen_at < ?", false, cutoff).Delete(&models.JobCurrent{})},
-		{"job_history_samples", database.DB.Where("observed_at < ?", sampleCutoff).Delete(&models.JobHistorySample{})},
-		{"job_node_history_samples", database.DB.Where("observed_at < ?", nodeSampleCutoff).Delete(&models.JobNodeHistorySample{})},
-	} {
-		if item.query.Error != nil {
-			return cleaned, fmt.Errorf("cleanup %s: %w", item.name, item.query.Error)
+func terminalJobState(value string) bool {
+	state := strings.ToUpper(strings.TrimSpace(value))
+	for _, terminalState := range terminalJobStates() {
+		if state == terminalState {
+			return true
 		}
-		cleaned += item.query.RowsAffected
 	}
-	return cleaned, nil
+	return false
 }
 
-func terminalJobState(value string) bool {
-	switch strings.ToUpper(strings.TrimSpace(value)) {
-	case "BOOT_FAIL", "CANCELLED", "COMPLETED", "DEADLINE", "FAILED", "NODE_FAIL", "OUT_OF_MEMORY", "PREEMPTED", "REVOKED", "SPECIAL_EXIT", "TIMEOUT", "ENDED":
-		return true
-	default:
-		return false
+func terminalJobStates() []string {
+	return []string{
+		"BOOT_FAIL",
+		"CANCELLED",
+		"COMPLETED",
+		"DEADLINE",
+		"FAILED",
+		"NODE_FAIL",
+		"OUT_OF_MEMORY",
+		"PREEMPTED",
+		"REVOKED",
+		"SPECIAL_EXIT",
+		"TIMEOUT",
+		"ENDED",
 	}
 }
 

@@ -365,7 +365,7 @@ func syncUserEmailMappings(ctx context.Context, config models.UserEmailSyncConfi
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return UserEmailSyncResult{}, fmt.Errorf("user email sync http status %d: %s", resp.StatusCode, truncateNotificationText(string(respBody), 512))
 	}
-	records, err := parseUserEmailSyncRecords(respBody, config)
+	records, err := parseUserEmailSyncRecords(respBody, config, username)
 	if err != nil {
 		return UserEmailSyncResult{}, err
 	}
@@ -386,7 +386,7 @@ type userEmailSyncRecord struct {
 	Email    string
 }
 
-func parseUserEmailSyncRecords(body []byte, config models.UserEmailSyncConfig) ([]userEmailSyncRecord, error) {
+func parseUserEmailSyncRecords(body []byte, config models.UserEmailSyncConfig, requestedUsername string) ([]userEmailSyncRecord, error) {
 	var payload any
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, err
@@ -397,13 +397,19 @@ func parseUserEmailSyncRecords(body []byte, config models.UserEmailSyncConfig) (
 	}
 	items, ok := itemsRaw.([]any)
 	if !ok {
-		return nil, fmt.Errorf("items_path does not resolve to an array")
+		if _, objectOK := itemsRaw.(map[string]any); !objectOK || strings.TrimSpace(requestedUsername) == "" {
+			return nil, fmt.Errorf("items_path does not resolve to an array or single-user object")
+		}
+		items = []any{itemsRaw}
 	}
 	usernamePath := defaultString(strings.TrimSpace(config.UsernamePath), "username")
 	emailPath := defaultString(strings.TrimSpace(config.EmailPath), "email")
 	records := make([]userEmailSyncRecord, 0, len(items))
 	for _, item := range items {
 		username := strings.TrimSpace(fmt.Sprint(jsonPathValue(item, usernamePath)))
+		if (username == "" || username == "<nil>") && strings.TrimSpace(requestedUsername) != "" {
+			username = strings.TrimSpace(requestedUsername)
+		}
 		email := strings.TrimSpace(fmt.Sprint(jsonPathValue(item, emailPath)))
 		if username == "" || username == "<nil>" || email == "" || email == "<nil>" {
 			continue

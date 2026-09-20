@@ -47,7 +47,13 @@
       :config="jobConfig"
       :trend-loading="detailTrendLoading"
       :trend-message="detailTrendMessage"
+      :trend-range-options="detailTrendRangeOptions"
+      v-model:trend-range-mode="detailTrendRangeMode"
+      v-model:trend-time-range="detailTrendTimeRange"
       :trend-samples="detailTrendSamples"
+      @trend-range-change="reloadRecordTrendSamples"
+      @trend-time-range-change="onDetailTrendTimeRangeChange"
+      @trend-refresh="reloadRecordTrendSamples"
     />
   </div>
 </template>
@@ -77,7 +83,10 @@ const {
   recordDetailTab,
   detailTrendLoading,
   detailTrendMessage,
+  detailTrendRangeMode,
+  detailTrendRangeOptions,
   detailTrendSamples,
+  detailTrendTimeRange,
   jobPage,
   jobPageSize,
   jobConfig,
@@ -89,5 +98,7 @@ const {
   handleSortByChange,
   handleJobTableSort,
   openRecordDetail,
+  reloadRecordTrendSamples,
+  onDetailTrendTimeRangeChange,
 } = useJobMonitoringPage()
 </script>

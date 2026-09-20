@@ -6,12 +6,14 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc -b && vite build",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "preview": "vite preview"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.2",
-    "axios": "^1.16.0",
-    "echarts": "^6.0.0",
+    "axios": "^1.18.0",
+    "echarts": "^6.1.0",
     "element-plus": "^2.14.0",
     "pinia": "^3.0.4",
     "vue": "^3.5.34",
@@ -20,9 +22,12 @@
   "devDependencies": {
     "@types/node": "^24.12.3",
     "@vitejs/plugin-vue": "^6.0.6",
+    "@vue/test-utils": "^2.5.0",
     "@vue/tsconfig": "^0.9.1",
+    "jsdom": "^30.0.1",
     "typescript": "~6.0.2",
     "vite": "^8.0.12",
+    "vitest": "^4.1.11",
     "vue-tsc": "^3.2.8"
   }
 }

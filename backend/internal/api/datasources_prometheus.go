@@ -46,6 +46,10 @@ func checkPrometheus(ctx context.Context, dataSource models.DataSource) (string,
 }
 
 func queryPrometheus(ctx context.Context, dataSource models.DataSource, query string) (PrometheusQueryResponse, error) {
+	return queryPrometheusAt(ctx, dataSource, query, nil)
+}
+
+func queryPrometheusAt(ctx context.Context, dataSource models.DataSource, query string, at *time.Time) (PrometheusQueryResponse, error) {
 	var decoded PrometheusQueryResponse
 
 	timeout := time.Duration(dataSource.TimeoutSeconds) * time.Second
@@ -56,7 +60,12 @@ func queryPrometheus(ctx context.Context, dataSource models.DataSource, query st
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	endpoint := dataSource.URL + "/api/v1/query?query=" + url.QueryEscape(query)
+	values := url.Values{}
+	values.Set("query", query)
+	if at != nil && !at.IsZero() {
+		values.Set("time", at.Format(time.RFC3339Nano))
+	}
+	endpoint := dataSource.URL + "/api/v1/query?" + values.Encode()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return decoded, err

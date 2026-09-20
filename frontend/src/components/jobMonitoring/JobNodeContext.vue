@@ -83,6 +83,7 @@ const allowNodeLink = computed(() => !props.readonly)
 const contextPadding = computed(() => (props.compact ? '0' : '12px 18px 16px 46px'))
 const contextBackground = computed(() => (props.compact ? 'transparent' : '#f8fafc'))
 const nodeNames = computed(() => stringList(recordValue('nodes') || recordValue('job.nodes')))
+const observedAt = computed(() => stringValue(recordValue('observed_at') || recordValue('job.observed_at') || props.record.observed_at))
 const resolveResult = computed(() => detailResult.value)
 const resolvedNodeCount = computed(() => detailResult.value?.requested_nodes?.length ?? nodeNames.value.length)
 const nodeRows = computed(() => detailResult.value?.rows || [])
@@ -110,6 +111,7 @@ async function loadData() {
       cluster_id: props.clusterId,
       job_id: props.record.id,
       nodes: nodeNames.value.join(','),
+      observed_at: observedAt.value || undefined,
     })
     detailResult.value = resolved
   } catch (error) {
@@ -127,6 +129,11 @@ function recordValue(key: string): unknown {
   if (props.record.values && key in props.record.values) return props.record.values[key]
   if (props.record.labels && key in props.record.labels) return props.record.labels[key]
   return undefined
+}
+
+function stringValue(value: unknown): string {
+  if (typeof value === 'string') return value.trim()
+  return ''
 }
 
 function stringList(value: unknown): string[] {
@@ -162,7 +169,7 @@ function nodeStatusType(value?: string) {
   return 'warning'
 }
 
-watch(() => [props.clusterId, props.record.id, nodeNames.value.join(',')], loadData)
+watch(() => [props.clusterId, props.record.id, nodeNames.value.join(','), observedAt.value], loadData)
 onMounted(loadData)
 </script>
 

@@ -75,6 +75,44 @@ func latestPlatformVariableObservedAt(variables []models.PlatformVariable, now t
 	return latest, nil
 }
 
+func latestPlatformVariableHistoryStoredAt(variables []models.PlatformVariable, now time.Time) (map[uint]time.Time, error) {
+	latest := map[uint]time.Time{}
+	variableIDs := make([]uint, 0, len(variables))
+	for _, variable := range variables {
+		if !platformVariableHistoryEnabled(variable) {
+			continue
+		}
+		variableIDs = append(variableIDs, variable.ID)
+	}
+	if len(variableIDs) == 0 {
+		return latest, nil
+	}
+	type latestRow struct {
+		VariableID uint
+		StoredAt   time.Time
+	}
+	var rows []latestRow
+	if err := database.DB.Raw(
+		`SELECT variable.id AS variable_id, latest.created_at AS stored_at
+		 FROM platform_variables AS variable
+		 JOIN LATERAL (
+			 SELECT created_at
+			 FROM platform_variable_samples AS sample
+			 WHERE sample.variable_id = variable.id
+			 ORDER BY observed_at DESC, id DESC
+			 LIMIT 1
+		 ) AS latest ON true
+		 WHERE variable.id IN ?`,
+		variableIDs,
+	).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		latest[row.VariableID] = row.StoredAt
+	}
+	return latest, nil
+}
+
 func platformVariableDue(variable models.PlatformVariable, now time.Time, latestObservedAt map[uint]time.Time) bool {
 	refreshSeconds := platformVariableSampleIntervalSeconds(variable)
 	if refreshSeconds <= 0 {
@@ -85,6 +123,17 @@ func platformVariableDue(variable models.PlatformVariable, now time.Time, latest
 		return true
 	}
 	return now.Sub(latest) >= time.Duration(refreshSeconds)*time.Second
+}
+
+func platformVariableHistoryDue(variable models.PlatformVariable, now time.Time, latestStoredAt map[uint]time.Time) bool {
+	if !platformVariableHistoryEnabled(variable) {
+		return false
+	}
+	latest, ok := latestStoredAt[variable.ID]
+	if !ok || latest.IsZero() {
+		return true
+	}
+	return now.Sub(latest) >= time.Duration(platformVariableHistoryIntervalSeconds(variable))*time.Second
 }
 
 func platformVariableHistoryEnabled(variable models.PlatformVariable) bool {
@@ -98,14 +147,79 @@ func platformVariableHistoryEnabled(variable models.PlatformVariable) bool {
 	return configBool(policy, "history_enabled", false)
 }
 
+// platformVariableLatestEnabled is deliberately independent from history
+// retention.  A value can be useful to alerts and read models without needing
+// one immutable history row for every collector run.
+//
+// Existing definitions remain backwards compatible: history-enabled variables
+// continue to maintain a latest projection unless latest_enabled is explicitly
+// disabled. cache_only definitions keep their old no-database behaviour unless
+// latest_enabled is explicitly enabled during a consumer migration.
+func platformVariableLatestEnabled(variable models.PlatformVariable) bool {
+	policy, ok := configMap(variable.Config, "sample_policy")
+	if !ok {
+		return false
+	}
+	if _, configured := policy["latest_enabled"]; configured {
+		return configBool(policy, "latest_enabled", false)
+	}
+	if configBool(policy, "cache_only", false) {
+		return false
+	}
+	return configBool(policy, "history_enabled", false)
+}
+
+func platformVariableSamplingEnabled(variable models.PlatformVariable) bool {
+	return platformVariableLatestEnabled(variable) || platformVariableHistoryEnabled(variable)
+}
+
 func platformVariableSampleIntervalSeconds(variable models.PlatformVariable) int {
+	interval := 0
+	if platformVariableLatestEnabled(variable) {
+		interval = platformVariableLatestIntervalSeconds(variable)
+	}
+	if platformVariableHistoryEnabled(variable) {
+		historyInterval := platformVariableHistoryIntervalSeconds(variable)
+		if interval <= 0 || historyInterval < interval {
+			interval = historyInterval
+		}
+	}
+	if interval <= 0 {
+		interval = variable.RefreshSeconds
+	}
+	return interval
+}
+
+func platformVariableLatestIntervalSeconds(variable models.PlatformVariable) int {
+	policy, ok := configMap(variable.Config, "sample_policy")
+	if ok {
+		if interval := configInt(policy, "latest_interval_seconds", 0); interval > 0 {
+			return interval
+		}
+		// A legacy history-enabled definition implicitly maintains latest, but
+		// must keep its former collection cadence until it explicitly opts into
+		// a faster latest projection.
+		if _, explicitLatest := policy["latest_enabled"]; !explicitLatest {
+			return platformVariableHistoryIntervalSeconds(variable)
+		}
+	}
+	if variable.RefreshSeconds > 0 {
+		return variable.RefreshSeconds
+	}
+	return 60
+}
+
+func platformVariableHistoryIntervalSeconds(variable models.PlatformVariable) int {
 	policy, ok := configMap(variable.Config, "sample_policy")
 	if ok {
 		if interval := configInt(policy, "history_interval_seconds", 0); interval > 0 {
 			return interval
 		}
 	}
-	return variable.RefreshSeconds
+	if variable.RefreshSeconds > 0 {
+		return variable.RefreshSeconds
+	}
+	return 60
 }
 
 func platformVariablesForCluster(variables []models.PlatformVariable, clusterID *uint) []models.PlatformVariable {
@@ -130,7 +244,7 @@ func filterPlatformVariablesForSampling(variables []models.PlatformVariable, con
 	availabilityContexts := taskSectionStringSet(config, "availability_contexts")
 	result := make([]models.PlatformVariable, 0, len(variables))
 	for _, variable := range variables {
-		if !platformVariableHistoryEnabled(variable) {
+		if !platformVariableSamplingEnabled(variable) {
 			continue
 		}
 		if len(sourceKinds) > 0 {

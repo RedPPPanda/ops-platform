@@ -177,20 +177,42 @@ func DeleteTask(c *gin.Context) {
 }
 
 func RunTaskNow(c *gin.Context) {
+	// Load and reserve under the same config lock used by extension mode
+	// changes. This prevents a manual run from starting with the old mode after
+	// a cutover request has passed its safety checks.
+	scheduledTaskConfigMu.Lock()
 	if err := syncScheduledTaskStateFromFile(); err != nil {
+		scheduledTaskConfigMu.Unlock()
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "sync scheduled tasks failed"})
 		return
 	}
-	task, ok, err := scheduledTaskViewByID(c.Param("id"))
+	tasks, err := loadScheduledTaskViews()
 	if err != nil {
+		scheduledTaskConfigMu.Unlock()
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load scheduled task failed"})
 		return
 	}
+	var task ScheduledTaskView
+	ok := false
+	for _, candidate := range tasks {
+		if fmt.Sprint(candidate.ID) == strings.TrimSpace(c.Param("id")) {
+			task = candidate
+			ok = true
+			break
+		}
+	}
 	if !ok {
+		scheduledTaskConfigMu.Unlock()
 		c.JSON(http.StatusNotFound, gin.H{"error": "scheduled task not found"})
 		return
 	}
-	result, err := RunTask(c.Request.Context(), task)
+	if !reserveScheduledTask(task.Key) {
+		scheduledTaskConfigMu.Unlock()
+		c.JSON(http.StatusOK, gin.H{"task": task, "status": "error", "error": "task is already running"})
+		return
+	}
+	scheduledTaskConfigMu.Unlock()
+	result, err := runReservedTask(c.Request.Context(), task)
 	if err != nil {
 		c.JSON(http.StatusOK, gin.H{"task": task, "status": "error", "error": err.Error()})
 		return

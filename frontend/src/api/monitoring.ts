@@ -24,6 +24,11 @@ export interface MonitoringRangeResponse {
   cache_stale?: boolean
   cached_at?: string
   fresh_until?: string
+	requested_from?: string
+	requested_to?: string
+	actual_from?: string
+	actual_to?: string
+	coverage_complete?: boolean
 }
 
 export interface MonitoringRangeParams {
@@ -31,6 +36,7 @@ export interface MonitoringRangeParams {
   cluster_id?: number
   node_id?: number
   query: string
+  variable_key?: string
   start: string
   end: string
   step: string
@@ -68,6 +74,7 @@ export interface MonitoringInstantParams {
   cluster_id?: number
   node_id?: number
   query: string
+	variable_key?: string
   unit?: string
   cache_enabled?: boolean
   cache_mode?: 'prefer_cache' | 'cache_first'
@@ -164,6 +171,34 @@ export async function queryMonitoringRange(params: MonitoringRangeParams): Promi
 
 export async function queryMonitoringInstant(params: MonitoringInstantParams): Promise<MonitoringInstantResponse> {
   return request.get('/api/v1/monitoring/query', { params, timeout: 30000 })
+}
+
+export interface StorageQuotaSnapshot {
+  cluster_id: number
+  filesystem: string
+  fileset: string
+  quota_scope?: string | null
+  object_name: string
+  object_id: string
+  block_usage_bytes?: number | null
+  block_quota_bytes?: number | null
+  block_limit_bytes?: number | null
+  block_usage_ratio?: number | null
+  files_usage?: number | null
+  files_quota?: number | null
+  files_limit?: number | null
+  files_usage_ratio?: number | null
+  observed_at?: string | null
+}
+
+export async function getStorageQuotaSnapshots(clusterID: number): Promise<{
+  items: StorageQuotaSnapshot[]
+  total: number
+  status: string
+  message: string
+  source: string
+}> {
+  return request.get('/api/v1/monitoring/storage-quotas', { params: { cluster_id: clusterID } })
 }
 
 export async function getGPFSIOAttribution(params: GPFSIOAttributionParams): Promise<GPFSIOAttributionResponse> {

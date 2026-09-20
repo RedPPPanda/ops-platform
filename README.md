@@ -2,11 +2,13 @@
 
 运维管理平台，用于统一管理多集群资产、只读状态采集、权限审计、数据源接入和后续 Slurm / GPFS / Kubernetes 等运维对象。
 
-> 当前阶段优先建设只读平台能力：资产主数据、Prometheus 汇总数据接入、短期状态缓存、权限和审计。命令执行、远端写操作和自动修复暂不开放。
+> 平台监控和数据读取默认保持只读；通知、工作流及治理动作仅在显式配置、权限和审计边界内执行，不提供隐式远端写操作。
 
 > 开发总原则见 [DEVELOPMENT_PRINCIPLES.md](DEVELOPMENT_PRINCIPLES.md)：框架提供机制，业务内容由配置装配，尽可能减少硬编码。
 
-> 部署机更新流程和 `/ops/` 前缀注意事项见 [docs/deployment-ops.md](docs/deployment-ops.md)。生产前端必须使用 `VITE_BASE=/ops/` 构建，否则 `9094/ops/*` 入口会加载到错误的 `/assets/*` 路径。
+> 文档总目录见 [docs/README.md](docs/README.md)。模块边界、数据所有权和渐进重构规则见 [架构演进指南](docs/architecture/architecture-evolution.md)。架构调整必须保持接口兼容，并通过后端测试和前端构建基线。
+
+> 部署机更新流程和 `/ops/` 前缀注意事项见 [部署机运维说明](docs/operations/deployment-ops.md)。生产前端必须使用 `VITE_BASE=/ops/` 构建，否则 `9094/ops/*` 入口会加载到错误的 `/assets/*` 路径。
 
 ---
 
@@ -98,6 +100,8 @@
   - 不再展示人工登记的 CPU / 内存 / GPU 容量
 - Docker Compose 启动 PostgreSQL 和 Redis
 
+集群属于部署环境资产，不由后端代码内置。新环境启动后应通过“资产管理”创建集群，再配置数据源和监控模板绑定；升级已有环境不会删除或修改数据库中的现有集群。
+
 ## 本地开发
 
 推荐使用一键脚本启动本地开发环境：
@@ -113,9 +117,15 @@ cp backend/.env.example backend/.env  # 首次启动时执行，已有 .env 不�
 - 前端：http://127.0.0.1:5173
 - 后端：http://127.0.0.1:8080
 - 健康检查：http://127.0.0.1:8080/health
+- 开发邮箱模拟接口：http://127.0.0.1:38080/portal/api/email_by_account
+
+`./scripts/dev.sh start` 还会启动位于相邻目录 `../jiekou` 的本地邮箱模拟接口。
+该接口仅监听回环地址，任何账号都会返回测试邮箱 `jiahao@runyuchina.com`；仅供开发机验证
+作业健康邮件流水线，不能部署到生产环境。可通过 `EMAIL_MOCK_DIR`、`EMAIL_MOCK_PORT` 或
+`EMAIL_MOCK_URL` 覆盖默认位置、端口和健康检查地址。
 
 本地后端重启、重新编译、transient systemd service、Redis 清缓存和排错步骤见
-[Local Development Operations](docs/local-dev-operations.md)。修改后端代码后不要只改
+[Local Development Operations](docs/operations/local-dev-operations.md)。修改后端代码后不要只改
 `.run/backend.pid` 或手动 `nohup`；应确认 `ss -ltnp` 中 `:8080` 的实际监听进程。
 
 ## 近期开发顺序
@@ -139,9 +149,9 @@ cp backend/.env.example backend/.env  # 首次启动时执行，已有 .env 不�
 
 ## 资产与数据源设计
 
-平台侧的集群和节点是资产主数据，Prometheus 是只读数据源。资产模型保存稳定信息，Prometheus 同步动态状态、指标和异常摘要。短期状态优先写入 Redis，历史时序仍保留在 Prometheus / Thanos / VictoriaMetrics 侧。Redis 只作为缓存加速层，不作为业务数据的唯一来源。
+平台侧的集群和节点是资产主数据，Prometheus 是外部指标采集源。定时任务通过重叠窗口把规范化当前值、生命周期、事件和采样写入 PostgreSQL，Redis 只缓存数据库响应。普通用户页面不应在缓存未命中时同步回退 Prometheus；数据过期时应显示陈旧状态和最后观测时间。
 
-详细设计见 [资产模型与 Prometheus 接入设计](docs/asset-prometheus-design.md)。
+现行数据链路见 [数据库读模型迁移](docs/migrations/database-read-model-migration-2026-09.md)。旧的页面直查 Prometheus 设计仅保留为[历史迁移基线](docs/archive/design-baselines/asset-prometheus-design.md)。
 
 ## 当前 Prometheus 接入方式
 

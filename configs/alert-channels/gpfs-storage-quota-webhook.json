@@ -1,0 +1,14 @@
+{
+  "key": "gpfs-storage-quota-webhook",
+  "name": "GPFS 用户存储告警开发 Webhook",
+  "type": "webhook",
+  "enabled": true,
+  "config": {
+    "url": "http://127.0.0.1:38081/alerts/gpfs-storage-quota",
+    "method": "POST",
+    "content_type": "application/json",
+    "headers": {},
+    "timeout_seconds": 5
+  },
+  "description": "仅开发机回环接收器使用；正式环境不得带入。"
+}

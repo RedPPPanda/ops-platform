@@ -1,9 +1,7 @@
 package api
 
 import (
-	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"ops-platform/backend/internal/models"
@@ -49,50 +47,6 @@ func monitoringNode(node models.Node, status string, observedAt *time.Time, now 
 		LastObservedAt: observedAt,
 		Message:        message,
 	}
-}
-
-func liveClusterNodeStatuses(ctx context.Context, cluster models.Cluster, config models.JSONB) map[string]observedNodeStatus {
-	dataSource, _, ok, err := clusterMonitoringDataSource(cluster)
-	if err != nil || !ok {
-		return map[string]observedNodeStatus{}
-	}
-
-	query := prometheusClusterQuery(config, cluster.Code)
-	if strings.TrimSpace(query) == "" {
-		return map[string]observedNodeStatus{}
-	}
-
-	result, err := queryPrometheus(ctx, dataSource, query)
-	if err != nil {
-		return map[string]observedNodeStatus{}
-	}
-
-	now := time.Now()
-	staleAfter, offlineAfter := freshnessDurations(config)
-	instanceLabel := metricLabelName(config, "instance", "instance")
-	values := map[string]observedNodeStatus{}
-	for _, item := range result.Data.Result {
-		hostname := hostnameFromInstance(item.Metric[instanceLabel])
-		if hostname == "" {
-			hostname = strings.TrimSpace(item.Metric["hostname"])
-		}
-		if hostname == "" {
-			continue
-		}
-
-		status := observedTargetStatus(prometheusSampleValue(item), prometheusSampleTimestamp(item), now, staleAfter, offlineAfter)
-		observedAt := prometheusSampleTimestamp(item)
-		current, exists := values[hostname]
-		if !exists || statusRank(status) > statusRank(current.Status) {
-			values[hostname] = observedNodeStatus{Status: status, ObservedAt: observedAt}
-			continue
-		}
-		if exists && current.ObservedAt == nil && observedAt != nil {
-			current.ObservedAt = observedAt
-			values[hostname] = current
-		}
-	}
-	return values
 }
 
 func limitMonitoringNodes(nodes []ClusterMonitoringNode, limit int) []ClusterMonitoringNode {

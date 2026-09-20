@@ -54,10 +54,34 @@ func TestParseJobMonitoringRequestNormalizesPagingAndSortOrder(t *testing.T) {
 	}
 }
 
+func TestParseJobMonitoringClusterIDRejectsMissingAndInvalidValues(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, target := range []string{"/api/v1/jobs/metrics", "/api/v1/jobs/metrics?cluster_id=0", "/api/v1/jobs/metrics?cluster_id=invalid"} {
+		context, _ := gin.CreateTestContext(httptest.NewRecorder())
+		context.Request = httptest.NewRequest("GET", target, nil)
+		if _, err := parseJobMonitoringClusterID(context); err == nil {
+			t.Fatalf("parseJobMonitoringClusterID(%q) expected error", target)
+		}
+	}
+}
+
 func TestEscapePrometheusRegexValueQuotesRegexInput(t *testing.T) {
 	value := escapePrometheusRegexValue(`node-01.*"`)
 	if value != `node-01\\.\\*\"` {
 		t.Fatalf("unexpected escaped regex value: %q", value)
+	}
+}
+
+func TestTerminalJobState(t *testing.T) {
+	for _, state := range []string{"COMPLETED", "FAILED", "CANCELLED", "TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL", "ENDED"} {
+		if !terminalJobState(state) {
+			t.Fatalf("expected %q to be terminal", state)
+		}
+	}
+	for _, state := range []string{"PENDING", "CONFIGURING", "RUNNING", "COMPLETING", "SUSPENDED", ""} {
+		if terminalJobState(state) {
+			t.Fatalf("expected %q to be non-terminal", state)
+		}
 	}
 }
 
@@ -629,6 +653,20 @@ func TestJobIdleWindowJobIDsFiltersNonRunningAndOverloadedJobs(t *testing.T) {
 	}
 }
 
+func TestJobIdleWindowStateIsRunning(t *testing.T) {
+	if !jobIdleWindowStateIsRunning("running") {
+		t.Fatal("expected RUNNING to be accepted")
+	}
+	if !jobIdleWindowStateIsRunning(" COMPLETING ") {
+		t.Fatal("expected COMPLETING to be accepted")
+	}
+	for _, state := range []string{"pending", "completed", "failed", "", "unknown"} {
+		if jobIdleWindowStateIsRunning(state) {
+			t.Fatalf("expected %q to be rejected", state)
+		}
+	}
+}
+
 func TestApplyJobIdleWindowHealthRowUpdatesHealthAndValues(t *testing.T) {
 	first := time.Date(2026, 7, 7, 14, 0, 0, 0, time.UTC)
 	last := first.Add(time.Hour)
@@ -658,6 +696,9 @@ func TestApplyJobIdleWindowHealthRowUpdatesHealthAndValues(t *testing.T) {
 	}
 	if !strings.Contains(item.HealthMessage, "60.0%") {
 		t.Fatalf("expected health message to include idle ratio, got %q", item.HealthMessage)
+	}
+	if !strings.Contains(item.HealthMessage, "运行态") || !strings.Contains(item.HealthMessage, "采样范围") {
+		t.Fatalf("expected health message to explain running-state sample window, got %q", item.HealthMessage)
 	}
 }
 
@@ -830,6 +871,22 @@ func TestValidateJobMonitoringTemplateConfigAcceptsNewShape(t *testing.T) {
 	err := validateJobMonitoringTemplateConfig(minimalJobMonitoringTemplateConfig(nil))
 	if err != nil {
 		t.Fatalf("unexpected validation error: %v", err)
+	}
+}
+
+func TestValidateJobMonitoringTemplateConfigAllowsDisabledReferencedQuery(t *testing.T) {
+	err := validateJobMonitoringTemplateConfig(minimalJobMonitoringTemplateConfig(map[string]any{
+		"execution_plan": map[string]any{
+			"subject_type":      "job",
+			"identity_variable": "job.id",
+			"merge":             map[string]any{"strategy": "merge_by_identity"},
+			"queries": []any{
+				map[string]any{"variable_key": "job.query.cpu", "required": false, "enabled": false, "order": 10},
+			},
+		},
+	}))
+	if err != nil {
+		t.Fatalf("disabled query should retain reversible identity and aggregation rules: %v", err)
 	}
 }
 

@@ -1,12 +1,11 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRoute } from 'vue-router'
+import { useDebouncedCallback } from '../../composables/useDebouncedCallback'
 import { getClusters, type ClusterItem } from '../../api/assets'
 import {
-  getJobArchiveCurrent,
   getJobArchiveEvents,
   getJobArchiveHistory,
-  type JobArchiveCurrent,
   type JobArchiveEvent,
   type JobArchiveHistory,
 } from '../../api/jobArchive'
@@ -16,12 +15,11 @@ const pageSize = 50
 
 export function defaultSortBy(tab: JobHistoryTab) {
   if (tab === 'events') return 'observed_at'
-  if (tab === 'history') return 'end_observed_at'
-  return 'last_seen_at'
+  return 'end_observed_at'
 }
 
 export function useJobHistoryData() {
-  const activeTab = ref<JobHistoryTab>('current')
+  const activeTab = ref<JobHistoryTab>('history')
   const loading = ref(false)
   const clusterID = ref<number | undefined>()
   const jobID = ref('')
@@ -31,10 +29,9 @@ export function useJobHistoryData() {
   const eventType = ref('')
   const page = ref(1)
   const total = ref(0)
-  const sortBy = ref(defaultSortBy('current'))
+  const sortBy = ref(defaultSortBy('history'))
   const sortOrder = ref<'asc' | 'desc'>('desc')
   const clusters = ref<ClusterItem[]>([])
-  const currentItems = ref<JobArchiveCurrent[]>([])
   const historyItems = ref<JobArchiveHistory[]>([])
   const eventItems = ref<JobArchiveEvent[]>([])
   const route = useRoute()
@@ -67,11 +64,7 @@ export function useJobHistoryData() {
         sort_by: sortBy.value,
         sort_order: sortOrder.value,
       }
-      if (activeTab.value === 'current') {
-        const res = await getJobArchiveCurrent({ ...baseParams, state: state.value })
-        currentItems.value = res.items
-        total.value = res.total
-      } else if (activeTab.value === 'history') {
+      if (activeTab.value === 'history') {
         const res = await getJobArchiveHistory({ ...baseParams, final_state: state.value })
         historyItems.value = res.items
         total.value = res.total
@@ -105,7 +98,14 @@ export function useJobHistoryData() {
     loadData()
   })
 
-  watch([clusterID, jobID, user, partition, state, eventType], () => {
+  const reloadForTextFilters = useDebouncedCallback(() => {
+    page.value = 1
+    loadData()
+  })
+
+  watch([jobID, user, partition], reloadForTextFilters)
+
+  watch([clusterID, state, eventType], () => {
     page.value = 1
     loadData()
   })
@@ -127,7 +127,7 @@ export function useJobHistoryData() {
 
   function applyRouteFilters() {
     const queryTab = routeQueryString('tab')
-    if (queryTab === 'current' || queryTab === 'history' || queryTab === 'events') {
+    if (queryTab === 'history' || queryTab === 'events') {
       activeTab.value = queryTab
       resetSortForTab(queryTab)
     }
@@ -162,7 +162,6 @@ export function useJobHistoryData() {
     activeTab,
     clusterID,
     clusters,
-    currentItems,
     defaultTableSort,
     eventItems,
     eventType,

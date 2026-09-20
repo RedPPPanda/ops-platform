@@ -20,7 +20,7 @@ const monitoringTrendRangeStorageKey = 'ops.monitoring.trend_range'
 
 interface UseMonitoringTrendsOptions {
   selectedClusterID: Ref<number | undefined>
-  monitorMode: Ref<'cluster' | 'node'>
+  monitorMode: Ref<'cluster' | 'node' | 'governance'>
 }
 
 interface TrendCard extends TrendDefinition {
@@ -98,6 +98,7 @@ export function useMonitoringTrends(options: UseMonitoringTrendsOptions) {
             const response = await queryMonitoringRange({
               cluster_id: clusterID,
               query: definition.query,
+              variable_key: definition.variableKey,
               start,
               end,
               step,

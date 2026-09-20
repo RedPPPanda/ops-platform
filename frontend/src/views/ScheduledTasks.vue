@@ -508,6 +508,7 @@ async function removeTask(row: ScheduledTask) {
 function statusType(status: string) {
   if (status === 'success') return 'success'
   if (status === 'running') return 'warning'
+  if (status === 'degraded') return 'warning'
   if (status === 'failed') return 'danger'
   return 'info'
 }
@@ -515,6 +516,7 @@ function statusType(status: string) {
 function statusText(status: string) {
   if (status === 'success') return '成功'
   if (status === 'running') return '运行中'
+  if (status === 'degraded') return '需观察'
   if (status === 'failed') return '失败'
   return '空闲'
 }

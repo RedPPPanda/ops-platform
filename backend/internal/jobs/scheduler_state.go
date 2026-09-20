@@ -111,6 +111,7 @@ func applyScheduledTaskState(task *ScheduledTaskView, state models.ScheduledTask
 	task.LastDurationMS = state.LastDurationMS
 	task.LastMessage = state.LastMessage
 	task.LastError = state.LastError
+	task.LastDetails = state.LastDetails
 	task.RunCount = state.RunCount
 	task.FailCount = state.FailCount
 	task.CreatedAt = state.CreatedAt

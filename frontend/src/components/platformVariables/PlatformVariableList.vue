@@ -1,7 +1,7 @@
 <template>
   <el-card shadow="never">
     <div class="table-toolbar variable-toolbar">
-      <el-input :model-value="keyword" placeholder="搜索参数" clearable class="keyword-input" @update:model-value="emit('update:keyword', String($event))" @keyup.enter="emit('refresh')" />
+      <el-input :model-value="keyword" placeholder="搜索参数" clearable class="keyword-input" @update:model-value="emit('update:keyword', String($event))" />
       <el-select :model-value="variableKind" placeholder="参数来源" clearable class="filter-select" @update:model-value="emit('update:variableKind', String($event || ''))">
         <el-option label="Prometheus 查询" value="prometheus" />
         <el-option label="基于参数生成" value="derived" />

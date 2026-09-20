@@ -12,6 +12,6 @@
   "unit": "count",
   "limit": 10,
   "priority": 1000,
-  "enabled": true,
+  "enabled": false,
   "description": "用于验证告警评估链路的测试规则。当前 hanhai22 存在排队作业时会立即触发。"
 }

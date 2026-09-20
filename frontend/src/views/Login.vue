@@ -1,7 +1,7 @@
 <template>
   <div class="login-page">
     <el-card class="login-card">
-      <h2>Ops Platform</h2>
+      <h2>运维管理平台</h2>
       <p class="subtitle">运维管理平台登录</p>
 
       <el-form :model="form" @keyup.enter="handleLogin">

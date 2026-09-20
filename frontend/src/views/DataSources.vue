@@ -166,6 +166,7 @@ import {
   type DataSourceItem,
   type DataSourcePayload,
 } from '../api/datasources'
+import { useDebouncedCallback } from '../composables/useDebouncedCallback'
 
 const pageSize = 20
 const loading = ref(false)
@@ -370,7 +371,14 @@ function configWithAutoRefresh(config: Record<string, unknown>, seconds: number)
   return next
 }
 
-watch([keyword, status], () => {
+const reloadForKeyword = useDebouncedCallback(() => {
+  page.value = 1
+  loadData()
+})
+
+watch(keyword, reloadForKeyword)
+
+watch(status, () => {
   page.value = 1
   loadData()
 })

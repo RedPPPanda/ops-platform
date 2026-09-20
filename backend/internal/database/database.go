@@ -52,10 +52,6 @@ func InitPostgres(cfg *config.Config) error {
 		return fmt.Errorf("bootstrap built-in identity data: %w", err)
 	}
 
-	if err := seedBuiltinClusters(); err != nil {
-		return fmt.Errorf("bootstrap built-in clusters: %w", err)
-	}
-
 	return nil
 }
 
@@ -98,6 +94,8 @@ func migrateSchema() error {
 		&models.DataSource{},
 		&models.DataSourceCluster{},
 		&models.ScheduledTaskState{},
+		&models.DataFileArchiveConfig{},
+		&models.DataFileArchiveCursor{},
 		&models.ConfigProjectionState{},
 		&models.ConfigProjectionSyncEvent{},
 		&models.MetricTemplate{},
@@ -106,18 +104,43 @@ func migrateSchema() error {
 		&models.PlatformVariable{},
 		&models.PlatformVariableSample{},
 		&models.PlatformVariableLatestSample{},
+		&models.MonitorDefinition{},
+		&models.MonitorFieldMapping{},
+		&models.MonitorDefinitionConsumerBinding{},
+		&models.MonitorDefinitionActiveConsumerBinding{},
+		&models.MonitorDefinitionVersion{},
+		&models.MonitorPublishRun{},
+		&models.MonitorDefinitionDependency{},
+		&models.MonitorDefinitionCurrent{},
+		&models.MonitorDefinitionSample{},
 		&models.AlertRuleState{},
 		&models.AlertEvent{},
 		&models.AlertEventHistory{},
 		&models.AlertNotificationChannel{},
 		&models.AlertNotificationPolicy{},
 		&models.AlertNotificationDelivery{},
+		&models.AutomationNotificationCooldown{},
+		&models.AutomationWorkflow{},
+		&models.AutomationWorkflowVersion{},
+		&models.AutomationWorkflowRun{},
+		&models.AutomationWorkflowStepRun{},
+		&models.AutomationTriggerCursor{},
+		&models.AutomationNotificationBatch{},
+		&models.ExtensionState{},
+		&models.ExtensionShadowValidation{},
+		&models.ExtensionNotificationOutcome{},
+		&models.ExtensionShadowSupplementObservation{},
 		&models.JobCurrent{},
+		&models.JobAccountingReconciliationCursor{},
 		&models.JobEvent{},
 		&models.JobHistory{},
 		&models.JobHistorySample{},
 		&models.JobNodeHistorySample{},
+		&models.JobResourceHourlyRollup{},
+		&models.JobNodeResourceHourlyRollup{},
 		&models.StorageQuotaSample{},
+		&models.StorageQuotaAlertState{},
+		&models.SlurmOOMRiskAlertState{},
 		&models.UserLoginSnapshot{},
 		&models.UserLoginSession{},
 	); err != nil {
@@ -145,7 +168,66 @@ func migrateSchema() error {
 	if err := ensureConfigProjectionIndexes(); err != nil {
 		return err
 	}
+	if err := ensureMonitorDefinitionIndexes(); err != nil {
+		return err
+	}
+	if err := ensureMonitorDefinitionPublishedSnapshots(); err != nil {
+		return err
+	}
+	if err := ensureMonitorFieldRuleDefaults(); err != nil {
+		return err
+	}
 	return ensureAlertNotificationDeliveryTestSupport()
+}
+
+func ensureMonitorDefinitionIndexes() error {
+	statements := []string{
+		`CREATE INDEX IF NOT EXISTS idx_monitor_publish_runs_definition_action_status_created ON monitor_publish_runs (monitor_definition_id, action, status, created_at DESC, id DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_monitor_publish_runs_cleanup ON monitor_publish_runs (action, status, created_at, id)`,
+	}
+	for _, statement := range statements {
+		if err := DB.Exec(statement).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func ensureMonitorFieldRuleDefaults() error {
+	return DB.Exec(`
+		UPDATE monitor_field_mappings
+		SET missing_policy = CASE WHEN unique_key_part THEN 'reject' WHEN missing_policy IS NULL OR missing_policy = '' OR missing_policy = 'empty' THEN 'skip_field' ELSE missing_policy END,
+		    conflict_policy = CASE WHEN conflict_policy IS NULL OR conflict_policy = '' THEN 'fill_if_empty' ELSE conflict_policy END,
+		    value_type = CASE WHEN value_type IS NULL OR value_type = '' THEN 'string' ELSE value_type END,
+		    required = CASE WHEN unique_key_part THEN TRUE ELSE required END
+	`).Error
+}
+
+func ensureMonitorDefinitionPublishedSnapshots() error {
+	if err := DB.Exec(`
+		UPDATE monitor_definitions AS definitions
+		SET published_version_id = versions.id
+		FROM (
+			SELECT DISTINCT ON (monitor_definition_id) id, monitor_definition_id
+			FROM monitor_definition_versions
+			WHERE status = 'published'
+			ORDER BY monitor_definition_id, version DESC
+		) AS versions
+		WHERE definitions.id = versions.monitor_definition_id
+		  AND definitions.published_version_id IS NULL
+	`).Error; err != nil {
+		return err
+	}
+	return DB.Exec(`
+		INSERT INTO monitor_definition_active_consumer_bindings
+			(monitor_definition_id, consumer_key, title, enabled, priority, created_at, updated_at)
+		SELECT bindings.monitor_definition_id, bindings.consumer_key, bindings.title,
+		       bindings.enabled, bindings.priority, NOW(), NOW()
+		FROM monitor_definition_consumer_bindings AS bindings
+		JOIN monitor_definitions AS definitions ON definitions.id = bindings.monitor_definition_id
+		WHERE definitions.published_version_id IS NOT NULL
+		ON CONFLICT (monitor_definition_id, consumer_key) DO NOTHING
+	`).Error
 }
 
 func ensureDefaultUserEmailSyncConfig() error {
@@ -296,66 +378,6 @@ func bootstrapBuiltinIdentityData() error {
 	}
 
 	return seedAdminUser()
-}
-
-func seedBuiltinClusters() error {
-	clusters := []models.Cluster{
-		{
-			Code:           "hanhai22",
-			Name:           "瀚海22",
-			Type:           "hpc",
-			Environment:    "prod",
-			Status:         "active",
-			DataSourceType: "prometheus",
-			Description:    "Built-in HPC cluster",
-			Labels:         models.JSONB{},
-			Metadata:       models.JSONB{},
-		},
-		{
-			Code:           "hanhai25",
-			Name:           "瀚海25",
-			Type:           "hpc",
-			Environment:    "prod",
-			Status:         "active",
-			DataSourceType: "prometheus",
-			Description:    "Built-in HPC cluster",
-			Labels:         models.JSONB{},
-			Metadata:       models.JSONB{},
-		},
-	}
-
-	for _, cluster := range clusters {
-		var existing models.Cluster
-		err := DB.Where("code = ?", cluster.Code).First(&existing).Error
-		if err == nil {
-			existing.Name = cluster.Name
-			existing.Type = cluster.Type
-			existing.Environment = cluster.Environment
-			existing.Status = cluster.Status
-			existing.DataSourceType = cluster.DataSourceType
-			if existing.Description == "" {
-				existing.Description = cluster.Description
-			}
-			if existing.Labels == nil {
-				existing.Labels = models.JSONB{}
-			}
-			if existing.Metadata == nil {
-				existing.Metadata = models.JSONB{}
-			}
-			if err := DB.Save(&existing).Error; err != nil {
-				return err
-			}
-			continue
-		}
-		if err != gorm.ErrRecordNotFound {
-			return err
-		}
-		if err := DB.Create(&cluster).Error; err != nil {
-			return err
-		}
-	}
-
-	return nil
 }
 
 func seedAdminUser() error {

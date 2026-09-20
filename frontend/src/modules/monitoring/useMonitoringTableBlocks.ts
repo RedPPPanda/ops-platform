@@ -15,7 +15,7 @@ import {
 
 interface UseMonitoringTableBlocksOptions {
   selectedClusterID: Ref<number | undefined>
-  monitorMode: Ref<'cluster' | 'node'>
+  monitorMode: Ref<'cluster' | 'node' | 'governance'>
   activeTrendGroup: Ref<string>
   activeTableBlocks: ComputedRef<MonitoringTemplateBlock[]>
 }
@@ -48,10 +48,12 @@ export function useMonitoringTableBlocks(options: UseMonitoringTableBlocksOption
         4,
         async ([key, queryConfig]) => {
           const query = typeof queryConfig === 'string' ? queryConfig : String(queryConfig?.query || '')
-          if (!query) return [key, []] as const
+          const variableKey = typeof queryConfig === 'string' ? undefined : queryConfig?.variable_key
+          if (!query && !variableKey) return [key, []] as const
           const response = await queryMonitoringInstant({
             cluster_id: clusterID,
             query,
+            variable_key: variableKey,
             cache_enabled: block.cache_enabled,
             cache_mode: block.cache_mode,
             cache_ttl_seconds: block.cache_ttl_seconds,

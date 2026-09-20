@@ -1,55 +1,45 @@
 package api
 
 import (
-	"context"
+	"fmt"
 	"strings"
+	"time"
 
+	"ops-platform/backend/internal/database"
 	"ops-platform/backend/internal/models"
 )
 
-func clusterNodeSlurmStates(ctx context.Context, cluster models.Cluster, nodes []models.Node) map[string]string {
-	dataSource, config, ok, err := clusterMonitoringDataSource(cluster)
-	if err != nil || !ok || len(nodes) == 0 {
+func clusterNodeSlurmStatesFromDatabase(clusterID uint, nodes []models.Node) map[string]string {
+	if len(nodes) == 0 {
 		return map[string]string{}
 	}
-	columns, _ := nodeHealthTableColumns(cluster, nodes, config)
-	var slurmColumn metricPanelConfig
-	for _, column := range columns {
-		if column.Key == "slurm_state" {
-			slurmColumn = column
-			break
-		}
-	}
-	if strings.TrimSpace(slurmColumn.Query) == "" {
+	var variable models.PlatformVariable
+	if err := database.DB.Where("definition_source = ? AND key = ? AND enabled = ?", platformVariableDefinitionSource, "node.scheduler.state", true).First(&variable).Error; err != nil {
 		return map[string]string{}
 	}
-
-	query := renderMetricQuery(slurmColumn.Query, cluster.Code, "", "")
-	result, err := queryPrometheus(ctx, dataSource, query)
-	if err != nil {
-		return map[string]string{}
+	nodeIDs := make([]uint, 0, len(nodes))
+	hostnames := make(map[uint]string, len(nodes))
+	for _, node := range nodes {
+		nodeIDs = append(nodeIDs, node.ID)
+		hostnames[node.ID] = node.Hostname
 	}
-
-	instanceLabel := metricLabelName(config, "instance", "instance")
-	nodeLabel := metricLabelName(config, "node", "node")
-	valueLabel := strings.TrimSpace(slurmColumn.ValueLabel)
-	if valueLabel == "" {
-		valueLabel = "state"
+	var rows []models.PlatformVariableLatestSample
+	if err := database.DB.Where("variable_id = ? AND cluster_id = ? AND node_id IN ? AND (expires_at IS NULL OR expires_at > ?)", variable.ID, clusterID, nodeIDs, time.Now()).Order("observed_at ASC, id ASC").Find(&rows).Error; err != nil {
+		return map[string]string{}
 	}
 	states := map[string]string{}
-	for _, item := range result.Data.Result {
-		hostname := strings.TrimSpace(item.Metric[nodeLabel])
-		if hostname == "" {
-			hostname = hostnameFromInstance(item.Metric[instanceLabel])
-		}
-		if hostname == "" {
+	for _, row := range rows {
+		if row.NodeID == nil {
 			continue
 		}
-		state := strings.TrimSpace(item.Metric[valueLabel])
-		if state == "" {
-			continue
+		state := strings.TrimSpace(fmt.Sprint(row.Labels["state"]))
+		if state == "" || state == "<nil>" {
+			state = strings.TrimSpace(row.ValueString)
 		}
-		states[hostname] = appendUniqueText(states[hostname], state)
+		if state != "" {
+			hostname := hostnames[*row.NodeID]
+			states[hostname] = appendUniqueText(states[hostname], state)
+		}
 	}
 	return states
 }

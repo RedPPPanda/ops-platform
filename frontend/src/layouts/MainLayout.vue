@@ -3,7 +3,7 @@
     <el-aside width="220px" class="aside">
       <div class="logo">
         <span class="logo-mark">OP</span>
-        <span>Ops Platform</span>
+        <span>运维管理平台</span>
       </div>
 
       <el-menu
@@ -86,7 +86,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter, type RouteLocationNormalizedLoaded } from 'vue-router'
-import { Bell, Coin, Connection, DataAnalysis, FolderOpened, List, Lock, Message, Monitor, Operation, Share, SwitchButton, Tickets, Timer, TrendCharts, User, Warning } from '@element-plus/icons-vue'
+import { Bell, Coin, Connection, DataAnalysis, FolderOpened, Grid, List, Lock, Message, Monitor, Operation, Share, SwitchButton, Tickets, Timer, TrendCharts, User, Warning } from '@element-plus/icons-vue'
 import { getNavigation, type NavigationItem } from '../api/navigation'
 import { useAuthStore } from '../stores/auth'
 import { getMyMessageSummary } from '../api/messages'
@@ -108,6 +108,7 @@ const navigationIconMap = {
   Connection,
   DataAnalysis,
   FolderOpened,
+  Grid,
   List,
   Lock,
   Message,

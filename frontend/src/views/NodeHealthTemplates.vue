@@ -1,7 +1,7 @@
 <template>
   <div class="node-health-manager">
     <div class="table-toolbar node-health-toolbar">
-      <el-input v-model="keyword" placeholder="搜索配置" clearable class="search-input" @change="loadData" />
+      <el-input v-model="keyword" placeholder="搜索配置" clearable class="search-input" />
       <el-space>
         <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
         <el-button type="primary" @click="openTemplateCreate">新建配置</el-button>
@@ -165,7 +165,7 @@
             <el-input v-model="bindingForm.role" placeholder="例如 gnode / cnode / io" />
           </el-form-item>
           <el-form-item v-if="bindingForm.target_type === 'node'" label="节点">
-            <el-select v-model="bindingForm.node_hostname" class="full-width" filterable remote clearable :remote-method="searchNodes" :loading="nodesLoading">
+            <el-select v-model="bindingForm.node_hostname" class="full-width" filterable remote clearable :remote-method="searchNodesDebounced" :loading="nodesLoading">
               <el-option v-for="node in nodes" :key="node.id" :label="`${node.cluster?.name || node.cluster_id} / ${node.hostname}`" :value="node.hostname" />
             </el-select>
           </el-form-item>
@@ -187,11 +187,12 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, Plus, Refresh } from '@element-plus/icons-vue'
 import { getClusters, getNodes, type ClusterItem, type NodeItem } from '../api/assets'
 import { getPlatformVariables, type PlatformVariableItem } from '../api/platformVariables'
+import { useDebouncedCallback } from '../composables/useDebouncedCallback'
 import {
   createMetricTemplate,
   createMetricTemplateBinding,
@@ -433,6 +434,16 @@ async function searchNodes(keyword: string) {
     nodesLoading.value = false
   }
 }
+
+const reloadForKeyword = useDebouncedCallback(() => {
+  void loadData()
+})
+
+const searchNodesDebounced = useDebouncedCallback((nextKeyword: string) => {
+  void searchNodes(nextKeyword)
+})
+
+watch(keyword, reloadForKeyword)
 
 function columnsFromConfig(config: Record<string, unknown>) {
   const rawColumns = Array.isArray(config?.columns) ? config.columns : []

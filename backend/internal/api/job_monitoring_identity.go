@@ -5,9 +5,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-
-	"ops-platform/backend/internal/database"
-	"ops-platform/backend/internal/models"
 )
 
 func resolveJobAggregationLabel(label string, config jobMetricConfig) string {
@@ -93,22 +90,6 @@ func jobMonitoringValidStateSet(states []string) map[string]struct{} {
 		return nil
 	}
 	return result
-}
-
-func jobNodeRoles(clusterID uint) map[string]string {
-	var nodes []models.Node
-	if err := database.DB.Select("hostname", "role").Where("cluster_id = ?", clusterID).Find(&nodes).Error; err != nil {
-		return map[string]string{}
-	}
-	roles := make(map[string]string, len(nodes))
-	for _, node := range nodes {
-		hostname := strings.TrimSpace(node.Hostname)
-		role := strings.TrimSpace(node.Role)
-		if hostname != "" && role != "" {
-			roles[hostname] = role
-		}
-	}
-	return roles
 }
 
 func jobRolesForNodes(nodes map[string]struct{}, nodeRoles map[string]string, fallback map[string]struct{}) []string {

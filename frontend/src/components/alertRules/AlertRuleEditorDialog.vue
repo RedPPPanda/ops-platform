@@ -83,7 +83,7 @@
         <el-input v-model="groupByText" type="textarea" :rows="3" placeholder='{"fields":["user","state"]}' />
       </el-form-item>
       <el-form-item v-if="form.rule_type === 'job_idle_window'" label="窗口配置">
-        <el-input v-model="selectorText" type="textarea" :rows="4" placeholder='{"window_seconds":3600,"idle_ratio_threshold":0.8,"min_samples":6}' />
+        <el-input v-model="selectorText" type="textarea" :rows="4" placeholder="窗口、比例和最小采样数由当前规则配置决定" />
       </el-form-item>
       <el-form-item v-if="form.rule_type === 'variable' && selectedVariable" label="变量说明">
         <div class="variable-meta">

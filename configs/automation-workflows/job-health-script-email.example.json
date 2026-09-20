@@ -1,0 +1,119 @@
+{
+  "key": "job-health-script-email",
+  "name": "任务异常脚本查询邮件通知",
+  "category": "job_notification",
+  "description": "任务出现持续资源低利用或资源超额后，查询作业提交脚本，再查询用户邮箱并发送提醒。脚本查询接口当前为预留配置，流程默认禁用。",
+  "definition": {
+    "schema_version": 1,
+    "nodes": [
+      {
+        "id": "trigger",
+        "type": "job_health_trigger",
+        "name": "任务资源告警触发",
+        "position": {"x": 80, "y": 180},
+        "config": {"alert_rule_keys": ["job-health-idle-window-ratio", "job-health-overloaded-sustained"]}
+      },
+      {
+        "id": "load_job",
+        "type": "load_job_context",
+        "name": "加载作业信息",
+        "position": {"x": 320, "y": 180},
+        "config": {
+          "job_id": "{{ trigger.job_id }}",
+          "cluster_id": "{{ trigger.cluster_id }}"
+        }
+      },
+      {
+        "id": "resource_chart",
+        "type": "render_resource_chart",
+        "name": "生成资源曲线",
+        "position": {"x": 500, "y": 180},
+        "config": {"job_id": "{{ load_job.job.job_id }}", "cluster_id": "{{ trigger.cluster_id }}", "alert_rule_key": "{{ trigger.alert_rule_key }}", "observed_at": "{{ trigger.observed_at }}"}
+      },
+      {
+        "id": "query_script",
+        "type": "http_request",
+        "name": "查询作业提交脚本（待接入）",
+        "position": {"x": 560, "y": 180},
+        "retry": {"max_attempts": 2, "backoff_seconds": 10},
+        "config": {
+          "connector": "hpc-job-script-api",
+          "operation": "query_submission_script",
+          "request_body": "{\"cluster\":\"{{ load_job.cluster.code }}\",\"job_id\":\"{{ load_job.job.job_id }}\"}",
+          "success_field": "success",
+          "timeout_seconds": 90
+        }
+      },
+      {
+        "id": "resolve_email",
+        "type": "resolve_user_email",
+        "name": "获取用户邮箱",
+        "position": {"x": 800, "y": 180},
+        "config": {
+          "source": "connector",
+          "username": "{{ load_job.user }}",
+          "connector": "ustc-email-lookup"
+        }
+      },
+      {
+        "id": "render_message",
+        "type": "render_template",
+        "name": "生成提醒内容",
+        "position": {"x": 1040, "y": 180},
+        "config": {
+          "subject_template": "超算中心用户任务异常通知",
+          "escape_html": true,
+          "content_template": "<div style=\"font-family:Arial,'Microsoft YaHei',sans-serif;color:#1f2937;line-height:1.7;max-width:900px\"><p>您好，</p><p>{{ load_job.notice_summary }}</p><h3 style=\"margin-bottom:8px\">资源使用情况</h3><pre style=\"font-family:inherit;background:#f8fafc;padding:12px;border-radius:6px;white-space:pre-wrap\">{{ load_job.resource_usage }}</pre><div style=\"margin:16px 0\"><div style=\"font-weight:600\">{{ resource_chart.window_label }} CPU 使用曲线</div><div style=\"font-size:13px;color:#64748b;margin:4px 0 8px\"><span style=\"color:#2563eb\">●</span> 实际使用　<span style=\"color:#ef4444\">●</span> 申请量</div><img src=\"cid:job-resource-chart\" alt=\"CPU 资源使用曲线\" style=\"display:block;max-width:100%;height:auto;border:1px solid #e2e8f0;border-radius:6px\"></div><h3 style=\"margin-bottom:8px\">作业信息</h3><div>集群：{{ load_job.cluster.name }}<br>作业编号：{{ load_job.job.job_id }}<br>作业名称：{{ load_job.job.job_name }}<br>分区：{{ load_job.job.partition }}<br>工作路径：{{ load_job.job.workdir }}</div><p>请及时登录集群检查该作业是否异常。您可以执行以下命令查看任务详情：</p><pre style=\"background:#f1f5f9;padding:10px;border-radius:6px\">scontrol show job {{ load_job.job.job_id }}</pre><p>本邮件仅作为资源使用情况提醒，不会自动停止或调整您的作业。</p><p style=\"color:#64748b\">此邮件由系统自动发送，无需回复。</p></div>"
+        }
+      },
+      {
+        "id": "send_email",
+        "type": "send_notification",
+        "name": "发送邮件",
+        "position": {"x": 1280, "y": 180},
+        "retry": {"max_attempts": 3, "backoff_seconds": 30},
+        "config": {
+          "channel_key": "ops-email",
+          "recipient": "{{ resolve_email.email }}",
+          "subject": "{{ render_message.subject }}",
+          "content": "{{ render_message.content }}",
+          "content_type": "text/html; charset=UTF-8",
+          "inline_image_data": "{{ resource_chart.data_base64 }}",
+          "inline_image_cid": "job-resource-chart",
+          "inline_image_filename": "job-resource-usage.png",
+          "delivery_policy": "once_per_interval",
+          "deduplication_key": "{{ load_job.cluster.code }}:{{ load_job.job.job_id }}:{{ trigger.alert_rule_key }}",
+          "cooldown_key": "job-health-email:v1:{{ load_job.cluster.code }}:{{ load_job.job.job_id }}:{{ trigger.alert_rule_key }}",
+          "cooldown_preflight": true,
+          "repeat_interval_seconds": 604800
+        }
+      },
+      {
+        "id": "done",
+        "type": "end",
+        "name": "完成",
+        "position": {"x": 1520, "y": 180},
+        "config": {"status": "succeeded"}
+      },
+      {
+        "id": "ignored",
+        "type": "end",
+        "name": "信息不完整时忽略",
+        "position": {"x": 800, "y": 380},
+        "config": {"status": "skipped"}
+      }
+    ],
+    "edges": [
+      {"id": "e1", "from": "trigger", "to": "load_job", "route": "success"},
+      {"id": "e2", "from": "load_job", "to": "resource_chart", "route": "success"},
+      {"id": "e3", "from": "load_job", "to": "ignored", "route": "not_found"},
+      {"id": "e4", "from": "resource_chart", "to": "query_script", "route": "success"},
+      {"id": "e10", "from": "query_script", "to": "resolve_email", "route": "success"},
+      {"id": "e5", "from": "query_script", "to": "ignored", "route": "failure"},
+      {"id": "e6", "from": "resolve_email", "to": "render_message", "route": "success"},
+      {"id": "e7", "from": "resolve_email", "to": "ignored", "route": "not_found"},
+      {"id": "e8", "from": "render_message", "to": "send_email", "route": "success"},
+      {"id": "e9", "from": "send_email", "to": "done", "route": "success"}
+    ]
+  }
+}

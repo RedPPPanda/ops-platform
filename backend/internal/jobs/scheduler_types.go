@@ -9,19 +9,25 @@ import (
 )
 
 const (
-	TaskPrometheusStatusSync   = "prometheus_status_sync"
-	TaskMonitoringCacheWarm    = "monitoring_cache_warmup"
-	TaskPlatformVariableSample = "platform_variable_sampling"
-	TaskPlatformVariableMaint  = "platform_variable_maintenance"
-	TaskJobMonitoringArchive   = "job_monitoring_archive"
-	TaskJobAccountingArchive   = "job_accounting_archive"
-	TaskJobHistoryBackfill     = "job_history_backfill"
-	TaskJobArchiveCleanup      = "job_archive_cleanup"
-	TaskStorageQuotaArchive    = "storage_quota_archive"
-	TaskUserLoginArchive       = "user_login_archive"
-	TaskAlertRuleEvaluation    = "alert_rule_evaluation"
-	TaskAlertNotification      = "alert_notification_dispatch"
-	TaskUserEmailSync          = "user_email_sync"
+	TaskPrometheusStatusSync      = "prometheus_status_sync"
+	TaskMonitoringCacheWarm       = "monitoring_cache_warmup"
+	TaskPlatformVariableSample    = "platform_variable_sampling"
+	TaskPlatformVariableMaint     = "platform_variable_maintenance"
+	TaskJobMonitoringArchive      = "job_monitoring_archive"
+	TaskJobAccountingArchive      = "job_accounting_archive"
+	TaskJobHistoryBackfill        = "job_history_backfill"
+	TaskJobArchiveCleanup         = "job_archive_cleanup"
+	TaskStorageQuotaArchive       = "storage_quota_archive"
+	TaskStorageQuotaAlert         = "storage_quota_alert"
+	TaskSlurmOOMRiskAlert         = "slurm_oom_risk_alert"
+	TaskJobHealthAlert            = "job_health_alert"
+	TaskExtensionEvaluation       = "extension_evaluation"
+	TaskUserLoginArchive          = "user_login_archive"
+	TaskAlertRuleEvaluation       = "alert_rule_evaluation"
+	TaskAlertNotification         = "alert_notification_dispatch"
+	TaskUserEmailSync             = "user_email_sync"
+	TaskMonitorDefinitionDualRead = "monitor_definition_dual_read"
+	TaskMonitorDefinitionCollect  = "monitor_definition_collect"
 )
 
 var runningTasks sync.Map
@@ -63,6 +69,7 @@ type ScheduledTaskView struct {
 	LastDurationMS  int64                  `json:"last_duration_ms"`
 	LastMessage     string                 `json:"last_message"`
 	LastError       string                 `json:"last_error"`
+	LastDetails     models.JSONB           `json:"last_details"`
 	RunCount        int64                  `json:"run_count"`
 	FailCount       int64                  `json:"fail_count"`
 	CreatedAt       time.Time              `json:"created_at"`
@@ -80,6 +87,8 @@ type TaskDependencyStatus struct {
 
 type taskRunResult struct {
 	Message string
+	Status  string
+	Details models.JSONB
 }
 
 type prometheusQueryResponse struct {

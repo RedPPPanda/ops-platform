@@ -46,7 +46,7 @@ func nodeTableMetricsSignature(nodes []models.Node, columns []metricPanelConfig)
 		parts = append(parts, fmt.Sprintf("node:%d:%s", node.ID, node.Hostname))
 	}
 	for _, column := range columns {
-		parts = append(parts, fmt.Sprintf("column:%s:%s:%s:%s:%s:%s:%d", column.Key, column.Title, column.Type, column.Unit, column.Source, column.Query, column.TTLSeconds))
+		parts = append(parts, fmt.Sprintf("column:%s:%s:%s:%s:%s:%s:%s:%s:%d", column.Key, column.Title, column.Type, column.Unit, column.Source, column.VariableKey, column.ValueLabel, column.Query, column.TTLSeconds))
 	}
 	sort.Strings(parts)
 	sum := sha1.Sum([]byte(strings.Join(parts, "|")))

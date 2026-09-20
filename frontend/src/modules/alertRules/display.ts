@@ -38,8 +38,8 @@ export function sourceText(item: AlertRuleItem) {
 export function conditionText(item: AlertRuleItem) {
   if (item.rule_type === 'job_idle_window') {
     const selector = item.selector || {}
-    const windowMinutes = Math.round(Number(selector.window_seconds || 3600) / 60)
-    const ratio = Number(selector.idle_ratio_threshold || item.threshold || 0.8)
+    const windowMinutes = Math.round(Number(selector.window_seconds ?? 0) / 60)
+    const ratio = Number(selector.idle_ratio_threshold ?? item.threshold)
     return `最近 ${windowMinutes} 分钟低利用占比 >= ${(ratio > 1 ? ratio : ratio * 100).toFixed(0)}%`
   }
   const variableValueType = item.variable?.value_type

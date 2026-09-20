@@ -29,7 +29,7 @@
             <el-option label="长期未登录" value="inactive" />
             <el-option label="无登录记录" value="no_record" />
           </el-select>
-          <el-input v-model="keyword" clearable placeholder="搜索用户、来源或登录节点" @keyup.enter="loadSnapshots" @clear="loadSnapshots" />
+          <el-input v-model="keyword" clearable placeholder="搜索用户、来源或登录节点" />
           <el-button @click="loadSnapshots">查询</el-button>
         </div>
 
@@ -77,7 +77,7 @@
 
       <el-tab-pane label="当前会话" name="sessions">
         <div class="table-toolbar">
-          <el-input v-model="sessionKeyword" clearable placeholder="搜索用户、登录节点、来源或 TTY" @keyup.enter="loadSessions" @clear="loadSessions" />
+          <el-input v-model="sessionKeyword" clearable placeholder="搜索用户、登录节点、来源或 TTY" />
           <el-button @click="loadSessions">查询</el-button>
           <el-button v-if="sessionUser" text @click="clearSessionUser">清除用户过滤：{{ sessionUser }}</el-button>
         </div>
@@ -153,9 +153,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getClusters, type ClusterItem } from '../api/assets'
+import { useDebouncedCallback } from '../composables/useDebouncedCallback'
 import {
   getUserLoginSessions,
   getUserLoginSnapshots,
@@ -188,6 +189,18 @@ const loadingSessions = ref(false)
 const loadingDiagnostics = ref(false)
 const sortBy = ref('current_sessions')
 const sortOrder = ref('desc')
+
+const reloadSnapshotsForKeyword = useDebouncedCallback(() => {
+  snapshotPage.value = 1
+  void loadSnapshots()
+})
+const reloadSessionsForKeyword = useDebouncedCallback(() => {
+  sessionPage.value = 1
+  void loadSessions()
+})
+
+watch(keyword, reloadSnapshotsForKeyword)
+watch(sessionKeyword, reloadSessionsForKeyword)
 
 const summaryCards = computed(() => [
   { key: 'known', label: '已知用户', value: summary.value?.known_users ?? '-' },

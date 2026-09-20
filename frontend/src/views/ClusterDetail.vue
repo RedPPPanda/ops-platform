@@ -113,6 +113,7 @@ import {
   type ClusterStatusSummary,
   type NodeItem,
 } from '../api/assets'
+import { useDebouncedCallback } from '../composables/useDebouncedCallback'
 
 const route = useRoute()
 const router = useRouter()
@@ -193,7 +194,14 @@ function handleNodeSortChange(event: { prop?: string; order?: string | null }) {
   loadNodes().catch(() => ElMessage.error('加载节点失败'))
 }
 
-watch([keyword, status], () => {
+const reloadNodesForKeyword = useDebouncedCallback(() => {
+  page.value = 1
+  loadNodes().catch(() => ElMessage.error('加载节点失败'))
+})
+
+watch(keyword, reloadNodesForKeyword)
+
+watch(status, () => {
   page.value = 1
   loadNodes().catch(() => ElMessage.error('加载节点失败'))
 })

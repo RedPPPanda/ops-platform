@@ -5,18 +5,28 @@ import (
 	"strings"
 
 	"ops-platform/backend/internal/api"
+	"ops-platform/backend/internal/extensions"
+	"ops-platform/backend/internal/models"
 )
 
 func hydrateTaskDependencies(task *ScheduledTaskView) {
-	task.Dependencies = taskDependencyStatuses(task.Type)
+	task.Dependencies = taskDependencyStatuses(task.Type, task.Config)
 }
 
-func taskDependencyStatuses(taskType string) []TaskDependencyStatus {
-	definition, ok := taskTypeDefinitionFor(taskType)
+func taskDependencyStatuses(taskType string, configs ...models.JSONB) []TaskDependencyStatus {
+	handler, ok := taskHandlerRegistry.Get(taskType)
 	if !ok {
 		return []TaskDependencyStatus{}
 	}
-	return taskDependencyStatusesForKeys(definition.Dependencies)
+	config := models.JSONB{}
+	if len(configs) > 0 {
+		config = configs[0]
+	}
+	keys := handler.Manifest().Dependencies
+	if dependencyProvider, ok := handler.(extensions.DependencyProvider); ok {
+		keys = dependencyProvider.DependencyKeys(config)
+	}
+	return taskDependencyStatusesForKeys(keys)
 }
 
 func taskDependencyStatusesForKeys(keys []string) []TaskDependencyStatus {
@@ -38,7 +48,7 @@ func taskDependencyStatusesForKeys(keys []string) []TaskDependencyStatus {
 func validateTaskDependencies(task ScheduledTaskView) error {
 	dependencies := task.Dependencies
 	if dependencies == nil {
-		dependencies = taskDependencyStatuses(task.Type)
+		dependencies = taskDependencyStatuses(task.Type, task.Config)
 	}
 	blocking := make([]string, 0)
 	for _, dependency := range dependencies {

@@ -44,19 +44,11 @@ func persistConfigProjectionSync(entry configProjectionStatusEntry, syncErr erro
 		errorMessage = syncErr.Error()
 	}
 	items := configProjectionItemCount(entry.Key)
-	event := models.ConfigProjectionSyncEvent{
-		Key:       entry.Key,
-		Title:     entry.Title,
-		Directory: entry.Directory,
-		Status:    status,
-		Items:     items,
-		Error:     errorMessage,
-		CreatedAt: now,
-	}
-	_ = database.DB.Create(&event).Error
-
 	var state models.ConfigProjectionState
 	result := database.DB.Where("key = ?", entry.Key).First(&state)
+	stateFound := result.Error == nil
+	previousStatus := state.Status
+	previousItems := state.Items
 	if result.Error != nil {
 		state = models.ConfigProjectionState{
 			Key:       entry.Key,
@@ -64,6 +56,10 @@ func persistConfigProjectionSync(entry configProjectionStatusEntry, syncErr erro
 			Directory: entry.Directory,
 			CreatedAt: now,
 		}
+	}
+	unchangedSuccess := stateFound && syncErr == nil && previousStatus == status && previousItems == items && state.Title == entry.Title && state.Directory == entry.Directory
+	if unchangedSuccess && state.LastAttemptAt != nil && now.Sub(*state.LastAttemptAt) < 5*time.Minute {
+		return
 	}
 	state.Title = entry.Title
 	state.Directory = entry.Directory
@@ -79,6 +75,24 @@ func persistConfigProjectionSync(entry configProjectionStatusEntry, syncErr erro
 	}
 	state.UpdatedAt = now
 	_ = database.DB.Save(&state).Error
+
+	// The state row is the current heartbeat. The event table is an audit log,
+	// so recording every successful implicit projection (including ordinary
+	// page reads) only creates millions of identical rows and large indexes.
+	// Keep events for the first result, a material change, or an error.
+	if stateFound && syncErr == nil && previousStatus == status && previousItems == items {
+		return
+	}
+	event := models.ConfigProjectionSyncEvent{
+		Key:       entry.Key,
+		Title:     entry.Title,
+		Directory: entry.Directory,
+		Status:    status,
+		Items:     items,
+		Error:     errorMessage,
+		CreatedAt: now,
+	}
+	_ = database.DB.Create(&event).Error
 }
 
 func configProjectionStatuses() []ConfigProjectionStatus {

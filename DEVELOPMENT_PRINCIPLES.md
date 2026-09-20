@@ -34,15 +34,32 @@ Platform variables must be managed as a full lifecycle, not as raw JSON snippets
 - Avoid designing screens where users must understand internal fields like `display_section`, `field`, or `formatter` before they can safely create a variable.
 - Prefer guided flows based on sample data: run a query, show returned labels/value/timestamp, let the user map them into variable identity, dimensions, value, and usage.
 - Existing fields such as `source_type` and `config` are implementation storage details until the lifecycle model is fully normalized. New work should move toward lifecycle concepts: `identity`, `source`, `extract`, `transform`, `dimensions`, `relations`, `usage`, `display`, and `cache`.
-- Job monitoring is a key migration target. See `docs/platform-variable-job-monitoring-redesign.md` before changing job monitoring variables, query variables, aggregation rules, derived fields, or job monitoring template configuration.
+- Job monitoring is a key migration target. The preceding redesign record is retained as `docs/archive/2026-07/HISTORICAL-platform-variable-job-monitoring-redesign-2026-07.md`; use it only for migration context before changing job monitoring variables, query variables, aggregation rules, derived fields, or job monitoring template configuration.
 
 ## Current Ownership Split
 
 - `configs/platform-variables/variable-patches.json`: platform variable definitions and business semantics.
 - `configs/monitoring-templates/*.json`: reusable monitoring page blocks and display structure.
-- `configs/scheduled-tasks/defaults.json`: configured default scheduler tasks.
+- `configs/scheduled-tasks/*.json`: configured scheduler tasks and retention policy.
 - `MetricTemplate` / `MetricTemplateBinding`: where configured monitoring blocks are shown.
 - `PlatformVariable`: what a metric or derived business value means and how it is queried, extracted, transformed, displayed, cached, and reused.
+
+## Data Product Contract
+
+Every logical value must have an explicit data contract before it is consumed by a page, alert, report, or scheduled task.
+
+- One logical value has exactly one authoritative key and one persistent writer. Compatibility aliases may reference that key, but must be `cache_only` and must not write their own latest or history copies.
+- Prometheus is an upstream collection source. Scheduled collectors may query it; ordinary product pages, alerts, and reports consume the database read model. Redis may cache a response, but it is never an independent source of truth.
+- Do not combine database values and live Prometheus values in one response. Missing or stale database samples must be exposed as `no_data` or a degraded source, not silently replaced.
+- Current membership, latest value, event history, and time-series history are separate semantics. A latest-value row must not be used to infer that an object still exists; disappearance must not be used to infer that an action succeeded.
+- Limits used for pagination or presentation must never limit collection, archiving, or alert evaluation. A bounded complete-snapshot operation must fail explicitly when the bound is exceeded; it must not persist or evaluate a truncated prefix.
+- A collector must read its upstream and write its projection. It must never read the projection it is responsible for writing, because that creates self-refreshing stale data.
+- A metric suffix is not a data type contract. Before applying `rate`/`increase`, verify from sampled values that the series is monotonic across ordinary object lifecycle changes; a decreasing cumulative gauge must use gauge-safe derivation and must be tested across process/job disappearance.
+- Failure and incompleteness fail closed: do not clear alerts, overwrite fresh projections, or publish partial snapshots when an authoritative read fails or is known to be incomplete.
+- A new persistent table, field, metric key, or serialized format requires a named owner, authoritative source, identity/uniqueness rule, retention rule, cleanup path, consumers, and migration plan. If an existing contract can represent the data, reuse it instead.
+- Each consumer must reference the authoritative variable key. Identical active queries with independent history policies require an explicit documented reason and review.
+
+These rules must be backed by tests or configuration diagnostics when mechanically checkable; documentation alone is not considered enforcement.
 
 ## Review Checklist
 

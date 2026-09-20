@@ -44,6 +44,8 @@ func syncPrometheusStatus(ctx context.Context, config models.JSONB) (taskRunResu
 	var clusters int
 	var targets int64
 	for _, dataSource := range dataSources {
+		dataSourceClusters := 0
+		var dataSourceTargets int64
 		for _, cluster := range dataSource.Clusters {
 			if len(clusterCodes) > 0 {
 				if _, ok := clusterCodes[cluster.Code]; !ok {
@@ -65,6 +67,10 @@ func syncPrometheusStatus(ctx context.Context, config models.JSONB) (taskRunResu
 			}
 			result, err := queryPrometheus(ctx, dataSource, query)
 			if err != nil {
+				checkedAt := time.Now()
+				_ = database.DB.Model(&models.DataSource{}).Where("id = ?", dataSource.ID).Updates(map[string]any{
+					"status": "unhealthy", "last_checked_at": checkedAt, "last_check_message": truncateTaskMessage(err.Error()),
+				}).Error
 				return taskRunResult{}, fmt.Errorf("%s: %w", cluster.Code, err)
 			}
 			statusCounts := map[string]int64{"online": 0, "stale": 0, "offline": 0}
@@ -74,6 +80,7 @@ func syncPrometheusStatus(ctx context.Context, config models.JSONB) (taskRunResu
 			}
 			total := statusCounts["online"] + statusCounts["stale"] + statusCounts["offline"]
 			targets += total
+			dataSourceTargets += total
 			summary := map[string]any{
 				"cluster_id":    cluster.ID,
 				"source":        "scheduled",
@@ -91,6 +98,14 @@ func syncPrometheusStatus(ctx context.Context, config models.JSONB) (taskRunResu
 			}
 			_ = cache.SetJSON(ctx, cache.ClusterSummaryKey(cluster.ID), summary, cacheTTL)
 			clusters++
+			dataSourceClusters++
+		}
+		checkedAt := time.Now()
+		message := fmt.Sprintf("scheduled status sync: clusters=%d targets=%d", dataSourceClusters, dataSourceTargets)
+		if err := database.DB.Model(&models.DataSource{}).Where("id = ?", dataSource.ID).Updates(map[string]any{
+			"status": "healthy", "last_checked_at": checkedAt, "last_check_message": message,
+		}).Error; err != nil {
+			return taskRunResult{}, err
 		}
 	}
 	return taskRunResult{Message: fmt.Sprintf("synced %d clusters, %d targets, ttl=%s", clusters, targets, cacheTTL)}, nil

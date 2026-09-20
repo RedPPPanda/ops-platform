@@ -9,11 +9,30 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const auditMessageContextKey = "audit_message"
+
+// SetAuditMessage lets a mutating handler attach a concise, structured
+// change summary to the audit row without changing the shared middleware
+// signature. It is intentionally request-scoped and never used as a runtime
+// configuration source.
+func SetAuditMessage(c *gin.Context, message string) {
+	if c == nil {
+		return
+	}
+	c.Set(auditMessageContextKey, message)
+}
+
 func Audit(action string, resource string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Next()
 
-		writeAuditLog(c, action, resource, "")
+		message := ""
+		if value, exists := c.Get(auditMessageContextKey); exists {
+			if text, ok := value.(string); ok {
+				message = text
+			}
+		}
+		writeAuditLog(c, action, resource, message)
 	}
 }
 

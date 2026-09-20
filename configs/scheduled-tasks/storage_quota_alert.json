@@ -1,0 +1,53 @@
+{
+  "key": "storage_quota_alert",
+  "name": "用户 GPFS 存储用量告警",
+  "type": "extension_evaluation",
+  "enabled": true,
+  "interval_seconds": 21600,
+  "config": {
+    "dependency_keys": [
+      "storage.quota.read",
+      "alert_notifications"
+    ],
+    "execution_mode": "legacy",
+    "extension_key": "gpfs-storage-quota",
+    "notification": {
+      "channel_key": "feishu-webhook",
+      "content_type": "text/plain; charset=UTF-8",
+      "email_connector_key": "ustc-email-lookup",
+      "subject": "GPFS 用户存储用量告警"
+    },
+    "policy": {
+      "claim_lease_seconds": 900,
+      "cooldown_seconds": 604800,
+      "enabled": true,
+      "notification_enabled": true,
+      "retry_interval_seconds": 900,
+      "sample_max_age_seconds": 900,
+      "threshold_ratio": 0.8
+    },
+    "query": {
+      "mode": "storage_quota_alert",
+      "usage_field": "block_usage_ratio"
+    },
+    "shadow": {
+      "enabled": true
+    },
+    "sink": {
+      "kind": "database",
+      "target": "extension_states",
+      "ttl_seconds": 31536000
+    },
+    "source": {
+      "cluster_codes": [],
+      "data_source_keys": [],
+      "fileset": "",
+      "filesystem": "",
+      "kind": "database",
+      "quota_scope": ""
+    },
+    "transform": {
+      "mode": "threshold_hysteresis"
+    }
+  }
+}

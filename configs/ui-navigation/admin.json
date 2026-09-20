@@ -40,16 +40,6 @@
           "enabled": true
         },
         {
-          "key": "analysis",
-          "title": "数据分析",
-          "path": "/analysis",
-          "icon": "TrendCharts",
-          "component_key": "Analysis",
-          "permissions": ["analysis_read_dashboard", "analysis_read_template"],
-          "order": 30,
-          "enabled": true
-        },
-        {
           "key": "jobs",
           "title": "作业监控",
           "path": "/jobs",
@@ -67,6 +57,16 @@
           "component_key": "JobHistory",
           "permissions": ["job_read_archive_current", "job_read_archive_history"],
           "order": 50,
+          "enabled": true
+        },
+        {
+          "key": "analysis",
+          "title": "数据分析",
+          "path": "/analysis",
+          "icon": "TrendCharts",
+          "component_key": "Analysis",
+          "permissions": ["analysis_read_dashboard", "analysis_read_template"],
+          "order": 60,
           "enabled": true
         }
       ]
@@ -99,11 +99,11 @@
           "enabled": true
         },
         {
-          "key": "platform_variables",
-          "title": "平台变量",
-          "path": "/platform-variables",
+          "key": "monitor_definitions",
+          "title": "指标与字段",
+          "path": "/monitor-definitions",
           "icon": "Share",
-          "component_key": "PlatformVariables",
+          "component_key": "MonitorDefinitions",
           "permissions": ["platform_variable_read_list"],
           "order": 30,
           "enabled": true
@@ -116,6 +116,16 @@
           "component_key": "ScheduledTasks",
           "permissions": ["system_task_read"],
           "order": 40,
+          "enabled": true
+        },
+        {
+          "key": "extensions",
+          "title": "扩展平台",
+          "path": "/extensions",
+          "icon": "Grid",
+          "component_key": "Extensions",
+          "permissions": ["system_task_read"],
+          "order": 42,
           "enabled": true
         },
         {
@@ -136,6 +146,16 @@
           "component_key": "CacheMonitor",
           "permissions": ["system_read_cache"],
           "order": 50,
+          "enabled": true
+        },
+        {
+          "key": "data_storage",
+          "title": "数据存储",
+          "path": "/data-storage",
+          "icon": "Coin",
+          "component_key": "DataStorage",
+          "permissions": ["system_read_cache"],
+          "order": 60,
           "enabled": true
         }
       ]

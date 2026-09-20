@@ -136,11 +136,14 @@ func resolveMetricPanelVariable(panelMap map[string]any) map[string]any {
 	} else if strings.TrimSpace(fmt.Sprint(next["key"])) == "" {
 		next["key"] = variable.Key
 	}
-	if variable.Name != "" {
-		next["title"] = variable.Name
-	}
-	if variable.Unit != "" {
-		next["unit"] = variable.Unit
+	preservePresentation := configBool(variable.Config, "preserve_template_presentation", false)
+	if !preservePresentation {
+		if variable.Name != "" {
+			next["title"] = variable.Name
+		}
+		if variable.Unit != "" {
+			next["unit"] = variable.Unit
+		}
 	}
 	if query := configString(variable.Config, "query", ""); query != "" {
 		next["query"] = configString(variable.Config, "query", "")
@@ -148,14 +151,16 @@ func resolveMetricPanelVariable(panelMap map[string]any) map[string]any {
 	if nodeQuery := configString(variable.Config, "node_query", ""); nodeQuery != "" {
 		next["node_query"] = configString(variable.Config, "node_query", "")
 	}
-	if columnType := configString(variable.Config, "column_type", ""); columnType != "" {
-		next["type"] = configString(variable.Config, "column_type", "")
-	}
-	if category := configString(variable.Config, "category", ""); category != "" {
-		next["category"] = category
-	}
-	if displayOrder := configInt(variable.Config, "display_order", 0); displayOrder > 0 {
-		next["display_order"] = displayOrder
+	if !preservePresentation {
+		if columnType := configString(variable.Config, "column_type", ""); columnType != "" {
+			next["type"] = configString(variable.Config, "column_type", "")
+		}
+		if category := configString(variable.Config, "category", ""); category != "" {
+			next["category"] = category
+		}
+		if displayOrder := configInt(variable.Config, "display_order", 0); displayOrder > 0 {
+			next["display_order"] = displayOrder
+		}
 	}
 	if ttl := configInt(variable.Config, "ttl_seconds", 0); ttl > 0 {
 		next["ttl_seconds"] = configInt(variable.Config, "ttl_seconds", 0)
@@ -218,6 +223,8 @@ func metricPanelsFromBlocks(config models.JSONB) []metricPanelConfig {
 			Source:       source,
 			Query:        strings.TrimSpace(query),
 			TTLSeconds:   configInt(models.JSONB(blockMap), "ttl_seconds", 0),
+			VariableKey:  strings.TrimSpace(fmt.Sprint(blockMap["variable_key"])),
+			ValueLabel:   strings.TrimSpace(fmt.Sprint(blockMap["value_label"])),
 		})
 	}
 	return panels

@@ -1,6 +1,6 @@
 <template>
   <div class="node-monitor-toolbar">
-    <el-input v-model="keywordModel" placeholder="搜索节点" clearable class="search-input" @change="emit('filters-change')" />
+    <el-input v-model="keywordModel" placeholder="搜索节点" clearable class="search-input" @input="emitKeywordFilterChange" />
     <el-select v-model="statusModel" placeholder="状态" clearable class="filter-select" @change="emit('filters-change')">
       <el-option label="在线" value="online" />
       <el-option label="离线" value="offline" />
@@ -13,12 +13,14 @@
       <el-option label="idle" value="idle" />
       <el-option label="mixed" value="mixed" />
       <el-option label="allocated" value="allocated" />
-      <el-option label="drain" value="drain" />
+      <el-option label="draining（排空中）" value="draining" />
+      <el-option label="drained（已排空）" value="drained" />
       <el-option label="down" value="down" />
       <el-option label="unknown" value="unknown" />
       <el-option label="无 Slurm 数据" value="none" />
     </el-select>
     <el-select v-model="sortByModel" placeholder="排序" class="filter-select" @change="emit('filters-change')">
+	  <el-option label="异常优先" value="health" />
       <el-option label="按主机名" value="hostname" />
       <el-option label="按 Slurm 状态" value="slurm_state" />
     </el-select>
@@ -44,6 +46,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useDebouncedCallback } from '../../composables/useDebouncedCallback'
 
 export interface NodeRoleTabView {
   label: string
@@ -91,6 +94,8 @@ const sortOrderModel = computed({
   get: () => props.sortOrder,
   set: (value: string) => emit('update:sortOrder', value),
 })
+
+const emitKeywordFilterChange = useDebouncedCallback(() => emit('filters-change'))
 </script>
 
 <style scoped>

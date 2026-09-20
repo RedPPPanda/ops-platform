@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"strings"
 
 	"ops-platform/backend/internal/models"
@@ -50,6 +51,51 @@ func (b *configDiagnosticsBuilder) validateMetricTemplates(items []models.Metric
 			b.addError("metric-templates", key, "type is required", nil)
 		}
 		b.validateVariableReferences("metric-templates", key, item.Config, variableKeys)
+		b.validateMetricTemplateReadModel(key, item)
+	}
+}
+
+func (b *configDiagnosticsBuilder) validateMetricTemplateReadModel(templateKey string, item models.MetricTemplate) {
+	if !item.Enabled {
+		return
+	}
+	switch strings.TrimSpace(item.Type) {
+	case "node_health_table":
+		columns, _ := item.Config["columns"].([]any)
+		for index, raw := range columns {
+			column, ok := jsonMap(raw)
+			if !ok || strings.TrimSpace(stringFromMap(column, "source")) == "job_current" {
+				continue
+			}
+			if strings.TrimSpace(stringFromMap(column, "variable_key")) == "" {
+				b.addError("metric-templates", templateKey, "product monitoring column must reference a database read model", map[string]any{"path": "config.columns", "index": index})
+			}
+		}
+	case "cluster_panel", "gpu_panel", "hardware_panel", "storage_panel", "node_panel":
+		blocks, _ := item.Config["blocks"].([]any)
+		for index, raw := range blocks {
+			block, ok := jsonMap(raw)
+			if !ok {
+				continue
+			}
+			if strings.TrimSpace(stringFromMap(block, "data_source")) == "storage_quota" {
+				continue
+			}
+			displayType := strings.TrimSpace(stringFromMap(block, "display_type"))
+			if displayType == "table" {
+				queries, _ := jsonMap(block["queries"])
+				for queryKey, rawQuery := range queries {
+					query, ok := jsonMap(rawQuery)
+					if !ok || strings.TrimSpace(stringFromMap(query, "variable_key")) == "" {
+						b.addError("metric-templates", templateKey, "product monitoring table query must reference a database variable", map[string]any{"path": "config.blocks.queries", "index": index, "query_key": queryKey})
+					}
+				}
+				continue
+			}
+			if strings.TrimSpace(stringFromMap(block, "variable_key")) == "" {
+				b.addError("metric-templates", templateKey, "product monitoring block must reference a database variable", map[string]any{"path": "config.blocks", "index": index})
+			}
+		}
 	}
 }
 
@@ -96,6 +142,7 @@ func (b *configDiagnosticsBuilder) validateMetricTemplateBindings(items []models
 
 func (b *configDiagnosticsBuilder) validatePlatformVariables(items []models.PlatformVariable, dataSourceIDs map[uint]struct{}, templateIDs map[uint]models.MetricTemplate, variableKeys map[string]struct{}) {
 	seen := map[string]struct{}{}
+	storedQueries := map[string]string{}
 	for _, item := range items {
 		key := strings.TrimSpace(item.Key)
 		if key == "" {
@@ -136,8 +183,91 @@ func (b *configDiagnosticsBuilder) validatePlatformVariables(items []models.Plat
 			}
 		}
 		b.validateEnabledMetricQuery(item)
+		b.validatePlatformVariableNodeMetricSource(item)
+		b.validatePlatformVariableStorageAuthority(item, storedQueries)
 		b.validateVariableReferences("platform-variables", key, item.Config, variableKeys)
 	}
+}
+
+func (b *configDiagnosticsBuilder) validatePlatformVariableNodeMetricSource(item models.PlatformVariable) {
+	if !item.Enabled || item.Key == "datasource.discovery.node_ext" {
+		return
+	}
+	for _, field := range []string{"query", "node_query"} {
+		query := strings.TrimSpace(configString(item.Config, field, ""))
+		if query == "" || !strings.Contains(query, "node_ext_") || strings.Contains(query, "$unified_") {
+			continue
+		}
+		if !strings.Contains(query, "job=") && !strings.Contains(query, "job=~") && !strings.Contains(query, "job!~") {
+			b.addError("platform-variables", item.Key, "node exporter query must select one canonical scrape channel", map[string]any{
+				"path":           "config." + field,
+				"recommendation": "select node-metrics-fast/slow/long/jobs explicitly to prevent duplicate series",
+			})
+		}
+		if (strings.HasPrefix(item.Key, "node_ext.local_disk_") || item.Key == "node.detail.disk_busy_seconds_per_second") &&
+			strings.Contains(query, "node_ext_node_disk_") && !strings.Contains(query, "device=~") {
+			b.addError("platform-variables", item.Key, "local disk query must select whole physical devices", map[string]any{
+				"path":           "config." + field,
+				"recommendation": "exclude partitions and logical devices so disk I/O is not counted more than once",
+			})
+		}
+	}
+}
+
+func (b *configDiagnosticsBuilder) validatePlatformVariableStorageAuthority(item models.PlatformVariable, storedQueries map[string]string) {
+	if !item.Enabled {
+		return
+	}
+	policy, policyConfigured := configMap(item.Config, "sample_policy")
+	historyEnabled := configBool(policy, "history_enabled", false)
+	cacheOnly := configBool(policy, "cache_only", false)
+	// Keep this default identical to the sampler: a legacy history writer also
+	// maintains latest, while disabling history does not implicitly create a
+	// latest writer.
+	latestEnabled := configBool(policy, "latest_enabled", historyEnabled && !cacheOnly)
+	sourceKey := strings.TrimSpace(configString(item.Config, "source_variable_key", ""))
+	if sourceKey != "" && (historyEnabled || !cacheOnly) {
+		b.addError("platform-variables", item.Key, "compatibility alias must not persist an independent copy", map[string]any{
+			"path":                "config.sample_policy",
+			"source_variable_key": sourceKey,
+			"required":            "history_enabled=false, cache_only=true (latest_enabled=false is recommended)",
+		})
+	}
+	if policyConfigured && !cacheOnly && !historyEnabled && !latestEnabled {
+		b.addError("platform-variables", item.Key, "enabled persistent variable has no storage projection", map[string]any{
+			"path":     "config.sample_policy",
+			"required": "enable latest_enabled or history_enabled, or mark the variable cache_only",
+		})
+	}
+	if cacheOnly || (!historyEnabled && !latestEnabled) {
+		return
+	}
+	if configString(item.Config, "display_type", "") == "table_metric" && latestEnabled {
+		extractRule, _ := configMap(item.Config, "extract_rule")
+		subjectKey := configString(extractRule, "subject_key", "")
+		if rowKeys, ok := item.Config["row_key"].([]any); ok {
+			for _, rawKey := range rowKeys {
+				rowKey := strings.TrimSpace(fmt.Sprint(rawKey))
+				if rowKey != "" && !strings.Contains(subjectKey, "{{labels."+rowKey+"}}") {
+					b.addError("platform-variables", item.Key, "table latest identity must include every row key", map[string]any{"path": "config.extract_rule.subject_key", "missing_row_key": rowKey})
+				}
+			}
+		}
+	}
+	query := strings.Join(strings.Fields(configString(item.Config, "query", "")), " ")
+	if query == "" {
+		return
+	}
+	identity := strings.Join([]string{strings.TrimSpace(item.SourceType), strings.TrimSpace(configString(item.Config, "runtime_type", "")), strings.TrimSpace(configString(item.Config, "subject_type", "")), query}, "\x00")
+	if authority, exists := storedQueries[identity]; exists && authority != item.Key {
+		b.addWarning("platform-variables", item.Key, "identical query has more than one persistent writer", map[string]any{
+			"path":           "config.sample_policy",
+			"other_key":      authority,
+			"recommendation": "choose one authoritative key and make aliases cache_only",
+		})
+		return
+	}
+	storedQueries[identity] = item.Key
 }
 
 func (b *configDiagnosticsBuilder) validateEnabledMetricQuery(item models.PlatformVariable) {
@@ -200,7 +330,7 @@ func (b *configDiagnosticsBuilder) validateAlertRules(items []models.AlertRule, 
 				b.addError("alert-rules", key, "node_id references missing node", map[string]any{"node_id": *item.NodeID})
 			}
 		}
-		if strings.TrimSpace(item.Query) == "" && item.VariableID == nil {
+		if item.RuleType != "job_idle_window" && strings.TrimSpace(item.Query) == "" && item.VariableID == nil {
 			b.addWarning("alert-rules", key, "enabled alert rule has neither query nor variable reference", nil)
 		}
 	}

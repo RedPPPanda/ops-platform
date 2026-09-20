@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getClusters, getNodes, type ConfigStatus } from '../../api/assets'
 import { getPlatformVariables } from '../../api/platformVariables'
@@ -8,6 +8,7 @@ import {
   type MetricTemplateBindingItem,
   type MetricTemplateItem,
 } from '../../api/metricTemplates'
+import { useDebouncedCallback } from '../../composables/useDebouncedCallback'
 
 export function useMetricTemplateData() {
   const loading = ref(false)
@@ -50,7 +51,7 @@ export function useMetricTemplateData() {
     }
   }
 
-  async function searchNodes(keyword: string) {
+  async function searchNodesNow(keyword: string) {
     nodesLoading.value = true
     try {
       const res = await getNodes({ page: 1, page_size: 100, keyword, sort_by: 'hostname', sort_order: 'asc' })
@@ -61,6 +62,19 @@ export function useMetricTemplateData() {
       nodesLoading.value = false
     }
   }
+
+  const searchNodes = useDebouncedCallback((nextKeyword: string) => {
+    void searchNodesNow(nextKeyword)
+  })
+
+  const reloadForKeyword = useDebouncedCallback(() => {
+    void loadData()
+  })
+
+  watch(keyword, reloadForKeyword)
+  watch(templateType, () => {
+    void loadData()
+  })
 
   return {
     bindingConfigStatus,

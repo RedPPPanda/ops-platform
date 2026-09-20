@@ -6,6 +6,7 @@ export interface StorageTrendDefinition {
   title: string
   unit: string
   query: string
+  variableKey?: string
   series_label?: string
   extra_queries?: StorageTrendExtraQuery[]
   cache_enabled?: boolean
@@ -19,6 +20,7 @@ export interface StorageTrendExtraQuery {
   label: string
   query: string
   unit?: string
+  variableKey?: string
 }
 
 export interface StorageTrendSeries {

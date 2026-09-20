@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
 
 	"github.com/gin-gonic/gin"
@@ -16,17 +17,23 @@ import (
 type jobMonitoringVariableSource struct{}
 
 func (jobMonitoringVariableSource) Preview(ctx context.Context, variable models.PlatformVariable, opts platformVariablePreviewOptions) ([]PlatformVariablePreviewSample, []PlatformVariablePreviewColumn, error) {
-	cluster, dataSource, config, err := variableClusterMonitoringContext(opts.ClusterID)
+	monitoringContext, err := variableJobMonitoringContext(opts.ClusterID)
 	if err != nil {
 		return nil, nil, err
 	}
-	templateConfig, _ := jobMonitoringTemplateConfig(cluster)
-	jobConfig := parseJobMetricConfig(config, templateConfig)
+	cluster := monitoringContext.Cluster
+	dataSource := monitoringContext.DataSource
+	jobConfig := parseJobMetricConfig(monitoringContext.DataSourceConfig, monitoringContext.TemplateConfig)
 	sortBy := configString(variable.Config, "sort", "cpu")
 	sortOrder := configString(variable.Config, "sort_order", "desc")
 	response := JobMonitoringResponse{Records: []JobMonitoringRecord{}}
 	ginCtx := &gin.Context{Request: &http.Request{}}
-	if err := fillJobMonitoringResponse(ginCtx, dataSource, cluster, jobConfig, configString(variable.Config, "job_id", ""), configString(variable.Config, "user", ""), configString(variable.Config, "node", ""), configString(variable.Config, "state", ""), sortBy, sortOrder, 1, opts.Limit, &response); err != nil {
+	req := jobMonitoringRequest{
+		JobID: configString(variable.Config, "job_id", ""), User: configString(variable.Config, "user", ""),
+		Node: configString(variable.Config, "node", ""), State: configString(variable.Config, "state", ""),
+		SortBy: sortBy, SortOrder: sortOrder, Page: 1, PageSize: opts.Limit,
+	}
+	if err := fillJobMonitoringResponse(ginCtx.Request.Context(), jobmonitoring.NewRepository(database.DB), jobMonitoringPrometheusClient{}, dataSource, cluster, jobConfig, req, &response); err != nil {
 		return nil, nil, err
 	}
 	field := jobPreviewFieldForVariable(variable)

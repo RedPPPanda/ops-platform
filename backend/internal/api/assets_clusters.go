@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"net/http"
 	"sort"
 	"strings"
@@ -107,15 +106,15 @@ func ListClusterNodes(c *gin.Context) {
 		return
 	}
 
-	liveNodes := clusterLiveNodeStatusMap(c.Request.Context(), cluster)
-	nodes = applyLiveClusterNodeStatusesWithMap(nodes, liveNodes)
+	liveNodes := nodeStatusesFromDatabase(nodes)
 	nodes = filterClusterNodesByMonitoringAccess(nodes, liveNodes, c.Query("monitoring"))
 	nodes = filterLiveClusterNodes(nodes, c.Query("status"))
 	roleCounts := roleCountsFromNodes(nodes)
 	nodes = filterClusterNodesByRole(nodes, c.Query("role"))
 	slurmStates := map[string]string{}
-	if strings.TrimSpace(c.Query("slurm_state")) != "" || strings.TrimSpace(c.Query("sort_by")) == "slurm_state" {
-		slurmStates = clusterNodeSlurmStates(c.Request.Context(), cluster, nodes)
+	sortBy := strings.TrimSpace(c.Query("sort_by"))
+	if strings.TrimSpace(c.Query("slurm_state")) != "" || sortBy == "slurm_state" || sortBy == "health" {
+		slurmStates = clusterNodeSlurmStatesFromDatabase(cluster.ID, nodes)
 		nodes = filterClusterNodesBySlurmState(nodes, slurmStates, c.Query("slurm_state"))
 	}
 	sortClusterNodes(nodes, c, slurmStates)
@@ -132,37 +131,15 @@ func ListClusterNodes(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"items": nodes[start:end], "total": total, "page": page, "page_size": pageSize, "role_counts": roleCounts})
 }
 
-func applyLiveClusterNodeStatuses(ctx context.Context, cluster models.Cluster, nodes []models.Node) []models.Node {
-	return applyLiveClusterNodeStatusesWithMap(nodes, clusterLiveNodeStatusMap(ctx, cluster))
-}
-
-func clusterLiveNodeStatusMap(ctx context.Context, cluster models.Cluster) map[string]observedNodeStatus {
-	_, config, ok, err := clusterMonitoringDataSource(cluster)
-	if err != nil || !ok {
-		return map[string]observedNodeStatus{}
-	}
-	return liveClusterNodeStatuses(ctx, cluster, config)
-}
-
-func applyLiveClusterNodeStatusesWithMap(nodes []models.Node, liveNodes map[string]observedNodeStatus) []models.Node {
-	if len(liveNodes) == 0 {
-		return nodes
-	}
-	liveByLowerHostname := liveNodeStatusesByLowerHostname(liveNodes)
-	for index := range nodes {
-		live, ok := liveNodes[nodes[index].Hostname]
-		if !ok {
-			live, ok = liveByLowerHostname[strings.ToLower(nodes[index].Hostname)]
-		}
-		if !ok {
+func nodeStatusesFromDatabase(nodes []models.Node) map[string]observedNodeStatus {
+	result := make(map[string]observedNodeStatus, len(nodes))
+	for _, node := range nodes {
+		if node.LastObservedAt == nil {
 			continue
 		}
-		nodes[index].Status = defaultString(live.Status, nodes[index].Status)
-		if live.ObservedAt != nil {
-			nodes[index].LastObservedAt = live.ObservedAt
-		}
+		result[node.Hostname] = observedNodeStatus{Status: defaultString(node.Status, "unknown"), ObservedAt: node.LastObservedAt}
 	}
-	return nodes
+	return result
 }
 
 func filterClusterNodesByMonitoringAccess(nodes []models.Node, liveNodes map[string]observedNodeStatus, mode string) []models.Node {
@@ -256,6 +233,8 @@ func sortClusterNodes(nodes []models.Node, c *gin.Context, slurmStates map[strin
 			if compare == 0 {
 				compare = strings.Compare(slurmStates[left.Hostname], slurmStates[right.Hostname])
 			}
+		case "health":
+			compare = nodeHealthSortRank(left.Status, slurmStates[left.Hostname]) - nodeHealthSortRank(right.Status, slurmStates[right.Hostname])
 		default:
 			compare = strings.Compare(left.Hostname, right.Hostname)
 		}
@@ -267,6 +246,23 @@ func sortClusterNodes(nodes []models.Node, c *gin.Context, slurmStates map[strin
 		}
 		return compare < 0
 	})
+}
+
+func nodeHealthSortRank(nodeStatus, slurmState string) int {
+	nodeRank := 1
+	switch strings.ToLower(strings.TrimSpace(nodeStatus)) {
+	case "offline":
+		nodeRank = 0
+	case "online":
+		nodeRank = 2
+	case "maintenance", "stale", "unknown", "":
+		nodeRank = 1
+	}
+	slurmRank := slurmStateSortRank(slurmState)
+	if slurmRank < nodeRank {
+		return slurmRank
+	}
+	return nodeRank
 }
 
 func compareNodeObservedAt(left *time.Time, right *time.Time) int {

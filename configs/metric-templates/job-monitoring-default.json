@@ -44,7 +44,7 @@
             "type": "stat",
             "unit": "cores",
             "node_label": "instance",
-            "query": "sum by (instance) (rate(node_ext_slurm_job_process_cpu_seconds_total{site=\"$cluster\",job_id=\"$job_id\"}[$rate_window]) or rate(node_ext_slurm_job_process_cpu_seconds_total{site=\"$cluster\",array_display_id=\"$job_id\"}[$rate_window]))"
+            "query": "sum by (instance) (clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\",job_id=\"$job_id\"}[$rate_window]), 0) or clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\",array_display_id=\"$job_id\"}[$rate_window]), 0))"
           },
           {
             "key": "job_node_cpus_allocated",
@@ -1294,93 +1294,6 @@
           "target_kind": "cluster_info",
           "actions": [
             {
-              "op": "collect_from_label",
-              "label": "$node_label",
-              "labels": [
-                "$node_label",
-                "$instance_label",
-                "hostname",
-                "nodename"
-              ],
-              "target": "nodes",
-              "target_variable": "job.nodes"
-            },
-            {
-              "op": "collect_from_label",
-              "label": "$role_label",
-              "target": "roles",
-              "target_variable": "job.roles"
-            },
-            {
-              "op": "collect_from_label",
-              "label": "$user_label",
-              "target": "users",
-              "target_variable": "job.users"
-            },
-            {
-              "op": "set_from_label_if_empty",
-              "label": "$user_label",
-              "target": "user",
-              "target_variable": "job.user"
-            },
-            {
-              "op": "set_from_label_if_empty",
-              "label": "partition",
-              "target": "partition",
-              "target_variable": "job.partition",
-              "require_valid_state": true
-            },
-            {
-              "op": "set_from_label_candidates_if_empty",
-              "target": "job_name",
-              "target_variable": "job.name",
-              "labels": [
-                "job_name",
-                "jobname"
-              ],
-              "ignore_values": [
-                "job_name"
-              ],
-              "require_valid_state": true
-            },
-            {
-              "op": "set_from_label",
-              "label": "state",
-              "target": "state",
-              "target_variable": "job.state",
-              "require_valid_state": true
-            },
-            {
-              "op": "set_from_label_if_empty",
-              "label": "reason",
-              "target": "reason",
-              "target_variable": "job.reason",
-              "require_valid_state": true
-            },
-            {
-              "op": "collect_from_label",
-              "label": "program",
-              "target": "programs",
-              "target_variable": "job.programs"
-            },
-            {
-              "op": "collect_device_identity",
-              "device_mapping": "gpu",
-              "target_variable": "job.gpu_identity"
-            },
-            {
-              "op": "collect_from_label",
-              "label": "process",
-              "target": "gpu_process_names",
-              "target_variable": "job.gpu_process_names"
-            },
-            {
-              "op": "collect_from_label",
-              "label": "source",
-              "target": "sources",
-              "target_variable": "job.sources"
-            },
-            {
               "op": "touch"
             },
             {
@@ -1399,93 +1312,6 @@
           "target_kind": "cluster_state",
           "actions": [
             {
-              "op": "collect_from_label",
-              "label": "$node_label",
-              "labels": [
-                "$node_label",
-                "$instance_label",
-                "hostname",
-                "nodename"
-              ],
-              "target": "nodes",
-              "target_variable": "job.nodes"
-            },
-            {
-              "op": "collect_from_label",
-              "label": "$role_label",
-              "target": "roles",
-              "target_variable": "job.roles"
-            },
-            {
-              "op": "collect_from_label",
-              "label": "$user_label",
-              "target": "users",
-              "target_variable": "job.users"
-            },
-            {
-              "op": "set_from_label_if_empty",
-              "label": "$user_label",
-              "target": "user",
-              "target_variable": "job.user"
-            },
-            {
-              "op": "set_from_label_if_empty",
-              "label": "partition",
-              "target": "partition",
-              "target_variable": "job.partition",
-              "require_valid_state": true
-            },
-            {
-              "op": "set_from_label_candidates_if_empty",
-              "target": "job_name",
-              "target_variable": "job.name",
-              "labels": [
-                "job_name",
-                "jobname"
-              ],
-              "ignore_values": [
-                "job_name"
-              ],
-              "require_valid_state": true
-            },
-            {
-              "op": "set_from_label",
-              "label": "state",
-              "target": "state",
-              "target_variable": "job.state",
-              "require_valid_state": true
-            },
-            {
-              "op": "set_from_label_if_empty",
-              "label": "reason",
-              "target": "reason",
-              "target_variable": "job.reason",
-              "require_valid_state": true
-            },
-            {
-              "op": "collect_from_label",
-              "label": "program",
-              "target": "programs",
-              "target_variable": "job.programs"
-            },
-            {
-              "op": "collect_device_identity",
-              "device_mapping": "gpu",
-              "target_variable": "job.gpu_identity"
-            },
-            {
-              "op": "collect_from_label",
-              "label": "process",
-              "target": "gpu_process_names",
-              "target_variable": "job.gpu_process_names"
-            },
-            {
-              "op": "collect_from_label",
-              "label": "source",
-              "target": "sources",
-              "target_variable": "job.sources"
-            },
-            {
               "op": "touch"
             },
             {
@@ -1500,91 +1326,9 @@
           ]
         },
         {
-          "input_variable": "job.query.allocated_cpu",
-          "target_kind": "allocated_cpu",
-          "actions": [
-            {
-              "op": "set_field",
-              "target": "allocated_cpu",
-              "target_variable": "job.allocated_cpu_cores"
-            },
-            {
-              "op": "set_static_field",
-              "target": "allocation_source",
-              "value": "cluster_ext_slurm_job_cpus_requested_or_node_allocation"
-            },
-            {
-              "op": "set_static_field",
-              "target": "allocation_accuracy",
-              "value": "job_or_node"
-            },
-            {
-              "op": "touch"
-            }
-          ]
-        },
-        {
           "input_variable": "job.query.node_allocation_info",
           "target_kind": "node_allocation_info",
           "actions": [
-            {
-              "op": "collect_from_label",
-              "label": "node",
-              "target": "nodes",
-              "target_variable": "job.nodes"
-            },
-            {
-              "op": "set_from_label_if_empty",
-              "label": "user",
-              "target": "user",
-              "target_variable": "job.user"
-            },
-            {
-              "op": "set_from_label_if_empty",
-              "label": "partition",
-              "target": "partition",
-              "target_variable": "job.partition"
-            },
-            {
-              "op": "set_from_label_candidates_if_empty",
-              "target": "job_name",
-              "target_variable": "job.name",
-              "labels": [
-                "job_name",
-                "name"
-              ]
-            },
-            {
-              "op": "set_from_label_candidates_if_empty",
-              "target": "array_job_id",
-              "target_variable": "job.array_job_id",
-              "labels": [
-                "array_job_id",
-                "arrayjobid",
-                "ArrayJobId"
-              ]
-            },
-            {
-              "op": "set_from_label_candidates_if_empty",
-              "target": "array_task_id",
-              "target_variable": "job.array_task_id",
-              "labels": [
-                "array_task_id",
-                "arraytaskid",
-                "ArrayTaskId"
-              ]
-            },
-            {
-              "op": "set_from_label_candidates_if_empty",
-              "target": "internal_job_id",
-              "target_variable": "job.internal_id",
-              "labels": [
-                "slurm_job_id",
-                "internal_job_id",
-                "JobId",
-                "job_id"
-              ]
-            },
             {
               "op": "add_source",
               "value": "cluster_ext_slurm_job_node_info",
@@ -1596,212 +1340,9 @@
           ]
         },
         {
-          "input_variable": "job.query.allocated_memory",
-          "target_kind": "allocated_memory",
-          "actions": [
-            {
-              "op": "set_field",
-              "target": "allocated_memory",
-              "target_variable": "job.allocated_memory_bytes"
-            },
-            {
-              "op": "set_bool_from_number",
-              "target": "memory_limit_set",
-              "operator": ">",
-              "value": "0"
-            },
-            {
-              "op": "touch"
-            }
-          ]
-        },
-        {
-          "input_variable": "job.query.allocated_gpu",
-          "target_kind": "allocated_gpu",
-          "actions": [
-            {
-              "op": "set_field",
-              "target": "allocated_gpu",
-              "target_variable": "job.allocated_gpu_count"
-            },
-            {
-              "op": "touch"
-            }
-          ]
-        },
-        {
-          "input_variable": "job.query.submit_time",
-          "target_kind": "submit_time",
-          "actions": [
-            {
-              "op": "set_time_field",
-              "target": "submit_time",
-              "target_variable": "job.submit_time"
-            },
-            {
-              "op": "set_from_label_candidates_if_empty",
-              "target": "array_job_id",
-              "target_variable": "job.array_job_id",
-              "labels": [
-                "array_job_id",
-                "arrayjobid",
-                "ArrayJobId"
-              ]
-            },
-            {
-              "op": "set_from_label_candidates_if_empty",
-              "target": "array_task_id",
-              "target_variable": "job.array_task_id",
-              "labels": [
-                "array_task_id",
-                "arraytaskid",
-                "ArrayTaskId"
-              ]
-            },
-            {
-              "op": "touch"
-            }
-          ]
-        },
-        {
-          "input_variable": "job.query.start_time",
-          "target_kind": "start_time",
-          "actions": [
-            {
-              "op": "set_time_field",
-              "target": "start_time",
-              "target_variable": "job.start_time"
-            },
-            {
-              "op": "set_from_label_candidates_if_empty",
-              "target": "array_job_id",
-              "target_variable": "job.array_job_id",
-              "labels": [
-                "array_job_id",
-                "arrayjobid",
-                "ArrayJobId"
-              ]
-            },
-            {
-              "op": "set_from_label_candidates_if_empty",
-              "target": "array_task_id",
-              "target_variable": "job.array_task_id",
-              "labels": [
-                "array_task_id",
-                "arraytaskid",
-                "ArrayTaskId"
-              ]
-            },
-            {
-              "op": "touch"
-            }
-          ]
-        },
-        {
-          "input_variable": "job.query.elapsed_seconds",
-          "target_kind": "elapsed_seconds",
-          "actions": [
-            {
-              "op": "set_field",
-              "target": "elapsed_seconds",
-              "target_variable": "job.elapsed_seconds"
-            },
-            {
-              "op": "set_from_label_candidates_if_empty",
-              "target": "array_job_id",
-              "target_variable": "job.array_job_id",
-              "labels": [
-                "array_job_id",
-                "arrayjobid",
-                "ArrayJobId"
-              ]
-            },
-            {
-              "op": "set_from_label_candidates_if_empty",
-              "target": "array_task_id",
-              "target_variable": "job.array_task_id",
-              "labels": [
-                "array_task_id",
-                "arraytaskid",
-                "ArrayTaskId"
-              ]
-            },
-            {
-              "op": "touch"
-            }
-          ]
-        },
-        {
-          "input_variable": "job.query.queue_seconds",
-          "target_kind": "queue_seconds",
-          "actions": [
-            {
-              "op": "set_field",
-              "target": "queue_seconds",
-              "target_variable": "job.queue_seconds"
-            },
-            {
-              "op": "set_from_label_candidates_if_empty",
-              "target": "array_job_id",
-              "target_variable": "job.array_job_id",
-              "labels": [
-                "array_job_id",
-                "arrayjobid",
-                "ArrayJobId"
-              ]
-            },
-            {
-              "op": "set_from_label_candidates_if_empty",
-              "target": "array_task_id",
-              "target_variable": "job.array_task_id",
-              "labels": [
-                "array_task_id",
-                "arraytaskid",
-                "ArrayTaskId"
-              ]
-            },
-            {
-              "op": "touch"
-            }
-          ]
-        },
-        {
-          "input_variable": "job.query.time_limit_seconds",
-          "target_kind": "time_limit_seconds",
-          "actions": [
-            {
-              "op": "set_field",
-              "target": "time_limit_seconds",
-              "target_variable": "job.time_limit_seconds"
-            },
-            {
-              "op": "touch"
-            }
-          ]
-        },
-        {
-          "input_variable": "job.query.time_left_seconds",
-          "target_kind": "time_left_seconds",
-          "actions": [
-            {
-              "op": "set_field",
-              "target": "time_left_seconds",
-              "target_variable": "job.time_left_seconds"
-            },
-            {
-              "op": "touch"
-            }
-          ]
-        },
-        {
           "input_variable": "job.query.cpu",
           "target_kind": "cpu",
           "actions": [
-            {
-              "op": "set_field",
-              "target": "cpu",
-              "target_variable": "job.cpu_usage_cores"
-            },
             {
               "op": "touch"
             }
@@ -1812,11 +1353,6 @@
           "target_kind": "memory_rss",
           "actions": [
             {
-              "op": "set_field_if_zero",
-              "target": "memory",
-              "target_variable": "job.memory_bytes"
-            },
-            {
               "op": "touch"
             }
           ]
@@ -1825,11 +1361,6 @@
           "input_variable": "job.query.memory_cgroup",
           "target_kind": "memory_cgroup",
           "actions": [
-            {
-              "op": "set_field",
-              "target": "memory",
-              "target_variable": "job.memory_bytes"
-            },
             {
               "op": "touch"
             }
@@ -1840,11 +1371,6 @@
           "target_kind": "read",
           "actions": [
             {
-              "op": "set_field",
-              "target": "read_bps",
-              "target_variable": "job.read_bps"
-            },
-            {
               "op": "touch"
             }
           ]
@@ -1853,11 +1379,6 @@
           "input_variable": "job.query.write",
           "target_kind": "write",
           "actions": [
-            {
-              "op": "set_field",
-              "target": "write_bps",
-              "target_variable": "job.write_bps"
-            },
             {
               "op": "touch"
             }
@@ -1868,11 +1389,6 @@
           "target_kind": "processes",
           "actions": [
             {
-              "op": "set_field",
-              "target": "processes",
-              "target_variable": "job.processes"
-            },
-            {
               "op": "touch"
             }
           ]
@@ -1881,11 +1397,6 @@
           "input_variable": "job.query.gpu_memory",
           "target_kind": "gpu_memory",
           "actions": [
-            {
-              "op": "set_field",
-              "target": "gpu_memory",
-              "target_variable": "job.gpu_memory_bytes"
-            },
             {
               "op": "touch"
             }
@@ -1896,11 +1407,6 @@
           "target_kind": "gpu_processes",
           "actions": [
             {
-              "op": "set_field",
-              "target": "gpu_processes",
-              "target_variable": "job.gpu_processes"
-            },
-            {
               "op": "touch"
             }
           ]
@@ -1909,11 +1415,6 @@
           "input_variable": "job.query.gpu_process_memory",
           "target_kind": "gpu_process_memory",
           "actions": [
-            {
-              "op": "set_field_if_zero",
-              "target": "gpu_memory",
-              "target_variable": "job.gpu_memory_bytes"
-            },
             {
               "op": "touch"
             }
@@ -1924,81 +1425,11 @@
           "target_kind": "gpu_info",
           "actions": [
             {
-              "op": "collect_from_label",
-              "label": "$node_label",
-              "labels": [
-                "$node_label",
-                "$instance_label",
-                "hostname",
-                "nodename"
-              ],
-              "target": "nodes",
-              "target_variable": "job.nodes"
-            },
-            {
-              "op": "collect_from_label",
-              "label": "$role_label",
-              "target": "roles",
-              "target_variable": "job.roles"
-            },
-            {
-              "op": "set_from_label_if_empty",
-              "label": "partition",
-              "target": "partition",
-              "target_variable": "job.partition"
-            },
-            {
-              "op": "set_from_label_candidates_if_empty",
-              "target": "job_name",
-              "target_variable": "job.name",
-              "labels": [
-                "job_name",
-                "jobname"
-              ],
-              "ignore_values": [
-                "job_name"
-              ]
-            },
-            {
-              "op": "set_from_label",
-              "label": "state",
-              "target": "state",
-              "target_variable": "job.state"
-            },
-            {
-              "op": "collect_from_label",
-              "label": "program",
-              "target": "programs",
-              "target_variable": "job.programs"
-            },
-            {
-              "op": "collect_device_identity",
-              "device_mapping": "gpu",
-              "target_variable": "job.gpu_identity"
-            },
-            {
-              "op": "collect_from_label",
-              "label": "process",
-              "target": "gpu_process_names",
-              "target_variable": "job.gpu_process_names"
-            },
-            {
-              "op": "collect_from_label",
-              "label": "source",
-              "target": "sources",
-              "target_variable": "job.sources"
-            },
-            {
               "op": "touch"
             },
             {
               "op": "update_observed_at",
               "target_variable": "job.observed_at"
-            },
-            {
-              "op": "collect_instance_hostname",
-              "target": "nodes",
-              "target_variable": "job.nodes"
             },
             {
               "op": "add_source",
@@ -2013,65 +1444,6 @@
           "actions": [
             {
               "op": "collect_from_label",
-              "label": "$node_label",
-              "labels": [
-                "$node_label",
-                "$instance_label",
-                "hostname",
-                "nodename"
-              ],
-              "target": "nodes",
-              "target_variable": "job.nodes"
-            },
-            {
-              "op": "collect_from_label",
-              "label": "$role_label",
-              "target": "roles",
-              "target_variable": "job.roles"
-            },
-            {
-              "op": "set_from_label_if_empty",
-              "label": "partition",
-              "target": "partition",
-              "target_variable": "job.partition"
-            },
-            {
-              "op": "set_from_label_candidates_if_empty",
-              "target": "job_name",
-              "target_variable": "job.name",
-              "labels": [
-                "job_name",
-                "jobname"
-              ],
-              "ignore_values": [
-                "job_name"
-              ]
-            },
-            {
-              "op": "set_from_label",
-              "label": "state",
-              "target": "state",
-              "target_variable": "job.state"
-            },
-            {
-              "op": "collect_from_label",
-              "label": "program",
-              "target": "programs",
-              "target_variable": "job.programs"
-            },
-            {
-              "op": "collect_device_identity",
-              "device_mapping": "gpu",
-              "target_variable": "job.gpu_identity"
-            },
-            {
-              "op": "collect_from_label",
-              "label": "process",
-              "target": "gpu_process_names",
-              "target_variable": "job.gpu_process_names"
-            },
-            {
-              "op": "collect_from_label",
               "label": "source",
               "target": "sources",
               "target_variable": "job.sources"
@@ -2084,13 +1456,8 @@
               "target_variable": "job.observed_at"
             },
             {
-              "op": "collect_instance_hostname",
-              "target": "nodes",
-              "target_variable": "job.nodes"
-            },
-            {
               "op": "add_source",
-              "value": "node_ext_slurm_program",
+              "value": "node_ext_slurm_real_program_local",
               "target_variable": "job.sources"
             }
           ]
@@ -2100,102 +1467,6 @@
           "target_kind": "detail_info",
           "actions": [
             {
-              "op": "set_from_label_if_empty",
-              "label": "user",
-              "target": "user",
-              "target_variable": "job.user",
-              "require_valid_state": true
-            },
-            {
-              "op": "set_from_label_if_empty",
-              "label": "account",
-              "target": "account",
-              "target_variable": "job.account",
-              "require_valid_state": true
-            },
-            {
-              "op": "set_from_label_if_empty",
-              "label": "partition",
-              "target": "partition",
-              "target_variable": "job.partition",
-              "require_valid_state": true
-            },
-            {
-              "op": "set_from_label_candidates_if_empty",
-              "target": "job_name",
-              "target_variable": "job.name",
-              "labels": [
-                "job_name",
-                "jobname"
-              ],
-              "ignore_values": [
-                "job_name"
-              ],
-              "require_valid_state": true
-            },
-            {
-              "op": "set_from_label",
-              "label": "state",
-              "target": "state",
-              "target_variable": "job.state",
-              "require_valid_state": true
-            },
-            {
-              "op": "set_from_label_candidates_if_empty",
-              "target": "array_job_id",
-              "target_variable": "job.array_job_id",
-              "labels": [
-                "array_job_id",
-                "arrayjobid",
-                "ArrayJobId"
-              ]
-            },
-            {
-              "op": "set_from_label_candidates_if_empty",
-              "target": "array_task_id",
-              "target_variable": "job.array_task_id",
-              "labels": [
-                "array_task_id",
-                "arraytaskid",
-                "ArrayTaskId"
-              ]
-            },
-            {
-              "op": "set_from_label_candidates_if_empty",
-              "target": "internal_job_id",
-              "target_variable": "job.internal_id",
-              "labels": [
-                "slurm_job_id",
-                "internal_job_id",
-                "JobId",
-                "job_id"
-              ]
-            },
-            {
-              "op": "set_from_label_if_empty",
-              "label": "command",
-              "target": "command",
-              "target_variable": "job.command"
-            },
-            {
-              "op": "set_from_label_if_empty",
-              "label": "workdir",
-              "target": "workdir",
-              "target_variable": "job.workdir"
-            },
-            {
-              "op": "set_from_label_if_empty",
-              "label": "stdout",
-              "target": "stdout",
-              "target_variable": "job.stdout"
-            },
-            {
-              "op": "set_from_label_if_empty",
-              "label": "stderr",
-              "target": "stderr",
-              "target_variable": "job.stderr"
-            },
-            {
               "op": "touch"
             },
             {
@@ -2204,7 +1475,7 @@
             },
             {
               "op": "add_source",
-              "value": "cluster_ext_slurm_job_detail",
+              "value": "node_ext_slurm_job_local_info",
               "target_variable": "job.sources"
             }
           ]
@@ -2484,69 +1755,15 @@
             "order": 20
           },
           {
-            "variable_key": "job.query.allocated_cpu",
-            "required": true,
-            "enabled": true,
-            "order": 30
-          },
-          {
             "variable_key": "job.query.node_allocation_info",
             "required": false,
             "enabled": true,
             "order": 35
           },
           {
-            "variable_key": "job.query.allocated_memory",
-            "required": true,
-            "enabled": true,
-            "order": 40
-          },
-          {
-            "variable_key": "job.query.allocated_gpu",
-            "required": true,
-            "enabled": true,
-            "order": 50
-          },
-          {
-            "variable_key": "job.query.submit_time",
-            "required": true,
-            "enabled": true,
-            "order": 60
-          },
-          {
-            "variable_key": "job.query.start_time",
-            "required": true,
-            "enabled": true,
-            "order": 70
-          },
-          {
-            "variable_key": "job.query.elapsed_seconds",
-            "required": true,
-            "enabled": true,
-            "order": 80
-          },
-          {
-            "variable_key": "job.query.queue_seconds",
-            "required": true,
-            "enabled": true,
-            "order": 90
-          },
-          {
-            "variable_key": "job.query.time_limit_seconds",
-            "required": true,
-            "enabled": true,
-            "order": 100
-          },
-          {
-            "variable_key": "job.query.time_left_seconds",
-            "required": true,
-            "enabled": true,
-            "order": 110
-          },
-          {
             "variable_key": "job.query.cpu",
-            "required": true,
-            "enabled": true,
+            "required": false,
+            "enabled": false,
             "order": 120
           },
           {
@@ -2641,100 +1858,9 @@
               ]
             },
             {
-              "variable_key": "job.query.allocated_cpu",
-              "value_from": "labels",
-              "label_candidates": [
-                "$job_id_label",
-                "job_id",
-                "jobid"
-              ]
-            },
-            {
               "variable_key": "job.query.node_allocation_info",
               "value_from": "labels",
               "label_candidates": [
-                "$job_id_label",
-                "job_id",
-                "jobid"
-              ]
-            },
-            {
-              "variable_key": "job.query.allocated_memory",
-              "value_from": "labels",
-              "label_candidates": [
-                "$job_id_label",
-                "job_id",
-                "jobid"
-              ]
-            },
-            {
-              "variable_key": "job.query.allocated_gpu",
-              "value_from": "labels",
-              "label_candidates": [
-                "$job_id_label",
-                "job_id",
-                "jobid"
-              ]
-            },
-            {
-              "variable_key": "job.query.submit_time",
-              "value_from": "labels",
-              "label_candidates": [
-                "$job_id_label",
-                "job_id",
-                "jobid"
-              ]
-            },
-            {
-              "variable_key": "job.query.start_time",
-              "value_from": "labels",
-              "label_candidates": [
-                "$job_id_label",
-                "job_id",
-                "jobid"
-              ]
-            },
-            {
-              "variable_key": "job.query.elapsed_seconds",
-              "value_from": "labels",
-              "label_candidates": [
-                "$job_id_label",
-                "job_id",
-                "jobid"
-              ]
-            },
-            {
-              "variable_key": "job.query.queue_seconds",
-              "value_from": "labels",
-              "label_candidates": [
-                "$job_id_label",
-                "job_id",
-                "jobid"
-              ]
-            },
-            {
-              "variable_key": "job.query.time_limit_seconds",
-              "value_from": "labels",
-              "label_candidates": [
-                "$job_id_label",
-                "job_id",
-                "jobid"
-              ]
-            },
-            {
-              "variable_key": "job.query.time_left_seconds",
-              "value_from": "labels",
-              "label_candidates": [
-                "$job_id_label",
-                "job_id",
-                "jobid"
-              ]
-            },
-            {
-              "variable_key": "job.query.cpu",
-              "value_from": "labels",
-              "label_candidates": [
-                "array_display_id",
                 "$job_id_label",
                 "job_id",
                 "jobid"
@@ -2843,6 +1969,7 @@
               "variable_key": "job.query.detail_info",
               "value_from": "labels",
               "label_candidates": [
+                "array_display_id",
                 "$job_id_label",
                 "job_id",
                 "jobid"
@@ -3700,8 +2827,7 @@
             }
           ],
           "fallback_fields": [
-            "gpu_indexes",
-            "gpu_uuids"
+            "gpu_indexes"
           ]
         },
         {

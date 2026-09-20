@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -13,7 +14,10 @@ import (
 	"gorm.io/gorm"
 )
 
-const maxJobArchivePageSize = 500
+const (
+	maxJobArchivePageSize         = 500
+	jobArchiveFineSampleRetention = 7 * 24 * time.Hour
+)
 
 func ListJobArchiveCurrent(c *gin.Context) {
 	page, pageSize, offset := jobArchivePagination(c)
@@ -56,6 +60,7 @@ func ListJobArchiveHistory(c *gin.Context) {
 
 	query := database.DB.Model(&models.JobHistory{}).Preload("Cluster")
 	query = applyJobArchiveCommonFilters(query, c, scope)
+	query = applyJobArchiveTerminalHistoryFilter(query)
 	query = applyExactFilter(query, "final_state", c.Query("final_state"))
 
 	var total int64
@@ -75,6 +80,14 @@ func ListJobArchiveHistory(c *gin.Context) {
 	enrichJobArchiveHistoryRecordTypes(items)
 
 	c.JSON(http.StatusOK, gin.H{"items": items, "total": total, "page": page, "page_size": pageSize})
+}
+
+// applyJobArchiveTerminalHistoryFilter keeps the history view strictly limited
+// to completed job lifecycles.  JobCurrent is the source for queued and running
+// jobs; this extra guard also hides any legacy rows written before that boundary
+// was enforced at ingestion time.
+func applyJobArchiveTerminalHistoryFilter(query *gorm.DB) *gorm.DB {
+	return query.Where("UPPER(final_state) IN ?", terminalJobStates())
 }
 
 func ListJobArchiveEvents(c *gin.Context) {
@@ -111,11 +124,6 @@ func ListJobArchiveSamples(c *gin.Context) {
 	if !ok {
 		return
 	}
-	query := database.DB.Model(&models.JobHistorySample{})
-	query = applyJobArchiveCommonFilters(query, c, scope)
-	query = applyJobArchiveTimeRange(query, c, "observed_at")
-	query = applyJobArchiveTerminalSampleBoundary(query, c, scope, "observed_at")
-
 	limit := queryInt(c, "limit", 2000)
 	if limit < 1 {
 		limit = 2000
@@ -123,14 +131,51 @@ func ListJobArchiveSamples(c *gin.Context) {
 	if limit > 10000 {
 		limit = 10000
 	}
+	stepSeconds := jobArchiveSampleStepSeconds(c.Query("step"))
+	rawCutoff := time.Now().Add(-jobArchiveFineSampleRetention)
+	query := database.DB.Model(&models.JobHistorySample{}).Where(`job_history_samples.observed_at >= ? OR NOT EXISTS (
+		SELECT 1 FROM job_resource_hourly_rollups rollup
+		WHERE rollup.cluster_id = job_history_samples.cluster_id
+		  AND rollup.job_id = job_history_samples.job_id
+		  AND rollup.window_start = date_trunc('hour', job_history_samples.observed_at)
+	)`, rawCutoff)
+	query = applyJobArchiveCommonFilters(query, c, scope)
+	query = applyJobArchiveTimeRange(query, c, "observed_at")
+	query = applyJobArchiveTerminalSampleBoundary(query, c, scope, "observed_at")
+	if stepSeconds > 0 {
+		stepText := strconv.Itoa(stepSeconds)
+		bucketExpr := "FLOOR(EXTRACT(EPOCH FROM observed_at) / " + stepText + ")"
+		query = query.Select(`DISTINCT ON (cluster_id, job_id, ` + bucketExpr + `) *`).
+			Order("cluster_id ASC, job_id ASC, " + bucketExpr + " ASC, observed_at DESC, id DESC")
+	} else {
+		query = query.Order("observed_at ASC")
+	}
 
 	var items []models.JobHistorySample
-	if err := query.Order("observed_at ASC").Limit(limit).Find(&items).Error; err != nil {
+	if err := query.Limit(limit + 1).Find(&items).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "list job archive samples: " + err.Error()})
 		return
 	}
+	rawCount := len(items)
+	rollupQuery := database.DB.Model(&models.JobResourceHourlyRollup{}).Where("window_start < ?", rawCutoff)
+	rollupQuery = applyJobArchiveCommonFilters(rollupQuery, c, scope)
+	rollupQuery = applyJobArchiveTimeRange(rollupQuery, c, "window_start")
+	rollupQuery = applyJobArchiveTerminalSampleBoundary(rollupQuery, c, scope, "window_start")
+	var rollups []models.JobResourceHourlyRollup
+	if err := rollupQuery.Order("window_start ASC").Limit(limit + 1).Find(&rollups).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "list job archive hourly samples: " + err.Error()})
+		return
+	}
+	for _, rollup := range rollups {
+		items = append(items, jobResourceRollupAsSample(rollup))
+	}
+	sortJobArchiveSamplesByObservedAt(items)
+	truncated := len(items) > limit
+	if truncated {
+		items = items[len(items)-limit:]
+	}
 	enrichJobArchiveSampleGPUUsage(items)
-	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items), "limit": limit})
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items), "limit": limit, "truncated": truncated, "step_seconds": stepSeconds, "resolutions": jobArchiveSampleResolutions(len(rollups), rawCount)})
 }
 
 func ListJobArchiveNodeSamples(c *gin.Context) {
@@ -138,7 +183,14 @@ func ListJobArchiveNodeSamples(c *gin.Context) {
 	if !ok {
 		return
 	}
-	query := database.DB.Model(&models.JobNodeHistorySample{})
+	rawCutoff := time.Now().Add(-jobArchiveFineSampleRetention)
+	query := database.DB.Model(&models.JobNodeHistorySample{}).Where(`job_node_history_samples.observed_at >= ? OR NOT EXISTS (
+		SELECT 1 FROM job_node_resource_hourly_rollups rollup
+		WHERE rollup.cluster_id = job_node_history_samples.cluster_id
+		  AND rollup.job_id = job_node_history_samples.job_id
+		  AND rollup.node = job_node_history_samples.node
+		  AND rollup.window_start = date_trunc('hour', job_node_history_samples.observed_at)
+	)`, rawCutoff)
 	query = applyJobArchiveCommonFilters(query, c, scope)
 	query = applyLikeFilter(query, "node", c.Query("node"))
 	query = applyJobArchiveTimeRange(query, c, "observed_at")
@@ -152,11 +204,34 @@ func ListJobArchiveNodeSamples(c *gin.Context) {
 	}
 
 	var items []models.JobNodeHistorySample
-	if err := query.Order("observed_at ASC, node ASC").Limit(limit).Find(&items).Error; err != nil {
+	if err := query.Order("observed_at ASC, node ASC").Limit(limit + 1).Find(&items).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "list job archive node samples: " + err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items), "limit": limit})
+	rawCount := len(items)
+	rollupQuery := database.DB.Model(&models.JobNodeResourceHourlyRollup{}).Where("window_start < ?", rawCutoff)
+	rollupQuery = applyJobArchiveCommonFilters(rollupQuery, c, scope)
+	rollupQuery = applyLikeFilter(rollupQuery, "node", c.Query("node"))
+	rollupQuery = applyJobArchiveTimeRange(rollupQuery, c, "window_start")
+	var rollups []models.JobNodeResourceHourlyRollup
+	if err := rollupQuery.Order("window_start ASC, node ASC").Limit(limit + 1).Find(&rollups).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "list job archive hourly node samples: " + err.Error()})
+		return
+	}
+	for _, rollup := range rollups {
+		items = append(items, jobNodeResourceRollupAsSample(rollup))
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].ObservedAt.Equal(items[j].ObservedAt) {
+			return items[i].Node < items[j].Node
+		}
+		return items[i].ObservedAt.Before(items[j].ObservedAt)
+	})
+	truncated := len(items) > limit
+	if truncated {
+		items = items[len(items)-limit:]
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items), "limit": limit, "truncated": truncated, "resolutions": jobArchiveSampleResolutions(len(rollups), rawCount)})
 }
 
 type JobArchiveNodeUtilizationResponse struct {
@@ -168,6 +243,7 @@ type JobArchiveNodeUtilizationResponse struct {
 	Step      string                            `json:"step"`
 	Metrics   []JobArchiveNodeUtilizationMetric `json:"metrics"`
 	Message   string                            `json:"message"`
+	Truncated bool                              `json:"truncated"`
 }
 
 type JobArchiveNodeUtilizationMetric struct {
@@ -198,15 +274,6 @@ func GetJobArchiveNodeUtilization(c *gin.Context) {
 	var cluster models.Cluster
 	if err := database.DB.First(&cluster, clusterID).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "cluster not found"})
-		return
-	}
-	dataSource, dataSourceConfig, ok, err := clusterMonitoringDataSource(cluster)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster data source failed"})
-		return
-	}
-	if !ok || dataSource.Type != "prometheus" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "cluster prometheus data source not found"})
 		return
 	}
 
@@ -240,39 +307,61 @@ func GetJobArchiveNodeUtilization(c *gin.Context) {
 		return
 	}
 
-	templateConfig, _ := jobMonitoringTemplateConfig(cluster)
-	config := parseJobMetricConfig(dataSourceConfig, templateConfig)
-	rows := make([]JobNodeDetailRow, 0, len(nodes))
-	for _, node := range nodes {
-		rows = append(rows, JobNodeDetailRow{Name: node, Node: models.Node{Hostname: node}})
+	samples, truncated, err := loadJobArchiveNodeSamplesForJob(uint(clusterID), jobID, from, to, 20000)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load archived node utilization failed"})
+		return
 	}
-	for _, query := range config.View.NodeDetail.Queries {
-		if !archiveNodeUtilizationQuery(query) {
-			continue
-		}
-		rendered := renderJobNodeDetailQuery(query.Query, cluster.Code, config, jobID, rows)
-		metric := JobArchiveNodeUtilizationMetric{
-			Key:           query.Key,
-			Title:         defaultString(query.Title, query.Key),
-			Unit:          query.Unit,
-			RenderedQuery: rendered,
-			Status:        "normal",
-			Series:        []MonitoringRangeSeries{},
-		}
-		result := MonitoringRangeResponse{Series: []MonitoringRangeSeries{}, Status: "normal"}
-		if err := fillMonitoringRangeResponse(c.Request.Context(), dataSource, rendered, from.Format(time.RFC3339), to.Format(time.RFC3339), step, query.Unit, &result); err != nil {
-			metric.Status = "error"
-			metric.Message = safeMetricErrorMessage(err.Error())
-		} else {
-			metric.Series = result.Series
-			if len(metric.Series) == 0 {
-				metric.Status = "no_data"
-				metric.Message = "暂无节点指标数据"
-			}
-		}
-		response.Metrics = append(response.Metrics, metric)
+	response.Metrics = archivedJobNodeUtilizationMetrics(samples)
+	response.Truncated = truncated
+	response.Message = "数据来自作业节点历史采样；较早区间使用小时汇总"
+	if truncated {
+		response.Message += "；所选范围数据量超过上限，当前仅展示最近部分"
 	}
 	c.JSON(http.StatusOK, response)
+}
+
+func archivedJobNodeUtilizationMetrics(samples []models.JobNodeHistorySample) []JobArchiveNodeUtilizationMetric {
+	definitions := []struct {
+		key   string
+		title string
+		unit  string
+		value func(models.JobNodeHistorySample) float64
+	}{
+		{key: "job_node_cpu", title: "作业 CPU", unit: "cores", value: func(row models.JobNodeHistorySample) float64 { return row.CPU }},
+		{key: "job_node_memory", title: "作业内存", unit: "B", value: func(row models.JobNodeHistorySample) float64 { return row.Memory }},
+		{key: "job_node_gpu_memory", title: "作业 GPU 显存", unit: "B", value: func(row models.JobNodeHistorySample) float64 { return row.GPUMemory }},
+		{key: "job_node_gpu_processes", title: "作业 GPU 进程", unit: "count", value: func(row models.JobNodeHistorySample) float64 { return row.GPUProcesses }},
+	}
+	metrics := make([]JobArchiveNodeUtilizationMetric, 0, len(definitions))
+	for _, definition := range definitions {
+		seriesByNode := map[string]*MonitoringRangeSeries{}
+		for _, sample := range samples {
+			series := seriesByNode[sample.Node]
+			if series == nil {
+				series = &MonitoringRangeSeries{Metric: map[string]string{"node": sample.Node}, Points: []MonitoringRangePoint{}}
+				seriesByNode[sample.Node] = series
+			}
+			series.Points = append(series.Points, MonitoringRangePoint{Timestamp: sample.ObservedAt, Value: definition.value(sample)})
+		}
+		nodeNames := make([]string, 0, len(seriesByNode))
+		for node := range seriesByNode {
+			nodeNames = append(nodeNames, node)
+		}
+		sort.Strings(nodeNames)
+		series := make([]MonitoringRangeSeries, 0, len(nodeNames))
+		for _, node := range nodeNames {
+			series = append(series, *seriesByNode[node])
+		}
+		status := "normal"
+		message := ""
+		if len(series) == 0 {
+			status = "no_data"
+			message = "暂无作业节点历史采样"
+		}
+		metrics = append(metrics, JobArchiveNodeUtilizationMetric{Key: definition.key, Title: definition.title, Unit: definition.unit, RenderedQuery: "database:job_node_history_samples." + definition.key, Status: status, Message: message, Series: series})
+	}
+	return metrics
 }
 
 func jobArchivePagination(c *gin.Context) (int, int, int) {
@@ -428,7 +517,102 @@ func jobArchiveNodesInRange(clusterID uint, jobID string, from time.Time, to tim
 	for _, row := range rows {
 		nodes = append(nodes, row.Node)
 	}
+	var rollups []models.JobNodeResourceHourlyRollup
+	if err := database.DB.
+		Where("cluster_id = ? AND job_id = ? AND window_start >= ? AND window_start <= ?", clusterID, jobID, from, to).
+		Order("window_start ASC").
+		Find(&rollups).Error; err == nil {
+		for _, row := range rollups {
+			nodes = append(nodes, row.Node)
+		}
+	}
 	return uniqueJobNodeStrings(nodes)
+}
+
+func loadJobArchiveNodeSamplesForJob(clusterID uint, jobID string, from time.Time, to time.Time, limit int) ([]models.JobNodeHistorySample, bool, error) {
+	if limit <= 0 {
+		limit = 20000
+	}
+	rawCutoff := time.Now().Add(-jobArchiveFineSampleRetention)
+	var items []models.JobNodeHistorySample
+	err := database.DB.Where(`cluster_id = ? AND job_id = ? AND observed_at >= ? AND observed_at <= ? AND (
+		observed_at >= ? OR NOT EXISTS (
+			SELECT 1 FROM job_node_resource_hourly_rollups rollup
+			WHERE rollup.cluster_id = job_node_history_samples.cluster_id
+			  AND rollup.job_id = job_node_history_samples.job_id
+			  AND rollup.node = job_node_history_samples.node
+			  AND rollup.window_start = date_trunc('hour', job_node_history_samples.observed_at)
+		)
+	)`, clusterID, jobID, from, to, rawCutoff).Order("observed_at ASC, node ASC").Limit(limit + 1).Find(&items).Error
+	if err != nil {
+		return nil, false, err
+	}
+	var rollups []models.JobNodeResourceHourlyRollup
+	if err := database.DB.Where("cluster_id = ? AND job_id = ? AND window_start >= ? AND window_start <= ? AND window_start < ?", clusterID, jobID, from, to, rawCutoff).
+		Order("window_start ASC, node ASC").Limit(limit + 1).Find(&rollups).Error; err != nil {
+		return nil, false, err
+	}
+	for _, rollup := range rollups {
+		items = append(items, jobNodeResourceRollupAsSample(rollup))
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if items[i].ObservedAt.Equal(items[j].ObservedAt) {
+			return items[i].Node < items[j].Node
+		}
+		return items[i].ObservedAt.Before(items[j].ObservedAt)
+	})
+	truncated := len(items) > limit
+	if truncated {
+		items = items[len(items)-limit:]
+	}
+	return items, truncated, nil
+}
+
+func jobResourceRollupAsSample(row models.JobResourceHourlyRollup) models.JobHistorySample {
+	return models.JobHistorySample{
+		ID: row.ID, ClusterID: row.ClusterID, JobID: row.JobID, User: row.User, JobName: row.JobName,
+		State: row.State, Reason: row.Reason, Partition: row.Partition, Health: row.Health,
+		HealthMessage: row.HealthMessage, CPU: row.CPU, AllocatedCPU: row.AllocatedCPU,
+		Memory: row.Memory, AllocatedMemory: row.AllocatedMemory, ReadBPS: row.ReadBPS,
+		WriteBPS: row.WriteBPS, Processes: row.Processes, AllocatedGPU: row.AllocatedGPU,
+		GPUMemory: row.GPUMemory, GPUProcesses: row.GPUProcesses, GPUUsagePercent: row.GPUUsagePercent,
+		ElapsedSeconds: row.ElapsedSeconds, QueueSeconds: row.QueueSeconds, Labels: row.Labels,
+		Values: withJobArchiveRollupMetadata(row.Values, row.SampleCount), ObservedAt: row.WindowStart,
+		CreatedAt: row.CreatedAt,
+	}
+}
+
+func jobNodeResourceRollupAsSample(row models.JobNodeResourceHourlyRollup) models.JobNodeHistorySample {
+	return models.JobNodeHistorySample{
+		ID: row.ID, ClusterID: row.ClusterID, JobID: row.JobID, Node: row.Node, User: row.User,
+		Partition: row.Partition, State: row.State, AllocatedCPU: row.AllocatedCPU,
+		AllocatedMemory: row.AllocatedMemory, AllocatedGPU: row.AllocatedGPU, CPU: row.CPU,
+		Memory: row.Memory, GPUMemory: row.GPUMemory, GPUProcesses: row.GPUProcesses,
+		GRES: row.GRES, Estimated: row.Estimated, MatchedAsset: row.MatchedAsset, Labels: row.Labels,
+		Values: withJobArchiveRollupMetadata(row.Values, row.SampleCount), ObservedAt: row.WindowStart,
+		CreatedAt: row.CreatedAt,
+	}
+}
+
+func withJobArchiveRollupMetadata(values models.JSONB, sampleCount int) models.JSONB {
+	result := make(models.JSONB, len(values)+2)
+	for key, value := range values {
+		result[key] = value
+	}
+	result["rollup.resolution"] = "1h"
+	result["rollup.sample_count"] = sampleCount
+	return result
+}
+
+func jobArchiveSampleResolutions(rollupCount int, rawCount int) []string {
+	result := make([]string, 0, 2)
+	if rollupCount > 0 {
+		result = append(result, "1h")
+	}
+	if rawCount > 0 {
+		result = append(result, "raw")
+	}
+	return result
 }
 
 func archiveNodeUtilizationQuery(query JobMonitoringNodeDetailQuery) bool {
@@ -499,6 +683,35 @@ func parseArchiveTime(value string) (time.Time, bool) {
 		return parsed, true
 	}
 	return time.Time{}, false
+}
+
+func jobArchiveSampleStepSeconds(value string) int {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return 0
+	}
+	duration, err := time.ParseDuration(value)
+	if err != nil || duration <= 0 {
+		return 0
+	}
+	if duration < time.Minute {
+		duration = time.Minute
+	}
+	if duration > 24*time.Hour {
+		duration = 24 * time.Hour
+	}
+	return int(duration.Seconds())
+}
+
+func sortJobArchiveSamplesByObservedAt(items []models.JobHistorySample) {
+	sort.SliceStable(items, func(i, j int) bool {
+		left := items[i].ObservedAt
+		right := items[j].ObservedAt
+		if left.Equal(right) {
+			return items[i].ID < items[j].ID
+		}
+		return left.Before(right)
+	})
 }
 
 func enrichJobArchiveSampleGPUUsage(items []models.JobHistorySample) {

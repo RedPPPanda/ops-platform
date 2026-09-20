@@ -167,6 +167,7 @@ import { onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useDebouncedCallback } from '../composables/useDebouncedCallback'
 import { getClusters, type ClusterItem } from '../api/assets'
 import { formatNumber } from '../utils/format'
 import {
@@ -351,10 +352,13 @@ function historyTargetRoute(item: AlertEventHistoryItem) {
   if (jobID) {
     return jobArchiveRoute(item, jobStateLooksTerminal(item.labels || {}) ? 'history' : 'current')
   }
-  return null
+  return nodeMonitorRoute(item)
 }
 
 async function resolveHistoryTargetRoute(item: AlertEventHistoryItem) {
+  const nodeTarget = nodeMonitorRoute(item)
+  if (nodeTarget) return nodeTarget
+
   const jobID = historyJobID(item)
   if (!jobID) return null
   if (jobStateLooksTerminal(item.labels || {})) {
@@ -369,15 +373,64 @@ async function resolveHistoryTargetRoute(item: AlertEventHistoryItem) {
 function jobArchiveRoute(item: AlertEventHistoryItem, tab: 'current' | 'history') {
   const jobID = historyJobID(item)
   if (!jobID) return null
+  if (tab === 'current') {
+    const state = jobCurrentStateFilter(item)
+    return {
+      path: '/jobs',
+      query: {
+        cluster_id: String(item.cluster_id),
+        job_id: jobID,
+        ...(state ? { state } : {}),
+      },
+    }
+  }
   return {
     path: '/jobs/history',
     query: {
       cluster_id: String(item.cluster_id),
       job_id: jobID,
-      tab,
+      tab: 'history',
       open_detail: '1',
     },
   }
+}
+
+function nodeMonitorRoute(item: AlertEventHistoryItem) {
+  if (!isNodeAlert(item)) return null
+  const hostname = alertNodeHostname(item)
+  if (!hostname) return null
+  return {
+    path: '/monitoring',
+    query: {
+      view: 'node',
+      cluster_id: String(item.cluster_id),
+      node: hostname,
+    },
+  }
+}
+
+function isNodeAlert(item: AlertEventHistoryItem) {
+  return Boolean(item.node_id || item.node) || isSlurmNodeAlert(item)
+}
+
+function isSlurmNodeAlert(item: AlertEventHistoryItem) {
+  const metricKey = String(item.metric_key || '')
+  const ruleKey = String(item.alert_rule?.key || '')
+  return metricKey === 'slurm-node-abnormal-sustained'
+    || metricKey === 'slurm.node.abnormal.alert'
+    || ruleKey === 'slurm-node-abnormal-sustained'
+}
+
+function alertNodeHostname(item: AlertEventHistoryItem) {
+  const nodeHostname = item.node?.hostname?.trim()
+  if (nodeHostname) return nodeHostname
+  return firstLabelText(item.labels || {}, ['hostname', 'node']) || String(item.hostname || '').trim()
+}
+
+function jobCurrentStateFilter(item: AlertEventHistoryItem) {
+  const state = firstLabelText(item.labels || {}, ['state', 'job_state']).toUpperCase()
+  if (!['RUNNING', 'PENDING', 'CONFIGURING', 'RESIZING', 'SIGNALING', 'STAGE_OUT', 'COMPLETING', 'SUSPENDED', 'STOPPED'].includes(state)) return ''
+  return state.toLowerCase()
 }
 
 async function jobArchiveCurrentExists(item: AlertEventHistoryItem, jobID: string) {
@@ -397,7 +450,7 @@ async function jobArchiveCurrentExists(item: AlertEventHistoryItem, jobID: strin
 
 function jobStateLooksTerminal(labels: Record<string, unknown>) {
   const state = firstLabelText(labels, ['state', 'job_state', 'final_state', 'status']).toUpperCase()
-  return ['COMPLETED', 'COMPLETING', 'CANCELLED', 'FAILED', 'TIMEOUT', 'ENDED', 'OUT_OF_MEMORY', 'NODE_FAIL', 'PREEMPTED', 'BOOT_FAIL', 'DEADLINE'].includes(state)
+  return ['BOOT_FAIL', 'CANCELLED', 'COMPLETED', 'DEADLINE', 'FAILED', 'NODE_FAIL', 'OUT_OF_MEMORY', 'PREEMPTED', 'REVOKED', 'SPECIAL_EXIT', 'TIMEOUT', 'ENDED'].includes(state)
 }
 
 function historyJobID(item: AlertEventHistoryItem) {
@@ -441,7 +494,14 @@ function routeQueryString(key: string) {
   return value ? String(value) : ''
 }
 
-watch([keyword, status, action, severity, clusterID], () => {
+const reloadForKeyword = useDebouncedCallback(() => {
+  page.value = 1
+  loadData()
+})
+
+watch(keyword, reloadForKeyword)
+
+watch([status, action, severity, clusterID], () => {
   page.value = 1
   loadData()
 })

@@ -1,0 +1,64 @@
+{
+  "key": "slurm_oom_risk_alert",
+  "name": "Slurm 作业内存耗尽风险告警",
+  "type": "extension_evaluation",
+  "enabled": true,
+  "interval_seconds": 300,
+  "config": {
+    "dependency_keys": [
+      "datasources",
+      "alert_notifications"
+    ],
+    "execution_mode": "active",
+    "extension_key": "slurm-oom-risk",
+    "notification": {
+      "channel_key": "feishu-webhook",
+      "content_type": "text/plain; charset=UTF-8",
+      "email_connector_key": "ustc-email-lookup",
+      "subject": "Slurm 作业内存耗尽风险预警"
+    },
+    "policy": {
+      "claim_lease_seconds": 900,
+      "cleanup_batch_size": 5000,
+      "cleanup_retention_seconds": 2592000,
+      "cooldown_seconds": 43200,
+      "enabled": true,
+      "forecast_seconds": 1200,
+      "history_tolerance_seconds": 60,
+      "max_sample_age_seconds": 180,
+      "memory_usage_threshold_ratio": 0.6,
+      "notification_enabled": true,
+      "retry_interval_seconds": 900,
+      "trend_window_seconds": 1200
+    },
+    "query": {
+      "coverage_template": "min_over_time((timestamp(max by (instance, job_id, array_display_id, user) (node_ext_slurm_job_cgroup_memory_current_bytes{cluster=\"$cluster\"})))[${trend_window}:])",
+      "current_memory_template": "max by (instance, job_id, array_display_id, user) (node_ext_slurm_job_cgroup_memory_current_bytes{cluster=\"$cluster\"})",
+      "mode": "slurm_oom_risk",
+      "node_risk_memory_template": "max by (instance, job_id, array_display_id, user) (node_ext_slurm_job_cgroup_memory_current_bytes{cluster=\"$cluster\"})",
+      "node_risk_job_info_template": "max by (job_id, array_display_id, array_job_id, array_task_id, user, job_name, partition, reason) (cluster_ext_slurm_job_info{cluster=\"$cluster\", state=\"running\"})",
+      "node_risk_node_info_template": "max by (instance, node) (node_ext_slurm_node_info{cluster=\"$cluster\"})",
+      "node_risk_running_state_template": "max by (job_id, array_display_id, user, job_name, partition) (cluster_ext_slurm_job_state{cluster=\"$cluster\", state=\"running\"} == 1)",
+      "node_available_template": "max by (instance) (node_ext_node_memory_available_bytes{cluster=\"$cluster\"})",
+      "node_usage_template": "max by (instance) (node_ext_node_memory_usage_ratio{cluster=\"$cluster\"})",
+      "risk_template": "sort_desc((clamp_min(predict_linear((max by (instance, job_id, array_display_id, user) (node_ext_slurm_job_cgroup_memory_current_bytes{cluster=\"$cluster\"}))[${trend_window}:], $forecast_seconds) - max by (instance, job_id, array_display_id, user) (node_ext_slurm_job_cgroup_memory_current_bytes{cluster=\"$cluster\"}), 0) * on (instance) group_left(node) max by (instance, node) (node_ext_slurm_node_info{cluster=\"$cluster\"})) and on (instance) (max by (instance) (node_ext_node_memory_usage_ratio{cluster=\"$cluster\"}) \u003e ${memory_usage_threshold_ratio}) and on (instance) ((predict_linear((sum by (instance) (max by (instance, job_id) (node_ext_slurm_job_cgroup_memory_current_bytes{cluster=\"$cluster\"})))[${trend_window}:], $forecast_seconds) - sum by (instance) (max by (instance, job_id) (node_ext_slurm_job_cgroup_memory_current_bytes{cluster=\"$cluster\"}))) \u003e max by (instance) (node_ext_node_memory_available_bytes{cluster=\"$cluster\"})) and on (instance, job_id, user) (deriv((max by (instance, job_id, array_display_id, user) (node_ext_slurm_job_cgroup_memory_current_bytes{cluster=\"$cluster\"}))[${trend_window}:]) \u003e 0))",
+      "running_state_template": "max by (job_id, user, job_name, partition) (cluster_ext_slurm_job_state{cluster=\"$cluster\", state=\"running\"} == 1)"
+    },
+    "shadow": {
+      "enabled": true
+    },
+    "sink": {
+      "kind": "database",
+      "target": "extension_states",
+      "ttl_seconds": 2592000
+    },
+    "source": {
+      "cluster_codes": [],
+      "data_source_keys": [],
+      "kind": "prometheus"
+    },
+    "transform": {
+      "mode": "promql_oom_risk_with_array_display_id"
+    }
+  }
+}

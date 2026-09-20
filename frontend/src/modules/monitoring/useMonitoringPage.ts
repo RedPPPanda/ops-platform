@@ -1,4 +1,5 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   getCluster,
@@ -29,8 +30,16 @@ const monitoringModeStorageKey = 'ops.monitoring.mode'
 const monitoringAutoRefreshStorageKey = 'ops.monitoring.auto_refresh_seconds'
 
 export function useMonitoringPage() {
+	const route = useRoute()
   const loading = ref(false)
-  const monitorMode = ref<'cluster' | 'node'>(storedString(monitoringModeStorageKey, 'cluster') === 'node' ? 'node' : 'cluster')
+  const storedMode = storedString(monitoringModeStorageKey, 'cluster')
+  const requestedView = routeQueryString(route, 'view')
+  const requestedMode = requestedView === 'login-node-governance'
+    ? 'governance'
+    : requestedView === 'node'
+      ? 'node'
+      : storedMode
+  const monitorMode = ref<'cluster' | 'node' | 'governance'>(requestedMode === 'node' || requestedMode === 'governance' ? requestedMode : 'cluster')
   const autoRefreshSeconds = ref(storedNonNegativeNumber(monitoringAutoRefreshStorageKey) ?? 0)
   const monitoring = ref<ClusterMonitoringSummary | null>(null)
   let autoRefreshTimer: ReturnType<typeof setInterval> | undefined
@@ -80,6 +89,8 @@ export function useMonitoringPage() {
     slurmIssueTooltip,
     summaryNodeMetricColumns,
   } = useMonitoringNodes({ selectedClusterID })
+  const requestedNode = routeQueryString(route, 'node').trim()
+  if (requestedNode) nodeKeyword.value = requestedNode
   const {
     activeTableBlocks,
     activeTrendGroup,
@@ -119,6 +130,14 @@ export function useMonitoringPage() {
 
   async function loadMonitoring(options: { silent?: boolean } = {}) {
     if (!selectedClusterID.value) {
+      invalidateMonitorRequests()
+      monitoring.value = null
+      clearNodes()
+      clearTrendState()
+      clearTableBlocks()
+      return
+    }
+    if (monitorMode.value === 'governance') {
       invalidateMonitorRequests()
       monitoring.value = null
       clearNodes()
@@ -170,8 +189,22 @@ export function useMonitoringPage() {
 
   function handleMonitorModeChange() {
     storeString(monitoringModeStorageKey, monitorMode.value)
+    if (monitorMode.value !== 'governance' && !selectedClusterID.value && clusters.value.length) {
+      selectedClusterID.value = clusters.value[0].id
+      persistSelectedCluster()
+      applyDataSourceAutoRefresh()
+      loadMonitoring()
+      resetAutoRefreshTimer()
+      return
+    }
     if (monitorMode.value === 'cluster') {
       loadTrends()
+	} else if (monitorMode.value === 'governance') {
+		invalidateMonitorRequests()
+		monitoring.value = null
+		clearNodes()
+		clearTrendState()
+		clearTableBlocks()
     }
     resetAutoRefreshTimer()
   }
@@ -184,6 +217,7 @@ export function useMonitoringPage() {
 
   async function refreshCurrentMonitorView() {
     if (!selectedClusterID.value || autoRefreshing) return
+	if (monitorMode.value === 'governance') return
     autoRefreshing = true
     const clusterID = selectedClusterID.value
     try {
@@ -219,8 +253,18 @@ export function useMonitoringPage() {
     resetAutoRefreshTimer()
   })
 
+  function applyRouteCluster() {
+    const queryClusterID = Number(routeQueryString(route, 'cluster_id'))
+    if (!Number.isFinite(queryClusterID) || queryClusterID <= 0) return
+    if (!clusters.value.some((cluster) => cluster.id === queryClusterID)) return
+    selectedClusterID.value = queryClusterID
+    persistSelectedCluster()
+    applyDataSourceAutoRefresh()
+  }
+
   onMounted(async () => {
     await loadClusters()
+    applyRouteCluster()
     if (selectedClusterID.value) await loadMonitoring()
     resetAutoRefreshTimer()
   })
@@ -296,4 +340,10 @@ export function useMonitoringPage() {
     trendRange,
     trendsLoading,
   }
+}
+
+function routeQueryString(route: ReturnType<typeof useRoute>, key: string) {
+  const value = route.query[key]
+  if (Array.isArray(value)) return value[0] || ''
+  return value ? String(value) : ''
 }

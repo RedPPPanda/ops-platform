@@ -2,11 +2,23 @@
   <section class="page">
     <div class="page-header">
       <div>
-        <h1 class="page-title">平台参数</h1>
-        <p class="page-subtitle">统一管理可调用的数据参数、来源链路、对象域和使用范围</p>
+        <h1 class="page-title">兼容参数（高级）</h1>
+        <p class="page-subtitle">维护旧运行链路使用的平台变量；日常指标配置请返回“指标与字段”。</p>
       </div>
-      <el-button type="primary" @click="openCreate">新增参数</el-button>
+      <div class="header-actions">
+        <el-button @click="$router.push('/monitor-definitions')">返回指标与字段</el-button>
+        <el-button type="primary" @click="openCreate">新增兼容参数</el-button>
+      </div>
     </div>
+
+    <el-alert
+      title="高级兼容入口"
+      description="这里的参数仍被旧模板、告警和调度任务引用。修改前应先查看引用关系；新接入的 Prometheus 指标应在“指标与字段”中配置。"
+      type="warning"
+      :closable="false"
+      show-icon
+      class="compatibility-alert"
+    />
 
     <PlatformVariableList
       v-model:category="category"
@@ -232,3 +244,16 @@ async function remove(item: PlatformVariableItem) {
 }
 
 </script>
+
+<style scoped>
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.compatibility-alert {
+  margin-bottom: 16px;
+}
+</style>

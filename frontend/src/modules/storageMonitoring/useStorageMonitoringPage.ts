@@ -3,6 +3,7 @@ import { ElMessage } from 'element-plus'
 import { getClusters, type ClusterItem } from '../../api/assets'
 import {
   getGPFSIOAttribution,
+  getStorageQuotaSnapshots,
   queryMonitoringInstant,
   queryMonitoringRange,
   type GPFSIOAnnotation,
@@ -80,6 +81,7 @@ export function useStorageMonitoringPage() {
         title: block.title || block.key,
         unit: block.unit || '',
         query: block.query || '',
+        variableKey: block.variable_key,
         series_label: typeof block.series_label === 'string' ? block.series_label : undefined,
         extra_queries: normalizeTrendExtraQueries(block.extra_queries),
         cache_enabled: block.cache_enabled,
@@ -88,7 +90,9 @@ export function useStorageMonitoringPage() {
         stale_ttl_seconds: block.stale_ttl_seconds,
       })),
   )
-  const gpfsAttributionEnabled = computed(() => activeLineBlocks.value.some((block) => gpfsMetricFromTrendKey(block.key)))
+  const gpfsAttributionEnabled = computed(() =>
+    activeLineBlocks.value.some((block) => block.attribution_enabled === true && gpfsMetricFromTrendKey(block.key)),
+  )
   const activeGPFSAttributionMetrics = computed(() => {
     const values = new Set<GPFSIOAttributionParams['metric']>()
     for (const block of activeLineBlocks.value) {
@@ -204,6 +208,7 @@ export function useStorageMonitoringPage() {
             const response = await queryMonitoringRange({
               cluster_id: clusterID,
               query: definition.query,
+			  variable_key: definition.variableKey,
               start,
               end,
               step,
@@ -253,13 +258,39 @@ export function useStorageMonitoringPage() {
     if (!clusterID || !block.key || (block.display_type || block.type) !== 'table') return []
     tableBlockLoading.value = { ...tableBlockLoading.value, [block.key]: true }
     try {
+      if (block.data_source === 'storage_quota') {
+        const response = await getStorageQuotaSnapshots(clusterID)
+        if (currentSeq !== requestSeq || selectedClusterID.value !== clusterID) return []
+        const rows: StorageTableBlockRow[] = response.items.map((item) => ({
+          key: `${item.filesystem}/${item.fileset}/${item.object_name}`,
+          filesystem: item.filesystem,
+          fileset: item.fileset,
+          quota_scope: item.quota_scope ?? undefined,
+          object_name: item.object_name,
+          object_id: item.object_id,
+          block_usage_bytes: item.block_usage_bytes ?? undefined,
+          block_quota_bytes: item.block_quota_bytes ?? undefined,
+          block_limit_bytes: item.block_limit_bytes ?? undefined,
+          block_usage_ratio: item.block_usage_ratio ?? undefined,
+          files_usage: item.files_usage ?? undefined,
+          files_quota: item.files_quota ?? undefined,
+          files_limit: item.files_limit ?? undefined,
+          files_usage_ratio: item.files_usage_ratio ?? undefined,
+        }))
+        tableBlockRows.value = { ...tableBlockRows.value, [block.key]: rows }
+        tableBlockRowClusterIDs.value = { ...tableBlockRowClusterIDs.value, [block.key]: clusterID }
+        if (!tableBlockPages.value[block.key]) tableBlockPages.value = { ...tableBlockPages.value, [block.key]: 1 }
+        return rows
+      }
       let hasWarmingQuery = false
       const entries = await runWithConcurrency(Object.entries(block.queries || {}), 4, async ([key, queryConfig]) => {
         const query = typeof queryConfig === 'string' ? queryConfig : String(queryConfig?.query || '')
-        if (!query) return [key, []] as const
+        const variableKey = typeof queryConfig === 'string' ? undefined : queryConfig?.variable_key
+        if (!query && !variableKey) return [key, []] as const
         const response = await queryMonitoringInstant({
           cluster_id: clusterID,
           query,
+          variable_key: variableKey,
           cache_enabled: block.cache_enabled,
           cache_mode: block.cache_mode,
           cache_ttl_seconds: block.cache_ttl_seconds,
@@ -278,8 +309,8 @@ export function useStorageMonitoringPage() {
         return tableBlockRowClusterIDs.value[block.key] === clusterID ? tableBlockRows.value[block.key] || [] : []
       }
       const rows = buildTableBlockRows(block, Object.fromEntries(entries))
-      const previousRows = tableBlockRows.value[block.key]
-      if (rows.length === 0 && previousRows?.length && tableBlockRowClusterIDs.value[block.key] === clusterID) return previousRows
+      // Empty is authoritative. Keeping the previous rows here silently showed
+      // old storage state as current after the database/upstream stopped updating.
       tableBlockRows.value = { ...tableBlockRows.value, [block.key]: rows }
       tableBlockRowClusterIDs.value = { ...tableBlockRowClusterIDs.value, [block.key]: clusterID }
       if (!tableBlockPages.value[block.key]) tableBlockPages.value = { ...tableBlockPages.value, [block.key]: 1 }
@@ -393,6 +424,7 @@ export function useStorageMonitoringPage() {
             label: String(item?.label || item?.key || ''),
             query: String(item?.query || ''),
             unit: typeof item?.unit === 'string' ? item.unit : undefined,
+            variableKey: typeof item?.variable_key === 'string' ? item.variable_key : undefined,
           }))
           .filter((item) => item.key && item.label && item.query)
       : []
@@ -412,6 +444,7 @@ export function useStorageMonitoringPage() {
           const response = await queryMonitoringRange({
             cluster_id: range.clusterID,
             query: item.query,
+            variable_key: item.variableKey,
             start: range.start,
             end: range.end,
             step: range.step,

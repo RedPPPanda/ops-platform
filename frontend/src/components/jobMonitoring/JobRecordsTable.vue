@@ -128,7 +128,8 @@
       <div class="meta-line">
         <span>来源：{{ response?.source || '-' }}</span>
         <span>窗口：{{ response?.rate_window || '5m' }}</span>
-        <span>{{ response?.cache_hit ? '缓存命中' : '实时查询' }}</span>
+        <span>{{ response?.cache_hit ? '缓存命中' : '数据库读取' }}</span>
+        <span v-if="response?.data_status === 'stale'">数据延迟</span>
         <span>观测时间：{{ formatTime(response?.observed_at) }}</span>
       </div>
     </div>
@@ -148,8 +149,10 @@ import {
   compactList,
   defaultJobMonitoringConfig,
   formatConfiguredValue,
+  formatMemoryAllocation,
   formatTime,
   fullList,
+  gpuUsageDisplay,
   healthTagType,
   healthText,
   jobStateFilterOptions,
@@ -306,8 +309,8 @@ function resourceSummaryRows(row: JobMonitoringRecord) {
 
 function gpuSummary(row: JobMonitoringRecord) {
   const allocated = formatConfiguredValue(recordValue(row, 'allocated_gpu'), 'gpu_optional')
-  const usage = formatConfiguredValue(recordValue(row, 'gpu_usage_percent'), 'percent')
-  const memory = formatConfiguredValue(recordValue(row, 'gpu_memory'), 'bytes')
+  const usage = gpuUsageDisplay(row)
+  const memory = formatConfiguredValue(recordValue(row, 'gpu_memory'), 'bytes_optional')
   if (allocated === '-' && usage === '-' && memory === '-') return '-'
   const parts = []
   if (allocated !== '-') parts.push(allocated)
@@ -320,8 +323,8 @@ function resourceCurrentRows(row: JobMonitoringRecord) {
   return compactRows([
     { label: 'CPU 使用', value: formatConfiguredValue(recordValue(row, 'cpu'), 'cores') },
     { label: '内存使用', value: formatConfiguredValue(recordValue(row, 'memory'), 'bytes') },
-    { label: 'GPU 利用率', value: formatConfiguredValue(recordValue(row, 'gpu_usage_percent'), 'percent') },
-    { label: 'GPU 显存', value: formatConfiguredValue(recordValue(row, 'gpu_memory'), 'bytes') },
+    { label: 'GPU 利用率', value: gpuUsageDisplay(row) },
+    { label: 'GPU 显存', value: formatConfiguredValue(recordValue(row, 'gpu_memory'), 'bytes_optional') },
     { label: '进程数', value: formatConfiguredValue(recordValue(row, 'processes'), 'integer') },
   ])
 }
@@ -329,7 +332,7 @@ function resourceCurrentRows(row: JobMonitoringRecord) {
 function resourceAllocationRows(row: JobMonitoringRecord) {
   return compactRows([
     { label: '申请 CPU', value: formatConfiguredValue(recordValue(row, 'allocated_cpu'), 'cores_optional') },
-    { label: '申请内存', value: formatConfiguredValue(recordValue(row, 'allocated_memory'), 'bytes_optional') },
+    { label: '申请内存', value: formatMemoryAllocation(recordValue(row, 'allocated_memory')) },
     { label: '申请 GPU', value: formatConfiguredValue(recordValue(row, 'allocated_gpu'), 'gpu_optional') },
   ])
 }

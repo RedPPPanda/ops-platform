@@ -44,6 +44,7 @@ func archiveStorageQuotas(ctx context.Context, config models.JSONB) (taskRunResu
 
 	var clusters int
 	var rows int
+	emptyClusters := make([]string, 0)
 	for _, dataSource := range dataSources {
 		for _, cluster := range dataSource.Clusters {
 			if len(clusterCodes) > 0 {
@@ -56,6 +57,7 @@ func archiveStorageQuotas(ctx context.Context, config models.JSONB) (taskRunResu
 				return taskRunResult{}, fmt.Errorf("%s: %w", cluster.Code, err)
 			}
 			if len(items) == 0 {
+				emptyClusters = append(emptyClusters, cluster.Code)
 				clusters++
 				continue
 			}
@@ -75,7 +77,11 @@ func archiveStorageQuotas(ctx context.Context, config models.JSONB) (taskRunResu
 			database.DB.Where("last_collected_at < ?", now.Add(-retention)).Limit(batchSize).Delete(&models.StorageQuotaSample{})
 		}
 	}
-	return taskRunResult{Message: fmt.Sprintf("archived storage quotas clusters=%d rows=%d cache_ttl=%s", clusters, rows, cacheTTL)}, nil
+	message := fmt.Sprintf("archived storage quotas clusters=%d rows=%d cache_ttl=%s", clusters, rows, cacheTTL)
+	if len(emptyClusters) > 0 {
+		return taskRunResult{Message: message}, fmt.Errorf("storage quota source returned no rows for clusters: %s", strings.Join(emptyClusters, ","))
+	}
+	return taskRunResult{Message: message}, nil
 }
 
 func collectStorageQuotaSamples(ctx context.Context, dataSource models.DataSource, cluster models.Cluster, config models.JSONB, collectedAt time.Time) ([]models.StorageQuotaSample, error) {
@@ -125,7 +131,19 @@ func collectStorageQuotaSamples(ctx context.Context, dataSource models.DataSourc
 	}
 
 	items := make([]models.StorageQuotaSample, 0, len(rowMap))
+	logicalScopes := make(map[string]string, len(rowMap))
 	for _, row := range rowMap {
+		if normalized, ok := models.NormalizeStorageQuotaScope(row.QuotaScope); ok {
+			row.QuotaScope = normalized
+		}
+		if err := models.ValidateStorageQuotaScope(row.QuotaScope, row.Fileset); err != nil {
+			return nil, fmt.Errorf("quota identity filesystem=%q fileset=%q object_type=%q object_name=%q: %w", row.Filesystem, row.Fileset, row.ObjectType, row.ObjectName, err)
+		}
+		logicalKey := strings.Join([]string{fmt.Sprint(row.ClusterID), row.Filesystem, row.Fileset, row.ObjectType, row.ObjectName}, "\x00")
+		if previousScope, exists := logicalScopes[logicalKey]; exists && previousScope != row.QuotaScope {
+			return nil, fmt.Errorf("quota identity filesystem=%q fileset=%q object_type=%q object_name=%q returned multiple quota_scope values: %q and %q", row.Filesystem, row.Fileset, row.ObjectType, row.ObjectName, previousScope, row.QuotaScope)
+		}
+		logicalScopes[logicalKey] = row.QuotaScope
 		row.BlockUsageRatio = ratioPtr(row.BlockUsageBytes, row.BlockLimitBytes)
 		row.FilesUsageRatio = ratioPtr(row.FilesUsage, row.FilesLimit)
 		items = append(items, *row)
@@ -159,9 +177,13 @@ func selectorValue(selector string) string {
 func storageQuotaSampleForMetric(rows map[string]*models.StorageQuotaSample, cluster models.Cluster, sample prometheusQueryResult, collectedAt time.Time) *models.StorageQuotaSample {
 	filesystem := sample.Metric["filesystem"]
 	fileset := sample.Metric["fileset"]
+	quotaScope := strings.TrimSpace(sample.Metric["quota_scope"])
+	if normalized, ok := models.NormalizeStorageQuotaScope(quotaScope); ok {
+		quotaScope = normalized
+	}
 	objectType := storageQuotaDefaultString(sample.Metric["object_type"], "user")
 	objectName := sample.Metric["object_name"]
-	key := strings.Join([]string{fmt.Sprint(cluster.ID), filesystem, fileset, objectType, objectName}, "\x00")
+	key := strings.Join([]string{fmt.Sprint(cluster.ID), quotaScope, filesystem, fileset, objectType, objectName}, "\x00")
 	if row, ok := rows[key]; ok {
 		return row
 	}
@@ -170,6 +192,7 @@ func storageQuotaSampleForMetric(rows map[string]*models.StorageQuotaSample, clu
 		ClusterID:       cluster.ID,
 		Filesystem:      filesystem,
 		Fileset:         fileset,
+		QuotaScope:      quotaScope,
 		ObjectType:      objectType,
 		ObjectName:      objectName,
 		ObjectID:        storageQuotaDefaultString(sample.Metric["object_id"], sample.Metric["object"]),
@@ -193,6 +216,7 @@ func upsertStorageQuotaSamples(items []models.StorageQuotaSample) error {
 		},
 		DoUpdates: clause.AssignmentColumns([]string{
 			"object_id",
+			"quota_scope",
 			"block_usage_bytes",
 			"block_quota_bytes",
 			"block_limit_bytes",
@@ -253,6 +277,7 @@ func storageQuotaCacheResponse(items []models.StorageQuotaSample, source string,
 			"cluster_code":      clusterCode,
 			"filesystem":        item.Filesystem,
 			"fileset":           item.Fileset,
+			"quota_scope":       item.QuotaScope,
 			"object_name":       item.ObjectName,
 			"object_id":         item.ObjectID,
 			"block_usage_bytes": storageQuotaNonNegativePtr(item.BlockUsageBytes),

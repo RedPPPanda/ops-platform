@@ -1,16 +1,13 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
+	alertnotification "ops-platform/backend/internal/alert/notification"
 	"ops-platform/backend/internal/database"
 	"ops-platform/backend/internal/models"
 )
@@ -47,12 +44,7 @@ type alertNotificationRoute struct {
 	Aggregation           alertNotificationAggregation
 }
 
-type alertNotificationAggregation struct {
-	Enabled      bool
-	DelaySeconds int
-	GroupBy      []string
-	RuleKeys     map[string]struct{}
-}
+type alertNotificationAggregation = alertnotification.Aggregation
 
 type alertNotificationDigestGroup struct {
 	Policy  models.AlertNotificationPolicy
@@ -145,6 +137,13 @@ func DispatchAlertNotificationsNow(ctx context.Context, options AlertNotificatio
 	now := time.Now()
 	digestGroups := map[string]*alertNotificationDigestGroup{}
 	for _, event := range events {
+		if alertEventNotificationOwnedByExtension(event) {
+			// Extension-owned findings remain visible in the alert center, but
+			// their user delivery is handled by the extension runtime. Keeping
+			// them out of this generic dispatcher prevents duplicate sends.
+			result.Skipped++
+			continue
+		}
 		if event.Status != "firing" {
 			if event.Status == "resolved" {
 				if _, err := updatePlatformMessagesForResolvedAlert(event, now); err != nil {
@@ -210,63 +209,22 @@ func DispatchAlertNotificationsNow(ctx context.Context, options AlertNotificatio
 	return result, nil
 }
 
+func alertEventNotificationOwnedByExtension(event models.AlertEvent) bool {
+	selector := ensureJSONB(event.AlertRule.Selector)
+	owner := strings.ToLower(strings.TrimSpace(fmt.Sprint(selector["notification_owner"])))
+	return owner == "extension" || owner == "provider"
+}
+
 func alertNotificationPolicyAllowed(policy models.AlertNotificationPolicy, allowed map[string]struct{}) bool {
-	if len(allowed) == 0 {
-		return true
-	}
-	if _, ok := allowed[policy.DefinitionKey]; ok {
-		return true
-	}
-	_, ok := allowed[policy.Key]
-	return ok
+	return alertnotification.IdentifierAllowed(policy.DefinitionKey, policy.Key, allowed)
 }
 
 func alertNotificationChannelAllowed(channel models.AlertNotificationChannel, allowed map[string]struct{}) bool {
-	if len(allowed) == 0 {
-		return true
-	}
-	if _, ok := allowed[channel.DefinitionKey]; ok {
-		return true
-	}
-	_, ok := allowed[channel.Key]
-	return ok
+	return alertnotification.IdentifierAllowed(channel.DefinitionKey, channel.Key, allowed)
 }
 
 func alertNotificationPolicyMatches(policy models.AlertNotificationPolicy, event models.AlertEvent) bool {
-	match := ensureJSONB(policy.Match)
-	if !alertNotificationMatchStringList(match, "severity", event.Severity) {
-		return false
-	}
-	if !alertNotificationMatchStringList(match, "status", event.Status) {
-		return false
-	}
-	if !alertNotificationMatchStringList(match, "rule_key", event.AlertRule.Key, event.AlertRule.DefinitionKey, event.MetricKey) {
-		return false
-	}
-	if !alertNotificationMatchStringList(match, "cluster_code", event.Cluster.Code) {
-		return false
-	}
-	if !alertNotificationMatchStringList(match, "hostname", event.Hostname) {
-		return false
-	}
-	return true
-}
-
-func alertNotificationMatchStringList(config models.JSONB, key string, values ...string) bool {
-	raw, ok := config[key]
-	if !ok || raw == nil {
-		return true
-	}
-	allowed := stringSetFromAny(raw)
-	if len(allowed) == 0 {
-		return true
-	}
-	for _, value := range values {
-		if _, ok := allowed[strings.TrimSpace(value)]; ok {
-			return true
-		}
-	}
-	return false
+	return alertnotification.PolicyMatches(policy, event)
 }
 
 func alertNotificationPolicyRoutes(policy models.AlertNotificationPolicy) []alertNotificationRoute {
@@ -301,24 +259,7 @@ func alertNotificationPolicyRoutes(policy models.AlertNotificationPolicy) []aler
 }
 
 func alertNotificationAggregationFromConfig(config models.JSONB) alertNotificationAggregation {
-	config = ensureJSONB(config)
-	if !boolFromAny(config["enabled"]) {
-		return alertNotificationAggregation{}
-	}
-	delay := configInt(config, "delay_seconds", 300)
-	if delay <= 0 {
-		delay = 300
-	}
-	groupBy := configStringListValue(config["group_by"])
-	if len(groupBy) == 0 {
-		groupBy = []string{"cluster", "user", "rule_key"}
-	}
-	return alertNotificationAggregation{
-		Enabled:      true,
-		DelaySeconds: delay,
-		GroupBy:      groupBy,
-		RuleKeys:     stringSetFromAny(config["rule_keys"]),
-	}
+	return alertnotification.ParseAggregation(config)
 }
 
 func boolFromAny(raw any) bool {
@@ -342,29 +283,11 @@ func boolFromAny(raw any) bool {
 }
 
 func alertNotificationAggregationApplies(config alertNotificationAggregation, event models.AlertEvent) bool {
-	if !config.Enabled {
-		return false
-	}
-	if len(config.RuleKeys) == 0 {
-		return true
-	}
-	for _, key := range []string{event.AlertRule.Key, event.AlertRule.DefinitionKey, event.MetricKey} {
-		if _, ok := config.RuleKeys[strings.TrimSpace(key)]; ok {
-			return true
-		}
-	}
-	return false
+	return alertnotification.AggregationApplies(config, event)
 }
 
 func alertNotificationDigestReady(event models.AlertEvent, config alertNotificationAggregation, now time.Time) bool {
-	start := event.FirstFiredAt
-	if start.IsZero() {
-		start = event.CreatedAt
-	}
-	if start.IsZero() {
-		start = now
-	}
-	return now.Sub(start) >= time.Duration(config.DelaySeconds)*time.Second
+	return alertnotification.DigestReady(event, config, now)
 }
 
 func alertNotificationDigestGroupKey(policy models.AlertNotificationPolicy, channel models.AlertNotificationChannel, route alertNotificationRoute, event models.AlertEvent) string {
@@ -411,14 +334,7 @@ func alertNotificationDigestGroupValue(event models.AlertEvent, field string) st
 }
 
 func alertNotificationActionAllowed(route alertNotificationRoute, status string) bool {
-	if strings.TrimSpace(route.ChannelKey) == "" {
-		return false
-	}
-	if len(route.On) == 0 {
-		return status == "firing"
-	}
-	_, ok := route.On[status]
-	return ok
+	return alertnotification.ActionAllowed(route.ChannelKey, route.On, status)
 }
 
 func shouldSendAlertNotification(event models.AlertEvent, policy models.AlertNotificationPolicy, channel models.AlertNotificationChannel, route alertNotificationRoute, now time.Time) bool {
@@ -617,7 +533,7 @@ func alertNotificationDigestEvent(event models.AlertEvent) AlertNotificationDige
 		JobID:        jobID,
 		JobName:      digestLabelText(labels, "job_name"),
 		Partition:    digestLabelText(labels, "partition"),
-		Node:         digestNodeText(labels),
+		Node:         defaultString(digestNodeText(labels), jobCurrentNodeText(event.ClusterID, jobID)),
 		Object:       event.Hostname,
 		ClusterID:    event.ClusterID,
 		Cluster:      alertNotificationDigestGroupValue(event, "cluster"),
@@ -652,6 +568,29 @@ func digestNodeText(labels models.JSONB) string {
 	for _, key := range []string{"node", "nodes", "node_list", "nodelist", "hostname"} {
 		if value := digestLabelText(labels, key); value != "" {
 			return value
+		}
+	}
+	return ""
+}
+
+func jobCurrentNodeText(clusterID uint, jobID string) string {
+	if database.DB == nil || clusterID == 0 || strings.TrimSpace(jobID) == "" {
+		return ""
+	}
+	var current models.JobCurrent
+	if err := database.DB.Select("labels", "values").
+		Where("cluster_id = ? AND job_id = ?", clusterID, strings.TrimSpace(jobID)).
+		First(&current).Error; err != nil {
+		return ""
+	}
+	for _, config := range []models.JSONB{ensureJSONB(current.Values), ensureJSONB(current.Labels)} {
+		for _, key := range []string{"nodes", "node", "node_list", "nodelist", "hostname"} {
+			if value := strings.Join(configStringListValue(config[key]), ", "); strings.TrimSpace(value) != "" {
+				return value
+			}
+			if value := strings.TrimSpace(fmt.Sprint(config[key])); value != "" && value != "<nil>" && value != "[]" {
+				return value
+			}
 		}
 	}
 	return ""
@@ -743,8 +682,8 @@ func alertNotificationUserEmailEventBlock(index int, event AlertNotificationDige
 		fmt.Sprintf("   首次触发：%s", alertNotificationTimeText(event.FirstFiredAt)),
 		fmt.Sprintf("   最近确认：%s", alertNotificationTimeText(event.LastFiredAt)),
 	}
-	if ratio := alertNotificationUserEmailIdleRatioText(event); ratio != "" {
-		lines = append(lines, "   低利用状态占运行时长："+ratio)
+	if summary := alertNotificationUserEmailIdleWindowText(event); len(summary) > 0 {
+		lines = append(lines, summary...)
 	}
 	return lines
 }
@@ -780,20 +719,22 @@ func alertNotificationUserEmailJobState(event AlertNotificationDigestEvent) stri
 	return "运行中"
 }
 
-func alertNotificationUserEmailIdleRatioText(event AlertNotificationDigestEvent) string {
+func alertNotificationUserEmailIdleWindowText(event AlertNotificationDigestEvent) []string {
 	labels := ensureJSONB(event.Labels)
 	ratio := configFloat(labels, "idle_ratio", -1)
 	samples := configInt(labels, "samples", 0)
+	idleSamples := configInt(labels, "idle_samples", 0)
 	windowSeconds := configFloat(labels, "window_seconds", 0)
 	elapsedSeconds := configFloat(labels, "elapsed_seconds", 0)
-	if ratio < 0 || samples <= 0 || windowSeconds <= 0 || elapsedSeconds <= 0 {
+	if ratio < 0 || samples <= 0 || idleSamples <= 0 || windowSeconds <= 0 || elapsedSeconds <= 0 {
 		snapshot, ok := loadAlertNotificationUserEmailIdleRatioSnapshot(event)
 		if !ok {
-			return ""
+			return nil
 		}
-		if ratio < 0 || samples <= 0 {
+		if ratio < 0 || samples <= 0 || idleSamples <= 0 {
 			ratio = snapshot.Ratio
 			samples = snapshot.Samples
+			idleSamples = snapshot.IdleSamples
 		}
 		if windowSeconds <= 0 {
 			windowSeconds = snapshot.WindowSeconds
@@ -803,13 +744,17 @@ func alertNotificationUserEmailIdleRatioText(event AlertNotificationDigestEvent)
 		}
 	}
 	if ratio < 0 || samples <= 0 || windowSeconds <= 0 || elapsedSeconds <= 0 {
-		return ""
+		return nil
 	}
 	lowUsageSeconds := ratio * windowSeconds
 	if lowUsageSeconds > elapsedSeconds {
 		lowUsageSeconds = elapsedSeconds
 	}
-	return fmt.Sprintf("约 %.1f%%", lowUsageSeconds/elapsedSeconds*100)
+	lines := []string{
+		fmt.Sprintf("   最近 %s 低利用占比：%.1f%%（%d/%d 个采样点）", formatDurationForDisplay(windowSeconds), ratio*100, idleSamples, samples),
+	}
+	lines = append(lines, fmt.Sprintf("   低利用窗口占当前运行时长：约 %.1f%%", lowUsageSeconds/elapsedSeconds*100))
+	return lines
 }
 
 type alertNotificationUserEmailIdleRatioSnapshotRow struct {
@@ -831,7 +776,10 @@ func loadAlertNotificationUserEmailIdleRatioSnapshot(event AlertNotificationDige
 	if event.ClusterID == 0 || strings.TrimSpace(event.JobID) == "" {
 		return alertNotificationUserEmailIdleRatioSnapshot{}, false
 	}
-	windowSeconds := 3600.0
+	windowSeconds := configFloat(ensureJSONB(event.Labels), "window_seconds", 0)
+	if windowSeconds <= 0 {
+		windowSeconds = 21600.0
+	}
 	cutoff := time.Now().Add(-time.Duration(windowSeconds) * time.Second)
 	row := alertNotificationUserEmailIdleRatioSnapshotRow{}
 	err := database.DB.Table("job_currents AS c").
@@ -840,7 +788,12 @@ func loadAlertNotificationUserEmailIdleRatioSnapshot(event AlertNotificationDige
 			(COUNT(s.id) FILTER (WHERE lower(s.health) = 'idle')::float / NULLIF(COUNT(s.id), 0)) AS ratio,
 			COALESCE(MAX(c.elapsed_seconds), 0) AS elapsed_seconds`).
 		Joins("JOIN job_history_samples AS s ON s.cluster_id = c.cluster_id AND s.job_id = c.job_id").
-		Where("c.cluster_id = ? AND c.job_id = ? AND s.observed_at >= ?", event.ClusterID, event.JobID, cutoff).
+		Where("c.cluster_id = ? AND c.job_id = ? AND upper(s.state) IN ? AND s.observed_at >= ?",
+			event.ClusterID,
+			event.JobID,
+			jobIdleWindowRunningStates(),
+			cutoff,
+		).
 		Scan(&row).Error
 	if err != nil || row.Samples <= 0 {
 		return alertNotificationUserEmailIdleRatioSnapshot{}, false
@@ -949,64 +902,11 @@ func alertNotificationPayloadAlertCount(delivery models.AlertNotificationDeliver
 }
 
 func alertNotificationPayloadSubject(channel models.AlertNotificationChannel, payload string) string {
-	config := ensureJSONB(channel.Config)
-	if subject := strings.TrimSpace(configString(config, "subject", "")); subject != "" {
-		return truncateNotificationText(subject, 512)
-	}
-	var parsed map[string]any
-	if err := json.Unmarshal([]byte(payload), &parsed); err != nil {
-		return ""
-	}
-	for _, key := range []string{"subject", "title"} {
-		if value := strings.TrimSpace(fmt.Sprint(parsed[key])); value != "" && value != "<nil>" {
-			return truncateNotificationText(value, 512)
-		}
-	}
-	if digest, ok := parsed["digest"].(map[string]any); ok {
-		severity := strings.TrimSpace(fmt.Sprint(digest["severity"]))
-		ruleName := strings.TrimSpace(fmt.Sprint(digest["rule_name"]))
-		if ruleName != "" && ruleName != "<nil>" {
-			if severity != "" && severity != "<nil>" {
-				return truncateNotificationText("【"+severity+"】"+ruleName, 512)
-			}
-			return truncateNotificationText(ruleName, 512)
-		}
-	}
-	return ""
+	return alertnotification.PayloadSubject(configString(ensureJSONB(channel.Config), "subject", ""), payload, 512)
 }
 
 func alertNotificationPayloadText(payload string) string {
-	var parsed map[string]any
-	if err := json.Unmarshal([]byte(payload), &parsed); err != nil {
-		return strings.TrimSpace(payload)
-	}
-	if content, ok := parsed["content"].(map[string]any); ok {
-		if text := strings.TrimSpace(fmt.Sprint(content["text"])); text != "" && text != "<nil>" {
-			return text
-		}
-	}
-	for _, key := range []string{"text", "message", "content", "body"} {
-		if value := strings.TrimSpace(fmt.Sprint(parsed[key])); value != "" && value != "<nil>" {
-			return value
-		}
-	}
-	if digest, ok := parsed["digest"].(map[string]any); ok {
-		if events, ok := digest["events"].([]any); ok {
-			lines := []string{}
-			for _, raw := range events {
-				event, ok := raw.(map[string]any)
-				if !ok {
-					continue
-				}
-				jobID := strings.TrimSpace(fmt.Sprint(event["job_id"]))
-				ruleName := strings.TrimSpace(fmt.Sprint(event["rule_name"]))
-				message := strings.TrimSpace(fmt.Sprint(event["message"]))
-				lines = append(lines, strings.TrimSpace(strings.Join([]string{jobID, ruleName, message}, " ")))
-			}
-			return strings.Join(lines, "\n")
-		}
-	}
-	return strings.TrimSpace(payload)
+	return alertnotification.PayloadText(payload)
 }
 
 func alertNotificationRecipientSummary(channel models.AlertNotificationChannel, delivery models.AlertNotificationDelivery) (string, string, string) {
@@ -1047,51 +947,15 @@ func alertNotificationRecipientSummary(channel models.AlertNotificationChannel, 
 }
 
 func maskNotificationAddresses(items []string) string {
-	masked := make([]string, 0, len(items))
-	for _, item := range items {
-		item = strings.TrimSpace(item)
-		if item == "" {
-			continue
-		}
-		masked = append(masked, maskNotificationAddress(item))
-	}
-	return strings.Join(masked, ",")
+	return alertnotification.MaskAddresses(items)
 }
 
 func maskNotificationAddress(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return ""
-	}
-	at := strings.Index(value, "@")
-	if at <= 1 {
-		return value
-	}
-	name := value[:at]
-	domain := value[at+1:]
-	if len(name) <= 2 {
-		return name[:1] + "***@" + domain
-	}
-	return name[:2] + "***@" + domain
+	return alertnotification.MaskAddress(value)
 }
 
 func maskWebhookURL(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return ""
-	}
-	idx := strings.LastIndex(value, "/")
-	if idx < 0 || idx == len(value)-1 {
-		if len(value) <= 12 {
-			return "***"
-		}
-		return value[:8] + "***"
-	}
-	token := value[idx+1:]
-	if len(token) <= 8 {
-		return value[:idx+1] + "***"
-	}
-	return value[:idx+1] + token[:4] + "***" + token[len(token)-4:]
+	return alertnotification.MaskWebhookURL(value)
 }
 
 func executeAlertNotification(ctx context.Context, channel models.AlertNotificationChannel, delivery models.AlertNotificationDelivery) (int, string, error) {
@@ -1155,69 +1019,16 @@ func executePlatformAlertNotification(ctx context.Context, channel models.AlertN
 }
 
 func executeWebhookAlertNotification(ctx context.Context, channel models.AlertNotificationChannel, payload string) (int, string, error) {
-	url := configString(channel.Config, "url", "")
-	if url == "" {
-		return 0, "", fmt.Errorf("webhook url is required")
-	}
-	method := strings.ToUpper(configString(channel.Config, "method", "POST"))
-	timeout := time.Duration(configInt(channel.Config, "timeout_seconds", 5)) * time.Second
-	reqCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, method, url, bytes.NewBufferString(payload))
-	if err != nil {
-		return 0, "", err
-	}
-	req.Header.Set("Content-Type", defaultString(configString(channel.Config, "content_type", ""), "application/json"))
-	for key, value := range configStringMap(configObjectFromJSONB(channel.Config, "headers")) {
-		req.Header.Set(key, value)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return 0, "", err
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return resp.StatusCode, string(body), fmt.Errorf("webhook returned status %d", resp.StatusCode)
-	}
-	if err := alertNotificationWebhookBusinessError(body); err != nil {
-		return resp.StatusCode, string(body), err
-	}
-	return resp.StatusCode, string(body), nil
-}
-
-func alertNotificationWebhookBusinessError(body []byte) error {
-	var parsed map[string]any
-	if err := json.Unmarshal(body, &parsed); err != nil {
-		return nil
-	}
-	for _, key := range []string{"code", "errcode"} {
-		if raw, ok := parsed[key]; ok && notificationResponseCode(raw) != 0 {
-			message := defaultString(strings.TrimSpace(fmt.Sprint(parsed["msg"])), strings.TrimSpace(fmt.Sprint(parsed["errmsg"])))
-			if message == "" {
-				message = "webhook business error"
-			}
-			return fmt.Errorf("%s=%v: %s", key, raw, message)
-		}
-	}
-	return nil
-}
-
-func notificationResponseCode(raw any) int {
-	switch typed := raw.(type) {
-	case float64:
-		return int(typed)
-	case int:
-		return typed
-	case int64:
-		return int(typed)
-	case string:
-		value, err := strconv.Atoi(strings.TrimSpace(typed))
-		if err == nil {
-			return value
-		}
-	}
-	return 0
+	config := ensureJSONB(channel.Config)
+	result, err := (alertnotification.WebhookSender{}).Send(ctx, alertnotification.WebhookRequest{
+		URL:         configString(config, "url", ""),
+		Method:      configString(config, "method", "POST"),
+		ContentType: configString(config, "content_type", "application/json"),
+		Headers:     configStringMap(configObjectFromJSONB(config, "headers")),
+		Payload:     payload,
+		Timeout:     time.Duration(configInt(config, "timeout_seconds", 5)) * time.Second,
+	})
+	return result.StatusCode, result.Body, err
 }
 
 func stringSetFromAny(raw any) map[string]struct{} {
@@ -1257,10 +1068,7 @@ func intFromAny(raw any, fallback int) int {
 }
 
 func truncateNotificationText(value string, limit int) string {
-	if limit <= 0 || len(value) <= limit {
-		return value
-	}
-	return value[:limit]
+	return alertnotification.TruncateText(value, limit)
 }
 
 func notificationUintPtr(value uint) *uint {
