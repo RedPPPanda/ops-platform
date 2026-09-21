@@ -18,7 +18,20 @@
 
       <el-empty v-if="providerDetectionLoading" description="正在识别存储监控数据源" :image-size="96" />
 
-      <el-empty v-else-if="!resolvedProviderDefinition" description="未检测到存储监控数据源" :image-size="96" />
+      <div v-else-if="!resolvedProviderDefinition" class="storage-empty-layout">
+        <div class="panel-heading">
+          <div>
+            <div class="panel-title">存储监控</div>
+            <div class="panel-subtitle">{{ selectedCluster?.name || '当前集群' }}</div>
+          </div>
+          <el-tag type="info">未接入</el-tag>
+        </div>
+        <StorageDataSourceEmpty
+          title="存储监控数据源"
+          description="当前集群尚未接入存储监控数据源"
+          detail="完成存储监控配置后，可在此查看容量、性能、配额和设备状态等信息。"
+        />
+      </div>
 
       <LustreStorageView v-else-if="!resolvedProviderDefinition.dataAvailable" />
 
@@ -83,6 +96,7 @@
 <script setup lang="ts">
 import { computed, onActivated, onMounted } from 'vue'
 import MetricLineChart from '../components/MetricLineChart.vue'
+import StorageDataSourceEmpty from '../components/storageMonitoring/StorageDataSourceEmpty.vue'
 import LustreStorageView from '../components/storageMonitoring/LustreStorageView.vue'
 import StorageProviderSelector from '../components/storageMonitoring/StorageProviderSelector.vue'
 import StorageMonitoringHeader from '../components/storageMonitoring/StorageMonitoringHeader.vue'
@@ -171,6 +185,12 @@ onActivated(() => {
   align-items: center;
   min-height: 28px;
   margin-bottom: 16px;
+}
+
+.storage-empty-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
 .panel-heading > div {
