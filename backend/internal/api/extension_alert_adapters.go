@@ -23,6 +23,79 @@ type storageQuotaAlertDataSource struct {
 	db *gorm.DB
 }
 
+// storageQuotaPartialQuality records only samples that cannot safely become
+// quota records.  Its cluster identity is kept with the counters so a local
+// bad/stale sample cannot be promoted to an evaluation-wide quality failure.
+// A zero cluster ID is intentionally retained as unlocalized: without a
+// reliable owner, the platform must fail closed for the configured scope.
+type storageQuotaPartialQuality struct {
+	ClusterID         uint
+	ClusterCode       string
+	PartialCount      int
+	ScopeInvalidCount int
+	InvalidRatioCount int
+	StaleCount        int
+}
+
+func (quality *storageQuotaPartialQuality) mark(reason string) {
+	if quality == nil {
+		return
+	}
+	quality.PartialCount++
+	switch reason {
+	case "scope_invalid":
+		quality.ScopeInvalidCount++
+	case "invalid_ratio":
+		quality.InvalidRatioCount++
+	case "stale":
+		quality.StaleCount++
+	}
+}
+
+func storageQuotaPartialQualities(byCluster map[uint]storageQuotaPartialQuality, unlocalized storageQuotaPartialQuality, maxAge time.Duration) []extensions.DataQuality {
+	clusterIDs := make([]uint, 0, len(byCluster))
+	for clusterID := range byCluster {
+		clusterIDs = append(clusterIDs, clusterID)
+	}
+	sort.Slice(clusterIDs, func(i, j int) bool { return clusterIDs[i] < clusterIDs[j] })
+
+	qualities := make([]extensions.DataQuality, 0, len(clusterIDs)+1)
+	for _, clusterID := range clusterIDs {
+		bucket := byCluster[clusterID]
+		scope := models.JSONB{
+			"cluster_id":           bucket.ClusterID,
+			"cluster_code":         bucket.ClusterCode,
+			"max_data_age_seconds": int(maxAge / time.Second),
+			"partial_count":        bucket.PartialCount,
+			"scope_invalid_count":  bucket.ScopeInvalidCount,
+			"invalid_ratio_count":  bucket.InvalidRatioCount,
+			"stale_count":          bucket.StaleCount,
+		}
+		qualities = append(qualities, extensions.DataQuality{
+			Status:  extensions.DataQualityPartial,
+			Code:    "storage_quota_sample_invalid_or_stale",
+			Message: "some GPFS user quota samples in this cluster had an invalid scope, ratio, or timestamp",
+			Scope:   scope,
+		})
+	}
+	if unlocalized.PartialCount > 0 {
+		qualities = append(qualities, extensions.DataQuality{
+			Status:  extensions.DataQualityPartial,
+			Code:    "storage_quota_sample_invalid_or_stale",
+			Message: "some GPFS user quota samples could not be attributed to a cluster",
+			Scope: models.JSONB{
+				"unlocalized":          true,
+				"max_data_age_seconds": int(maxAge / time.Second),
+				"partial_count":        unlocalized.PartialCount,
+				"scope_invalid_count":  unlocalized.ScopeInvalidCount,
+				"invalid_ratio_count":  unlocalized.InvalidRatioCount,
+				"stale_count":          unlocalized.StaleCount,
+			},
+		})
+	}
+	return qualities
+}
+
 func NewStorageQuotaAlertDataSource(db *gorm.DB) extensions.StorageQuotaAlertDataSource {
 	return &storageQuotaAlertDataSource{db: db}
 }
@@ -86,7 +159,23 @@ func (source *storageQuotaAlertDataSource) Query(ctx context.Context, query exte
 	result := extensions.StorageQuotaAlertQueryResult{
 		Stats: models.JSONB{"samples": len(samples), "records": 0, "skipped": 0, "not_applicable": 0, "scope_invalid": 0, "cluster_ids": selectedClusterIDs},
 	}
-	partialSamples := 0
+	partialByCluster := make(map[uint]storageQuotaPartialQuality)
+	var unlocalizedPartial storageQuotaPartialQuality
+	markPartial := func(sample models.StorageQuotaSample, reason string) {
+		clusterID := sample.ClusterID
+		if clusterID == 0 {
+			unlocalizedPartial.mark(reason)
+			return
+		}
+		bucket := partialByCluster[clusterID]
+		bucket.ClusterID = clusterID
+		bucket.ClusterCode = strings.TrimSpace(sample.Cluster.Code)
+		if bucket.ClusterCode == "" {
+			bucket.ClusterCode = strings.TrimSpace(sample.Cluster.Name)
+		}
+		bucket.mark(reason)
+		partialByCluster[clusterID] = bucket
+	}
 	for _, sample := range samples {
 		select {
 		case <-ctx.Done():
@@ -96,7 +185,7 @@ func (source *storageQuotaAlertDataSource) Query(ctx context.Context, query exte
 		if normalized, ok := models.NormalizeStorageQuotaScope(sample.QuotaScope); !ok || models.ValidateStorageQuotaScope(normalized, sample.Fileset) != nil {
 			result.Stats["skipped"] = int(result.Stats["skipped"].(int)) + 1
 			result.Stats["scope_invalid"] = int(result.Stats["scope_invalid"].(int)) + 1
-			partialSamples++
+			markPartial(sample, "scope_invalid")
 			continue
 		} else {
 			sample.QuotaScope = normalized
@@ -113,7 +202,7 @@ func (source *storageQuotaAlertDataSource) Query(ctx context.Context, query exte
 		}
 		if sample.BlockUsageRatio == nil || !validStorageQuotaRatio(*sample.BlockUsageRatio) {
 			result.Stats["skipped"] = int(result.Stats["skipped"].(int)) + 1
-			partialSamples++
+			markPartial(sample, "invalid_ratio")
 			continue
 		}
 		observedAt := sample.LastCollectedAt
@@ -122,7 +211,7 @@ func (source *storageQuotaAlertDataSource) Query(ctx context.Context, query exte
 		}
 		if observedAt.IsZero() || observedAt.Before(now.Add(-maxAge)) || observedAt.After(now.Add(30*time.Second)) {
 			result.Stats["skipped"] = int(result.Stats["skipped"].(int)) + 1
-			partialSamples++
+			markPartial(sample, "stale")
 			continue
 		}
 		result.Records = append(result.Records, extensions.StorageQuotaAlertRecord{
@@ -151,13 +240,11 @@ func (source *storageQuotaAlertDataSource) Query(ctx context.Context, query exte
 		qualityScope["not_applicable_count"] = notApplicable
 		qualityScope["not_applicable_reason"] = "unbounded_block_limit"
 	}
-	if scopeInvalid := result.Stats["scope_invalid"].(int); scopeInvalid > 0 {
-		qualityScope["scope_invalid_count"] = scopeInvalid
-	}
-	if partialSamples > 0 {
-		result.Quality = append(result.Quality, extensions.DataQuality{Status: "partial", Code: "storage_quota_sample_invalid_or_stale", Message: "some GPFS user quota samples had an invalid scope, ratio, or timestamp", Scope: qualityScope})
+	partialQualities := storageQuotaPartialQualities(partialByCluster, unlocalizedPartial, maxAge)
+	if len(partialQualities) > 0 {
+		result.Quality = append(result.Quality, partialQualities...)
 	} else {
-		result.Quality = append(result.Quality, extensions.DataQuality{Status: "ok", Scope: qualityScope})
+		result.Quality = append(result.Quality, extensions.DataQuality{Status: extensions.DataQualityOK, Scope: qualityScope})
 	}
 	return result, nil
 }

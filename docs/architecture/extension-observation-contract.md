@@ -52,6 +52,8 @@ cluster_id + filesystem + fileset + user
 
 GPFS 用户配额的 `block_limit_bytes=0` 需要与采集缺失区分：它表示来源明确报告没有块硬限额，不能计算基于硬限额的使用率，因此该样本不进入 GPFS usage-ratio 规则评估，也不创建告警状态或通知。数据源会在查询统计中记录 `not_applicable` 及 `not_applicable_reason=unbounded_block_limit`，但不会将其标记为 `partial`。只有本应存在但缺失、非法或过期的数据才进入 `partial`。
 
+有限且非负的 `block_usage_ratio` 即使大于 `1`，也表示实际使用量超过硬限额，是合法的业务风险状态，不得转换为 data quality error。对无效、缺失或过期样本，适配器必须保留能够确定的 `cluster_id`，并将 `partial` quality 限定在对应 cluster；只有无法可靠归属 cluster 的样本才使用 unlocalized scope 并 fail-closed。单个 cluster 的局部数据问题不得污染其他 cluster。
+
 当前声明并实际输出的指标为：
 
 - `gpfs_usage_ratio`：比例值，现有告警的 `>= 0.8` 语义可以无变化映射到它；
