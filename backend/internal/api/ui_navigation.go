@@ -15,9 +15,16 @@ import (
 )
 
 type UINavConfig struct {
-	Portal  string      `json:"portal"`
-	Version int         `json:"version"`
-	Items   []UINavItem `json:"items"`
+	Portal   string          `json:"portal"`
+	Version  int             `json:"version"`
+	Features map[string]bool `json:"features"`
+	Items    []UINavItem     `json:"items"`
+}
+
+const UIFeatureMonitoringLoginNodeGovernance = "monitoring.login_node_governance"
+
+var defaultUIFeatures = map[string]bool{
+	UIFeatureMonitoringLoginNodeGovernance: false,
 }
 
 type UINavItem struct {
@@ -65,8 +72,24 @@ func loadUINavigation(portal string) (UINavConfig, error) {
 	if err := json.Unmarshal(raw, &nav); err != nil {
 		return UINavConfig{}, fmt.Errorf("parse ui navigation failed: %w", err)
 	}
+	nav.Features = normalizeUIFeatures(nav.Features)
 	nav.Items = normalizeUINavigationItems(nav.Items)
 	return nav, nil
+}
+
+func normalizeUIFeatures(features map[string]bool) map[string]bool {
+	result := make(map[string]bool, len(defaultUIFeatures)+len(features))
+	for key, value := range defaultUIFeatures {
+		result[key] = value
+	}
+	for key, value := range features {
+		key = strings.TrimSpace(key)
+		if key == "" {
+			continue
+		}
+		result[key] = value
+	}
+	return result
 }
 
 func normalizeUINavigationItems(items []UINavItem) []UINavItem {

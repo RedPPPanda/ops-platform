@@ -1,6 +1,9 @@
 {
   "portal": "admin",
   "version": 1,
+  "features": {
+    "monitoring.login_node_governance": false
+  },
   "items": [
     {
       "key": "operations",

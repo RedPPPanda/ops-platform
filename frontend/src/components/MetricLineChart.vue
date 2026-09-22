@@ -56,6 +56,7 @@ const props = defineProps<{
   loading?: boolean
   status?: string
   message?: string
+  emptyValue?: string
   legend?: string
   annotations?: MetricChartAnnotation[]
 }>()
@@ -93,17 +94,19 @@ const minText = computed(() => (typeof minValue.value === 'number' ? formatValue
 const maxText = computed(() => (typeof maxValue.value === 'number' ? formatValueWithUnit(maxValue.value, props.unit || '') : '-'))
 const subtitleText = computed(() => {
   if (props.status === 'error') return safeMetricMessage(props.message, '查询失败') || '查询失败'
+  if (props.status === 'no_data') return props.message || '暂无监控数据'
   if (!latest.value) return '暂无数据'
   return new Date(latest.value.timestamp).toLocaleString()
 })
 const latestText = computed(() => {
   if (props.loading) return '加载中'
-  if (!latest.value) return '-'
+  if (!latest.value) return props.emptyValue || '-'
   return formatValueWithUnit(latest.value.value, props.unit || '')
 })
 const emptyText = computed(() => {
   if (props.loading) return '加载中'
   if (props.status === 'error') return safeMetricMessage(props.message, '查询失败') || '查询失败'
+  if (props.status === 'no_data') return props.message || '暂无监控数据'
   return '暂无数据'
 })
 

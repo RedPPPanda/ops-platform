@@ -26,8 +26,8 @@ export function useMetricTemplateActions(options: UseMetricTemplateActionsOption
     const cluster = options.clusters.value.find((item) => item.id === options.importClusterID.value)
     try {
       await ElMessageBox.confirm(
-        `将停用 ${cluster?.name || options.importClusterID.value} 当前已有监控模板绑定，并绑定新 Exporter 模板。是否继续？`,
-        '迁移新 Exporter 模板',
+        `将停用 ${cluster?.name || options.importClusterID.value} 当前已有监控模板绑定，并绑定标准监控模板。是否继续？`,
+        '导入标准监控模板',
         { type: 'warning' },
       )
     } catch (error) {
@@ -39,10 +39,10 @@ export function useMetricTemplateActions(options: UseMetricTemplateActionsOption
         source: 'unified_exporter',
         replace_bindings: true,
       })
-      ElMessage.success(`迁移完成：模板 ${result.created_templates}/${result.skipped_templates}，新绑定 ${result.created_bindings}，停用旧绑定 ${result.disabled_bindings}`)
+      ElMessage.success(`导入完成：模板 ${result.created_templates}/${result.skipped_templates}，新绑定 ${result.created_bindings}，停用旧绑定 ${result.disabled_bindings}`)
       await options.loadData()
     } catch (error) {
-      ElMessage.error('迁移新 Exporter 模板失败')
+      ElMessage.error('导入标准监控模板失败')
     } finally {
       importing.value = false
     }

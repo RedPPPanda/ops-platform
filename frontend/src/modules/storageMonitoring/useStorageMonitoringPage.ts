@@ -27,6 +27,17 @@ import {
   storeNumber,
   trendWindow,
 } from './runtime'
+import {
+  detectStorageProviderKeys,
+  filterStorageGroupsByProvider,
+  getStorageProvider,
+  readStoredProviderModeForCluster,
+  readStoredResolvedProviderForCluster,
+  storeProviderModeForCluster,
+  storeProviderForCluster,
+  type StorageProviderKey,
+  type StorageProviderMode,
+} from './providers'
 import type {
   StorageTableBlockRow,
   StorageTableBlockSort,
@@ -43,9 +54,20 @@ const gpfsAttributionMetrics: GPFSIOAttributionParams['metric'][] = ['read_bps',
 type TrendWindow = ReturnType<typeof trendWindow>
 type LoadStorageDataOptions = {
   silent?: boolean
+  panelGroups?: MonitoringPanelGroup[]
 }
 
-export function useStorageMonitoringPage() {
+interface StorageMonitoringPageOptions {
+  shouldLoadData?: () => boolean
+}
+
+export function useStorageMonitoringPage(options: StorageMonitoringPageOptions = {}) {
+  const providerMode = ref<StorageProviderMode>('auto')
+  const resolvedProvider = ref<StorageProviderKey>()
+  const detectedProviderKeys = ref<StorageProviderKey[]>([])
+  const providerDetectionLoading = ref(true)
+  const providerDetectionClusterID = ref<number>()
+  const shouldLoadData = options.shouldLoadData || (() => getStorageProvider(resolvedProvider.value)?.dataAvailable === true)
   const clustersLoading = ref(false)
   const loading = ref(false)
   const trendsLoading = ref(false)
@@ -67,6 +89,8 @@ export function useStorageMonitoringPage() {
   let lastLoadedAt = 0
   let clustersPromise: Promise<void> | undefined
   let storageDataPromise: Promise<void> | undefined
+  let storageDataPromiseRequestSeq: number | undefined
+  let providerDetectionSeq = 0
 
   const selectedCluster = computed(() => clusters.value.find((item) => item.id === selectedClusterID.value))
   const activeGroup = computed(() => storageGroups.value[0])
@@ -121,13 +145,14 @@ export function useStorageMonitoringPage() {
           selectedClusterID.value = clusters.value.find((item) => item.id === storedClusterID)?.id || clusters.value[0].id
           storeNumber(storageClusterStorageKey, selectedClusterID.value)
         }
-        if (selectedClusterID.value && (!lastLoadedAt || !storageGroups.value.length)) {
-          await loadStorageData()
+        if (selectedClusterID.value) {
+          await resolveProviderModeForCluster(selectedClusterID.value)
         }
       } catch {
         ElMessage.error('加载集群失败')
       } finally {
         clustersLoading.value = false
+        if (!selectedClusterID.value) providerDetectionLoading.value = false
         clustersPromise = undefined
       }
     })()
@@ -140,6 +165,11 @@ export function useStorageMonitoringPage() {
       return
     }
     if (!selectedClusterID.value) return
+    if (providerDetectionClusterID.value !== selectedClusterID.value) {
+      if (!providerDetectionLoading.value) void resolveProviderModeForCluster(selectedClusterID.value)
+      return
+    }
+    if (!shouldLoadData()) return
     if (!lastLoadedAt || !activeGroup.value) {
       void loadStorageData()
       return
@@ -150,12 +180,33 @@ export function useStorageMonitoringPage() {
   }
 
   async function loadStorageData(rawOptions?: LoadStorageDataOptions) {
-    if (storageDataPromise) return storageDataPromise
+    if (!shouldLoadData()) return
+    if (storageDataPromise && storageDataPromiseRequestSeq === requestSeq) return storageDataPromise
     const options = typeof rawOptions === 'object' && rawOptions ? rawOptions : {}
-    storageDataPromise = doLoadStorageData(options).finally(() => {
-      storageDataPromise = undefined
+    const loadPromise = doLoadStorageData(options)
+    const requestSeqAtStart = requestSeq
+    let trackedPromise: Promise<void>
+    trackedPromise = loadPromise.finally(() => {
+      if (storageDataPromise === trackedPromise) {
+        storageDataPromise = undefined
+        storageDataPromiseRequestSeq = undefined
+      }
     })
-    return storageDataPromise
+    storageDataPromise = trackedPromise
+    storageDataPromiseRequestSeq = requestSeqAtStart
+    return trackedPromise
+  }
+
+  function invalidateStorageData() {
+    requestSeq += 1
+    lastLoadedAt = 0
+    loading.value = false
+    trendsLoading.value = false
+    storageGroups.value = []
+    trendCards.value = []
+    clearGPFSAttribution()
+    clearTableBlockRows()
+    resetTableBlockPagination()
   }
 
   async function doLoadStorageData(options: LoadStorageDataOptions = {}) {
@@ -172,16 +223,16 @@ export function useStorageMonitoringPage() {
     const clusterID = selectedClusterID.value
     if (!options.silent) loading.value = true
     try {
-      const response = await getMonitoringPanelGroups(clusterID)
-      if (currentSeq !== requestSeq || selectedClusterID.value !== clusterID) return
-      storageGroups.value = normalizeStorageGroups(response.groups || [])
+      const response = options.panelGroups ? { groups: options.panelGroups } : await getMonitoringPanelGroups(clusterID)
+      if (currentSeq !== requestSeq || selectedClusterID.value !== clusterID || !shouldLoadData()) return
+      storageGroups.value = normalizeStorageGroups(filterStorageGroupsByProvider(response.groups || [], resolvedProvider.value))
       clearGPFSAttribution()
       if (!options.silent || !trendCards.value.length) trendCards.value = defaultTrendCards('loading')
       await Promise.all([
         loadTrends(currentSeq, clusterID, { silent: options.silent }),
         loadTableBlocks(currentSeq, clusterID, { silent: options.silent }),
       ])
-      if (currentSeq === requestSeq && selectedClusterID.value === clusterID) lastLoadedAt = Date.now()
+      if (currentSeq === requestSeq && selectedClusterID.value === clusterID && shouldLoadData()) lastLoadedAt = Date.now()
     } catch {
       if (currentSeq === requestSeq && !options.silent) ElMessage.error('加载存储监控失败')
     } finally {
@@ -189,8 +240,97 @@ export function useStorageMonitoringPage() {
     }
   }
 
+  async function resolveProviderModeForCluster(clusterID: number) {
+    const mode = readStoredProviderModeForCluster(clusterID) || 'auto'
+    providerMode.value = mode
+    if (mode === 'auto') {
+      await resolveAutoProvider(clusterID)
+      return
+    }
+    resolveManualProvider(clusterID, mode)
+  }
+
+  async function resolveAutoProvider(clusterID: number) {
+    const detectionSeq = ++providerDetectionSeq
+    providerDetectionLoading.value = true
+    providerDetectionClusterID.value = undefined
+    resolvedProvider.value = undefined
+    detectedProviderKeys.value = []
+    invalidateStorageData()
+    try {
+      const response = await getMonitoringPanelGroups(clusterID)
+      if (detectionSeq !== providerDetectionSeq || selectedClusterID.value !== clusterID || providerMode.value !== 'auto') return
+      const providerKeys = detectStorageProviderKeys(response.groups || [])
+      detectedProviderKeys.value = providerKeys
+      providerDetectionClusterID.value = clusterID
+      resolvedProvider.value = selectProviderForCluster(clusterID, providerKeys)
+      if (providerKeys.length > 1 && resolvedProvider.value) {
+        storeProviderForCluster(clusterID, resolvedProvider.value)
+      }
+      providerDetectionLoading.value = false
+      if (getStorageProvider(resolvedProvider.value)?.dataAvailable) {
+        await loadStorageData({ panelGroups: response.groups || [] })
+      }
+    } catch {
+      if (detectionSeq === providerDetectionSeq && selectedClusterID.value === clusterID && providerMode.value === 'auto') {
+        providerDetectionClusterID.value = clusterID
+        detectedProviderKeys.value = []
+        resolvedProvider.value = undefined
+        invalidateStorageData()
+      }
+    } finally {
+      if (detectionSeq === providerDetectionSeq) providerDetectionLoading.value = false
+    }
+  }
+
+  function selectProviderForCluster(clusterID: number, providerKeys: StorageProviderKey[]) {
+    if (!providerKeys.length) return undefined
+    if (providerKeys.length > 1) {
+      const storedProvider = readStoredResolvedProviderForCluster(clusterID)
+      if (storedProvider && providerKeys.includes(storedProvider)) return storedProvider
+    }
+    return providerKeys[0]
+  }
+
+  function resolveManualProvider(clusterID: number, provider: StorageProviderKey) {
+    providerDetectionSeq += 1
+    providerDetectionLoading.value = false
+    providerDetectionClusterID.value = clusterID
+    detectedProviderKeys.value = []
+    resolvedProvider.value = provider
+    invalidateStorageData()
+    if (getStorageProvider(provider)?.dataAvailable) {
+      void loadStorageData()
+    }
+  }
+
+  function handleProviderModeChange(mode: StorageProviderMode) {
+    if (providerMode.value === mode && (!selectedClusterID.value || providerDetectionClusterID.value === selectedClusterID.value)) return
+    providerMode.value = mode
+    if (selectedClusterID.value) {
+      storeProviderModeForCluster(selectedClusterID.value, mode)
+      if (mode !== 'auto') storeProviderForCluster(selectedClusterID.value, mode)
+    }
+    if (!selectedClusterID.value) {
+      providerDetectionClusterID.value = undefined
+      resolvedProvider.value = mode === 'auto' ? undefined : mode
+      if (mode !== 'auto') {
+        providerDetectionSeq += 1
+        providerDetectionLoading.value = false
+        detectedProviderKeys.value = []
+        invalidateStorageData()
+      }
+      return
+    }
+    if (mode === 'auto') {
+      void resolveAutoProvider(selectedClusterID.value)
+    } else {
+      resolveManualProvider(selectedClusterID.value, mode)
+    }
+  }
+
   async function loadTrends(currentSeq = requestSeq, clusterID = selectedClusterID.value, options: LoadStorageDataOptions = {}) {
-    if (!clusterID || !activeGroup.value) {
+    if (!shouldLoadData() || !clusterID || !activeGroup.value) {
       trendCards.value = []
       return
     }
@@ -230,16 +370,16 @@ export function useStorageMonitoringPage() {
           }
         }),
       )
-      if (currentSeq !== requestSeq || selectedClusterID.value !== clusterID || trendRange.value !== range) return
+      if (currentSeq !== requestSeq || selectedClusterID.value !== clusterID || trendRange.value !== range || !shouldLoadData()) return
       trendCards.value = results
       if (gpfsAttributionEnabled.value) loadGPFSAttributions({ start, end, step })
     } finally {
-      if (currentSeq === requestSeq && !options.silent) trendsLoading.value = false
+      if (currentSeq === requestSeq && shouldLoadData() && !options.silent) trendsLoading.value = false
     }
   }
 
   async function loadTableBlocks(currentSeq = requestSeq, clusterID = selectedClusterID.value, options: LoadStorageDataOptions = {}) {
-    if (!clusterID || !activeGroup.value) {
+    if (!shouldLoadData() || !clusterID || !activeGroup.value) {
       clearTableBlockRows()
       resetTableBlockPagination()
       return
@@ -247,7 +387,7 @@ export function useStorageMonitoringPage() {
     const blocks = [...activeTableBlocks.value]
     if (!blocks.length) return
     await runWithConcurrency(blocks, 1, (block) => loadTableBlock(block, { silent: options.silent || block.key !== activeTableBlockKey.value }, currentSeq, clusterID))
-    if (currentSeq !== requestSeq || selectedClusterID.value !== clusterID) return
+    if (currentSeq !== requestSeq || selectedClusterID.value !== clusterID || !shouldLoadData()) return
     const currentRows = activeTableBlockKey.value ? tableBlockRows.value[activeTableBlockKey.value] : undefined
     if (currentRows?.length) return
     const firstBlockWithRows = blocks.find((block) => (tableBlockRows.value[block.key] || []).length > 0)
@@ -255,12 +395,12 @@ export function useStorageMonitoringPage() {
   }
 
   async function loadTableBlock(block: MonitoringTemplateBlock, _options: { silent?: boolean } = {}, currentSeq = requestSeq, clusterID = selectedClusterID.value) {
-    if (!clusterID || !block.key || (block.display_type || block.type) !== 'table') return []
+    if (!shouldLoadData() || !clusterID || !block.key || (block.display_type || block.type) !== 'table') return []
     tableBlockLoading.value = { ...tableBlockLoading.value, [block.key]: true }
     try {
       if (block.data_source === 'storage_quota') {
         const response = await getStorageQuotaSnapshots(clusterID)
-        if (currentSeq !== requestSeq || selectedClusterID.value !== clusterID) return []
+        if (currentSeq !== requestSeq || selectedClusterID.value !== clusterID || !shouldLoadData()) return []
         const rows: StorageTableBlockRow[] = response.items.map((item) => ({
           key: `${item.filesystem}/${item.fileset}/${item.object_name}`,
           filesystem: item.filesystem,
@@ -299,10 +439,10 @@ export function useStorageMonitoringPage() {
         if (response.status === 'warming') hasWarmingQuery = true
         return [key, response.samples || []] as const
       })
-      if (currentSeq !== requestSeq || selectedClusterID.value !== clusterID) return []
+      if (currentSeq !== requestSeq || selectedClusterID.value !== clusterID || !shouldLoadData()) return []
       if (hasWarmingQuery) {
         window.setTimeout(() => {
-          if (currentSeq === requestSeq && selectedClusterID.value === clusterID) {
+          if (currentSeq === requestSeq && selectedClusterID.value === clusterID && shouldLoadData()) {
             loadTableBlock(block, { silent: true }, currentSeq, clusterID)
           }
         }, 2000)
@@ -316,7 +456,7 @@ export function useStorageMonitoringPage() {
       if (!tableBlockPages.value[block.key]) tableBlockPages.value = { ...tableBlockPages.value, [block.key]: 1 }
       return rows
     } catch {
-      if (selectedClusterID.value === clusterID) {
+      if (currentSeq === requestSeq && selectedClusterID.value === clusterID && shouldLoadData()) {
         if (tableBlockRows.value[block.key] === undefined) {
           tableBlockRows.value = { ...tableBlockRows.value, [block.key]: [] }
           tableBlockRowClusterIDs.value = { ...tableBlockRowClusterIDs.value, [block.key]: clusterID }
@@ -325,7 +465,7 @@ export function useStorageMonitoringPage() {
       }
       return []
     } finally {
-      if (selectedClusterID.value === clusterID) {
+      if (currentSeq === requestSeq && selectedClusterID.value === clusterID && shouldLoadData()) {
         tableBlockLoading.value = { ...tableBlockLoading.value, [block.key]: false }
       }
     }
@@ -333,15 +473,12 @@ export function useStorageMonitoringPage() {
 
   function handleClusterChange() {
     if (selectedClusterID.value) storeNumber(storageClusterStorageKey, selectedClusterID.value)
-    lastLoadedAt = 0
-    clearTableBlockRows()
-    resetTableBlockPagination()
-    clearGPFSAttribution()
-    loadStorageData()
+    if (selectedClusterID.value) void resolveProviderModeForCluster(selectedClusterID.value)
   }
 
   async function loadGPFSAttributions(window?: TrendWindow) {
-    if (!selectedClusterID.value || !gpfsAttributionEnabled.value) return
+    if (!shouldLoadData() || !selectedClusterID.value || !gpfsAttributionEnabled.value) return
+    const attributionRequestSeq = requestSeq
     const clusterID = selectedClusterID.value
     const range = trendRange.value
     const { start, end, step } = window || trendWindow(range)
@@ -358,14 +495,14 @@ export function useStorageMonitoringPage() {
           peak_limit: 8,
           top_nodes: 5,
         })
-        if (response.status === 'error') ElMessage.error(response.message || 'GPFS 峰值归因失败')
+        if (response.status === 'error' && attributionRequestSeq === requestSeq && shouldLoadData()) ElMessage.error(response.message || 'GPFS 峰值归因失败')
         return [metric, response] as const
       } catch {
-        if (selectedClusterID.value === clusterID) ElMessage.error('GPFS 峰值归因失败')
+        if (attributionRequestSeq === requestSeq && selectedClusterID.value === clusterID && shouldLoadData()) ElMessage.error('GPFS 峰值归因失败')
         return [metric, undefined] as const
       }
     })
-    if (selectedClusterID.value !== clusterID || trendRange.value !== range) return
+    if (attributionRequestSeq !== requestSeq || !shouldLoadData() || selectedClusterID.value !== clusterID || trendRange.value !== range) return
     gpfsAttributions.value = Object.fromEntries(entries.filter((entry) => entry[1])) as Partial<Record<GPFSIOAttributionParams['metric'], GPFSIOAttributionResponse>>
   }
 
@@ -558,7 +695,7 @@ export function useStorageMonitoringPage() {
 
   watch(activeTableBlockKey, (key) => {
     const block = activeTableBlocks.value.find((item) => item.key === key)
-    if (!block || !selectedClusterID.value || tableBlockRows.value[key] !== undefined || tableBlockLoading.value[key]) return
+    if (!shouldLoadData() || !block || !selectedClusterID.value || tableBlockRows.value[key] !== undefined || tableBlockLoading.value[key]) return
     loadTableBlock(block)
   })
 
@@ -569,9 +706,14 @@ export function useStorageMonitoringPage() {
     activeTableBlockKey,
     activeTableBlocks,
     annotationsForTrendCard,
+    providerMode,
+    resolvedProvider,
     clusters,
     clustersLoading,
+    detectedProviderKeys,
     handleClusterChange,
+    handleProviderModeChange,
+    invalidateStorageData,
     handleTableBlockSort,
     loadGPFSAttributions,
     loadClusters,
@@ -579,6 +721,7 @@ export function useStorageMonitoringPage() {
     loadTableBlock,
     loading,
     pagedTableBlockRows,
+    providerDetectionLoading,
     selectedCluster,
     selectedClusterID,
     setTableBlockPage,

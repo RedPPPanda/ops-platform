@@ -25,6 +25,7 @@ const customConfigEditors: Record<string, Component> = {}
 export function extensionContribution(item?: ExtensionPlatformItem | null): ExtensionContribution {
   if (!item) return { config: GenericConfigEditor }
   const customKey = item.config_editor || item.key
-  const customEditor = item.editor_mode === 'custom' ? customConfigEditors[customKey] : undefined
+  const configurationMode = item.ui?.configuration || item.editor_mode
+  const customEditor = configurationMode === 'custom' ? customConfigEditors[customKey] : undefined
   return { config: customEditor || GenericConfigEditor, runtime: runtimeContributions[item.key], shadow: shadowContributions[item.key] }
 }

@@ -24,27 +24,45 @@ import (
 )
 
 type extensionPlatformItem struct {
-	Key                      string                         `json:"key"`
-	Name                     string                         `json:"name"`
-	Version                  string                         `json:"version"`
-	Capabilities             []string                       `json:"capabilities,omitempty"`
-	Dependencies             []string                       `json:"dependencies,omitempty"`
-	EditorMode               string                         `json:"editor_mode"`
-	ConfigEditor             string                         `json:"config_editor,omitempty"`
-	ExecutionBinding         *extensions.ExecutionBinding   `json:"execution_binding,omitempty"`
-	TaskID                   uint                           `json:"task_id"`
-	TaskType                 string                         `json:"task_type"`
-	Provider                 string                         `json:"provider"`
-	RuntimeType              string                         `json:"runtime_type"`
-	Enabled                  bool                           `json:"enabled"`
-	Cluster                  string                         `json:"cluster"`
-	IntervalSeconds          int                            `json:"interval_seconds"`
-	CurrentMode              string                         `json:"current_mode"`
-	ShadowEnabled            bool                           `json:"shadow_enabled"`
-	NotificationFailureCount int64                          `json:"notification_failure_count"`
-	UpdatedAt                *time.Time                     `json:"updated_at,omitempty"`
-	Config                   extensionPlatformConfigView    `json:"config"`
-	RuntimeStatus            extensionPlatformRuntimeStatus `json:"runtime"`
+	Key                      string                             `json:"key"`
+	Name                     string                             `json:"name"`
+	Version                  string                             `json:"version"`
+	Capabilities             []string                           `json:"capabilities,omitempty"`
+	Dependencies             []string                           `json:"dependencies,omitempty"`
+	EditorMode               string                             `json:"editor_mode"`
+	ConfigEditor             string                             `json:"config_editor,omitempty"`
+	UICapabilities           extensions.ExtensionUICapabilities `json:"ui"`
+	ExecutionBinding         *extensions.ExecutionBinding       `json:"execution_binding,omitempty"`
+	TaskID                   uint                               `json:"task_id"`
+	TaskType                 string                             `json:"task_type"`
+	Provider                 string                             `json:"provider"`
+	RuntimeType              string                             `json:"runtime_type"`
+	Enabled                  bool                               `json:"enabled"`
+	Cluster                  string                             `json:"cluster"`
+	IntervalSeconds          int                                `json:"interval_seconds"`
+	CurrentMode              string                             `json:"current_mode"`
+	ShadowEnabled            bool                               `json:"shadow_enabled"`
+	NotificationFailureCount int64                              `json:"notification_failure_count"`
+	UpdatedAt                *time.Time                         `json:"updated_at,omitempty"`
+	RulePreview              *extensionRulePreview              `json:"rule_preview,omitempty"`
+	Config                   extensionPlatformConfigView        `json:"config"`
+	RuntimeStatus            extensionPlatformRuntimeStatus     `json:"runtime"`
+}
+
+type extensionRulePreview struct {
+	ContractVersion string                          `json:"contract_version"`
+	Key             string                          `json:"key"`
+	Name            string                          `json:"name"`
+	ExtensionKey    string                          `json:"extension_key"`
+	ObjectType      string                          `json:"object_type"`
+	Enabled         bool                            `json:"enabled"`
+	Conditions      []extensionRuleConditionPreview `json:"conditions"`
+}
+
+type extensionRuleConditionPreview struct {
+	MetricKey string `json:"metric_key"`
+	Operator  string `json:"operator"`
+	Value     any    `json:"value"`
 }
 
 type extensionPlatformConfigView struct {
@@ -545,6 +563,7 @@ func loadExtensionPlatformItems(c *gin.Context) ([]extensionPlatformItem, error)
 	}
 	registry := builtin.NewManagementRegistry()
 	registrations := registry.List()
+	providerRegistry := builtin.NewProviderRegistry()
 	items := make([]extensionPlatformItem, 0, len(registrations))
 	for _, registration := range registrations {
 		manifest := registration.Manifest
@@ -575,14 +594,25 @@ func loadExtensionPlatformItems(c *gin.Context) ([]extensionPlatformItem, error)
 			Key: manifest.Key, Name: manifest.Name, Version: manifest.Version,
 			Capabilities: append([]string{}, manifest.Capabilities...), Dependencies: append([]string{}, manifest.Dependencies...),
 			EditorMode: registration.EditorMode, ConfigEditor: registration.ConfigEditor, ExecutionBinding: registration.Binding,
-			Provider: manifest.Provider, RuntimeType: manifest.Runtime, Enabled: false,
+			UICapabilities: registration.UICapabilities,
+			Provider:       manifest.Provider, RuntimeType: manifest.Runtime, Enabled: false,
 			CurrentMode: "not_configured", NotificationFailureCount: failureCount,
 			Config: extensionPlatformConfigView{Current: current, Default: registration.Management.Defaults(), Schema: registration.Management.ConfigSchema()},
 		}
 		if item.EditorMode == "" {
 			item.EditorMode = extensions.ConfigEditorModeGeneric
 		}
+		if item.UICapabilities.Configuration == "" {
+			// Keep registrations created before UI capabilities fail-closed for
+			// runtime/shadow/notification surfaces while preserving their config
+			// editor mode for the management response.
+			item.UICapabilities.Configuration = item.EditorMode
+			if item.UICapabilities.Configuration == "" {
+				item.UICapabilities.Configuration = extensions.ConfigEditorModeGeneric
+			}
+		}
 		if task != nil {
+			item.RulePreview = buildExtensionRulePreview(providerRegistry, manifest.Key, task.Config, task.Enabled)
 			item.TaskID = task.ID
 			item.TaskType = task.Type
 			item.Enabled = task.Enabled
@@ -602,6 +632,42 @@ func loadExtensionPlatformItems(c *gin.Context) ([]extensionPlatformItem, error)
 		items = append(items, item)
 	}
 	return items, nil
+}
+
+func buildExtensionRulePreview(registry *extensions.ProviderRegistry, extensionKey string, config models.JSONB, taskEnabled bool) *extensionRulePreview {
+	if registry == nil {
+		return nil
+	}
+	provider, ok := registry.Get(extensionKey)
+	if !ok {
+		return nil
+	}
+	ruleProvider, ok := provider.(extensions.RuleDefinitionProvider)
+	if !ok {
+		return nil
+	}
+	rule, err := ruleProvider.BuildRuleDefinition(config)
+	if err != nil || rule.Validate() != nil {
+		return nil
+	}
+	conditions := rule.EvaluationConditions()
+	preview := &extensionRulePreview{
+		ContractVersion: rule.ContractVersion,
+		Key:             rule.Key,
+		Name:            rule.Name,
+		ExtensionKey:    rule.ExtensionKey,
+		ObjectType:      rule.ObjectType,
+		Enabled:         rule.Enabled && taskEnabled,
+		Conditions:      make([]extensionRuleConditionPreview, 0, len(conditions)),
+	}
+	for _, condition := range conditions {
+		preview.Conditions = append(preview.Conditions, extensionRuleConditionPreview{
+			MetricKey: condition.MetricKey,
+			Operator:  condition.Operator,
+			Value:     condition.Value,
+		})
+	}
+	return preview
 }
 
 func extensionRuntimeStatus(c *gin.Context, registration extensions.ExtensionRegistration, task ScheduledTaskView, current models.JSONB) extensionPlatformRuntimeStatus {

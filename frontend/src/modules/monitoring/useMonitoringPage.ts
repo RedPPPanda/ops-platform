@@ -1,5 +1,5 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   getCluster,
@@ -25,20 +25,25 @@ import { useMonitoringTableBlocks } from './useMonitoringTableBlocks'
 import { useMonitoringTrends } from './useMonitoringTrends'
 import { monitoringIssueNodes, monitoringLevel as resolveMonitoringLevel } from './summary'
 import { safeMetricMessage } from '../../utils/displayErrors'
+import { UI_FEATURES, useUiCapabilitiesStore } from '../../stores/uiCapabilities'
 
 const monitoringModeStorageKey = 'ops.monitoring.mode'
 const monitoringAutoRefreshStorageKey = 'ops.monitoring.auto_refresh_seconds'
 
 export function useMonitoringPage() {
-	const route = useRoute()
+  const route = useRoute()
+  const router = useRouter()
+  const uiCapabilities = useUiCapabilitiesStore()
+  const loginNodeGovernanceEnabled = computed(() => uiCapabilities.isFeatureEnabled(UI_FEATURES.loginNodeGovernance))
   const loading = ref(false)
   const storedMode = storedString(monitoringModeStorageKey, 'cluster')
   const requestedView = routeQueryString(route, 'view')
-  const requestedMode = requestedView === 'login-node-governance'
+  const fallbackStoredMode = storedMode === 'governance' && !loginNodeGovernanceEnabled.value ? 'cluster' : storedMode
+  const requestedMode = requestedView === 'login-node-governance' && loginNodeGovernanceEnabled.value
     ? 'governance'
     : requestedView === 'node'
       ? 'node'
-      : storedMode
+      : fallbackStoredMode
   const monitorMode = ref<'cluster' | 'node' | 'governance'>(requestedMode === 'node' || requestedMode === 'governance' ? requestedMode : 'cluster')
   const autoRefreshSeconds = ref(storedNonNegativeNumber(monitoringAutoRefreshStorageKey) ?? 0)
   const monitoring = ref<ClusterMonitoringSummary | null>(null)
@@ -188,6 +193,10 @@ export function useMonitoringPage() {
   }
 
   function handleMonitorModeChange() {
+    if (monitorMode.value === 'governance' && !loginNodeGovernanceEnabled.value) {
+      monitorMode.value = 'cluster'
+      return
+    }
     storeString(monitoringModeStorageKey, monitorMode.value)
     if (monitorMode.value !== 'governance' && !selectedClusterID.value && clusters.value.length) {
       selectedClusterID.value = clusters.value[0].id
@@ -199,12 +208,12 @@ export function useMonitoringPage() {
     }
     if (monitorMode.value === 'cluster') {
       loadTrends()
-	} else if (monitorMode.value === 'governance') {
-		invalidateMonitorRequests()
-		monitoring.value = null
-		clearNodes()
-		clearTrendState()
-		clearTableBlocks()
+    } else if (monitorMode.value === 'governance') {
+      invalidateMonitorRequests()
+      monitoring.value = null
+      clearNodes()
+      clearTrendState()
+      clearTableBlocks()
     }
     resetAutoRefreshTimer()
   }
@@ -217,7 +226,7 @@ export function useMonitoringPage() {
 
   async function refreshCurrentMonitorView() {
     if (!selectedClusterID.value || autoRefreshing) return
-	if (monitorMode.value === 'governance') return
+    if (monitorMode.value === 'governance') return
     autoRefreshing = true
     const clusterID = selectedClusterID.value
     try {
@@ -248,6 +257,43 @@ export function useMonitoringPage() {
     autoRefreshTimer = setInterval(refreshCurrentMonitorView, autoRefreshSeconds.value * 1000)
   }
 
+  async function resolveLoginNodeGovernanceRoute() {
+    const view = routeQueryString(route, 'view')
+    if (view !== 'login-node-governance') {
+      if (view !== 'node' && loginNodeGovernanceEnabled.value && storedMode === 'governance') monitorMode.value = 'governance'
+      if (!loginNodeGovernanceEnabled.value && monitorMode.value === 'governance') monitorMode.value = 'cluster'
+      return
+    }
+    if (loginNodeGovernanceEnabled.value) {
+      monitorMode.value = 'governance'
+      return
+    }
+    monitorMode.value = 'cluster'
+    const query = { ...route.query }
+    delete query.view
+    await router.replace({ path: route.path, query })
+  }
+
+  watch(() => route.query.view, async () => {
+    const previousMode = monitorMode.value
+    try {
+      await uiCapabilities.ensureLoaded()
+    } catch {
+      // Feature defaults remain disabled when the capability response is unavailable.
+    }
+    await resolveLoginNodeGovernanceRoute()
+    if (previousMode === monitorMode.value) return
+    if (monitorMode.value === 'governance') {
+      invalidateMonitorRequests()
+      monitoring.value = null
+      clearNodes()
+      clearTrendState()
+      clearTableBlocks()
+    } else if (selectedClusterID.value) {
+      await loadMonitoring()
+    }
+  })
+
   watch(autoRefreshSeconds, (value) => {
     storeNumber(monitoringAutoRefreshStorageKey, value)
     resetAutoRefreshTimer()
@@ -263,6 +309,12 @@ export function useMonitoringPage() {
   }
 
   onMounted(async () => {
+    try {
+      await uiCapabilities.ensureLoaded()
+    } catch {
+      // Feature defaults remain disabled when the capability response is unavailable.
+    }
+    await resolveLoginNodeGovernanceRoute()
     await loadClusters()
     applyRouteCluster()
     if (selectedClusterID.value) await loadMonitoring()
@@ -294,6 +346,7 @@ export function useMonitoringPage() {
     loadTableBlock,
     loadTrends,
     loading,
+    loginNodeGovernanceEnabled,
     monitorMode,
     monitorNodes,
     monitoring,
