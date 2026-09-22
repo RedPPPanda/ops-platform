@@ -45,10 +45,16 @@ type MetricsQuerier interface {
 // adapter. Provider code receives already-correlated records instead of a
 // GORM handle or raw table access.
 type JobHealthQuery struct {
-	RuleKeys     []string
-	ClusterCodes []string
-	Now          time.Time
-	MaxAge       time.Duration
+	RuleKeys       []string
+	ClusterCodes   []string
+	Now            time.Time
+	EvaluationID   string
+	SnapshotCutoff time.Time
+	// CurrentStateCutoff is the safe visibility boundary for mutable
+	// JobCurrent rows. It may be later than SnapshotCutoff when the legacy
+	// evaluator refreshed current state during the same run.
+	CurrentStateCutoff time.Time
+	MaxAge             time.Duration
 }
 
 type JobHealthAlertRecord struct {
@@ -57,12 +63,75 @@ type JobHealthAlertRecord struct {
 	Job        models.JobCurrent
 	JobID      string
 	ObservedAt time.Time
+	Quality    DataQuality
 }
 
 type JobHealthQueryResult struct {
 	Records []JobHealthAlertRecord
 	Stats   models.JSONB
 	Quality []DataQuality
+}
+
+// JobHealthObservationQuery is the source-side request for the standard
+// Observation path. The adapter calculates window evidence and durations,
+// but does not decide whether a rule fires.
+type JobHealthObservationQuery struct {
+	ClusterCodes   []string
+	Now            time.Time
+	EvaluationID   string
+	SnapshotCutoff time.Time
+	// CurrentStateCutoff is intentionally separate from historical sample
+	// visibility. See JobHealthQuery.CurrentStateCutoff.
+	CurrentStateCutoff time.Time
+	MaxAge             time.Duration
+	IdleWindow         time.Duration
+	IdleMinSamples     int
+	IdleCoverageRatio  float64
+	OverloadedDuration time.Duration
+}
+
+type JobHealthObservationRecord struct {
+	Job                   models.JobCurrent
+	ClusterCode           string
+	DisplayJobID          string
+	InternalJobID         string
+	ArrayDisplayID        string
+	ArrayJobID            string
+	ArrayTaskID           string
+	JobState              string
+	CPUUsageCores         float64
+	MemoryBytes           float64
+	ProcessCount          float64
+	IdleRatio             *float64
+	IdleSampleCount       int
+	IdleCoverageSeconds   float64
+	IdleFirstObservedAt   time.Time
+	IdleLastObservedAt    time.Time
+	IdleQuality           DataQuality
+	HealthStatus          string
+	OverloadedDurationSec *float64
+	HealthQuality         DataQuality
+	SourceTimestamp       time.Time
+	// ResourceQuality describes the current CPU/memory/process facts. It is
+	// intentionally separate from StateQuality: a missing resource sample must
+	// not make a reliable RUNNING-state observation look like a zero sample, and
+	// a missing history window must not make the public state condition guess.
+	ResourceQuality DataQuality
+	StateQuality    DataQuality
+	Quality         DataQuality
+}
+
+type JobHealthObservationResult struct {
+	Records []JobHealthObservationRecord
+	Stats   models.JSONB
+	Quality []DataQuality
+}
+
+// JobHealthObservationSource exposes factual job metrics and derived window
+// evidence to the provider. Derived values are still observations; the
+// public Rule Engine owns threshold and duration decisions.
+type JobHealthObservationSource interface {
+	ObserveJobs(context.Context, JobHealthObservationQuery) (JobHealthObservationResult, error)
 }
 
 // JobHealthDataSource is a read capability. Its implementation owns the

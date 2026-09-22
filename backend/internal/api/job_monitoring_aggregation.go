@@ -102,6 +102,7 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 				JobID: jobID,
 			},
 			variableValues: models.JSONB{"job.id": jobID},
+			metricStatus:   map[string]string{},
 			variableSets:   map[string]map[string]struct{}{},
 			users:          map[string]struct{}{},
 			nodes:          map[string]struct{}{},
@@ -116,6 +117,12 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 		}
 		groups[jobID] = group
 	}
+	if metric := jobMonitoringResourceMetricKind(kind); metric != "" {
+		if group.metricStatus == nil {
+			group.metricStatus = map[string]string{}
+		}
+		group.metricStatus[metric] = jobMonitoringSampleQuality(sample)
+	}
 
 	if len(rule.Actions) == 0 {
 		return
@@ -123,6 +130,39 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 	for _, action := range rule.Actions {
 		applyJobAggregationAction(group, config, kind, sample, prometheusSampleValue(sample), deviceSnapshots, action)
 	}
+}
+
+// jobMonitoringResourceMetricKind maps query kinds to the resource facts used
+// by Job Health.  It is intentionally part of the generic monitoring
+// aggregation layer, not the Job Health provider: other consumers of the
+// current/archive model need the same missing-vs-zero provenance.
+func jobMonitoringResourceMetricKind(kind string) string {
+	switch strings.TrimSpace(kind) {
+	case "cpu":
+		return "cpu"
+	case "memory_rss":
+		return "memory_rss"
+	case "memory_cgroup":
+		return "memory_cgroup"
+	case "processes":
+		return "processes"
+	default:
+		return ""
+	}
+}
+
+func jobMonitoringSampleQuality(sample PrometheusQueryResult) string {
+	if len(sample.Value) < 2 {
+		return "invalid"
+	}
+	value := prometheusSampleValue(sample)
+	if !isFiniteFloat(value) {
+		return "invalid"
+	}
+	if value == 0 {
+		return "observed_zero"
+	}
+	return "observed"
 }
 
 func applyJobAggregationAction(group *jobAggregation, config jobMetricConfig, kind string, sample PrometheusQueryResult, value float64, deviceSnapshots map[string]map[string]deviceSnapshot, action JobMonitoringAggregationAction) {

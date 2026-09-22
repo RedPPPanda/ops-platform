@@ -32,11 +32,11 @@ Provider 是后端实现概念。前端不需要先选择 Provider 专属表单�
 | `metric_key` | Capability 中声明的指标 key。 |
 | `value` | 一个标量值；第一版支持 number、string、boolean，并拒绝 NaN/Inf。 |
 | `dimensions` | 对象上下文和分组字段，例如 user、node、partition；它不是身份的替代品。 |
-| `source_timestamp` | 数据实际对应的时间。原始采样使用采样时间；窗口/派生值使用 Provider 声明的查询时间或窗口结束时间。 |
+| `source_timestamp` | 数据实际对应的时间。原始采样使用采样时间；窗口/派生值使用窗口内最后一个可靠样本或 Provider 明确声明的窗口边界。 |
 | `observed_at` | Provider 获取数据并生成 Observation 的时间。它不能覆盖或替代 `source_timestamp`。 |
 | `data_quality` | 当前 Observation 是否可用，以及必要的错误码/范围说明。查询整体质量另外保存在 `ObservationResult.Quality`。 |
 
-两种时间都序列化为 UTC，但不要求 `observed_at >= source_timestamp`，因为源端时钟和处理链路可能存在小幅偏差。后续 `max_age`、窗口完整性、持续时间和恢复状态必须基于 `source_timestamp`；Provider 获取延迟只能通过 `observed_at - source_timestamp` 另外观察。
+两种时间都序列化为 UTC，但不要求 `observed_at >= source_timestamp`，因为源端时钟和处理链路可能存在小幅偏差。后续 `max_age`、窗口完整性、持续时间和恢复状态必须基于 `source_timestamp`；Provider 获取延迟只能通过 `observed_at - source_timestamp` 另外观察。一次 Evaluation 还会生成 `evaluation_id`、`evaluated_at` 和 `snapshot_cutoff`，旧链路与公共 Shadow 必须使用同一快照边界；`source_timestamp`、状态/事件时间和通知时间不因数值接近而互相替代。
 
 ## 当前两类 Provider 的身份和指标
 
@@ -92,6 +92,45 @@ cluster_id + job_id
 
 OOM 的窗口覆盖不足、指标缺失、查询失败和时间序列异常继续由现有适配器写入查询整体的 `DataQuality`，不会为了构造一条风险 Observation 而猜测缺失值。
 
+### Job Health（迁移期）
+
+Job Health 使用同一套 `slurm_job` 对象契约。对象身份由
+`cluster_id + display_job_id` 构成：普通作业的 `display_job_id` 等于内部
+`job_id`，数组作业优先使用 exporter 提供的 `array_display_id`；内部 Slurm
+任务号仅保留为 `internal_job_id` 维度和 Prometheus 关联字段。数组兄弟任务
+（例如 `1184371_1` 与 `1184371_4`）不能共享状态、历史样本或 dedup key。
+
+历史资源回填对普通作业使用 `job_id` 精确 selector，对数组作业使用
+`array_display_id` 精确 selector，并保留内部 job selector 作为已知身份的精确
+关联。selector 通过 token 级替换生成，不使用模糊正则，也不会把
+`internal_job_id`、`array_job_id` 等相关字段改写成错误的 label。样本写入时保留
+display/internal/array identity，后续查询按同一 canonical identity 过滤。历史回填
+样本的业务时间仍属于作业运行区间，因此即使 accounting 最终状态已经是
+`COMPLETED`/`FAILED`，样本状态也记录为 `RUNNING`（最终状态保留在
+`backfill.final_state` 证据字段），避免被运行态窗口查询错误排除。
+
+`missing`、`partial`、`stale`、`query_failure` 和 `identity_mismatch` 不得转换成
+CPU、内存或进程数为零。只有源端明确返回的数值零才记录为
+`observed_zero`。没有足够覆盖或质量证明的闲置窗口返回 `not_evaluable`，不会
+生成 `idle=true`。历史上没有质量 provenance 的旧 synthetic-zero 行不会阻止回填，
+也不会作为公共 Job Health 规则的有效证据；原始历史行仍保留可查询。
+
+Job Health 的公共 Shadow 目前输出两条独立 `RuleDefinition`，而不是把整个业务
+规则藏在 Provider 的 `idle=true` 布尔值中：
+
+- `job-health-idle-window-ratio`：`job_running`、运行时长、闲置比例、最小样本数和
+  窗口覆盖率的扁平 AND 条件；窗口样本、coverage 和持续超额时长由 Provider 作为
+  必要的派生 Observation 提供。
+- `job-health-overloaded-sustained`：`job_running`、`job_health_status` 和持续时长
+  的扁平 AND 条件。
+
+公共 Rule Engine、State/Cooldown/Dedup、Notification formatter 和 Shadow 负责
+各自职责。旧 `AlertRule`/`AlertEvent` 评估器、旧状态和真实通知在迁移期继续保留；
+Job Health 只通过 `shadow.enabled=true` 运行公共 Observation/Rule/State/Notification
+比较，不 claim 活动通知、不发送邮件，也不改变 OOM、GPFS 或 Node Risk 链路。只有
+公共 Shadow 在独立执行周期上证明对象、规则、数据质量、状态、冷却、去重、聚合和
+通知计划一致后，才允许另行评估切换。
+
 ## Capability API
 
 已增加只读接口：
@@ -124,7 +163,7 @@ GET /api/v1/monitoring/capabilities
 "shadow": { "enabled": true }
 ```
 
-运行时会用同一次数据源查询快照执行旧 Provider finding 路径和 Observation/Rule 路径。只有旧路径结果进入现有 State/Notification 链路；Rule Engine 结果不会 claim、发信或改变活动状态。比较结果通过现有 `extension_states` 持久化，但使用 `<extension_key>.shadow` 命名空间，因此不会和活动告警状态混用。
+每次执行先建立 `evaluation_id`、`evaluated_at` 和 `snapshot_cutoff`。旧 Provider finding、Observation、Rule、State Shadow 和 Notification Plan 都以该快照边界比较；资源 `source_timestamp`、状态/事件时间和通知时间保持各自语义，不能直接互相相等比较。Job Health 的 legacy Finding 还携带本次读取到的 JobCurrent 上下文，通知格式化不会再用稍后刷新的可变 current 行替换本轮对象。只有旧路径结果进入现有 State/Notification 链路；Rule Engine 结果不会 claim、发信或改变活动状态。比较结果通过现有 `extension_states` 持久化，但使用 `<extension_key>.shadow` 命名空间，因此不会和活动告警状态混用。
 
 GPFS 当前 shadow 验证 `gpfs_usage_ratio >= threshold_ratio`，并对低于阈值的对象按“不产生规则匹配”处理，避免把正常对象误报成 mismatch。OOM 当前以旧 `oom_risk_detected` 结果对照四个公共业务条件；六条 PromQL 和 10/40 分钟算法仍只由 Provider 实现。
 
@@ -150,7 +189,9 @@ HTTP/provider、delivery、重试和最终 State 更新仍以现有 delivery/sta
 追加独立的 `extension_notification_outcomes` 记录。计划两侧都基于同一份 pre-send State，
 不会因为 Shadow 假设成功而提前 suppress，也不会把 legacy 发送失败归类为 Rule mismatch。
 
-所有 shadow 比较共用结构化分类：`RULE_RESULT_MISMATCH`、`OBJECT_SET_MISMATCH`、`STATE_TRANSITION_MISMATCH`、`COOLDOWN_MISMATCH`、`DEDUP_MISMATCH`、`GROUPING_MISMATCH`、`RECIPIENT_MISMATCH`、`DATA_QUALITY_MISMATCH`、`TIMESTAMP_MISMATCH`、`TEMPLATE_MISMATCH`、`SUPPRESSION_MISMATCH`。接口和 `extension_shadow_validations` 同时保留完整 `mismatch_counts`，并拆出 `hard_mismatch_counts`（前七类）、`quality_mismatch_counts`（数据质量与时间）和 `other_mismatch_counts`（模板/抑制），避免把硬逻辑不等价与运行数据质量问题混为一谈。分类会进入运行日志、任务详情和独立状态记录。数据质量分类比较两侧质量状态/代码集合（包括一侧缺失 `ok` 质量的情况）；时间分类比较旧 finding 的源时间和公共 Observation 的 `source_timestamp`，不把 Provider 生成 Observation 的 `observed_at` 误当成源时间。
+所有 shadow 比较共用结构化分类：`RULE_RESULT_MISMATCH`、`OBJECT_SET_MISMATCH`、`STATE_TRANSITION_MISMATCH`、`COOLDOWN_MISMATCH`、`DEDUP_MISMATCH`、`GROUPING_MISMATCH`、`RECIPIENT_MISMATCH`、`DATA_QUALITY_MISMATCH`、`OBSERVATION_TIMESTAMP_MISMATCH`、`EVALUATION_SNAPSHOT_MISMATCH`、`STATE_TIMESTAMP_MISMATCH`、`NOTIFICATION_TIMESTAMP_MISMATCH`、历史兼容的 `TIMESTAMP_MISMATCH`、`TEMPLATE_MISMATCH`、`SUPPRESSION_MISMATCH`。接口和 `extension_shadow_validations` 同时保留完整 `mismatch_counts`，并拆出 `hard_mismatch_counts`（前七类）、`quality_mismatch_counts`（数据质量与语义时间）和 `other_mismatch_counts`（模板/抑制），避免把硬逻辑不等价与运行数据质量问题混为一谈。分类会进入运行日志、任务详情和独立状态记录。数据质量分类比较两侧对象自身的质量状态/代码集合；全局 evaluation quality 只用于运行诊断。不同语义的资源采样时间、状态/事件时间和通知时间只作为 evidence 保存，不直接互相比较。
+
+Shadow 统计同时区分对象集合语义：`candidate_object_count` 是本轮 Observation 发现的候选对象数，`evaluated_object_count` 是对象级数据质量完整、可以参与公共规则评估的数量，`not_evaluable_object_count` 是其余候选对象，`matched_object_count` 是至少命中一条公共 Rule 的去重对象数，`firing_object_count` 是 legacy finding 的去重对象数。历史兼容的 `object_count` 仍表示实际进入两侧比较的对象数，不能单独用来判断本轮是否发现了对象；evaluation-level 的 `partial_data/query_failure` 只用于运行诊断，不替代单对象质量。
 
 shadow 对象状态仍沿用任务 retention 做清理，清理逻辑同样不会删除带活动通知 claim 的状态。历史汇总另存于 `extension_shadow_validations`，并按同一 retention 清理；清理历史汇总不会删除 `extension_states` 中的活动状态。只读 `/api/v1/monitoring/shadow-validation` 接口按 `(extension_key, cluster_id, mismatch_type)` 提供统计和切换 gate，未达到 gate 时不会自动改变活动链路。
 

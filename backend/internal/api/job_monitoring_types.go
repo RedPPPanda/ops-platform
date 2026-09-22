@@ -57,18 +57,23 @@ type jobMetricConfig struct {
 type jobAggregation struct {
 	item           JobMonitoringItem
 	variableValues models.JSONB
-	variableSets   map[string]map[string]struct{}
-	users          map[string]struct{}
-	nodes          map[string]struct{}
-	roles          map[string]struct{}
-	programs       map[string]struct{}
-	sources        map[string]struct{}
-	gpuIdx         map[string]struct{}
-	gpus           map[string]struct{}
-	gpuProcs       map[string]struct{}
-	gpuUtil        map[string]float64
-	sets           map[string]map[string]struct{}
-	touched        bool
+	// metricStatus records whether a resource metric was actually returned by
+	// Prometheus for this exact canonical job identity.  Typed fields on
+	// JobMonitoringItem use Go zero values, so they cannot carry this meaning
+	// themselves.
+	metricStatus map[string]string
+	variableSets map[string]map[string]struct{}
+	users        map[string]struct{}
+	nodes        map[string]struct{}
+	roles        map[string]struct{}
+	programs     map[string]struct{}
+	sources      map[string]struct{}
+	gpuIdx       map[string]struct{}
+	gpus         map[string]struct{}
+	gpuProcs     map[string]struct{}
+	gpuUtil      map[string]float64
+	sets         map[string]map[string]struct{}
+	touched      bool
 }
 
 type deviceSnapshot struct {

@@ -42,6 +42,9 @@ type NotificationShadowResult struct {
 	RuleKey         string                       `json:"rule_key"`
 	ComparisonPhase string                       `json:"comparison_phase"`
 	ComparedAt      time.Time                    `json:"compared_at"`
+	EvaluationID    string                       `json:"evaluation_id,omitempty"`
+	EvaluatedAt     time.Time                    `json:"evaluated_at,omitempty"`
+	SnapshotCutoff  time.Time                    `json:"snapshot_cutoff,omitempty"`
 	Groups          []NotificationPlanComparison `json:"groups,omitempty"`
 	Stats           models.JSONB                 `json:"stats,omitempty"`
 }
@@ -104,7 +107,11 @@ func (engine *NotificationShadowEngine) Evaluate(ctx context.Context, request Ev
 	}
 	stateByObject := make(map[string]StateShadowObjectComparison, len(state.Objects))
 	for _, item := range state.Objects {
-		stateByObject[item.ObjectIdentity.Key] = item
+		ruleKey := item.RuleKey
+		if strings.TrimSpace(ruleKey) == "" {
+			ruleKey = state.RuleKey
+		}
+		stateByObject[shadowRuleObjectKey(ruleKey, item.ObjectIdentity.Key)] = item
 	}
 	comparisonPhase := normalizedShadowResultPhase(condition.ComparisonPhase)
 	if state.ComparisonPhase != "" && normalizedShadowResultPhase(state.ComparisonPhase) != comparisonPhase {
@@ -118,7 +125,11 @@ func (engine *NotificationShadowEngine) Evaluate(ctx context.Context, request Ev
 	legacyPlan := newNotificationPlanBuilder()
 	shadowPlan := newNotificationPlanBuilder()
 	for _, object := range condition.Objects {
-		stateObject, exists := stateByObject[object.ObjectIdentity.Key]
+		ruleKey := object.RuleKey
+		if strings.TrimSpace(ruleKey) == "" {
+			ruleKey = condition.RuleKey
+		}
+		stateObject, exists := stateByObject[shadowRuleObjectKey(ruleKey, object.ObjectIdentity.Key)]
 		if !exists {
 			return NotificationShadowResult{}, fmt.Errorf("state shadow object is missing for %s", object.ObjectIdentity.Key)
 		}
@@ -143,7 +154,7 @@ func (engine *NotificationShadowEngine) Evaluate(ctx context.Context, request Ev
 		}
 		if object.RuleResult {
 			if stateObject.ShadowShouldNotify {
-				finding, err := shadowFindingForNotification(object, stateObject, request.ExtensionKey, condition.RuleKey)
+				finding, err := shadowFindingForNotification(object, stateObject, request.ExtensionKey, ruleKey)
 				if err != nil {
 					shadowPlan.suppress(groupKey, object.ObjectIdentity.Key, "shadow_template_evidence_unavailable")
 				} else {
@@ -177,6 +188,9 @@ func (engine *NotificationShadowEngine) Evaluate(ctx context.Context, request Ev
 		RuleKey:         condition.RuleKey,
 		ComparisonPhase: comparisonPhase,
 		ComparedAt:      request.Now.UTC(),
+		EvaluationID:    request.Snapshot.ID,
+		EvaluatedAt:     request.Snapshot.EvaluatedAt.UTC(),
+		SnapshotCutoff:  request.Snapshot.SnapshotCutoff.UTC(),
 		Stats: models.JSONB{
 			"groups":     len(groups),
 			"mismatches": 0,
@@ -475,7 +489,11 @@ func shadowFindingForNotification(object ShadowObjectComparison, state StateShad
 			evidence[key] = value
 		}
 	}
-	if object.ObjectType == "slurm_job" {
+	// `slurm_job` is shared by multiple extensions. Only an Observation set
+	// that actually exposes the OOM node-risk evidence needs the OOM-specific
+	// risk_nodes formatter input; Job Health findings use their own legacy
+	// evidence and must not be rejected merely because they have no risk nodes.
+	if object.ObjectType == "slurm_job" && shadowHasOOMRiskEvidence(object.RuleObservations) {
 		if err := addShadowRiskNodes(evidence, object.RuleObservations); err != nil {
 			return Finding{}, err
 		}
@@ -492,6 +510,16 @@ func shadowFindingForNotification(object ShadowObjectComparison, state StateShad
 		DedupKey: "shadow:" + object.ObjectIdentity.Key, ObservedAt: object.ComparedAt, Evidence: evidence,
 		Message: "shadow notification plan",
 	}, nil
+}
+
+func shadowHasOOMRiskEvidence(observations []Observation) bool {
+	for _, observation := range observations {
+		switch observation.MetricKey {
+		case "oom_node_forecast_exceeds_available", "memory_predicted_growth_bytes", "memory_predicted_bytes":
+			return true
+		}
+	}
+	return false
 }
 
 func addShadowRiskNodes(evidence models.JSONB, observations []Observation) error {
@@ -595,6 +623,9 @@ func PersistNotificationShadowResult(ctx context.Context, state StateStore, resu
 			"mismatch_categories": group.MismatchCategories,
 			"mismatch_reasons":    group.MismatchReasons,
 			"compared_at":         result.ComparedAt.UTC(),
+			"evaluation_id":       result.EvaluationID,
+			"evaluated_at":        result.EvaluatedAt.UTC(),
+			"snapshot_cutoff":     result.SnapshotCutoff.UTC(),
 		}
 		key := StateKey{
 			ExtensionKey: NotificationShadowExtensionKey(result.ExtensionKey),

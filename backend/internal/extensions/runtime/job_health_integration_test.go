@@ -12,7 +12,7 @@ import (
 	"ops-platform/backend/internal/models"
 )
 
-func TestPostgresJobHealthDataSourceCorrelatesOnlyFreshRunningJobs(t *testing.T) {
+func TestPostgresJobHealthDataSourceCorrelatesRunningJobsAndMarksStale(t *testing.T) {
 	db := openExtensionIntegrationDB(t)
 	tx := db.Begin()
 	if tx.Error != nil {
@@ -31,24 +31,30 @@ func TestPostgresJobHealthDataSourceCorrelatesOnlyFreshRunningJobs(t *testing.T)
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	suffix := strconv.FormatInt(now.UnixNano(), 10)
+	testRuleKey := "job-health-overloaded-sustained-test-" + suffix
+	rule.ID = 0
+	rule.Key = testRuleKey
+	rule.DefinitionKey = testRuleKey
+	rule.Name = testRuleKey
+	if err := tx.Create(&rule).Error; err != nil {
+		t.Fatalf("insert transaction-scoped job-health rule: %v", err)
+	}
 	testCases := []struct {
-		name       string
-		jobID      string
-		labels     models.JSONB
-		lastSeen   time.Time
-		active     bool
-		terminal   bool
-		state      string
-		wantRecord bool
+		name     string
+		jobID    string
+		labels   models.JSONB
+		lastSeen time.Time
+		active   bool
+		terminal bool
+		state    string
 	}{
 		{
-			name:       "fresh running array job",
-			jobID:      "extension-test-fresh-" + suffix,
-			labels:     models.JSONB{"job_id": "internal-fresh-" + suffix, "array_display_id": "display-fresh-" + suffix},
-			lastSeen:   now,
-			active:     true,
-			state:      "RUNNING",
-			wantRecord: true,
+			name:     "fresh running array job",
+			jobID:    "extension-test-fresh-" + suffix,
+			labels:   models.JSONB{"job_id": "internal-fresh-" + suffix, "array_display_id": "display-fresh-" + suffix},
+			lastSeen: now,
+			active:   true,
+			state:    "RUNNING",
 		},
 		{
 			name:     "stale running job",
@@ -94,6 +100,11 @@ func TestPostgresJobHealthDataSourceCorrelatesOnlyFreshRunningJobs(t *testing.T)
 			LastSeenAt:      item.lastSeen,
 			Active:          item.active,
 			Terminal:        item.terminal,
+			Values: models.JSONB{
+				"data_quality.cpu":       "observed_zero",
+				"data_quality.memory":    "observed_zero",
+				"data_quality.processes": "observed_zero",
+			},
 		}
 		if err := tx.Create(&job).Error; err != nil {
 			t.Fatalf("insert temporary job %s: %v", item.name, err)
@@ -119,25 +130,51 @@ func TestPostgresJobHealthDataSourceCorrelatesOnlyFreshRunningJobs(t *testing.T)
 	}
 
 	result, err := NewPostgresJobHealthDataSource(tx).Query(context.Background(), extensions.JobHealthQuery{
-		RuleKeys: []string{"job-health-overloaded-sustained"},
+		RuleKeys: []string{testRuleKey},
 		Now:      now,
 		MaxAge:   5 * time.Minute,
 	})
 	if err != nil {
 		t.Fatalf("query temporary job-health data: %v", err)
 	}
-	if len(result.Records) != 1 {
-		t.Fatalf("records = %d, want exactly 1: stats=%#v quality=%#v", len(result.Records), result.Stats, result.Quality)
+	if len(result.Records) != 2 {
+		t.Fatalf("records = %d, want fresh plus stale running jobs: stats=%#v quality=%#v", len(result.Records), result.Stats, result.Quality)
 	}
-	record := result.Records[0]
-	if record.JobID != "display-fresh-"+suffix {
-		t.Fatalf("stable display job id = %q, want array_display_id", record.JobID)
+	byJobID := map[string]extensions.JobHealthAlertRecord{}
+	for _, record := range result.Records {
+		byJobID[record.JobID] = record
 	}
-	if record.Job.User != "extension-test-user" || record.Job.State != "RUNNING" {
-		t.Fatalf("unexpected correlated job: %#v", record.Job)
+	fresh, ok := byJobID["display-fresh-"+suffix]
+	if !ok || fresh.Quality.Status != extensions.DataQualityOK {
+		t.Fatalf("fresh array job was not correlated as evaluable: %#v", fresh)
 	}
-	if got := result.Stats["skipped"]; got != float64(3) && got != 3 {
-		t.Fatalf("skipped = %#v, want 3", got)
+	if fresh.Job.User != "extension-test-user" || fresh.Job.State != "RUNNING" {
+		t.Fatalf("unexpected fresh correlated job: %#v", fresh.Job)
+	}
+	stale, ok := byJobID["display-stale-"+suffix]
+	if !ok || stale.Quality.Status != extensions.DataQualityStale || stale.Quality.Code != "job_current_stale" {
+		t.Fatalf("stale running job was not retained with stale quality: %#v", stale)
+	}
+	if got := result.Stats["skipped"]; got != float64(2) && got != 2 {
+		t.Fatalf("skipped = %#v, want terminal and identity-incomplete jobs only", got)
+	}
+	objectScopedPartial := false
+	clusterScopedPartial := false
+	for _, quality := range result.Quality {
+		if quality.Status != extensions.DataQualityPartial {
+			continue
+		}
+		if extensions.IsObjectScopedQuality(quality.Scope) {
+			objectScopedPartial = true
+		} else {
+			clusterScopedPartial = true
+		}
+	}
+	if !objectScopedPartial {
+		t.Fatalf("skipped terminal event did not produce object-scoped quality: %#v", result.Quality)
+	}
+	if !clusterScopedPartial {
+		t.Fatalf("identity-incomplete event did not remain cluster-scoped: %#v", result.Quality)
 	}
 }
 
@@ -178,9 +215,10 @@ func TestPostgresJobHealthNotificationFormatterGroupsByClusterAndUser(t *testing
 		{
 			ExtensionKey: "job-health-alert",
 			RuleKey:      "job-health-overloaded-sustained",
-			Identity:     extensions.FindingIdentity{ClusterID: cluster.ID, ObjectType: "slurm_job", ObjectKey: jobIDs[0], SubjectType: "user", SubjectKey: "extension-format-user"},
+			Identity:     extensions.FindingIdentity{ClusterID: cluster.ID, ObjectType: "slurm_job", ObjectKey: "descriptor-object-a-" + suffix, SubjectType: "user", SubjectKey: "extension-format-user"},
 			DedupKey:     "formatter-finding-a-" + suffix,
 			ObservedAt:   now,
+			Evidence:     models.JSONB{"job_id": jobIDs[0], "display_job_id": jobIDs[0]},
 		},
 		{
 			ExtensionKey: "job-health-alert",

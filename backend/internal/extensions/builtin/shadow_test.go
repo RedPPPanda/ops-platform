@@ -144,3 +144,50 @@ func TestOOMShadowPartialQueryDoesNotInventRiskOrRecovery(t *testing.T) {
 		t.Fatalf("partial/query failure was not scoped to hanhai25: %#v", result.ClusterStats)
 	}
 }
+
+func TestJobHealthShadowUsesIndependentPublicRulesAndCanonicalArrayIdentity(t *testing.T) {
+	now := time.Date(2026, 9, 20, 12, 0, 0, 0, time.UTC)
+	idleRatio := 0.75
+	duration := 0.0
+	legacy := &fakeJobHealthDataSource{result: extensions.JobHealthQueryResult{Records: []extensions.JobHealthAlertRecord{{
+		Rule: models.AlertRule{Key: "job-health-idle-window-ratio", DefinitionKey: "job-health-idle-window-ratio", Severity: "warning", Description: "作业窗口期疑似闲置"},
+		Event: models.AlertEvent{ID: 7, ClusterID: 25, Status: "firing", Severity: "warning", Labels: models.JSONB{
+			"job_id": "1184462", "array_display_id": "1184371_4", "internal_job_id": "1184462",
+		}, FirstFiredAt: now, LastFiredAt: now, UpdatedAt: now},
+		Job:   models.JobCurrent{ClusterID: 25, JobID: "1184371_4", User: "alice", JobName: "train", Partition: "gpu", State: "RUNNING", Cluster: models.Cluster{ID: 25, Code: "hanhai22"}},
+		JobID: "1184371_4", ObservedAt: now,
+	}}}}
+	observations := &fakeJobHealthObservationSource{result: extensions.JobHealthObservationResult{Records: []extensions.JobHealthObservationRecord{{
+		Job:         models.JobCurrent{ClusterID: 25, JobID: "1184371_4", User: "alice", JobName: "train", Partition: "gpu", State: "RUNNING", ElapsedSeconds: floatPointer(21600)},
+		ClusterCode: "hanhai22", DisplayJobID: "1184371_4", InternalJobID: "1184462", JobState: "RUNNING",
+		CPUUsageCores: 12, MemoryBytes: 8 * 1024 * 1024 * 1024, ProcessCount: 14, IdleRatio: &idleRatio, IdleSampleCount: 60, IdleCoverageSeconds: 21600,
+		HealthStatus: "normal", OverloadedDurationSec: &duration, SourceTimestamp: now,
+		ResourceQuality: extensions.DataQuality{Status: extensions.DataQualityOK}, StateQuality: extensions.DataQuality{Status: extensions.DataQualityOK}, Quality: extensions.DataQuality{Status: extensions.DataQualityOK}, IdleQuality: extensions.DataQuality{Status: extensions.DataQualityOK}, HealthQuality: extensions.DataQuality{Status: extensions.DataQualityOK},
+	}}}}
+	result, err := extensions.NewShadowEngine(NewProviderRegistry()).Evaluate(context.Background(), extensions.EvaluationRequest{
+		ExtensionKey: JobHealthExtensionKey, Now: now,
+		Runtime: extensions.Runtime{JobHealth: legacy, JobHealthObservations: observations, State: newProviderTestStateStore()},
+		Config: models.JSONB{
+			"query":  models.JSONB{"rule_keys": []any{jobHealthIdleRuleKey, jobHealthOverloadedRuleKey}},
+			"policy": models.JSONB{"cooldown_seconds": 604800, "max_data_age_seconds": 300},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Rules) != 2 || len(result.RuleResults) != 2 {
+		t.Fatalf("job health public rule set = %#v / %#v, want two independent rules", result.Rules, result.RuleResults)
+	}
+	if len(result.Objects) != 1 || result.Objects[0].RuleKey != jobHealthIdleRuleKey || result.Objects[0].ObjectIdentity.Fields["job_id"] != "1184371_4" {
+		t.Fatalf("unexpected job health shadow object: %#v", result.Objects)
+	}
+	if result.Stats["mismatches"] != 0 || !result.Objects[0].LegacyResult || !result.Objects[0].RuleResult {
+		t.Fatalf("job health legacy/public shadow mismatch: %#v", result)
+	}
+	if observations.query.IdleWindow != 6*time.Hour || observations.query.IdleMinSamples != 60 || observations.query.IdleCoverageRatio != 0.8 {
+		t.Fatalf("legacy-compatible window query was not passed to observation source: %#v", observations.query)
+	}
+	if legacy.query.EvaluationID == "" || legacy.query.EvaluationID != observations.query.EvaluationID || !legacy.query.SnapshotCutoff.Equal(observations.query.SnapshotCutoff) || !legacy.query.SnapshotCutoff.Equal(now) {
+		t.Fatalf("legacy and observation queries did not share the evaluation snapshot: legacy=%#v observation=%#v", legacy.query, observations.query)
+	}
+}

@@ -42,12 +42,18 @@ func (shadowComparisonProvider) Manifest() Manifest {
 }
 
 func (shadowComparisonProvider) Evaluate(context.Context, EvaluationRequest) (EvaluationResult, error) {
-	return EvaluationResult{Findings: []Finding{{
-		ExtensionKey: "shadow-test", RuleKey: "shadow-rule",
-		Identity: FindingIdentity{ClusterID: 25, ObjectType: "test_object", ObjectKey: "legacy-key"},
-		State:    "firing", DedupKey: "shadow:1", ObservedAt: time.Date(2026, 9, 14, 12, 0, 0, 0, time.UTC),
-		Evidence: models.JSONB{"actual": 1},
-	}}}, nil
+	return EvaluationResult{
+		// This is evaluation-level quality for an unrelated object. It must be
+		// retained as diagnostic context without turning the compared object into
+		// a DATA_QUALITY_MISMATCH.
+		Quality: []DataQuality{{Status: DataQualityPartial, Code: "unrelated_object_partial", Scope: models.JSONB{"object_key": "other-key"}}},
+		Findings: []Finding{{
+			ExtensionKey: "shadow-test", RuleKey: "shadow-rule",
+			Identity: FindingIdentity{ClusterID: 25, ObjectType: "test_object", ObjectKey: "legacy-key"},
+			State:    "firing", DedupKey: "shadow:1", ObservedAt: time.Date(2026, 9, 14, 12, 0, 0, 0, time.UTC),
+			Evidence: models.JSONB{"actual": 1},
+		}},
+	}, nil
 }
 
 func (shadowComparisonProvider) Observe(context.Context, ObservationRequest) (ObservationResult, error) {
@@ -91,12 +97,22 @@ func TestShadowEnginePersistsConcreteMismatchDetailsInResult(t *testing.T) {
 	if len(result.ClusterStats) != 1 || result.ClusterStats[0].ClusterID != 25 || result.ClusterStats[0].EvaluationCount != 1 || result.ClusterStats[0].ObjectCount != 1 || result.ClusterStats[0].RuleMatchCount != 0 {
 		t.Fatalf("cluster shadow statistics are incomplete: %#v", result.ClusterStats)
 	}
+	if result.Stats["candidate_object_count"] != 1 || result.Stats["evaluated_object_count"] != 1 || result.Stats["matched_object_count"] != 0 || result.Stats["firing_object_count"] != 1 {
+		t.Fatalf("object statistics are incomplete: %#v", result.Stats)
+	}
 	comparison := result.Objects[0]
 	if !comparison.Mismatch || !comparison.LegacyResult || comparison.RuleResult {
 		t.Fatalf("mismatch flags are wrong: %#v", comparison)
 	}
 	if len(comparison.MismatchReasons) == 0 || comparison.LegacyEvidence["actual"] != 1 {
 		t.Fatalf("mismatch detail is incomplete: %#v", comparison)
+	}
+	qualityMismatch := false
+	for _, category := range comparison.MismatchCategories {
+		qualityMismatch = qualityMismatch || category == ShadowMismatchDataQuality
+	}
+	if len(comparison.EvaluationQuality) != 0 || qualityMismatch || len(result.LegacyQuality) != 1 {
+		t.Fatalf("evaluation-level quality leaked into object comparison: %#v", comparison)
 	}
 	if len(comparison.RuleObservations) != 1 || comparison.RuleObservations[0].Value != false || len(comparison.DataQuality) != 1 || len(comparison.LegacyQuality) != 0 || comparison.RuleSourceTimestamp == nil || comparison.RuleObservedAt == nil {
 		t.Fatalf("mismatch observation detail is incomplete: %#v", comparison)
@@ -170,7 +186,7 @@ func TestShadowClusterStatsKeepScopedQueryFailuresOnTheirCluster(t *testing.T) {
 		LegacyQuality:      []DataQuality{{Status: DataQualityPartial, Code: "prometheus_query_failed", Scope: models.JSONB{"cluster_id": uint(25)}}},
 		ObservationQuality: []DataQuality{{Status: DataQualityPartial, Code: "prometheus_query_failed", Scope: models.JSONB{"cluster_id": uint(25)}}},
 	}
-	clusters := buildShadowClusterStats(result, models.JSONB{"cluster_ids": []uint{25, 26}}, models.JSONB{"cluster_ids": []uint{25, 26}})
+	clusters := buildShadowClusterStats(result, models.JSONB{"cluster_ids": []uint{25, 26}}, models.JSONB{"cluster_ids": []uint{25, 26}}, nil)
 	byID := map[uint]ShadowClusterStats{}
 	for _, cluster := range clusters {
 		byID[cluster.ClusterID] = cluster
@@ -180,5 +196,49 @@ func TestShadowClusterStatsKeepScopedQueryFailuresOnTheirCluster(t *testing.T) {
 	}
 	if byID[26].PartialDataCount != 0 || byID[26].QueryFailureCount != 0 {
 		t.Fatalf("scoped failure leaked to another cluster: %#v", byID[26])
+	}
+}
+
+func TestShadowClusterStatsKeepObjectQualityLocal(t *testing.T) {
+	result := ShadowEvaluationResult{
+		Objects: []ShadowObjectComparison{{
+			ObjectType: "slurm_job", ObjectIdentity: ObjectIdentity{Key: "job-1", Fields: models.JSONB{"cluster_id": uint(25)}}, ComparedAt: time.Date(2026, 9, 14, 12, 0, 0, 0, time.UTC),
+		}},
+		ObservationQuality: []DataQuality{{
+			Status: DataQualityPartial,
+			Code:   "job_health_observation_partial",
+			Scope:  models.JSONB{"cluster_id": uint(25), "job_id": "job-1"},
+		}},
+	}
+	clusters := buildShadowClusterStats(result, models.JSONB{"cluster_ids": []uint{25, 26}}, nil, nil)
+	byID := map[uint]ShadowClusterStats{}
+	for _, cluster := range clusters {
+		byID[cluster.ClusterID] = cluster
+	}
+	if byID[25].PartialDataCount != 1 || byID[25].ObjectPartialDataCount != 1 || byID[25].ClusterDegradedCount != 1 || byID[25].ClusterFatalDataCount != 0 {
+		t.Fatalf("object quality was not classified as local degraded data: %#v", byID[25])
+	}
+	if byID[25].HasFatalQuality() {
+		t.Fatalf("object-scoped quality must not be fatal for its cluster: %#v", byID[25])
+	}
+	if byID[26].PartialDataCount != 0 || byID[26].ClusterFatalDataCount != 0 {
+		t.Fatalf("object quality leaked to another cluster: %#v", byID[26])
+	}
+}
+
+func TestShadowClusterStatsKeepUnscopedQualityFatal(t *testing.T) {
+	result := ShadowEvaluationResult{
+		ObservationQuality: []DataQuality{{Status: DataQualityPartial, Code: "prometheus_query_failed", Scope: models.JSONB{"cluster_id": uint(25)}}},
+	}
+	clusters := buildShadowClusterStats(result, models.JSONB{"cluster_ids": []uint{25, 26}}, nil, nil)
+	byID := map[uint]ShadowClusterStats{}
+	for _, cluster := range clusters {
+		byID[cluster.ClusterID] = cluster
+	}
+	if !byID[25].HasFatalQuality() || byID[25].ClusterFatalDataCount != 1 {
+		t.Fatalf("unscoped quality must remain fatal: %#v", byID[25])
+	}
+	if byID[26].PartialDataCount != 0 {
+		t.Fatalf("scoped cluster quality leaked to another cluster: %#v", byID[26])
 	}
 }

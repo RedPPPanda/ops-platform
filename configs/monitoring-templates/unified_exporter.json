@@ -858,7 +858,7 @@
             },
             {
               "variable_key": "job.query.cpu",
-              "enabled": false
+              "enabled": true
             },
             {
               "variable_key": "job.query.memory_rss",

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"ops-platform/backend/internal/extensions"
+	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
 )
 
@@ -49,10 +50,13 @@ func (provider *JobHealthProvider) Evaluate(ctx context.Context, request extensi
 	policyConfig := jsonObject(request.Config["policy"])
 	maxAge := durationSeconds(policyConfig["max_data_age_seconds"], 5*time.Minute)
 	queryResult, err := request.Runtime.JobHealth.Query(ctx, extensions.JobHealthQuery{
-		RuleKeys:     ruleKeys,
-		ClusterCodes: stringList(jsonObject(request.Config["source"])["cluster_codes"]),
-		Now:          request.Now,
-		MaxAge:       maxAge,
+		RuleKeys:           ruleKeys,
+		ClusterCodes:       stringList(jsonObject(request.Config["source"])["cluster_codes"]),
+		Now:                request.Now,
+		EvaluationID:       request.Snapshot.ID,
+		SnapshotCutoff:     request.Snapshot.SnapshotCutoff,
+		CurrentStateCutoff: request.Snapshot.CurrentStateCutoff,
+		MaxAge:             maxAge,
 	})
 	if err != nil {
 		return extensions.EvaluationResult{}, err
@@ -66,8 +70,30 @@ func (provider *JobHealthProvider) Evaluate(ctx context.Context, request extensi
 		if strings.TrimSpace(record.JobID) == "" || strings.TrimSpace(record.Job.User) == "" {
 			continue
 		}
+		if record.Quality.Status != "" && record.Quality.Status != extensions.DataQualityOK {
+			// A stale/partial current-job record remains part of the object
+			// snapshot, but cannot produce a legacy finding. Missing data must
+			// never be interpreted as a non-zero or zero alert result.
+			continue
+		}
+		identityValues := cloneJSONB(record.Job.Labels)
+		for key, value := range record.Job.Values {
+			identityValues[key] = value
+		}
+		identity := jobmonitoring.CanonicalJobIdentity(record.JobID, identityValues)
+		displayJobID := firstNonEmpty(identity.DisplayJobID, record.JobID)
 		labels := cloneJSONB(record.Event.Labels)
-		labels["job_id"] = record.JobID
+		labels["job_id"] = displayJobID
+		labels["internal_job_id"] = identity.InternalJobID
+		if identity.ArrayDisplayID != "" {
+			labels["array_display_id"] = identity.ArrayDisplayID
+		}
+		if identity.ArrayJobID != "" {
+			labels["array_job_id"] = identity.ArrayJobID
+		}
+		if identity.ArrayTaskID != "" {
+			labels["array_task_id"] = identity.ArrayTaskID
+		}
 		labels["user"] = record.Job.User
 		labels["job_name"] = record.Job.JobName
 		labels["partition"] = record.Job.Partition
@@ -81,28 +107,34 @@ func (provider *JobHealthProvider) Evaluate(ctx context.Context, request extensi
 		// Keep the old workflow's durable business key during migration. The
 		// extension state key is still based on cluster_id + JobID + rule, while
 		// this claim key lets the common state store honor old cooldown records.
-		dedupKey := fmt.Sprintf("automation:cooldown:job-health-email:v1:%s:%s:%s", clusterCode, record.JobID, ruleKey)
+		dedupKey := fmt.Sprintf("automation:cooldown:job-health-email:v1:%s:%s:%s", clusterCode, displayJobID, ruleKey)
 		result.Findings = append(result.Findings, extensions.Finding{
 			ExtensionKey: JobHealthExtensionKey,
 			RuleKey:      ruleKey,
 			Identity: extensions.FindingIdentity{
 				ClusterID:   record.Event.ClusterID,
 				ObjectType:  "slurm_job",
-				ObjectKey:   record.JobID,
+				ObjectKey:   displayJobID,
 				SubjectType: "user",
 				SubjectKey:  strings.TrimSpace(record.Job.User),
 			},
-			DisplayID:  firstNonEmpty(strings.TrimSpace(fmt.Sprint(labels["array_display_id"])), record.JobID),
+			DisplayID:  firstNonEmpty(strings.TrimSpace(fmt.Sprint(labels["array_display_id"])), displayJobID),
 			State:      "firing",
 			Severity:   firstNonEmpty(record.Event.Severity, record.Rule.Severity, "warning"),
 			DedupKey:   dedupKey,
 			ObservedAt: record.ObservedAt,
 			Evidence: models.JSONB{
 				"event_id": record.Event.ID, "event_message": record.Event.Message, "event_labels": labels,
-				"job_id": record.JobID, "user": record.Job.User, "job_name": record.Job.JobName, "partition": record.Job.Partition,
+				"job_id": displayJobID, "internal_job_id": identity.InternalJobID, "user": record.Job.User, "job_name": record.Job.JobName, "partition": record.Job.Partition,
 				"cluster_code": record.Job.Cluster.Code, "observed_at": record.ObservedAt.Format(time.RFC3339Nano),
+				// Keep the read-model row used by this evaluation with the finding.
+				// JobCurrent is mutable and may be refreshed before the notification
+				// formatter runs; re-reading it later would break the shared snapshot
+				// boundary and can make an otherwise valid object disappear.
+				"job_context": record.Job,
 			},
-			Message: firstNonEmpty(record.Event.Message, record.Job.HealthMessage, record.Rule.Description, "作业资源使用状态需要关注"),
+			DataQuality: record.Quality,
+			Message:     firstNonEmpty(record.Event.Message, record.Job.HealthMessage, record.Rule.Description, "作业资源使用状态需要关注"),
 		})
 	}
 	return result, nil

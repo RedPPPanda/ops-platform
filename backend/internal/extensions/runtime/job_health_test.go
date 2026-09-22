@@ -32,4 +32,25 @@ func TestEligibleRunningJobRequiresFreshRunningState(t *testing.T) {
 			t.Fatalf("state %s should not be eligible", state)
 		}
 	}
+	future := base
+	future.LastSeenAt = now.Add(time.Second)
+	if eligibleRunningJob(future, now, 5*time.Minute) {
+		t.Fatal("a row written after the evaluation snapshot must not be eligible")
+	}
+}
+
+func TestAlertEventVisibleAtUsesEventTimeNotMetricTime(t *testing.T) {
+	cutoff := time.Date(2026, 9, 20, 8, 0, 0, 0, time.UTC)
+	if !alertEventVisibleAt(models.AlertEvent{LastFiredAt: cutoff.Add(-time.Second), UpdatedAt: cutoff.Add(time.Hour)}, cutoff) {
+		t.Fatal("an event fired before the snapshot should remain visible even if its row was updated later")
+	}
+	if alertEventVisibleAt(models.AlertEvent{LastFiredAt: cutoff.Add(time.Second)}, cutoff) {
+		t.Fatal("an event fired after the snapshot must not enter the comparison")
+	}
+	if alertEventVisibleAt(models.AlertEvent{UpdatedAt: cutoff.Add(time.Second)}, cutoff) {
+		t.Fatal("a legacy row without LastFiredAt must use UpdatedAt as its snapshot anchor")
+	}
+	if !alertEventVisibleAt(models.AlertEvent{UpdatedAt: cutoff.Add(-time.Second)}, cutoff) {
+		t.Fatal("a legacy row updated before the snapshot should remain visible")
+	}
 }

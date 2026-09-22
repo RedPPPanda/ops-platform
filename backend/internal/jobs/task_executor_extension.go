@@ -28,11 +28,38 @@ func evaluateConfiguredExtension(ctx context.Context, config models.JSONB) (task
 	if modeErr != nil {
 		return taskRunResult{}, modeErr
 	}
+	dryRun := taskSectionBool(taskSection(config, "policy"), "dry_run", false)
+	if ownershipErr := extensionruntime.ValidateExtensionCutoverExecution(ctx, database.DB, extensionKey, mode, dryRun); ownershipErr != nil {
+		return taskRunResult{}, fmt.Errorf("extension ownership fence: %w", ownershipErr)
+	}
+	shadowEnabled := taskSectionBool(taskSection(config, "shadow"), "enabled", false)
+	shadowRequired := shadowEnabled || mode == extensions.ExecutionModeShadow || mode == extensions.ExecutionModeActive
 	registry := builtin.NewProviderRegistry()
 	runtime := extensionruntime.New(database.DB, api.NewExtensionNotificationSender(database.DB))
 	now := time.Now().UTC()
 	if observedAt, ok := jobmonitoring.EvaluationTime(ctx); ok {
 		now = observedAt
+	}
+	var legacyBoundary *jobHealthLegacyEvaluationBoundary
+	if extensionKey == extensionruntime.JobHealthCutoverExtensionKey && shadowRequired {
+		boundary, ready, reason, barrierErr := jobHealthShadowBarrier(ctx)
+		if barrierErr != nil {
+			return taskRunResult{}, fmt.Errorf("job health legacy snapshot barrier: %w", barrierErr)
+		}
+		if !ready {
+			if reason == "database_unavailable" {
+				return taskRunResult{}, fmt.Errorf("job health legacy snapshot barrier: database is unavailable")
+			}
+			return deferredJobHealthShadowResult(extensionKey, reason, boundary), nil
+		}
+		legacyBoundary = &boundary
+		// Use the legacy evaluator's logical start as the shared evaluation
+		// instant. This task may have waited for the evaluator to finish, but
+		// using the task's own time would expose samples committed after the
+		// legacy query and recreate a lifecycle mismatch.
+		if !boundary.LastStartedAt.IsZero() {
+			now = boundary.LastStartedAt
+		}
 	}
 	// Shadow mode is intentionally read-only against the active state
 	// namespace. Legacy and active keep the existing one-time compatibility
@@ -47,11 +74,13 @@ func evaluateConfiguredExtension(ctx context.Context, config models.JSONB) (task
 		ExtensionKey: extensionKey,
 		Config:       config,
 		Now:          now,
+		Snapshot:     extensions.NewEvaluationSnapshot(extensionKey, now),
 		Runtime:      runtime,
 	}
+	if legacyBoundary != nil {
+		evaluationRequest.Snapshot = legacyBoundary.snapshot(extensionKey, now)
+	}
 	engine := extensions.NewEngine(registry, runtime)
-	shadowEnabled := taskSectionBool(taskSection(config, "shadow"), "enabled", false)
-	shadowRequired := shadowEnabled || mode == extensions.ExecutionModeShadow || mode == extensions.ExecutionModeActive
 	var report extensions.EvaluationReport
 	var err error
 	shadowDetails := models.JSONB{}
@@ -59,11 +88,23 @@ func evaluateConfiguredExtension(ctx context.Context, config models.JSONB) (task
 	notificationComparisonPhase := "legacy_only"
 	if shadowRequired {
 		shadowDetails["execution_mode"] = mode.String()
+		shadowDetails["evaluation_id"] = evaluationRequest.Snapshot.ID
+		shadowDetails["evaluated_at"] = evaluationRequest.Snapshot.EvaluatedAt
+		shadowDetails["snapshot_cutoff"] = evaluationRequest.Snapshot.SnapshotCutoff
 		prepared, prepareErr := engine.PrepareRequest(evaluationRequest)
 		if prepareErr != nil {
 			return taskRunResult{}, prepareErr
 		}
 		shadowResult, shadowErr := extensions.NewShadowEngine(registry).Evaluate(ctx, prepared)
+		if legacyBoundary != nil {
+			stable, reason, stabilityErr := jobHealthLegacyEvaluationBoundaryStable(ctx, *legacyBoundary)
+			if stabilityErr != nil {
+				return taskRunResult{}, fmt.Errorf("job health legacy snapshot stability check: %w", stabilityErr)
+			}
+			if !stable {
+				return deferredJobHealthShadowResult(extensionKey, reason, *legacyBoundary), nil
+			}
+		}
 		if shadowErr != nil {
 			shadowDetails["status"] = "failed"
 			shadowDetails["error"] = shadowErr.Error()
@@ -140,10 +181,12 @@ func evaluateConfiguredExtension(ctx context.Context, config models.JSONB) (task
 				shadowDetails["supplements"] = supplementDetails
 			}
 			if mismatches := extensionShadowStatCount(shadowResult.Stats, "mismatches"); mismatches > 0 {
+				shadowDetails["mismatch_objects"] = shadowMismatchObjectDiagnostics(shadowResult.Objects)
 				if runtime.Logger != nil {
 					runtime.Logger.Event(ctx, "EXTENSION_SHADOW_MISMATCH", "extension shadow comparison mismatch", models.JSONB{
 						"extension_key": extensionKey, "rule_key": shadowResult.RuleKey, "mismatches": mismatches,
 						"categories": shadowResult.Stats["mismatch_categories"],
+						"objects":    shadowMismatchObjectDiagnostics(shadowResult.Objects),
 					})
 				}
 			}
@@ -175,9 +218,11 @@ func evaluateConfiguredExtension(ctx context.Context, config models.JSONB) (task
 					stateDetails["persisted"] = true
 				}
 				if mismatches := extensionShadowStatCount(stateShadowResult.Stats, "mismatches"); mismatches > 0 && runtime.Logger != nil {
+					stateDetails["mismatch_objects"] = stateShadowMismatchDiagnostics(stateShadowResult.Objects)
 					runtime.Logger.Event(ctx, "EXTENSION_STATE_SHADOW_MISMATCH", "extension state shadow comparison mismatch", models.JSONB{
 						"extension_key": extensionKey, "rule_key": shadowResult.RuleKey, "mismatches": mismatches,
 						"categories": stateShadowResult.Stats["mismatch_categories"],
+						"objects":    stateShadowMismatchDiagnostics(stateShadowResult.Objects),
 					})
 				}
 
@@ -205,9 +250,11 @@ func evaluateConfiguredExtension(ctx context.Context, config models.JSONB) (task
 						notificationDetails["persisted"] = true
 					}
 					if mismatches := extensionShadowStatCount(notificationShadowResult.Stats, "mismatches"); mismatches > 0 && runtime.Logger != nil {
+						notificationDetails["mismatch_groups"] = notificationShadowMismatchDiagnostics(notificationShadowResult.Groups)
 						runtime.Logger.Event(ctx, "EXTENSION_NOTIFICATION_SHADOW_MISMATCH", "extension notification shadow comparison mismatch", models.JSONB{
 							"extension_key": extensionKey, "rule_key": shadowResult.RuleKey, "mismatches": mismatches,
 							"categories": notificationShadowResult.Stats["mismatch_categories"],
+							"groups":     notificationShadowMismatchDiagnostics(notificationShadowResult.Groups),
 						})
 					}
 				}
@@ -249,8 +296,25 @@ func evaluateConfiguredExtension(ctx context.Context, config models.JSONB) (task
 				report, err = engine.NotifyResult(ctx, prepared, activeResult)
 			case extensions.ExecutionModeLegacy:
 				// Legacy mode remains the default and keeps the current provider
-				// result as the sole live State/Notification input.
-				report, err = engine.NotifyResult(ctx, prepared, shadowResult.LegacyResult)
+				// result as the sole live State/Notification input. In development
+				// dry-run, the already-built legacy notification shadow plan is the
+				// side-effect-free notification decision; it never claims active
+				// state or invokes a sender.
+				if dryRun {
+					if notificationShadowResult != nil {
+						report = dryRunNotificationReport(prepared, shadowResult.LegacyResult, *notificationShadowResult)
+					} else {
+						// Dry-run is fail-closed even if the diagnostic plan could not
+						// be built. Never fall back to the live sender from a dry-run
+						// task.
+						report = extensions.EvaluationReport{Findings: len(shadowResult.LegacyResult.Findings), Quality: shadowResult.LegacyResult.Quality, DryRun: true}
+						if notificationShadowErr != nil {
+							err = notificationShadowErr
+						}
+					}
+				} else {
+					report, err = engine.NotifyResult(ctx, prepared, shadowResult.LegacyResult)
+				}
 			}
 		}
 	} else {
@@ -303,6 +367,8 @@ func evaluateConfiguredExtension(ctx context.Context, config models.JSONB) (task
 		}
 	}
 	details := models.JSONB{"extension_key": extensionKey, "findings": report.Findings, "eligible": report.Eligible, "sent": report.Sent, "failed": report.Failed, "cooldown_skipped": report.CooldownSkipped, "retry_skipped": report.RetrySkipped, "notification_outcomes": len(report.NotificationOutcomes)}
+	details["would_send"] = report.WouldSend
+	details["notification_dry_run"] = report.DryRun
 	if shadowRequired {
 		details["shadow"] = shadowDetails
 	}
@@ -313,11 +379,137 @@ func evaluateConfiguredExtension(ctx context.Context, config models.JSONB) (task
 	}, nil
 }
 
+func deferredJobHealthShadowResult(extensionKey, reason string, boundary jobHealthLegacyEvaluationBoundary) taskRunResult {
+	details := models.JSONB{
+		"extension_key": extensionKey,
+		"deferred":      true,
+		"reason":        reason,
+		"snapshot_cutoff": func() any {
+			if boundary.LastFinishedAt.IsZero() {
+				return nil
+			}
+			return boundary.LastFinishedAt.UTC()
+		}(),
+	}
+	return taskRunResult{
+		Status:  "skipped",
+		Message: fmt.Sprintf("extension=%s shadow comparison deferred: %s", extensionKey, reason),
+		Details: details,
+	}
+}
+
+// shadowMismatchObjectDiagnostics keeps the durable task details useful when
+// a comparison drifts. The full shadow result remains in the diagnostic state
+// namespace; this compact projection is intentionally limited to mismatches
+// so a normal run does not write hundreds of object records into the task
+// status row.
+func shadowMismatchObjectDiagnostics(objects []extensions.ShadowObjectComparison) []models.JSONB {
+	result := make([]models.JSONB, 0)
+	for _, object := range objects {
+		if !object.Mismatch {
+			continue
+		}
+		result = append(result, models.JSONB{
+			"rule_key":               object.RuleKey,
+			"object_type":            object.ObjectType,
+			"object_identity":        object.ObjectIdentity,
+			"legacy_object_identity": object.LegacyObjectIdentity,
+			"legacy_result":          object.LegacyResult,
+			"rule_result":            object.RuleResult,
+			"legacy_state":           object.LegacyState,
+			"legacy_observed_at":     object.LegacyObservedAt,
+			"rule_source_timestamp":  object.RuleSourceTimestamp,
+			"rule_observed_at":       object.RuleObservedAt,
+			"data_quality":           object.DataQuality,
+			"legacy_quality":         object.LegacyQuality,
+			"evaluation_quality":     object.EvaluationQuality,
+			"mismatch_categories":    object.MismatchCategories,
+			"mismatch_reasons":       object.MismatchReasons,
+		})
+	}
+	return result
+}
+
+func stateShadowMismatchDiagnostics(objects []extensions.StateShadowObjectComparison) []models.JSONB {
+	result := make([]models.JSONB, 0)
+	for _, object := range objects {
+		if !object.Mismatch {
+			continue
+		}
+		result = append(result, models.JSONB{
+			"rule_key":              object.RuleKey,
+			"object_type":           object.ObjectType,
+			"object_identity":       object.ObjectIdentity,
+			"previous_state":        object.PreviousState,
+			"shadow_previous_state": object.ShadowPreviousState,
+			"legacy_next_state":     object.LegacyNextState,
+			"shadow_next_state":     object.ShadowNextState,
+			"legacy_should_notify":  object.LegacyShouldNotify,
+			"shadow_should_notify":  object.ShadowShouldNotify,
+			"legacy_cooldown_until": object.LegacyCooldownUntil,
+			"shadow_cooldown_until": object.ShadowCooldownUntil,
+			"legacy_dedup_key":      object.LegacyDedupKey,
+			"shadow_dedup_key":      object.ShadowDedupKey,
+			"transition_reason":     object.TransitionReason,
+			"mismatch_categories":   object.MismatchCategories,
+			"mismatch_reasons":      object.MismatchReasons,
+		})
+	}
+	return result
+}
+
+func notificationShadowMismatchDiagnostics(groups []extensions.NotificationPlanComparison) []models.JSONB {
+	result := make([]models.JSONB, 0)
+	for _, group := range groups {
+		if !group.Mismatch {
+			continue
+		}
+		result = append(result, models.JSONB{
+			"group_key":           group.GroupKey,
+			"legacy":              group.Legacy,
+			"shadow":              group.Shadow,
+			"mismatch_categories": group.MismatchCategories,
+			"mismatch_reasons":    group.MismatchReasons,
+		})
+	}
+	return result
+}
+
 func shadowOnlyEvaluationReport(result extensions.ShadowEvaluationResult) extensions.EvaluationReport {
 	return extensions.EvaluationReport{
 		Findings: len(result.RuleResult.Matches),
 		Quality:  result.ObservationQuality,
 	}
+}
+
+func dryRunNotificationReport(request extensions.EvaluationRequest, result extensions.EvaluationResult, shadow extensions.NotificationShadowResult) extensions.EvaluationReport {
+	report := extensions.EvaluationReport{
+		Findings: len(result.Findings),
+		Quality:  result.Quality,
+		DryRun:   true,
+	}
+	for _, group := range shadow.Groups {
+		if len(group.Legacy.IncludedObjects) == 0 {
+			continue
+		}
+		report.WouldSend++
+		report.Eligible += len(group.Legacy.IncludedObjects)
+		report.NotificationOutcomes = append(report.NotificationOutcomes, extensions.NotificationOutcome{
+			ExtensionKey:      request.ExtensionKey,
+			RuleKey:           shadow.RuleKey,
+			ComparisonPhase:   extensions.ShadowComparisonPhasePreSend,
+			ComparedAt:        request.Snapshot.EvaluatedAt.UTC(),
+			OutcomeAt:         time.Now().UTC(),
+			ClusterID:         group.Legacy.ClusterID,
+			GroupKey:          group.GroupKey,
+			IdempotencyKey:    fmt.Sprintf("dry-run:%s:%s", request.ExtensionKey, group.GroupKey),
+			FindingKeys:       append([]string(nil), group.Legacy.DedupIdentities...),
+			PreparationStatus: "success",
+			SenderCalled:      false,
+			DeliveryStatus:    "dry_run",
+		})
+	}
+	return report
 }
 
 // validateActiveShadowGate is deliberately fail-closed. Active mode is a
@@ -350,12 +542,15 @@ func validateActiveShadowGate(condition extensions.ShadowEvaluationResult, state
 		return fmt.Errorf("active extension blocked by %d notification plan shadow mismatch(es)", mismatches)
 	}
 	for _, cluster := range condition.ClusterStats {
-		if cluster.PartialDataCount > 0 || cluster.QueryFailureCount > 0 || cluster.ShadowErrorCount > 0 || cluster.LegacyErrorCount > 0 {
+		if cluster.HasFatalQuality() || cluster.ShadowErrorCount > 0 || cluster.LegacyErrorCount > 0 {
 			return fmt.Errorf("active extension blocked by condition data/error counts for cluster %d", cluster.ClusterID)
 		}
 	}
 	for _, quality := range condition.ObservationQuality {
 		if strings.TrimSpace(quality.Status) != "" && !strings.EqualFold(strings.TrimSpace(quality.Status), extensions.DataQualityOK) {
+			if extensions.IsObjectScopedQuality(quality.Scope) {
+				continue
+			}
 			return fmt.Errorf("active extension blocked by observation quality %q", quality.Status)
 		}
 	}
