@@ -179,6 +179,10 @@ for item in bin frontend configs deploy runtime images DEPLOYMENT.md SHA256SUMS 
   mv "$install_dir/$item.new" "$install_dir/$item"
 done
 chmod 0755 "$install_dir/bin/ops-platform-server"
+# The backend writes configuration definitions created from the management UI.
+# Keep the container non-root while allowing its numeric runtime user to update
+# the mounted configuration tree.
+chown -R 65532:65532 "$install_dir/configs"
 
 cd "$install_dir"
 if [[ ! -f .env ]]; then

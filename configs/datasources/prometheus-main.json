@@ -14,8 +14,5 @@
     },
     "status_query": "node_ext_exporter_collector_up{site=\"$cluster\",collector=\"system\"}"
   },
-  "cluster_codes": [
-    "hanhai22",
-    "hanhai25"
-  ]
+  "cluster_codes": []
 }

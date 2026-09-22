@@ -5964,7 +5964,7 @@
     "priority": 141,
     "scope_type": "job",
     "value_type": "query",
-    "description": "节点侧 Slurm 作业执行信息，统一为瀚海22和瀚海25补充执行命令与工作目录。",
+    "description": "节点侧 Slurm 作业执行信息，用于提供执行命令与工作目录。",
     "source_type": "variable",
     "refresh_seconds": 60,
     "retention_seconds": 604800,

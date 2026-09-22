@@ -111,6 +111,7 @@ func CreateDataSource(c *gin.Context) {
 	}
 
 	if err := database.DB.Preload("Clusters").First(&dataSource, dataSource.ID).Error; err != nil {
+		rollbackCreatedDataSource(dataSource.ID)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load data source failed"})
 		return
 	}
@@ -119,11 +120,24 @@ func CreateDataSource(c *gin.Context) {
 		_ = database.DB.Model(&dataSource).Updates(map[string]any{"definition_source": dataSourceDefinitionSource, "definition_key": dataSource.DefinitionKey}).Error
 	}
 	if err := writeDataSourceConfigFile(dataSource, req.ClusterCodes); err != nil {
+		rollbackCreatedDataSource(dataSource.ID)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "write data source config failed"})
 		return
 	}
 
 	c.JSON(http.StatusCreated, dataSourceResponse(dataSource))
+}
+
+func rollbackCreatedDataSource(id uint) {
+	if id == 0 || database.DB == nil {
+		return
+	}
+	_ = database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("data_source_id = ?", id).Delete(&models.DataSourceCluster{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&models.DataSource{}, id).Error
+	})
 }
 
 func UpdateDataSource(c *gin.Context) {

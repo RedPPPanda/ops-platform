@@ -49,7 +49,7 @@ services:
       DATA_ARCHIVE_ALLOWED_ROOTS: ${DATA_ARCHIVE_ALLOWED_ROOTS:-/var/lib/ops-platform/data-archive}
       TZ: Asia/Shanghai
     volumes:
-      - ../configs:/app/configs:ro
+      - ../configs:/app/configs:rw
       - ${DATA_ARCHIVE_HOST_PATH:-../data/archive}:/var/lib/ops-platform/data-archive
     extra_hosts:
       - host.docker.internal:host-gateway

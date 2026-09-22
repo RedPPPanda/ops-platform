@@ -94,7 +94,7 @@
   - 支持集群、用户、节点筛选和 CPU/内存/IO/GPU TOP5，并按 `job_panel.config.job_monitoring` 阈值标记疑似闲置/超额运行 Job；默认实际 CPU 低于申请核数 10% 标记为疑似闲置，超过 120% 标记为疑似超额
   - 监控模板页提供“作业监控配置”，可维护作业健康阈值、是否显示内存未限制、作业明细列显示与列名
   - 作业明细使用后端全量排序和分页，长节点列表、程序、节点类型、GPU 标识会在表格内截断并通过悬浮提示查看完整值
-  - 当前已验证瀚海22，瀚海25 未采集 `hpc_job_*` 时显示为空数据
+  - 当数据源未提供 `hpc_job_*` 指标时，相关作业数据明确显示为空数据
 - 仪表盘：
   - 读取真实集群数、节点数和节点状态分布
   - 不再展示人工登记的 CPU / 内存 / GPU 容量
@@ -159,9 +159,7 @@ cp backend/.env.example backend/.env  # 首次启动时执行，已有 .env 不�
 - 兼容指标配置是历史保留能力，前端入口已隐藏；新监控展示配置应落在监控模板中。
 - 监控模板负责可复用展示配置，集群监控、节点健康、节点详情和 GPFS 表格都应优先读取模板绑定。
 - 多集群汇总 Prometheus 场景下，一个数据源可以绑定多个集群。
-- 当前开发环境已验证汇总 Prometheus：
-  - `hanhai22`
-  - `hanhai25`
+- 汇总 Prometheus 可按实际集群绑定多个集群，集群编码不内置在平台代码中。
 - 节点发现会把同一主机的多个 exporter 聚合为一个节点，避免重复资产。
 
 ## 下一步技术重点
@@ -179,10 +177,10 @@ cp backend/.env.example backend/.env  # 首次启动时执行，已有 .env 不�
 用户登录和账号状态不建议由平台登录节点执行命令获取。推荐在登录节点使用 `node_exporter` textfile collector 暴露只读指标，再由 Prometheus 汇总：
 
 ```text
-hpc_user_login_session_active{cluster="hanhai22",node="login01",user="alice"} 1
-hpc_user_last_login_timestamp_seconds{cluster="hanhai22",user="alice"} 1716000000
-hpc_user_zombie_processes{cluster="hanhai22",node="login01",user="alice"} 0
-hpc_user_account_locked{cluster="hanhai22",user="alice"} 0
+hpc_user_login_session_active{cluster="cluster-a",node="login01",user="alice"} 1
+hpc_user_last_login_timestamp_seconds{cluster="cluster-a",user="alice"} 1716000000
+hpc_user_zombie_processes{cluster="cluster-a",node="login01",user="alice"} 0
+hpc_user_account_locked{cluster="cluster-a",user="alice"} 0
 ```
 
 采集脚本建议 5 到 15 分钟执行一次，写入临时文件后原子替换 `.prom` 文件。平台只查询 Prometheus，不直接登录节点。

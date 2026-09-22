@@ -699,13 +699,17 @@ func stateAnomalies(rows []models.ExtensionState, at time.Time) []string {
 }
 
 func quotaScopeSummary(rows []models.ExtensionState) map[string][]quotaScope {
-	result := map[string][]quotaScope{"hanhai22": {}, "hanhai25": {}}
-	seen := map[string]map[string]struct{}{"hanhai22": {}, "hanhai25": {}}
+	result := map[string][]quotaScope{}
+	seen := map[string]map[string]struct{}{}
 	for _, row := range rows {
 		evidence := jsonObject(row.Data["evidence"])
 		cluster := strings.TrimSpace(jsonString(evidence["cluster_code"]))
-		if cluster != "hanhai22" && cluster != "hanhai25" {
+		if cluster == "" {
 			continue
+		}
+		if _, ok := seen[cluster]; !ok {
+			seen[cluster] = map[string]struct{}{}
+			result[cluster] = []quotaScope{}
 		}
 		item := quotaScope{ClusterID: row.ClusterID, Filesystem: jsonString(evidence["filesystem"]), QuotaScope: jsonString(evidence["quota_scope"]), Fileset: jsonString(evidence["fileset"])}
 		key := fmt.Sprintf("%d|%s|%s|%s", item.ClusterID, item.Filesystem, item.QuotaScope, item.Fileset)

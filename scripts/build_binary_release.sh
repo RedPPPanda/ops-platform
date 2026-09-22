@@ -75,7 +75,7 @@ for config_file in "$release_dir"/configs/datasources/*.json; do
   sed -i '/"cluster_codes"[[:space:]]*:[[:space:]]*\[/,/\]/c\  "cluster_codes": []' "$config_file"
 done
 
-if rg -n '"cluster_code(s)?"[[:space:]]*:[[:space:]]*("hanhai|\[[^]]*hanhai)' "$release_dir/configs" --glob '*.json'; then
+if rg -n -i 'hanhai|瀚海' "$release_dir/configs" --glob '*.json' --glob '*.md'; then
   echo "Release configs still contain deployment-specific cluster bindings" >&2
   exit 1
 fi

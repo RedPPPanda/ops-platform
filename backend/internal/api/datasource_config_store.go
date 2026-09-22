@@ -93,9 +93,6 @@ func syncDataSourceConfigProjectionLocked() error {
 			if err := tx.Where("data_source_id = ?", item.ID).Delete(&models.DataSourceCluster{}).Error; err != nil {
 				return err
 			}
-			if err := tx.Exec("DELETE FROM metric_profiles WHERE data_source_id = ?", item.ID).Error; err != nil {
-				return err
-			}
 			return tx.Delete(&item).Error
 		}); err != nil {
 			return err
