@@ -219,7 +219,7 @@ log "building backend runtime image $backend_image"
 docker build --pull=false -t "$backend_image" -f deploy/Dockerfile.backend .
 
 log 'starting platform containers'
-docker compose -f deploy/docker-compose.yml --env-file .env up -d --remove-orphans
+docker compose -f deploy/docker-compose.yml --env-file .env up -d --remove-orphans --force-recreate backend web
 
 public_port=$(awk -F= '$1=="PUBLIC_PORT" {print $2}' .env | tail -n1)
 public_port=${public_port:-9094}

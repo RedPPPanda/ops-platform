@@ -72,8 +72,38 @@ for config_file in "$release_dir"/configs/metric-template-bindings/*.json; do
 done
 for config_file in "$release_dir"/configs/datasources/*.json; do
   [[ -f "$config_file" ]] || continue
-  sed -i '/"cluster_codes"[[:space:]]*:[[:space:]]*\[/,/\]/c\  "cluster_codes": []' "$config_file"
+  sanitized_file="${config_file}.sanitized"
+  awk '
+    in_cluster_codes {
+      if ($0 ~ /\]/) {
+        suffix = ($0 ~ /,[[:space:]]*$/) ? "," : ""
+        print "  \"cluster_codes\": []" suffix
+        in_cluster_codes = 0
+      }
+      next
+    }
+    /"cluster_codes"[[:space:]]*:[[:space:]]*\[/ {
+      if ($0 ~ /\]/) {
+        suffix = ($0 ~ /,[[:space:]]*$/) ? "," : ""
+        print "  \"cluster_codes\": []" suffix
+      } else {
+        in_cluster_codes = 1
+      }
+      next
+    }
+    { print }
+  ' "$config_file" > "$sanitized_file"
+  mv "$sanitized_file" "$config_file"
 done
+
+if command -v python3 >/dev/null 2>&1; then
+  while IFS= read -r config_file; do
+    python3 -m json.tool "$config_file" >/dev/null || {
+      echo "Invalid JSON in release config: $config_file" >&2
+      exit 1
+    }
+  done < <(find "$release_dir/configs" -type f -name '*.json' -print)
+fi
 
 if rg -n -i 'hanhai|瀚海' "$release_dir/configs" --glob '*.json' --glob '*.md'; then
   echo "Release configs still contain deployment-specific cluster bindings" >&2
