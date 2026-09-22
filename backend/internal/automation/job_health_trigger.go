@@ -18,6 +18,20 @@ func (executor *Executor) TriggerJobHealthEvents(limit int) (int, error) {
 	if limit <= 0 || limit > 1000 {
 		limit = 200
 	}
+	// Check the durable cutover owner before reading or advancing the legacy
+	// trigger cursor.  During Extension State ownership the legacy entry point
+	// must be a true no-op: even moving its cursor would make rollback/replay
+	// semantics depend on an invocation that was explicitly rejected.
+	ownedByCutover, ownershipErr := executor.jobHealthOwnedByCutover()
+	if ownershipErr != nil {
+		return 0, ownershipErr
+	}
+	if ownedByCutover {
+		// A fenced legacy tick is an intentional no-op, not a task failure. The
+		// scheduler/worker must not emit an error or advance any legacy cursor
+		// while the Extension owner is active.
+		return 0, nil
+	}
 	cursor, err := executor.repository.AlertTriggerCursor(jobHealthCursorKey)
 	if err != nil {
 		return 0, err
@@ -71,6 +85,28 @@ func jobHealthEventOwnedByExtension(event models.AlertEventHistory) bool {
 	selector := event.AlertRule.Selector
 	owner := strings.ToLower(strings.TrimSpace(fmt.Sprint(selector["notification_owner"])))
 	return owner == "extension" || owner == "provider"
+}
+
+// jobHealthOwnedByCutover is the durable counterpart to the historical
+// AlertRule selector check. The selector remains useful for old events, but a
+// cutover must not rely on a mutable rule definition to prevent the legacy
+// workflow from starting while the Extension State owner is active.
+func (executor *Executor) jobHealthOwnedByCutover() (bool, error) {
+	if executor == nil || executor.repository == nil || executor.repository.db == nil {
+		return false, nil
+	}
+	var control models.ExtensionCutover
+	err := executor.repository.db.Where("extension_key = ?", "job-health-alert").First(&control).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if control.StateOwner != "extension" {
+		return false, nil
+	}
+	return true, nil
 }
 
 // jobHealthWorkflowCooling stops a notification workflow before any job lookup,

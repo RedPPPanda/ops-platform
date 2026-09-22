@@ -64,6 +64,7 @@ func jobMonitoringGroupEligible(group *jobAggregation, hasSchedulerJobInfo bool)
 }
 
 func normalizeJobMonitoringGroup(group *jobAggregation, nodeRoles map[string]string, config jobMetricConfig) JobMonitoringItem {
+	finalizeJobMonitoringResourceQuality(group, config)
 	populateJobMonitoringGroupCollections(group, nodeRoles)
 	setJobAggregationFinalVariableValues(group, config)
 	clearJobAggregationRuntimeUsageIfNotRunning(group)
@@ -84,6 +85,55 @@ func normalizeJobMonitoringGroup(group *jobAggregation, nodeRoles map[string]str
 	normalizeJobItemNodes(&group.item, config.View.NodeRelation)
 	clearJobReasonIfItIsNodeList(&group.item, config)
 	return group.item
+}
+
+// finalizeJobMonitoringResourceQuality converts per-query observations into
+// the three resource quality fields consumed by archive and Job Health.  A
+// query that returned no series remains missing; it is never represented by
+// the typed zero value on JobMonitoringItem.
+func finalizeJobMonitoringResourceQuality(group *jobAggregation, config jobMetricConfig) {
+	if group == nil {
+		return
+	}
+	if group.metricStatus == nil {
+		group.metricStatus = map[string]string{}
+	}
+	if group.variableValues == nil {
+		group.variableValues = models.JSONB{}
+	}
+	statusFor := func(key string) string {
+		if value := strings.TrimSpace(group.metricStatus[key]); value != "" {
+			return value
+		}
+		return "missing"
+	}
+	// Cgroup is authoritative when it produced a series. RSS is only the
+	// configured fallback when cgroup did not produce one.
+	memoryStatus := statusFor("memory_cgroup")
+	if memoryStatus == "missing" {
+		memoryStatus = statusFor("memory_rss")
+	}
+	statuses := map[string]string{
+		"cpu":       statusFor("cpu"),
+		"memory":    memoryStatus,
+		"processes": statusFor("processes"),
+	}
+	quality := "ok"
+	for key, status := range statuses {
+		group.variableValues["data_quality."+key] = status
+		if status != "observed" && status != "observed_zero" {
+			quality = "partial"
+		}
+	}
+	group.variableValues["data_quality"] = quality
+	// Retain query-level provenance for diagnosis without making it part of
+	// the public business identity.
+	for _, key := range []string{"memory_rss", "memory_cgroup"} {
+		if status := strings.TrimSpace(group.metricStatus[key]); status != "" {
+			group.variableValues["data_quality."+key] = status
+		}
+	}
+	_ = config
 }
 
 func syncJobGPUIdentityValues(item *JobMonitoringItem) {

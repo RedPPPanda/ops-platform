@@ -135,13 +135,17 @@ type Finding struct {
 	// Notify defaults to true when omitted. Providers can return observations
 	// such as a GPFS below-threshold sample with Notify=false: the platform
 	// still persists the observation, but does not claim or deliver it.
-	Notify     *bool         `json:"notify,omitempty"`
-	Severity   string        `json:"severity"`
-	DedupKey   string        `json:"dedup_key"`
-	ObservedAt time.Time     `json:"observed_at"`
-	Evidence   models.JSONB  `json:"evidence,omitempty"`
-	Links      []FindingLink `json:"links,omitempty"`
-	Message    string        `json:"message"`
+	Notify     *bool        `json:"notify,omitempty"`
+	Severity   string       `json:"severity"`
+	DedupKey   string       `json:"dedup_key"`
+	ObservedAt time.Time    `json:"observed_at"`
+	Evidence   models.JSONB `json:"evidence,omitempty"`
+	// DataQuality is the quality of the data for this finding's object. It is
+	// deliberately separate from EvaluationResult.Quality, which describes
+	// the complete evaluation and may contain unrelated partial objects.
+	DataQuality DataQuality   `json:"data_quality,omitempty"`
+	Links       []FindingLink `json:"links,omitempty"`
+	Message     string        `json:"message"`
 }
 
 func (finding Finding) Validate() error {
@@ -162,6 +166,11 @@ func (finding Finding) Validate() error {
 	}
 	if finding.ObservedAt.IsZero() {
 		return fmt.Errorf("finding observed_at is required")
+	}
+	if strings.TrimSpace(finding.DataQuality.Status) != "" {
+		if err := finding.DataQuality.Validate(); err != nil {
+			return err
+		}
 	}
 	for _, link := range finding.Links {
 		if strings.TrimSpace(link.Route) == "" {
@@ -186,11 +195,75 @@ func (quality DataQuality) Validate() error {
 }
 
 type EvaluationRequest struct {
-	ExtensionKey string       `json:"extension_key"`
-	Config       models.JSONB `json:"config"`
-	Scope        models.JSONB `json:"scope,omitempty"`
-	Now          time.Time    `json:"now"`
-	Runtime      Runtime      `json:"-"`
+	ExtensionKey string             `json:"extension_key"`
+	Config       models.JSONB       `json:"config"`
+	Scope        models.JSONB       `json:"scope,omitempty"`
+	Now          time.Time          `json:"now"`
+	Snapshot     EvaluationSnapshot `json:"snapshot"`
+	Runtime      Runtime            `json:"-"`
+}
+
+// EvaluationSnapshot fixes the time boundary shared by all implementations
+// participating in one evaluation. It is intentionally different from a
+// metric's source timestamp and from an alert event/notification timestamp.
+type EvaluationSnapshot struct {
+	ID                 string    `json:"evaluation_id"`
+	EvaluatedAt        time.Time `json:"evaluated_at"`
+	SnapshotCutoff     time.Time `json:"snapshot_cutoff"`
+	CurrentStateCutoff time.Time `json:"current_state_cutoff,omitempty"`
+}
+
+func NewEvaluationSnapshot(extensionKey string, evaluatedAt time.Time) EvaluationSnapshot {
+	return NewEvaluationSnapshotAtCutoff(extensionKey, evaluatedAt, evaluatedAt)
+}
+
+// NewEvaluationSnapshotAtCutoff keeps the wall-clock time at which an
+// evaluation is performed separate from the latest source/state boundary it
+// is allowed to read.  This is used by compatibility comparisons whose legacy
+// evaluator has a durable completion boundary that is slightly older than
+// the current task start time.
+func NewEvaluationSnapshotAtCutoff(extensionKey string, evaluatedAt, snapshotCutoff time.Time) EvaluationSnapshot {
+	return NewEvaluationSnapshotAtCutoffs(extensionKey, evaluatedAt, snapshotCutoff, snapshotCutoff)
+}
+
+// NewEvaluationSnapshotAtCutoffs keeps the immutable observation boundary
+// separate from the latest safe boundary for mutable current-state rows. A
+// compatibility evaluator may refresh JobCurrent rows while it runs; the
+// completed-run boundary can include those rows without making newly-created
+// historical samples visible to the same evaluation.
+func NewEvaluationSnapshotAtCutoffs(extensionKey string, evaluatedAt, snapshotCutoff, currentStateCutoff time.Time) EvaluationSnapshot {
+	evaluatedAt = evaluatedAt.UTC()
+	snapshotCutoff = snapshotCutoff.UTC()
+	if snapshotCutoff.IsZero() {
+		snapshotCutoff = evaluatedAt
+	}
+	currentStateCutoff = currentStateCutoff.UTC()
+	if currentStateCutoff.IsZero() {
+		currentStateCutoff = snapshotCutoff
+	}
+	return EvaluationSnapshot{
+		ID:                 "eval:" + StableObjectKey(strings.TrimSpace(extensionKey), evaluatedAt.Format(time.RFC3339Nano), snapshotCutoff.Format(time.RFC3339Nano), currentStateCutoff.Format(time.RFC3339Nano)),
+		EvaluatedAt:        evaluatedAt,
+		SnapshotCutoff:     snapshotCutoff,
+		CurrentStateCutoff: currentStateCutoff,
+	}
+}
+
+func (request EvaluationRequest) WithSnapshot() EvaluationRequest {
+	if request.Now.IsZero() {
+		return request
+	}
+	if request.Snapshot.ID == "" || request.Snapshot.EvaluatedAt.IsZero() || request.Snapshot.SnapshotCutoff.IsZero() {
+		request.Snapshot = NewEvaluationSnapshot(request.ExtensionKey, request.Now)
+	} else {
+		request.Snapshot.EvaluatedAt = request.Snapshot.EvaluatedAt.UTC()
+		request.Snapshot.SnapshotCutoff = request.Snapshot.SnapshotCutoff.UTC()
+		request.Snapshot.CurrentStateCutoff = request.Snapshot.CurrentStateCutoff.UTC()
+		if request.Snapshot.CurrentStateCutoff.IsZero() {
+			request.Snapshot.CurrentStateCutoff = request.Snapshot.SnapshotCutoff
+		}
+	}
+	return request
 }
 
 func (request EvaluationRequest) Validate() error {
@@ -199,6 +272,11 @@ func (request EvaluationRequest) Validate() error {
 	}
 	if request.Now.IsZero() {
 		return fmt.Errorf("evaluation now is required")
+	}
+	if request.Snapshot.ID != "" {
+		if request.Snapshot.EvaluatedAt.IsZero() || request.Snapshot.SnapshotCutoff.IsZero() {
+			return fmt.Errorf("evaluation snapshot timestamps are required")
+		}
 	}
 	return nil
 }
@@ -271,6 +349,7 @@ type HealthStatus struct {
 type Runtime struct {
 	Metrics                   MetricsQuerier
 	JobHealth                 JobHealthDataSource
+	JobHealthObservations     JobHealthObservationSource
 	JobHealthNotifications    JobHealthNotificationFormatter
 	StorageQuota              StorageQuotaAlertDataSource
 	StorageQuotaNotifications StorageQuotaAlertNotificationFormatter

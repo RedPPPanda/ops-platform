@@ -54,6 +54,14 @@ func mergeJobAggregationGroup(target *jobAggregation, source *jobAggregation, in
 	mergeNestedStringSets(target.sets, source.sets)
 	mergeNestedStringSets(target.variableSets, source.variableSets)
 	target.variableValues = mergeJobAliasVariableValues(target.variableValues, source.variableValues, internalID, aliasID)
+	if target.metricStatus == nil {
+		target.metricStatus = map[string]string{}
+	}
+	for key, value := range source.metricStatus {
+		if _, exists := target.metricStatus[key]; !exists || target.metricStatus[key] == "missing" {
+			target.metricStatus[key] = value
+		}
+	}
 }
 
 func mergeJobMonitoringItems(target JobMonitoringItem, source JobMonitoringItem) JobMonitoringItem {

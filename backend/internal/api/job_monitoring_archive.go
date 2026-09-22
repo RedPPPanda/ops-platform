@@ -2,6 +2,8 @@ package api
 
 import (
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,6 +25,11 @@ type jobArchiveClusterResult struct {
 func archiveJobMonitoringItems(repository *jobmonitoring.Repository, cluster models.Cluster, config jobMetricConfig, items []JobMonitoringItem, policyConfig models.JSONB) (jobArchiveClusterResult, error) {
 	result := jobArchiveClusterResult{}
 	now := time.Now()
+	canonicalItems := make([]JobMonitoringItem, 0, len(items))
+	for _, item := range items {
+		canonicalItems = append(canonicalItems, canonicalizeJobMonitoringArchiveItem(item))
+	}
+	items = canonicalItems
 	seen := make([]string, 0, len(items))
 	seenSet := map[string]bool{}
 	archiveCurrent := configBool(policyConfig, "archive_current", true)
@@ -171,6 +178,38 @@ func archiveJobMonitoringItems(repository *jobmonitoring.Repository, cluster mod
 	return result, nil
 }
 
+// canonicalizeJobMonitoringArchiveItem is the last identity boundary before a
+// live monitoring item is persisted. Query aggregation normally already
+// exposes array_display_id, but keeping this boundary here prevents a future
+// source/template from writing an internal Slurm job number into the business
+// identity and then making history impossible to join back to the displayed
+// array task.
+func canonicalizeJobMonitoringArchiveItem(item JobMonitoringItem) JobMonitoringItem {
+	identity := jobmonitoring.CanonicalJobIdentity(item.JobID, item.Values)
+	if identity.DisplayJobID == "" {
+		return item
+	}
+	item.JobID = identity.DisplayJobID
+	item.Values = ensureJSONB(item.Values)
+	item.Values["job_id"] = identity.DisplayJobID
+	item.Values["display_job_id"] = identity.DisplayJobID
+	item.Values["internal_job_id"] = identity.InternalJobID
+	item.Values["job.internal_id"] = identity.InternalJobID
+	if identity.ArrayDisplayID != "" {
+		item.Values["array_display_id"] = identity.ArrayDisplayID
+		item.Values["job.array_display_id"] = identity.ArrayDisplayID
+	}
+	if identity.ArrayJobID != "" {
+		item.Values["array_job_id"] = identity.ArrayJobID
+		item.Values["job.array_job_id"] = identity.ArrayJobID
+	}
+	if identity.ArrayTaskID != "" {
+		item.Values["array_task_id"] = identity.ArrayTaskID
+		item.Values["job.array_task_id"] = identity.ArrayTaskID
+	}
+	return item
+}
+
 func shouldSkipPostTerminalJobArchive(existing models.JobCurrent, isNew bool, item JobMonitoringItem) bool {
 	if isNew || !existing.Terminal {
 		return false
@@ -306,6 +345,12 @@ func jobCurrentArchiveValues(values models.JSONB) models.JSONB {
 		"job.allocated_memory_bytes",
 		"job.allocated_gpu_count",
 		"job.cpu_usage_cores",
+		"data_quality",
+		"data_quality.cpu",
+		"data_quality.memory",
+		"data_quality.processes",
+		"data_quality.memory_rss",
+		"data_quality.memory_cgroup",
 		"job.memory_bytes",
 		"job.read_bps",
 		"job.write_bps",
@@ -470,7 +515,82 @@ func jobHistorySampleValues(values models.JSONB) models.JSONB {
 			next[key] = value
 		}
 	}
+	quality, metricQuality := jobHistoryResourceQuality(source)
+	next["data_quality"] = quality
+	for key, value := range metricQuality {
+		next["data_quality."+key] = value
+	}
 	return next
+}
+
+// jobHistoryResourceQuality records provenance for the three metrics required
+// by idle-window evaluation. A typed zero in the source map is an observed
+// zero; an absent source key is unknown and must never be turned into a zero
+// sample merely because the typed archive column has its Go zero value.
+func jobHistoryResourceQuality(values models.JSONB) (string, map[string]string) {
+	statuses := map[string]string{}
+	quality := "ok"
+	for _, key := range []string{"cpu", "memory", "processes"} {
+		if explicit, ok := values["data_quality."+key]; ok {
+			status := strings.TrimSpace(fmt.Sprint(explicit))
+			if status == "" || status == "<nil>" || strings.EqualFold(status, "null") {
+				status = "missing"
+			}
+			statuses[key] = status
+			if status != "observed" && status != "observed_zero" {
+				quality = "partial"
+			}
+			continue
+		}
+		sourceKey := map[string]string{
+			"cpu": "job.cpu_usage_cores", "memory": "job.memory_bytes", "processes": "job.processes",
+		}[key]
+		raw, exists := values[sourceKey]
+		if !exists || raw == nil || strings.TrimSpace(fmt.Sprint(raw)) == "" || strings.EqualFold(strings.TrimSpace(fmt.Sprint(raw)), "null") {
+			statuses[key] = "missing"
+			quality = "partial"
+			continue
+		}
+		parsed, ok := archiveResourceFloat(raw)
+		if !ok {
+			statuses[key] = "invalid"
+			quality = "partial"
+			continue
+		}
+		if parsed == 0 {
+			statuses[key] = "observed_zero"
+		} else {
+			statuses[key] = "observed"
+		}
+	}
+	if quality == "ok" {
+		if existing, ok := values["data_quality"].(string); ok && strings.TrimSpace(existing) != "" {
+			quality = strings.TrimSpace(existing)
+		}
+	}
+	return quality, statuses
+}
+
+func archiveResourceFloat(raw any) (float64, bool) {
+	switch value := raw.(type) {
+	case float64:
+		return value, !math.IsNaN(value) && !math.IsInf(value, 0)
+	case float32:
+		parsed := float64(value)
+		return parsed, !math.IsNaN(parsed) && !math.IsInf(parsed, 0)
+	case int:
+		return float64(value), true
+	case int64:
+		return float64(value), true
+	case jsonNumberLike:
+		parsed, err := value.Float64()
+		return parsed, err == nil && !math.IsNaN(parsed) && !math.IsInf(parsed, 0)
+	case string:
+		parsed, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+		return parsed, err == nil && !math.IsNaN(parsed) && !math.IsInf(parsed, 0)
+	default:
+		return 0, false
+	}
 }
 
 func jobNodeHistorySamplesFromCurrent(current models.JobCurrent, observedAt time.Time) []models.JobNodeHistorySample {

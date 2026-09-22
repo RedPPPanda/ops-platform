@@ -21,6 +21,7 @@
     "policy": {
       "claim_lease_seconds": 900,
       "cooldown_seconds": 604800,
+      "dry_run": true,
       "enabled": true,
       "max_data_age_seconds": 300,
       "retry_interval_seconds": 900
@@ -31,6 +32,9 @@
         "job-health-idle-window-ratio",
         "job-health-overloaded-sustained"
       ]
+    },
+    "shadow": {
+      "enabled": true
     },
     "sink": {
       "kind": "extension_state",

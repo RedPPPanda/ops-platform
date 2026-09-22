@@ -40,16 +40,9 @@ func NewManagementRegistry() *extensions.ManagementRegistry {
 	register(NewSlurmOOMRiskProvider(), "slurm_oom_risk_alert", extensions.ConfigEditorModeGeneric, "", extensions.ExtensionUICapabilities{
 		Configuration: extensions.ConfigEditorModeGeneric, Runtime: true, Shadow: true, Diagnostics: true, NotificationOutcomes: true,
 	}, slurmOOMRiskManagementAdapter{})
-	// Job health already implements the common Provider contract. It is exposed
-	// as a read-only registered extension until it contributes its own editor.
 	register(NewJobHealthProvider(), "job_health_alert", extensions.ConfigEditorModeGeneric, "", extensions.ExtensionUICapabilities{
-		Configuration: extensions.ConfigEditorModeReadOnly, Runtime: true, NotificationOutcomes: true,
-	}, readOnlyManagementAdapter{
-		defaultConfig: models.JSONB{
-			"enabled": true, "cluster": "", "check_interval_seconds": 60,
-			"cooldown_seconds": 604800, "notification_enabled": true,
-		},
-	})
+		Configuration: extensions.ConfigEditorModeGeneric, Runtime: true, Shadow: true, NotificationOutcomes: true,
+	}, jobHealthManagementAdapter{})
 	return registry
 }
 
@@ -206,28 +199,81 @@ func (slurmOOMRiskManagementAdapter) RuntimeStatus(ctx context.Context, request 
 	return result, nil
 }
 
-type readOnlyManagementAdapter struct {
-	defaultConfig models.JSONB
+type jobHealthManagementAdapter struct{}
+
+func (jobHealthManagementAdapter) ConfigSchema() extensions.ConfigSchema {
+	return jobHealthConfigSchema()
 }
 
-func (adapter readOnlyManagementAdapter) ConfigSchema() extensions.ConfigSchema {
-	return extensions.ConfigSchema{Version: "v1"}
+func (adapter jobHealthManagementAdapter) Defaults() models.JSONB {
+	return jobHealthConfigSchema().Defaults()
 }
 
-func (adapter readOnlyManagementAdapter) Defaults() models.JSONB {
-	return managementCloneJSONB(adapter.defaultConfig)
+func (jobHealthManagementAdapter) ConfigFromTask(taskConfig models.JSONB, taskEnabled bool, intervalSeconds int) (models.JSONB, error) {
+	form := commonExtensionConfigFromTask(taskConfig, taskEnabled, intervalSeconds)
+	query := managementSection(taskConfig, "query")
+	policy := managementSection(taskConfig, "policy")
+	form["idle_ratio_threshold"] = managementFloat(query, "idle_ratio_threshold", 0.6) * 100
+	form["idle_window_seconds"] = managementIntDefault(query, "idle_window_seconds", 6*3600)
+	form["idle_min_samples"] = managementIntDefault(query, "idle_min_samples", 60)
+	form["idle_coverage_ratio"] = managementFloat(query, "idle_min_coverage_ratio", 0.8) * 100
+	form["idle_min_elapsed_seconds"] = managementIntDefault(query, "idle_min_elapsed_seconds", 6*3600)
+	form["overloaded_duration_seconds"] = managementIntDefault(query, "overloaded_duration_seconds", 1800)
+	form["max_data_age_seconds"] = managementIntDefault(policy, "max_data_age_seconds", 300)
+	return form, nil
 }
 
-func (adapter readOnlyManagementAdapter) ConfigFromTask(taskConfig models.JSONB, taskEnabled bool, intervalSeconds int) (models.JSONB, error) {
-	return commonExtensionConfigFromTask(taskConfig, taskEnabled, intervalSeconds), nil
+func (jobHealthManagementAdapter) ApplyConfig(existing models.JSONB, existingEnabled bool, existingIntervalSeconds int, form models.JSONB) (models.JSONB, bool, int, error) {
+	config, enabled, interval, cooldown, notificationEnabled, err := applyCommonExtensionConfig(existing, existingEnabled, existingIntervalSeconds, form)
+	if err != nil {
+		return nil, false, 0, err
+	}
+	idleThreshold := managementFloatRequired(form, "idle_ratio_threshold")
+	idleCoverage := managementFloatRequired(form, "idle_coverage_ratio")
+	if math.IsNaN(idleThreshold) || math.IsInf(idleThreshold, 0) || idleThreshold < 0 || idleThreshold > 100 {
+		return nil, false, 0, fmt.Errorf("idle_ratio_threshold must be between 0 and 100 percent")
+	}
+	if math.IsNaN(idleCoverage) || math.IsInf(idleCoverage, 0) || idleCoverage < 0 || idleCoverage > 100 {
+		return nil, false, 0, fmt.Errorf("idle_coverage_ratio must be between 0 and 100 percent")
+	}
+	positiveFields := []string{"idle_window_seconds", "idle_min_samples", "idle_min_elapsed_seconds", "overloaded_duration_seconds", "max_data_age_seconds"}
+	values := make(map[string]int, len(positiveFields))
+	for _, key := range positiveFields {
+		value := managementInt(form[key])
+		if value <= 0 {
+			return nil, false, 0, fmt.Errorf("%s must be positive", key)
+		}
+		values[key] = value
+	}
+	query := managementEnsureSection(config, "query")
+	policy := managementEnsureSection(config, "policy")
+	query["idle_ratio_threshold"] = idleThreshold / 100
+	query["idle_window_seconds"] = values["idle_window_seconds"]
+	query["idle_min_samples"] = values["idle_min_samples"]
+	query["idle_min_coverage_ratio"] = idleCoverage / 100
+	query["idle_min_elapsed_seconds"] = values["idle_min_elapsed_seconds"]
+	query["overloaded_duration_seconds"] = values["overloaded_duration_seconds"]
+	policy["max_data_age_seconds"] = values["max_data_age_seconds"]
+	policy["enabled"] = enabled
+	policy["notification_enabled"] = notificationEnabled
+	policy["cooldown_seconds"] = cooldown
+	config["query"] = query
+	config["policy"] = policy
+	return config, enabled, interval, nil
 }
 
-func (readOnlyManagementAdapter) ApplyConfig(models.JSONB, bool, int, models.JSONB) (models.JSONB, bool, int, error) {
-	return nil, false, 0, fmt.Errorf("this extension does not expose a configuration editor")
-}
-
-func (readOnlyManagementAdapter) RuntimeStatus(context.Context, extensions.ManagementRuntimeRequest) (models.JSONB, error) {
-	return models.JSONB{}, nil
+func (jobHealthManagementAdapter) RuntimeStatus(ctx context.Context, request extensions.ManagementRuntimeRequest) (models.JSONB, error) {
+	result := models.JSONB{}
+	if database.DB == nil {
+		return result, nil
+	}
+	var value int64
+	if err := database.DB.WithContext(ctx).Model(&models.JobCurrent{}).
+		Where("active = ? AND terminal = ? AND UPPER(state) IN ?", true, false, []string{"RUNNING", "COMPLETING"}).Count(&value).Error; err != nil {
+		return result, nil
+	}
+	result["current_evaluable_job_count"] = value
+	return result, nil
 }
 
 func storageQuotaConfigSchema() extensions.ConfigSchema {
@@ -265,6 +311,27 @@ func slurmOOMRiskConfigSchema() extensions.ConfigSchema {
 			{Key: "observation_window_seconds", Label: "趋势观察窗口", Type: extensions.ConfigFieldTypeDuration, Default: 600, Min: configBound(1), Max: configBound(315360000), Unit: "seconds", Description: "使用最近一段时间的作业内存数据分析增长趋势。", Order: 60, Group: "风险判断"},
 			{Key: "prediction_horizon_seconds", Label: "预测时间窗口", Type: extensions.ConfigFieldTypeDuration, Default: 2400, Min: configBound(1), Max: configBound(315360000), Unit: "seconds", Description: "根据近期趋势预测未来的内存风险；这不是已发生 OOM。", Order: 70, Group: "风险判断"},
 			{Key: "cooldown_seconds", Label: "冷却时间", Type: extensions.ConfigFieldTypeDuration, Default: 43200, Min: configBound(0), Max: configBound(315360000), Unit: "seconds", Description: "同一 JobID 在冷却期内不重复发送风险提醒。", Order: 80, Group: "告警策略"},
+		},
+	}
+}
+
+func jobHealthConfigSchema() extensions.ConfigSchema {
+	return extensions.ConfigSchema{
+		Version:     "v1",
+		Description: "Slurm 作业闲置/持续超额告警配置。窗口样本和数据质量由 Job Health Provider 计算，规则判断由公共 Rule Engine 执行。",
+		Fields: []extensions.ConfigField{
+			{Key: "enabled", Label: "启用", Type: extensions.ConfigFieldTypeBoolean, Default: true, Order: 10, Group: "基础配置"},
+			{Key: "notification_enabled", Label: "启用通知", Type: extensions.ConfigFieldTypeBoolean, Default: true, Order: 20, Group: "基础配置"},
+			{Key: "cluster", Label: "Cluster", Type: extensions.ConfigFieldTypeString, Default: "", Placeholder: "留空表示全部集群", Order: 30, Group: "数据范围"},
+			{Key: "check_interval_seconds", Label: "检查周期", Type: extensions.ConfigFieldTypeDuration, Default: 60, Min: configBound(30), Max: configBound(86400), Unit: "seconds", Description: "每轮任务读取一次配置；不改变历史窗口语义。", Order: 40, Group: "执行策略"},
+			{Key: "idle_ratio_threshold", Label: "闲置样本占比阈值", Type: extensions.ConfigFieldTypePercentage, Default: 60.0, Min: configBound(0), Max: configBound(100), Unit: "%", Description: "6 小时窗口内低利用样本占比达到该值时，才满足闲置规则。", Order: 50, Group: "闲置规则"},
+			{Key: "idle_window_seconds", Label: "闲置观察窗口", Type: extensions.ConfigFieldTypeDuration, Default: 21600, Min: configBound(1), Max: configBound(315360000), Unit: "seconds", Order: 60, Group: "闲置规则"},
+			{Key: "idle_min_samples", Label: "闲置最小样本数", Type: extensions.ConfigFieldTypeInteger, Default: 60, Min: configBound(1), Max: configBound(1000000), Unit: "samples", Order: 70, Group: "闲置规则"},
+			{Key: "idle_coverage_ratio", Label: "闲置窗口最小覆盖率", Type: extensions.ConfigFieldTypePercentage, Default: 80.0, Min: configBound(0), Max: configBound(100), Unit: "%", Order: 80, Group: "闲置规则"},
+			{Key: "idle_min_elapsed_seconds", Label: "闲置规则最小运行时长", Type: extensions.ConfigFieldTypeDuration, Default: 21600, Min: configBound(1), Max: configBound(315360000), Unit: "seconds", Order: 90, Group: "闲置规则"},
+			{Key: "overloaded_duration_seconds", Label: "持续超额时长", Type: extensions.ConfigFieldTypeDuration, Default: 1800, Min: configBound(1), Max: configBound(315360000), Unit: "seconds", Description: "作业持续处于 overloaded 状态达到该时长后才满足规则。", Order: 100, Group: "超额规则"},
+			{Key: "cooldown_seconds", Label: "冷却时间", Type: extensions.ConfigFieldTypeDuration, Default: 604800, Min: configBound(0), Max: configBound(315360000), Unit: "seconds", Order: 110, Group: "告警策略"},
+			{Key: "max_data_age_seconds", Label: "最大数据年龄", Type: extensions.ConfigFieldTypeDuration, Default: 300, Min: configBound(1), Max: configBound(86400), Unit: "seconds", Description: "超过该时间的数据不参与当前作业上下文关联。", Order: 120, Group: "数据质量"},
 		},
 	}
 }

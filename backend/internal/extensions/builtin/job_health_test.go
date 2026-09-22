@@ -19,6 +19,16 @@ func (source *fakeJobHealthDataSource) Query(_ context.Context, query extensions
 	return source.result, nil
 }
 
+type fakeJobHealthObservationSource struct {
+	result extensions.JobHealthObservationResult
+	query  extensions.JobHealthObservationQuery
+}
+
+func (source *fakeJobHealthObservationSource) ObserveJobs(_ context.Context, query extensions.JobHealthObservationQuery) (extensions.JobHealthObservationResult, error) {
+	source.query = query
+	return source.result, nil
+}
+
 func TestJobHealthProviderUsesStableDisplayJobIdentity(t *testing.T) {
 	now := time.Date(2026, 9, 14, 3, 0, 0, 0, time.UTC)
 	source := &fakeJobHealthDataSource{result: extensions.JobHealthQueryResult{
@@ -120,3 +130,44 @@ func TestJobHealthProviderRequiresDataSourceCapability(t *testing.T) {
 		t.Fatal("expected missing job health data source capability to fail")
 	}
 }
+
+func TestJobHealthProviderEmitsFactsAndBuildsIndependentRules(t *testing.T) {
+	now := time.Date(2026, 9, 14, 3, 0, 0, 0, time.UTC)
+	idleRatio := 0.75
+	duration := 0.0
+	source := &fakeJobHealthObservationSource{result: extensions.JobHealthObservationResult{Records: []extensions.JobHealthObservationRecord{{
+		Job:         models.JobCurrent{ClusterID: 25, User: "alice", JobName: "train", Partition: "gpu", State: "RUNNING", ElapsedSeconds: floatPointer(21600)},
+		ClusterCode: "hanhai25", DisplayJobID: "123_7", InternalJobID: "12400", JobState: "RUNNING",
+		CPUUsageCores: 2, MemoryBytes: 1024, ProcessCount: 3, IdleRatio: &idleRatio, IdleSampleCount: 60, IdleCoverageSeconds: 21600,
+		HealthStatus: "normal", OverloadedDurationSec: &duration, SourceTimestamp: now,
+		Quality: extensions.DataQuality{Status: extensions.DataQualityOK}, IdleQuality: extensions.DataQuality{Status: extensions.DataQualityOK}, HealthQuality: extensions.DataQuality{Status: extensions.DataQualityOK},
+	}}}}
+	provider := NewJobHealthProvider()
+	result, err := provider.Observe(context.Background(), extensions.ObservationRequest{
+		ExtensionKey: JobHealthExtensionKey, Now: now, Runtime: extensions.Runtime{JobHealthObservations: source},
+		Config: models.JSONB{"query": models.JSONB{"rule_keys": []any{jobHealthIdleRuleKey}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Observations) != 10 {
+		t.Fatalf("observations = %d, want factual/derived observation set", len(result.Observations))
+	}
+	rules, err := provider.BuildRuleDefinitions(models.JSONB{})
+	if err != nil || len(rules) != 2 {
+		t.Fatalf("rules = %#v, err=%v", rules, err)
+	}
+	if rules[0].Key != jobHealthIdleRuleKey || len(rules[0].Conditions) < 4 || rules[1].Key != jobHealthOverloadedRuleKey {
+		t.Fatalf("unexpected public Job Health rules: %#v", rules)
+	}
+	if rules[0].MaxAgeSeconds != 0 || rules[1].MaxAgeSeconds != 0 {
+		t.Fatalf("historical-window rules must rely on observation quality/coverage rather than a uniform source max age: idle=%d overloaded=%d", rules[0].MaxAgeSeconds, rules[1].MaxAgeSeconds)
+	}
+	for _, observation := range result.Observations {
+		if observation.ObjectIdentity.Fields["job_id"] != "123_7" || observation.ObjectIdentity.Fields["internal_job_id"] != "12400" {
+			t.Fatalf("array identity was not preserved: %#v", observation.ObjectIdentity)
+		}
+	}
+}
+
+func floatPointer(value float64) *float64 { return &value }

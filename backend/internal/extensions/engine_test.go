@@ -11,6 +11,7 @@ import (
 
 type engineTestProvider struct {
 	finding Finding
+	empty   bool
 }
 
 func (provider engineTestProvider) Manifest() Manifest {
@@ -26,6 +27,9 @@ func (provider engineTestProvider) Manifest() Manifest {
 }
 
 func (provider engineTestProvider) Evaluate(context.Context, EvaluationRequest) (EvaluationResult, error) {
+	if provider.empty {
+		return EvaluationResult{}, nil
+	}
 	return EvaluationResult{Findings: []Finding{provider.finding}}, nil
 }
 
@@ -172,6 +176,69 @@ func TestEnginePersistsCooldownThroughStateCapability(t *testing.T) {
 	}
 	if third.Eligible != 1 || third.Sent != 1 || sender.sent != 2 {
 		t.Fatalf("cooldown did not expire: %+v sent=%d", third, sender.sent)
+	}
+}
+
+func TestEngineDryRunUsesCommonStateWithoutCallingSender(t *testing.T) {
+	now := time.Date(2026, 9, 14, 12, 0, 0, 0, time.UTC)
+	provider := engineTestProvider{finding: Finding{
+		ExtensionKey: "test.extension", RuleKey: "dry-run",
+		Identity: FindingIdentity{ClusterID: 1, ObjectType: "job", ObjectKey: "dry-run-42", SubjectType: "user", SubjectKey: "user-a"},
+		State:    "firing", Severity: "warning", DedupKey: "dry-run-finding-42", ObservedAt: now,
+	}}
+	registry := NewProviderRegistry()
+	if err := registry.Register(provider); err != nil {
+		t.Fatal(err)
+	}
+	state := newEngineTestStateStore()
+	engine := NewEngine(registry, Runtime{State: state})
+	request := EvaluationRequest{
+		ExtensionKey: "test.extension",
+		Config:       models.JSONB{"policy": models.JSONB{"dry_run": true, "cooldown_seconds": 3600, "claim_lease_seconds": 120}},
+		Now:          now,
+	}
+	first, err := engine.EvaluateAndNotify(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.WouldSend != 1 || first.Sent != 0 || first.Failed != 0 || !first.DryRun || len(first.NotificationOutcomes) != 1 {
+		t.Fatalf("unexpected dry-run report: %#v", first)
+	}
+	outcome := first.NotificationOutcomes[0]
+	if outcome.SenderCalled || outcome.DeliveryStatus != "dry_run" || outcome.LastNotificationAt == nil || outcome.NextRetryAt != nil {
+		t.Fatalf("dry-run outcome indicates delivery side effect: %#v", outcome)
+	}
+	record, found, err := state.Get(context.Background(), StateKey{ExtensionKey: "test.extension", RuleKey: "dry-run", ClusterID: 1, ObjectType: "job", ObjectKey: "dry-run-42"})
+	if err != nil || !found {
+		t.Fatalf("dry-run did not persist common state boundary: found=%v err=%v", found, err)
+	}
+	if record.LastNotificationAt == nil || record.NextRetryAt != nil || record.PendingClaimID != "" {
+		t.Fatalf("dry-run did not close projected claim: %#v", record)
+	}
+	second, err := engine.EvaluateAndNotify(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.WouldSend != 0 || second.CooldownSkipped != 1 {
+		t.Fatalf("dry-run did not preserve cooldown: %#v", second)
+	}
+}
+
+func TestEngineDryRunReportRemainsMarkedDryRunWithoutFindings(t *testing.T) {
+	registry := NewProviderRegistry()
+	if err := registry.Register(engineTestProvider{empty: true}); err != nil {
+		t.Fatal(err)
+	}
+	engine := NewEngine(registry, Runtime{State: newEngineTestStateStore()})
+	report, err := engine.EvaluateAndNotify(context.Background(), EvaluationRequest{
+		ExtensionKey: "test.extension",
+		Config:       models.JSONB{"policy": models.JSONB{"dry_run": true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.DryRun || report.Findings != 0 || report.WouldSend != 0 {
+		t.Fatalf("empty dry-run report lost its delivery mode: %#v", report)
 	}
 }
 

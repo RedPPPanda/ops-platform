@@ -1344,6 +1344,11 @@
           "target_kind": "cpu",
           "actions": [
             {
+              "op": "set_field",
+              "target": "cpu",
+              "target_variable": "job.cpu_usage_cores"
+            },
+            {
               "op": "touch"
             }
           ]
@@ -1353,6 +1358,11 @@
           "target_kind": "memory_rss",
           "actions": [
             {
+              "op": "set_field_if_zero",
+              "target": "memory",
+              "target_variable": "job.memory_bytes"
+            },
+            {
               "op": "touch"
             }
           ]
@@ -1361,6 +1371,11 @@
           "input_variable": "job.query.memory_cgroup",
           "target_kind": "memory_cgroup",
           "actions": [
+            {
+              "op": "set_field",
+              "target": "memory",
+              "target_variable": "job.memory_bytes"
+            },
             {
               "op": "touch"
             }
@@ -1388,6 +1403,11 @@
           "input_variable": "job.query.processes",
           "target_kind": "processes",
           "actions": [
+            {
+              "op": "set_field",
+              "target": "processes",
+              "target_variable": "job.processes"
+            },
             {
               "op": "touch"
             }
@@ -1763,7 +1783,7 @@
           {
             "variable_key": "job.query.cpu",
             "required": false,
-            "enabled": false,
+            "enabled": true,
             "order": 120
           },
           {
@@ -1843,6 +1863,7 @@
               "variable_key": "job.query.cluster_info",
               "value_from": "labels",
               "label_candidates": [
+                "array_display_id",
                 "$job_id_label",
                 "job_id",
                 "jobid"
@@ -1852,6 +1873,7 @@
               "variable_key": "job.query.cluster_state",
               "value_from": "labels",
               "label_candidates": [
+                "array_display_id",
                 "$job_id_label",
                 "job_id",
                 "jobid"
@@ -1861,6 +1883,17 @@
               "variable_key": "job.query.node_allocation_info",
               "value_from": "labels",
               "label_candidates": [
+                "array_display_id",
+                "$job_id_label",
+                "job_id",
+                "jobid"
+              ]
+            },
+            {
+              "variable_key": "job.query.cpu",
+              "value_from": "labels",
+              "label_candidates": [
+                "array_display_id",
                 "$job_id_label",
                 "job_id",
                 "jobid"

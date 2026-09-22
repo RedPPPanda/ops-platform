@@ -3446,7 +3446,7 @@
     "name": "Slurm 作业信息",
     "config": {
       "kind": "cluster_info",
-      "query": "max by (job_id,job_name,user,state,partition,reason) (cluster_ext_slurm_job_info{$unified_selector})",
+      "query": "max by (job_id,array_display_id,array_job_id,array_task_id,job_name,user,state,partition,reason) (cluster_ext_slurm_job_info{$unified_selector})",
       "display_order": 100,
       "preview_field": "job_name",
       "display_enabled": true,
@@ -3579,7 +3579,7 @@
     "name": "Slurm 作业状态",
     "config": {
       "kind": "cluster_state",
-      "query": "max by (job_id,user,state,partition) (cluster_ext_slurm_job_state{$unified_selector})",
+      "query": "max by (job_id,array_display_id,array_job_id,array_task_id,user,state,partition) (cluster_ext_slurm_job_state{$unified_selector})",
       "display_order": 101,
       "preview_field": "state",
       "display_enabled": true,
@@ -3786,7 +3786,7 @@
     "name": "作业节点分配信息",
     "config": {
       "kind": "node_allocation_info",
-      "query": "max by (job_id,node,user,partition,state,job_name,array_job_id,array_task_id) (cluster_ext_slurm_job_node_info{$unified_selector})",
+      "query": "max by (job_id,array_display_id,array_job_id,array_task_id,node,user,partition,state,job_name) (cluster_ext_slurm_job_node_info{$unified_selector})",
       "display_order": 103,
       "preview_field": "nodes",
       "display_enabled": true,
@@ -7481,6 +7481,11 @@
       "kind": "cpu",
       "actions": [
         {
+          "op": "set_field",
+          "target": "cpu",
+          "target_variable": "job.cpu_usage_cores"
+        },
+        {
           "op": "touch"
         }
       ],
@@ -7548,6 +7553,11 @@
       "kind": "memory_cgroup",
       "actions": [
         {
+          "op": "set_field",
+          "target": "memory",
+          "target_variable": "job.memory_bytes"
+        },
+        {
           "op": "touch"
         }
       ],
@@ -7614,6 +7624,11 @@
     "config": {
       "kind": "memory_rss",
       "actions": [
+        {
+          "op": "set_field_if_zero",
+          "target": "memory",
+          "target_variable": "job.memory_bytes"
+        },
         {
           "op": "touch"
         }
@@ -7815,6 +7830,11 @@
     "config": {
       "kind": "processes",
       "actions": [
+        {
+          "op": "set_field",
+          "target": "processes",
+          "target_variable": "job.processes"
+        },
         {
           "op": "touch"
         }

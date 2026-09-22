@@ -135,8 +135,13 @@ func (repository *Repository) FindHistoryBackfillCandidates(clusterID uint, cuto
 	var rows []models.JobHistory
 	err := repository.db.Where("cluster_id = ? AND start_time IS NOT NULL AND end_observed_at IS NOT NULL AND end_observed_at >= ?", clusterID, cutoff).
 		Where("end_observed_at > start_time").Where("EXTRACT(EPOCH FROM (end_observed_at - start_time)) <= ?", maxWindowSeconds).
-		Where(`NOT EXISTS (SELECT 1 FROM job_history_samples WHERE job_history_samples.cluster_id = job_histories.cluster_id AND job_history_samples.job_id = job_histories.job_id)`).
-		Where(`NOT EXISTS (SELECT 1 FROM job_resource_hourly_rollups WHERE job_resource_hourly_rollups.cluster_id = job_histories.cluster_id AND job_resource_hourly_rollups.job_id = job_histories.job_id)`).
+		// A historical row is usable for alert evaluation only after the new
+		// quality marker says that the required resource metrics were observed.
+		// Older rows may contain synthetic zeroes but have no provenance, so they
+		// deliberately do not prevent a safe replay. They remain queryable and
+		// are never deleted by this candidate selection.
+		Where(`NOT EXISTS (SELECT 1 FROM job_history_samples WHERE job_history_samples.cluster_id = job_histories.cluster_id AND (job_history_samples.job_id = job_histories.job_id OR job_history_samples.labels->>'array_display_id' = job_histories.job_id OR job_history_samples.values->>'array_display_id' = job_histories.job_id OR job_history_samples.labels->>'internal_job_id' = job_histories.job_id OR job_history_samples.values->>'internal_job_id' = job_histories.job_id) AND job_history_samples.values->>'data_quality' = 'ok')`).
+		Where(`NOT EXISTS (SELECT 1 FROM job_resource_hourly_rollups WHERE job_resource_hourly_rollups.cluster_id = job_histories.cluster_id AND (job_resource_hourly_rollups.job_id = job_histories.job_id OR job_resource_hourly_rollups.labels->>'array_display_id' = job_histories.job_id OR job_resource_hourly_rollups.values->>'array_display_id' = job_histories.job_id OR job_resource_hourly_rollups.labels->>'internal_job_id' = job_histories.job_id OR job_resource_hourly_rollups.values->>'internal_job_id' = job_histories.job_id) AND job_resource_hourly_rollups.values->>'data_quality' = 'ok')`).
 		Order("(end_observed_at - start_time) DESC").Order("end_observed_at DESC").Limit(limit).Find(&rows).Error
 	return rows, err
 }

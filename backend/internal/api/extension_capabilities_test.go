@@ -27,7 +27,7 @@ func TestListExtensionCapabilitiesReturnsCommonCatalog(t *testing.T) {
 	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
 		t.Fatal(err)
 	}
-	if response.ContractVersion == "" || len(response.Items) != 2 {
+	if response.ContractVersion == "" || len(response.Items) != 3 {
 		t.Fatalf("unexpected capability response: %#v", response)
 	}
 }

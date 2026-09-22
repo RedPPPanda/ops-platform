@@ -174,11 +174,12 @@ func (result ObservationResult) Validate() error {
 // kept here so the first migration can reuse the existing data adapters while
 // the rule/state/notification engines are introduced incrementally.
 type ObservationRequest struct {
-	ExtensionKey string       `json:"extension_key"`
-	Config       models.JSONB `json:"config"`
-	Scope        models.JSONB `json:"scope,omitempty"`
-	Now          time.Time    `json:"now"`
-	Runtime      Runtime      `json:"-"`
+	ExtensionKey string             `json:"extension_key"`
+	Config       models.JSONB       `json:"config"`
+	Scope        models.JSONB       `json:"scope,omitempty"`
+	Now          time.Time          `json:"now"`
+	Snapshot     EvaluationSnapshot `json:"snapshot"`
+	Runtime      Runtime            `json:"-"`
 }
 
 func (request ObservationRequest) Validate() error {
@@ -187,6 +188,9 @@ func (request ObservationRequest) Validate() error {
 	}
 	if request.Now.IsZero() {
 		return fmt.Errorf("observation now is required")
+	}
+	if request.Snapshot.ID != "" && (request.Snapshot.EvaluatedAt.IsZero() || request.Snapshot.SnapshotCutoff.IsZero()) {
+		return fmt.Errorf("observation snapshot timestamps are required")
 	}
 	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
 
 	"github.com/gin-gonic/gin"
@@ -32,6 +33,9 @@ func EvaluateAlertRulesNow(ctx context.Context, options AlertEvaluationOptions) 
 	}
 
 	now := time.Now()
+	if evaluatedAt, ok := jobmonitoring.EvaluationTime(ctx); ok {
+		now = evaluatedAt
+	}
 	resolvedDisabled, err := resolveDisabledAlertRules(now)
 	if err != nil {
 		return AlertEvaluationResult{}, err

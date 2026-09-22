@@ -13,6 +13,7 @@ import (
 func New(db *gorm.DB, sender extensions.NotificationSender) extensions.Runtime {
 	return extensions.Runtime{
 		JobHealth:                 NewPostgresJobHealthDataSource(db),
+		JobHealthObservations:     NewPostgresJobHealthDataSource(db),
 		JobHealthNotifications:    NewPostgresJobHealthNotificationFormatter(db),
 		StorageQuota:              api.NewStorageQuotaAlertDataSource(db),
 		StorageQuotaNotifications: api.NewStorageQuotaAlertNotificationFormatter(),

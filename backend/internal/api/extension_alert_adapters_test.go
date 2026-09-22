@@ -178,6 +178,43 @@ func TestStorageQuotaSampleHasUnboundedBlockLimit(t *testing.T) {
 	}
 }
 
+func TestStorageQuotaPartialQualityIsScopedPerCluster(t *testing.T) {
+	qualities := storageQuotaPartialQualities(map[uint]storageQuotaPartialQuality{
+		2: {ClusterID: 2, ClusterCode: "hanhai22", PartialCount: 1, ScopeInvalidCount: 1},
+		3: {ClusterID: 3, ClusterCode: "hanhai25", PartialCount: 2, StaleCount: 2},
+	}, storageQuotaPartialQuality{}, 15*time.Minute)
+	if len(qualities) != 2 {
+		t.Fatalf("quality should be emitted per affected cluster, got %d: %#v", len(qualities), qualities)
+	}
+	if qualities[0].Scope["cluster_id"] != uint(2) || qualities[1].Scope["cluster_id"] != uint(3) {
+		t.Fatalf("quality scopes are not localized: %#v", qualities)
+	}
+	for _, quality := range qualities {
+		if quality.Status != extensions.DataQualityPartial || quality.Code != "storage_quota_sample_invalid_or_stale" {
+			t.Fatalf("unexpected storage quality: %#v", quality)
+		}
+		if _, unlocalized := quality.Scope["unlocalized"]; unlocalized {
+			t.Fatalf("cluster-scoped quality must not be marked unlocalized: %#v", quality)
+		}
+	}
+}
+
+func TestStorageQuotaPartialQualityWithoutClusterIsUnlocalized(t *testing.T) {
+	qualities := storageQuotaPartialQualities(nil, storageQuotaPartialQuality{
+		PartialCount:      1,
+		InvalidRatioCount: 1,
+	}, 15*time.Minute)
+	if len(qualities) != 1 {
+		t.Fatalf("unlocalized partial quality should produce one quality record, got %d", len(qualities))
+	}
+	if qualities[0].Scope["unlocalized"] != true {
+		t.Fatalf("unlocalized partial quality lost its fail-closed marker: %#v", qualities[0])
+	}
+	if _, ok := qualities[0].Scope["cluster_id"]; ok {
+		t.Fatalf("unlocalized quality must not claim a cluster: %#v", qualities[0])
+	}
+}
+
 func extensionsTestSameStringSet(left, right []string) bool {
 	if len(left) != len(right) {
 		return false

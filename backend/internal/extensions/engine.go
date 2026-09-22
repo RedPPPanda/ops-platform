@@ -20,12 +20,19 @@ type EvaluationReport struct {
 	RetrySkipped         int
 	Sent                 int
 	Failed               int
+	WouldSend            int
+	DryRun               bool
 	Quality              []DataQuality
 	NotificationOutcomes []NotificationOutcome
 }
 
 type NotificationPolicy struct {
-	Enabled       bool
+	Enabled bool
+	// DryRun keeps the common State/Cooldown/Dedup path active while replacing
+	// the external sender side effect with a projected successful delivery. It
+	// is used by the cutover Stage A state-owner canary; legacy dry-run tasks
+	// may still use their existing plan-only path.
+	DryRun        bool
 	Cooldown      time.Duration
 	RetryInterval time.Duration
 	ClaimLease    time.Duration
@@ -48,6 +55,7 @@ func NotificationPolicyFromConfig(config models.JSONB) NotificationPolicy {
 		// optional notification_enabled switch lets the Extension Platform
 		// observe findings while suppressing delivery.
 		Enabled:       boolWithDefault(raw["notification_enabled"], boolWithDefault(raw["enabled"], true)),
+		DryRun:        boolWithDefault(raw["dry_run"], false),
 		Cooldown:      durationSeconds(raw["cooldown_seconds"], 0),
 		RetryInterval: durationSeconds(raw["retry_interval_seconds"], 5*time.Minute/time.Second),
 		ClaimLease:    durationSeconds(raw["claim_lease_seconds"], 10*time.Minute/time.Second),
@@ -101,12 +109,16 @@ func (engine *Engine) PrepareRequest(request EvaluationRequest) (EvaluationReque
 			request.Now = time.Now()
 		}
 	}
+	request = request.WithSnapshot()
 	runtime := engine.Runtime
 	if request.Runtime.Metrics != nil {
 		runtime.Metrics = request.Runtime.Metrics
 	}
 	if request.Runtime.JobHealth != nil {
 		runtime.JobHealth = request.Runtime.JobHealth
+	}
+	if request.Runtime.JobHealthObservations != nil {
+		runtime.JobHealthObservations = request.Runtime.JobHealthObservations
 	}
 	if request.Runtime.JobHealthNotifications != nil {
 		runtime.JobHealthNotifications = request.Runtime.JobHealthNotifications
@@ -164,8 +176,13 @@ func (engine *Engine) notifyResult(ctx context.Context, request EvaluationReques
 	if err := result.ValidateFor(request.ExtensionKey); err != nil {
 		return EvaluationReport{}, err
 	}
-	report := EvaluationReport{Findings: len(result.Findings), Quality: result.Quality}
 	policy := NotificationPolicyFromConfig(request.Config)
+	// Preserve the delivery mode in the report even when this evaluation has
+	// no findings.  Stage A relies on this field as an operational safety
+	// signal; returning the zero value on an empty cycle made an active
+	// dry-run look like a live notification run even though the sender path
+	// was correctly bypassed below.
+	report := EvaluationReport{Findings: len(result.Findings), Quality: result.Quality, DryRun: policy.DryRun}
 	if !policy.Enabled || len(result.Findings) == 0 {
 		return report, nil
 	}
@@ -176,7 +193,7 @@ func (engine *Engine) notifyResult(ctx context.Context, request EvaluationReques
 	if request.Runtime.State == nil {
 		return report, fmt.Errorf("extension %s requires a state store", request.ExtensionKey)
 	}
-	if request.Runtime.Notifications == nil {
+	if request.Runtime.Notifications == nil && !policy.DryRun {
 		return report, fmt.Errorf("extension %s requires a notification sender", request.ExtensionKey)
 	}
 
@@ -200,9 +217,13 @@ func (engine *Engine) notifyResult(ctx context.Context, request EvaluationReques
 			return report, err
 		}
 		observedAt := finding.ObservedAt
+		stateData := findingStateData(finding)
+		if policy.Cooldown > 0 {
+			stateData["cooldown_seconds"] = int64(policy.Cooldown / time.Second)
+		}
 		if err := request.Runtime.State.Observe(ctx, key, StateObservation{
 			ObservedAt: &observedAt,
-			Data:       findingStateData(finding),
+			Data:       stateData,
 		}); err != nil {
 			return report, fmt.Errorf("observe extension %s finding %s: %w", request.ExtensionKey, finding.DedupKey, err)
 		}
@@ -349,6 +370,28 @@ func (engine *Engine) notifyResult(ctx context.Context, request EvaluationReques
 				NextRetryAt:       &retryAt,
 			}))
 			return report, nil
+		}
+		if policy.DryRun {
+			// Stage A owns the real extension state, so record the same durable
+			// success boundary that a sender success would create. No sender,
+			// HTTP request, delivery row, or retry is created.
+			sentAt := request.Now
+			for _, item := range selected {
+				if markErr := request.Runtime.State.MarkNotificationSucceeded(ctx, item.key, item.claim.ClaimID, 0, sentAt); markErr != nil {
+					return report, markErr
+				}
+			}
+			outcome := NotificationOutcome{
+				RuleKey: notification.RuleKey, ClusterID: notificationRequestClusterID(*notification),
+				GroupKey: notification.GroupKey, IdempotencyKey: notification.IdempotencyKey,
+				FindingKeys: append([]string(nil), notification.FindingKeys...), PreparationStatus: "success",
+				SenderCalled: false, DeliveryStatus: "dry_run", LastNotificationAt: &sentAt,
+				NotificationSequence: selected[0].claim.State.NotificationSequence,
+			}
+			report.WouldSend++
+			report.DryRun = true
+			report.NotificationOutcomes = append(report.NotificationOutcomes, buildNotificationOutcome(ctx, request, request.Runtime.State, selected, outcome))
+			continue
 		}
 		sendResult, sendErr := request.Runtime.Notifications.Send(ctx, *notification)
 		if sendErr == nil && !strings.EqualFold(strings.TrimSpace(sendResult.Status), "success") {

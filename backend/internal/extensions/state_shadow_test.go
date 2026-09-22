@@ -129,6 +129,36 @@ func TestStateShadowMatchesGPFSRearmAndCooldownLifecycle(t *testing.T) {
 	}
 }
 
+func TestStateShadowKeepsActiveUnnotifiedObjectEligible(t *testing.T) {
+	now := time.Date(2026, 9, 21, 1, 0, 0, 0, time.UTC)
+	identity := stateShadowIdentity("slurm_job", models.JSONB{
+		"cluster_id": uint(1), "object_type": "slurm_job", "job_id": "unnotified-1", "user": "alice",
+	})
+	rule := RuleDefinition{
+		ContractVersion: ContractVersion, Key: "job-health-idle-window-ratio", Name: "Job Health", ExtensionKey: "shadow-state-test", ObjectType: "slurm_job", Enabled: true,
+		Condition: RuleCondition{MetricKey: "job_idle_ratio", Operator: ">=", Value: 0.6},
+		Recovery:  &RuleCondition{MetricKey: "job_idle_ratio", Operator: "<", Value: 0.6}, CooldownSeconds: 7 * 24 * 60 * 60,
+	}
+	store := newStateShadowTestStore()
+	activeKey := StateKey{ExtensionKey: "shadow-state-test", RuleKey: rule.Key, ClusterID: 1, ObjectType: "slurm_job", ObjectKey: identity.Key}
+	// This is the shape of the historical bootstrap bug: active/firing with
+	// armed=false, but no successful notification timestamp.
+	store.records[stateShadowTestKey(activeKey)] = StateRecord{Key: activeKey, Data: models.JSONB{"state": "firing", "armed": false}}
+	finding := stateShadowFinding(rule.Key, identity, "firing", nil, now)
+	condition := stateShadowCondition(rule, identity, true, true, finding, now)
+	result, err := NewStateShadowEngine().Evaluate(context.Background(), EvaluationRequest{ExtensionKey: "shadow-state-test", Now: now, Runtime: Runtime{State: store}}, condition)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Objects) != 1 {
+		t.Fatalf("object count=%d, want one", len(result.Objects))
+	}
+	object := result.Objects[0]
+	if !object.LegacyShouldNotify || !object.ShadowShouldNotify || object.Mismatch || object.NotificationEligibilityMismatch {
+		t.Fatalf("active unnotified object was incorrectly suppressed/mismatched: %#v", object)
+	}
+}
+
 func TestStateShadowMatchesOOMCooldownAndDisappearance(t *testing.T) {
 	now := time.Date(2026, 9, 14, 8, 0, 0, 0, time.UTC)
 	identity := stateShadowIdentity("slurm_job", models.JSONB{
@@ -195,6 +225,31 @@ func TestStateShadowMatchesOOMCooldownAndDisappearance(t *testing.T) {
 	assertStateShadowObject(t, disappeared, "resolved", "resolved", false, false)
 	if disappeared.Stats["missing_objects_added"] != 1 || disappeared.Objects[0].ObjectIdentity.Fields["job_id"] != "123456" {
 		t.Fatalf("disappeared OOM object identity was not retained: %#v", disappeared)
+	}
+}
+
+func TestStateShadowMatchesRecoveryRuleFiringAndCooldownRepresentation(t *testing.T) {
+	now := time.Date(2026, 9, 21, 8, 0, 0, 0, time.UTC)
+	identity := stateShadowIdentity("slurm_job", models.JSONB{
+		"cluster_id": uint(1), "object_type": "slurm_job", "job_id": "job-health-cooldown", "user": "alice",
+	})
+	rule := RuleDefinition{
+		ContractVersion: ContractVersion, Key: "job-health-idle-window-ratio", Name: "Job Health", ExtensionKey: "shadow-state-test", ObjectType: "slurm_job",
+		Condition:       RuleCondition{MetricKey: "job_idle_ratio", Operator: ">=", Value: 0.6},
+		Recovery:        &RuleCondition{MetricKey: "job_idle_ratio", Operator: "<", Value: 0.6},
+		CooldownSeconds: int((7 * 24 * time.Hour) / time.Second), DedupBy: []string{"cluster_id", "job_id"},
+	}
+	store := newStateShadowTestStore()
+	activeKey := StateKey{ExtensionKey: "shadow-state-test", RuleKey: rule.Key, ClusterID: 1, ObjectType: "slurm_job", ObjectKey: identity.Key}
+	store.records[stateShadowTestKey(activeKey)] = StateRecord{
+		Key: activeKey, Data: models.JSONB{"state": "rearmed", "armed": true}, LastNotificationAt: timePointer(now),
+	}
+	legacyNotify := false
+	condition := stateShadowCondition(rule, identity, true, true, stateShadowFinding(rule.Key, identity, "firing", &legacyNotify, now.Add(time.Hour)), now.Add(time.Hour))
+	result := evaluateStateShadowTest(t, NewStateShadowEngine(), store, now.Add(time.Hour), condition)
+	object := result.Objects[0]
+	if object.LegacyNextState != "firing" || object.ShadowNextState != "cooldown" || object.Mismatch {
+		t.Fatalf("recovery-aware firing/cooldown representation should be equivalent: %#v", object)
 	}
 }
 

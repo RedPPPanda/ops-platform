@@ -117,6 +117,38 @@ func TestStorageQuotaProviderKeepsHysteresisInExtensionState(t *testing.T) {
 	}
 }
 
+func TestStorageQuotaProviderTreatsUsageAboveLimitAsBusinessRisk(t *testing.T) {
+	now := time.Date(2026, 9, 22, 8, 0, 0, 0, time.UTC)
+	usage := 235.28
+	limit := 100.0
+	source := &providerTestStorageSource{record: extensions.StorageQuotaAlertRecord{
+		Sample: models.StorageQuotaSample{
+			ClusterID: 25, Filesystem: "gpfs", Fileset: "home", QuotaScope: models.StorageQuotaScopeFileset,
+			ObjectType: "user", ObjectName: "saa22013036", Cluster: models.Cluster{ID: 25, Code: "hanhai25"},
+			BlockUsageBytes: &usage, BlockLimitBytes: &limit,
+		},
+		Ratio: 2.3528, ObservedAt: now,
+		IdentityKey: "cluster=25/filesystem=gpfs/fileset=home/object_type=user/object_name=saa22013036",
+	}}
+	result, err := NewStorageQuotaProvider().Evaluate(context.Background(), extensions.EvaluationRequest{
+		ExtensionKey: StorageQuotaExtensionKey,
+		Now:          now,
+		Runtime:      extensions.Runtime{StorageQuota: source, State: newProviderTestStateStore()},
+		Config: models.JSONB{
+			"policy": models.JSONB{"enabled": true, "threshold_ratio": 0.8, "sample_max_age_seconds": 900},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Quality) != 0 {
+		t.Fatalf("usage above quota limit must not be classified as data quality failure: %#v", result.Quality)
+	}
+	if len(result.Findings) != 1 || result.Findings[0].State != "firing" || result.Findings[0].Notify == nil || !*result.Findings[0].Notify {
+		t.Fatalf("usage above quota limit should remain a business-risk finding: %#v", result.Findings)
+	}
+}
+
 func TestStorageQuotaProviderReusesPendingNotificationKeyOnRetry(t *testing.T) {
 	now := time.Date(2026, 9, 15, 8, 0, 0, 0, time.UTC)
 	identity := "cluster=25/filesystem=gpfs/fileset=home/object_type=user/object_name=alice"

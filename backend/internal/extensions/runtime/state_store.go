@@ -5,8 +5,10 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -68,6 +70,18 @@ func (store *PostgresStateStore) Observe(ctx context.Context, key extensions.Sta
 	if observation.ObservedAt != nil && !observation.ObservedAt.IsZero() {
 		observedAt = observation.ObservedAt.UTC()
 	}
+	data := ensureJSONB(observation.Data)
+	// Bootstrap metadata is the handover baseline, not provider observation
+	// data. Preserve it across the first active evaluation; otherwise Observe's
+	// normal replacement would erase the exact legacy cooldown boundary before
+	// ClaimNotification gets a chance to enforce it.
+	var existing models.ExtensionState
+	existingErr := store.db.WithContext(ctx).Where("state_key = ?", canonicalStateKey(key)).First(&existing).Error
+	if existingErr == nil {
+		preserveCutoverStateMetadata(existing.Data, data)
+	} else if !errors.Is(existingErr, gorm.ErrRecordNotFound) {
+		return existingErr
+	}
 	row := models.ExtensionState{
 		StateKey:       canonicalStateKey(key),
 		ExtensionKey:   strings.TrimSpace(key.ExtensionKey),
@@ -76,7 +90,7 @@ func (store *PostgresStateStore) Observe(ctx context.Context, key extensions.Sta
 		ObjectType:     strings.TrimSpace(key.ObjectType),
 		ObjectKey:      strings.TrimSpace(key.ObjectKey),
 		SchemaVersion:  1,
-		Data:           ensureJSONB(observation.Data),
+		Data:           data,
 		LastObservedAt: &observedAt,
 	}
 	return store.db.WithContext(ctx).Clauses(clause.OnConflict{
@@ -87,6 +101,25 @@ func (store *PostgresStateStore) Observe(ctx context.Context, key extensions.Sta
 			"updated_at":       time.Now().UTC(),
 		}),
 	}).Create(&row).Error
+}
+
+func preserveCutoverStateMetadata(existing, next models.JSONB) {
+	if existing == nil || next == nil {
+		return
+	}
+	for _, key := range []string{
+		"bootstrap_source", "bootstrap_version", "bootstrap_at", "cutover_id",
+		"legacy_state_reference", "legacy_alert_event_id", "legacy_alert_rule_state_id",
+		"legacy_fingerprint", "legacy_dedup_key", "bootstrap_last_notification_at",
+		"bootstrap_cooldown_until", "bootstrap_pending_retry_at", "bootstrap_pending_retry",
+		"cooldown_seconds", "internal_job_id", "display_job_id", "cluster_code",
+	} {
+		if _, exists := next[key]; !exists {
+			if value, exists := existing[key]; exists {
+				next[key] = value
+			}
+		}
+	}
 }
 
 func (store *PostgresStateStore) ClaimNotification(ctx context.Context, key extensions.StateKey, request extensions.NotificationClaimRequest) (extensions.NotificationClaim, bool, error) {
@@ -129,6 +162,13 @@ func (store *PostgresStateStore) ClaimNotification(ctx context.Context, key exte
 			return nil
 		}
 		if row.NextRetryAt != nil && row.NextRetryAt.After(now) {
+			return nil
+		}
+		// During a controlled legacy handover the old cooldown boundary can be
+		// more precise than LastNotificationAt + the current policy duration.
+		// Keep that boundary durable in the bootstrapped state so a changed
+		// runtime config cannot reset or shorten the remaining cooldown.
+		if until := persistedBootstrapCooldownUntil(row.Data); until != nil && until.After(now) {
 			return nil
 		}
 		if request.Cooldown > 0 && row.LastNotificationAt != nil && row.LastNotificationAt.Add(request.Cooldown).After(now) {
@@ -203,6 +243,10 @@ func (store *PostgresStateStore) MarkNotificationSucceeded(ctx context.Context, 
 		row.LastError = ""
 		if row.Data != nil {
 			delete(row.Data, extensions.PendingNotificationIdempotencyKey)
+			if seconds, parseErr := strconv.ParseInt(strings.TrimSpace(fmt.Sprint(row.Data["cooldown_seconds"])), 10, 64); parseErr == nil && seconds > 0 {
+				row.Data["bootstrap_last_notification_at"] = sentAt.UTC().Format(time.RFC3339Nano)
+				row.Data["bootstrap_cooldown_until"] = sentAt.UTC().Add(time.Duration(seconds) * time.Second).Format(time.RFC3339Nano)
+			}
 		}
 		row.PendingClaimID = ""
 		row.PendingClaimExpiresAt = nil
@@ -351,4 +395,35 @@ func legacyNotificationStillCooling(tx *gorm.DB, claimKey string, cooldown time.
 		return false, err
 	}
 	return count > 0, nil
+}
+
+func persistedBootstrapCooldownUntil(data models.JSONB) *time.Time {
+	if data == nil {
+		return nil
+	}
+	raw, ok := data["bootstrap_cooldown_until"]
+	if !ok || raw == nil {
+		return nil
+	}
+	switch value := raw.(type) {
+	case time.Time:
+		return timePtr(value.UTC())
+	case *time.Time:
+		if value != nil {
+			return timePtr(value.UTC())
+		}
+	case string:
+		for _, layout := range []string{time.RFC3339Nano, time.RFC3339} {
+			if parsed, err := time.Parse(layout, strings.TrimSpace(value)); err == nil {
+				return timePtr(parsed.UTC())
+			}
+		}
+	case json.Number:
+		if seconds, err := value.Int64(); err == nil {
+			return timePtr(time.Unix(seconds, 0).UTC())
+		}
+	case float64:
+		return timePtr(time.Unix(int64(value), 0).UTC())
+	}
+	return nil
 }

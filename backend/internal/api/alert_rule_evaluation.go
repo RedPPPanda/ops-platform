@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"ops-platform/backend/internal/database"
@@ -113,6 +114,9 @@ func evaluateVariableAlertRules(now time.Time, activeFingerprints map[string]str
 	}
 
 	for _, rule := range rules {
+		if options.SkipJobHealthRules && isJobHealthRuleKey(rule.Key, rule.DefinitionKey) {
+			continue
+		}
 		if !alertRuleAllowed(rule, options.RuleKeys) {
 			continue
 		}
@@ -203,6 +207,9 @@ func evaluateJobIdleWindowAlertRules(now time.Time, activeFingerprints map[strin
 		return result
 	}
 	for _, rule := range rules {
+		if options.SkipJobHealthRules && isJobHealthRuleKey(rule.Key, rule.DefinitionKey) {
+			continue
+		}
 		if !alertRuleAllowed(rule, options.RuleKeys) {
 			continue
 		}
@@ -236,7 +243,7 @@ func evaluateJobIdleWindowAlertRules(now time.Time, activeFingerprints map[strin
 		minCoverageSeconds := float64(windowSeconds) * minCoverageRatio
 		minElapsedSeconds := configInt(rule.Selector, "min_elapsed_seconds", windowSeconds)
 
-		candidates, err := jobIdleWindowCandidates(rule, now.Add(-time.Duration(windowSeconds)*time.Second), minSamples, ratioThreshold, minCoverageSeconds, minElapsedSeconds)
+		candidates, err := jobIdleWindowCandidates(rule, now.Add(-time.Duration(windowSeconds)*time.Second), now, minSamples, ratioThreshold, minCoverageSeconds, minElapsedSeconds)
 		if err != nil {
 			log.Printf("alert rule %s history source unavailable: %v", rule.Key, err)
 			result.Errors++
@@ -298,7 +305,17 @@ func evaluateJobIdleWindowAlertRules(now time.Time, activeFingerprints map[strin
 	return result
 }
 
-func jobIdleWindowCandidates(rule models.AlertRule, cutoff time.Time, minSamples int, ratioThreshold float64, minCoverageSeconds float64, minElapsedSeconds int) ([]jobIdleWindowCandidate, error) {
+func isJobHealthRuleKey(keys ...string) bool {
+	for _, key := range keys {
+		switch strings.TrimSpace(key) {
+		case "job-health-idle-window-ratio", "job-health-overloaded-sustained":
+			return true
+		}
+	}
+	return false
+}
+
+func jobIdleWindowCandidates(rule models.AlertRule, cutoff, upperBound time.Time, minSamples int, ratioThreshold float64, minCoverageSeconds float64, minElapsedSeconds int) ([]jobIdleWindowCandidate, error) {
 	query := database.DB.Table("job_currents AS c").
 		Select(`c.cluster_id, c.job_id, c."user", c.job_name, c.partition, c.state, c.elapsed_seconds,
 			COUNT(s.id) AS samples,
@@ -309,13 +326,20 @@ func jobIdleWindowCandidates(rule models.AlertRule, cutoff time.Time, minSamples
 			MAX(s.observed_at) AS last_observed_at,
 			MAX(c.health) AS last_health,
 			MAX(c.health_message) AS last_health_message`).
-		Joins("JOIN job_history_samples AS s ON s.cluster_id = c.cluster_id AND s.job_id = c.job_id").
-		Where("c.active = ? AND upper(c.state) IN ? AND upper(s.state) IN ? AND s.observed_at >= ?",
+		Joins(`JOIN job_history_samples AS s ON s.cluster_id = c.cluster_id AND
+			(s.job_id = c.job_id OR s.labels->>'array_display_id' = c.job_id OR s.values->>'array_display_id' = c.job_id OR
+			 s.labels->>'internal_job_id' = NULLIF(c.labels->>'internal_job_id', '') OR s.values->>'internal_job_id' = NULLIF(c.values->>'internal_job_id', '') OR
+			 s.job_id = NULLIF(c.labels->>'internal_job_id', '') OR s.job_id = NULLIF(c.values->>'internal_job_id', ''))`).
+		Where("c.active = ? AND upper(c.state) IN ? AND upper(s.state) IN ? AND s.observed_at >= ? AND s.observed_at <= ? AND s.created_at <= ?",
 			true,
 			jobIdleWindowRunningStates(),
 			jobIdleWindowRunningStates(),
 			cutoff,
+			upperBound,
+			upperBound,
 		).
+		Where("s.values->>'data_quality' = ? AND s.values->>'data_quality.cpu' IN ? AND s.values->>'data_quality.memory' IN ? AND s.values->>'data_quality.processes' IN ?",
+			"ok", []string{"observed", "observed_zero"}, []string{"observed", "observed_zero"}, []string{"observed", "observed_zero"}).
 		Where(`coalesce(c."user", '') <> ''`).
 		Where("COALESCE(c.elapsed_seconds, 0) >= ?", minElapsedSeconds).
 		Group(`c.cluster_id, c.job_id, c."user", c.job_name, c.partition, c.state, c.elapsed_seconds`).

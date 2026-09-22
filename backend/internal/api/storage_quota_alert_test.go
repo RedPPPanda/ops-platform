@@ -41,6 +41,14 @@ func TestStorageQuotaAlertDecisionHysteresisAndCooldown(t *testing.T) {
 	}
 }
 
+func TestValidStorageQuotaRatioAllowsUsageAboveLimit(t *testing.T) {
+	for _, ratio := range []float64{1, 2.3528} {
+		if !validStorageQuotaRatio(ratio) {
+			t.Fatalf("finite non-negative quota ratio %v should remain valid, including usage above limit", ratio)
+		}
+	}
+}
+
 func TestStorageQuotaAlertOscillationDoesNotSendRepeatedly(t *testing.T) {
 	base := time.Date(2026, 9, 1, 9, 0, 0, 0, time.UTC)
 	sentAt := base

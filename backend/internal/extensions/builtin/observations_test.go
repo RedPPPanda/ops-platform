@@ -22,10 +22,10 @@ func TestBuiltinProviderRegistryCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(items) != 2 {
-		t.Fatalf("capability catalogs = %d, want GPFS and OOM catalogs", len(items))
+	if len(items) != 3 {
+		t.Fatalf("capability catalogs = %d, want GPFS, Job Health, and OOM catalogs", len(items))
 	}
-	if items[0].ProviderKey != StorageQuotaExtensionKey || items[1].ProviderKey != SlurmOOMRiskExtensionKey {
+	if items[0].ProviderKey != StorageQuotaExtensionKey || items[1].ProviderKey != JobHealthExtensionKey || items[2].ProviderKey != SlurmOOMRiskExtensionKey {
 		t.Fatalf("unexpected capability order: %#v", items)
 	}
 }
