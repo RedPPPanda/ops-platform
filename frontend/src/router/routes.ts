@@ -7,7 +7,7 @@ export interface AdminRoutePermission {
 
 export const adminPathPrefixes = [
   '/admin',
-  '/assets',
+  '/asset-management',
   '/monitoring',
   '/storage-monitoring',
   '/analysis',
@@ -55,17 +55,17 @@ export const routes: RouteRecordRaw[] = [
     redirect: '/monitoring',
     children: [
       {
-        path: '/assets',
+        path: '/asset-management',
         component: () => import('../views/Assets.vue'),
         meta: { permissions: ['asset_read_cluster', 'asset_read_node'] },
       },
       {
-        path: '/assets/clusters/:id',
+        path: '/asset-management/clusters/:id',
         component: () => import('../views/ClusterDetail.vue'),
         meta: { permissions: ['asset_read_cluster'] },
       },
       {
-        path: '/assets/nodes/:id',
+        path: '/asset-management/nodes/:id',
         component: () => import('../views/NodeDetail.vue'),
         meta: { permissions: ['asset_read_node'] },
       },
@@ -176,7 +176,7 @@ export const routes: RouteRecordRaw[] = [
 ]
 
 export const adminRoutePermissions: AdminRoutePermission[] = [
-  { path: '/assets', permissions: ['asset_read_cluster', 'asset_read_node'] },
+  { path: '/asset-management', permissions: ['asset_read_cluster', 'asset_read_node'] },
   { path: '/monitoring', permissions: ['asset_read_cluster', 'monitoring_read_query'] },
   { path: '/storage-monitoring', permissions: ['asset_read_cluster', 'monitoring_read_query'] },
   { path: '/analysis', permissions: ['analysis_read_dashboard', 'analysis_read_template'] },

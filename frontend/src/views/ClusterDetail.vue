@@ -6,7 +6,7 @@
         <p class="page-subtitle">{{ detail?.cluster.code || '-' }}</p>
       </div>
       <el-space>
-        <el-button :icon="ArrowLeft" @click="router.push('/assets')">返回</el-button>
+        <el-button :icon="ArrowLeft" @click="router.push('/asset-management')">返回</el-button>
         <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
       </el-space>
     </div>
@@ -81,7 +81,7 @@
           </el-table-column>
           <el-table-column label="操作" width="90" fixed="right">
             <template #default="{ row }">
-              <el-button size="small" @click="router.push(`/assets/nodes/${row.id}`)">详情</el-button>
+              <el-button size="small" @click="router.push(`/asset-management/nodes/${row.id}`)">详情</el-button>
             </template>
           </el-table-column>
         </el-table>

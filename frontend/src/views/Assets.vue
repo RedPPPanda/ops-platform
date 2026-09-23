@@ -311,7 +311,7 @@ function openClusterEdit(cluster: ClusterItem) {
 }
 
 function goClusterDetail(cluster: ClusterItem) {
-  router.push(`/assets/clusters/${cluster.id}`)
+  router.push(`/asset-management/clusters/${cluster.id}`)
 }
 
 async function saveCluster() {
@@ -372,7 +372,7 @@ function openNodeEdit(node: NodeItem) {
 }
 
 function goNodeDetail(node: NodeItem) {
-  router.push(`/assets/nodes/${node.id}`)
+  router.push(`/asset-management/nodes/${node.id}`)
 }
 
 async function saveNode() {
