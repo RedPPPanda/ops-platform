@@ -1,6 +1,7 @@
 package api
 
 import (
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -331,17 +332,37 @@ func DeleteCluster(c *gin.Context) {
 		return
 	}
 
-	var nodeCount int64
-	if err := database.DB.Model(&models.Node{}).Where("cluster_id = ?", cluster.ID).Count(&nodeCount).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "count cluster nodes failed"})
+	attempt := attemptClusterDelete(
+		func() ([]ClusterDependency, error) {
+			return collectClusterDependencies(database.DB, cluster.ID)
+		},
+		func() error {
+			return database.DB.Delete(&cluster).Error
+		},
+	)
+	if attempt.dependencyErr != nil {
+		log.Printf("cluster dependency check failed cluster_id=%d: %v", cluster.ID, attempt.dependencyErr)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "check cluster dependencies failed"})
 		return
 	}
-	if nodeCount > 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "cluster has nodes"})
+	if len(attempt.dependencies) > 0 {
+		c.JSON(http.StatusConflict, clusterDeleteConflictBody(attempt.dependencies))
 		return
 	}
 
-	if err := database.DB.Delete(&cluster).Error; err != nil {
+	if attempt.deleteErr != nil {
+		if isForeignKeyViolation(attempt.deleteErr) {
+			log.Printf("cluster deletion blocked by foreign key cluster_id=%d: %v", cluster.ID, attempt.deleteErr)
+			dependencies, dependencyErr := collectClusterDependencies(database.DB, cluster.ID)
+			if dependencyErr == nil {
+				c.JSON(http.StatusConflict, clusterDeleteConflictBody(dependencies))
+				return
+			}
+			log.Printf("cluster dependency recheck failed cluster_id=%d: %v", cluster.ID, dependencyErr)
+			c.JSON(http.StatusConflict, clusterDeleteConflictBody(nil))
+			return
+		}
+		log.Printf("delete cluster failed cluster_id=%d: %v", cluster.ID, attempt.deleteErr)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "delete cluster failed"})
 		return
 	}

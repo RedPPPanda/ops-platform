@@ -167,6 +167,7 @@ import {
   type DataSourcePayload,
 } from '../api/datasources'
 import { useDebouncedCallback } from '../composables/useDebouncedCallback'
+import { discoverDataSourceErrorMessage, discoverDataSourceResultMessage } from '../utils/apiErrors'
 
 const pageSize = 20
 const loading = ref(false)
@@ -320,11 +321,10 @@ async function discoverNodes(item: DataSourceItem) {
   discoveringID.value = item.id
   try {
     const res = await discoverDataSourceNodes(item.id)
-    const created = res.clusters.reduce((sum, cluster) => sum + cluster.created, 0)
-    const updated = res.clusters.reduce((sum, cluster) => sum + cluster.updated, 0)
-    ElMessage.success(`已新增 ${created} 个节点，更新 ${updated} 个节点`)
+    const resultMessage = discoverDataSourceResultMessage(res)
+    ElMessage[resultMessage.type](resultMessage.message)
   } catch (error) {
-    ElMessage.error('发现节点失败')
+    ElMessage.error(discoverDataSourceErrorMessage(error))
   } finally {
     discoveringID.value = null
   }

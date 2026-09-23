@@ -11,12 +11,15 @@ import (
 	"gorm.io/gorm"
 )
 
-func aggregatePrometheusNodes(config models.JSONB, results []PrometheusQueryResult, now time.Time, staleAfter time.Duration, offlineAfter time.Duration) map[string]*discoveredNode {
+func aggregatePrometheusNodesWithDiagnostics(config models.JSONB, results []PrometheusQueryResult, now time.Time, staleAfter time.Duration, offlineAfter time.Duration) (map[string]*discoveredNode, DataSourceDiscoverDiagnostics) {
 	instanceLabel := metricLabelName(config, "instance", "instance")
-	nodeLabel := metricLabelName(config, "node", "node")
+	nodeLabel := nodeMetricLabelName(config)
 	roleLabel := metricLabelName(config, "role", "role")
 	jobLabel := metricLabelName(config, "job", "job")
 
+	diagnostics := DataSourceDiscoverDiagnostics{
+		PrometheusResultCount: int64(len(results)),
+	}
 	nodes := make(map[string]*discoveredNode)
 	for _, result := range results {
 		instance := strings.TrimSpace(result.Metric[instanceLabel])
@@ -25,8 +28,10 @@ func aggregatePrometheusNodes(config models.JSONB, results []PrometheusQueryResu
 			hostname = hostnameFromInstance(instance)
 		}
 		if hostname == "" {
+			diagnostics.DiscardedResultCount++
 			continue
 		}
+		diagnostics.RecognizedNodeCount++
 
 		node, ok := nodes[hostname]
 		if !ok {
@@ -70,7 +75,17 @@ func aggregatePrometheusNodes(config models.JSONB, results []PrometheusQueryResu
 		node.Status = mergeObservedStatus(node.Status, observedTargetStatus(value, observedAt, now, staleAfter, offlineAfter))
 	}
 
-	return nodes
+	return nodes, diagnostics
+}
+
+func nodeMetricLabelName(config models.JSONB) string {
+	if value := metricLabelName(config, "node", ""); value != "" {
+		return value
+	}
+	if value := metricLabelName(config, "hostname", ""); value != "" {
+		return value
+	}
+	return "node"
 }
 
 func upsertDiscoveredNode(tx *gorm.DB, clusterID uint, item *discoveredNode, observedAt time.Time) (models.Node, bool, error) {

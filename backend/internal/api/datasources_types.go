@@ -62,14 +62,24 @@ type DataSourceSyncResult struct {
 }
 
 type DataSourceDiscoverResult struct {
-	DataSourceID uint `json:"data_source_id"`
-	Clusters     []struct {
-		ClusterID uint   `json:"cluster_id"`
-		Code      string `json:"code"`
-		Created   int64  `json:"created"`
-		Updated   int64  `json:"updated"`
-		Total     int64  `json:"total"`
-	} `json:"clusters"`
+	DataSourceID uint                              `json:"data_source_id"`
+	Clusters     []DataSourceDiscoverClusterResult `json:"clusters"`
+}
+
+type DataSourceDiscoverClusterResult struct {
+	ClusterID   uint                          `json:"cluster_id"`
+	Code        string                        `json:"code"`
+	Created     int64                         `json:"created"`
+	Updated     int64                         `json:"updated"`
+	Total       int64                         `json:"total"`
+	Diagnostics DataSourceDiscoverDiagnostics `json:"diagnostics"`
+}
+
+type DataSourceDiscoverDiagnostics struct {
+	Query                 string `json:"query"`
+	PrometheusResultCount int64  `json:"prometheus_result_count"`
+	RecognizedNodeCount   int64  `json:"recognized_node_count"`
+	DiscardedResultCount  int64  `json:"discarded_result_count"`
 }
 
 type discoveredNode struct {

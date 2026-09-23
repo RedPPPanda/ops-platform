@@ -204,6 +204,7 @@ import {
   type NodePayload,
 } from '../api/assets'
 import { useDebouncedCallback } from '../composables/useDebouncedCallback'
+import { deleteClusterErrorMessage } from '../utils/apiErrors'
 
 const router = useRouter()
 const pageSize = 20
@@ -340,7 +341,7 @@ async function removeCluster(cluster: ClusterItem) {
     ElMessage.success('集群已删除')
     await loadClusters()
   } catch (error) {
-    if (error !== 'cancel') ElMessage.error('删除集群失败')
+    if (error !== 'cancel') ElMessage.error(deleteClusterErrorMessage(error))
   }
 }
 

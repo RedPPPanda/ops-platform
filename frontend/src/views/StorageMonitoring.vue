@@ -44,9 +44,11 @@
           <el-tag :type="storageStatus.type">{{ storageStatus.text }}</el-tag>
         </div>
 
-        <el-empty v-if="!loading && !activeGroup" description="当前集群没有启用存储监控模板" :image-size="96" />
+        <GPFSStorageEmptyView v-if="resolvedProvider === 'gpfs' && !loading && !activeGroup" />
 
-        <template v-else>
+        <el-empty v-else-if="!loading && !activeGroup" description="当前集群没有启用存储监控模板" :image-size="96" />
+
+        <template v-else-if="activeGroup">
           <div class="trend-grid">
             <MetricLineChart
               v-for="item in trendCards"
@@ -97,6 +99,7 @@
 import { computed, onActivated, onMounted } from 'vue'
 import MetricLineChart from '../components/MetricLineChart.vue'
 import StorageDataSourceEmpty from '../components/storageMonitoring/StorageDataSourceEmpty.vue'
+import GPFSStorageEmptyView from '../components/storageMonitoring/GPFSStorageEmptyView.vue'
 import LustreStorageView from '../components/storageMonitoring/LustreStorageView.vue'
 import StorageProviderSelector from '../components/storageMonitoring/StorageProviderSelector.vue'
 import StorageMonitoringHeader from '../components/storageMonitoring/StorageMonitoringHeader.vue'

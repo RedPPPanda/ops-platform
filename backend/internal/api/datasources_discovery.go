@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -23,12 +24,8 @@ func SyncDataSourceStatus(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "data source not found"})
 		return
 	}
-	if dataSource.Type != "prometheus" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported data source type"})
-		return
-	}
-	if len(dataSource.Clusters) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "data source has no bound clusters"})
+	if err := validateDataSourceNodeDiscovery(dataSource); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -107,12 +104,8 @@ func DiscoverDataSourceNodes(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "data source not found"})
 		return
 	}
-	if dataSource.Type != "prometheus" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "unsupported data source type"})
-		return
-	}
-	if len(dataSource.Clusters) == 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "data source has no bound clusters"})
+	if err := validateDataSourceNodeDiscovery(dataSource); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -133,7 +126,8 @@ func DiscoverDataSourceNodes(c *gin.Context) {
 		}
 
 		staleAfter, offlineAfter := freshnessDurations(config)
-		discovered := aggregatePrometheusNodes(config, queryResult.Data.Result, now, staleAfter, offlineAfter)
+		discovered, diagnostics := aggregatePrometheusNodesWithDiagnostics(config, queryResult.Data.Result, now, staleAfter, offlineAfter)
+		diagnostics.Query = query
 		var created int64
 		var updated int64
 
@@ -176,20 +170,25 @@ func DiscoverDataSourceNodes(c *gin.Context) {
 			return
 		}
 
-		result.Clusters = append(result.Clusters, struct {
-			ClusterID uint   `json:"cluster_id"`
-			Code      string `json:"code"`
-			Created   int64  `json:"created"`
-			Updated   int64  `json:"updated"`
-			Total     int64  `json:"total"`
-		}{
-			ClusterID: cluster.ID,
-			Code:      cluster.Code,
-			Created:   created,
-			Updated:   updated,
-			Total:     int64(len(discovered)),
+		result.Clusters = append(result.Clusters, DataSourceDiscoverClusterResult{
+			ClusterID:   cluster.ID,
+			Code:        cluster.Code,
+			Created:     created,
+			Updated:     updated,
+			Total:       int64(len(discovered)),
+			Diagnostics: diagnostics,
 		})
 	}
 
 	c.JSON(http.StatusOK, result)
+}
+
+func validateDataSourceNodeDiscovery(dataSource models.DataSource) error {
+	if dataSource.Type != "prometheus" {
+		return errors.New("unsupported data source type")
+	}
+	if len(dataSource.Clusters) == 0 {
+		return errors.New("data source has no bound clusters")
+	}
+	return nil
 }

@@ -9,10 +9,11 @@
   "config": {
     "cluster_label": "cluster",
     "instance_label": "instance",
+    "node_label": "node",
     "job_monitoring": {
       "cache_ttl_seconds": 180
     },
-    "status_query": "node_ext_exporter_collector_up{site=\"$cluster\",collector=\"system\"}"
+    "status_query": "node_ext_exporter_collector_up{$cluster_label=\"$cluster\",collector=\"system\"}"
   },
   "cluster_codes": []
 }

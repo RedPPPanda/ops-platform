@@ -14952,7 +14952,7 @@
     "key": "datasource.discovery.node_ext",
     "name": "node_ext 节点发现",
     "config": {
-      "query": "node_ext_exporter_collector_up{site=\"$cluster\"} * 0 + 1",
+      "query": "node_ext_exporter_collector_up{$selector} * 0 + 1",
       "display_order": 1001,
       "display_enabled": true,
       "source_kind": "variable",
@@ -15318,7 +15318,7 @@
     "key": "datasource.discovery.cluster_ext_gpfs_node_read",
     "name": "cluster_ext GPFS 节点读发现",
     "config": {
-      "query": "cluster_ext_gpfs_api_node_read_bps{site=\"$cluster\"} * 0 + 1",
+      "query": "cluster_ext_gpfs_api_node_read_bps{$selector} * 0 + 1",
       "display_order": 1007,
       "display_enabled": true,
       "source_kind": "variable",
@@ -15379,7 +15379,7 @@
     "key": "datasource.discovery.cluster_ext_gpfs_node_write",
     "name": "cluster_ext GPFS 节点写发现",
     "config": {
-      "query": "cluster_ext_gpfs_api_node_write_bps{site=\"$cluster\"} * 0 + 1",
+      "query": "cluster_ext_gpfs_api_node_write_bps{$selector} * 0 + 1",
       "display_order": 1008,
       "display_enabled": true,
       "source_kind": "variable",

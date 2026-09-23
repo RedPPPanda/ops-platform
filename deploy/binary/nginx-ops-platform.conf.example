@@ -7,6 +7,16 @@ server {
         return 301 /ops/;
     }
 
+    # /ops/assets is also a Vue history route. Keep it from being treated as
+    # the physical assets directory when the browser reloads the route.
+    location = /ops/assets {
+        alias /opt/ops-platform/frontend/index.html;
+    }
+
+    location = /ops/assets/ {
+        rewrite ^ /ops/index.html last;
+    }
+
     location /ops/ {
         alias /opt/ops-platform/frontend/;
         try_files $uri $uri/ /ops/index.html;

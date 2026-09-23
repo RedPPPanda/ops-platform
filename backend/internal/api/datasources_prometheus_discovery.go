@@ -15,8 +15,11 @@ func prometheusClusterQuery(config models.JSONB, clusterCode string) string {
 	if statusQuery == "" || statusQuery == "up" {
 		return prometheusDiscoveryQueryFromVariables(config, clusterCode, clusterLabel)
 	}
-	if strings.Contains(statusQuery, "$cluster") {
-		return strings.ReplaceAll(statusQuery, "$cluster", clusterCode)
+	if strings.Contains(statusQuery, "$cluster") || strings.Contains(statusQuery, "$cluster_label") {
+		return renderMetricQueryWithVariables(statusQuery, map[string]string{
+			"cluster":       clusterCode,
+			"cluster_label": clusterLabel,
+		})
 	}
 	if strings.Contains(statusQuery, "{") {
 		return statusQuery

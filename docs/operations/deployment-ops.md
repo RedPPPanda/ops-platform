@@ -57,6 +57,31 @@ curl -s http://127.0.0.1:9094/ops/jobs | sed -n '1,20p'
 
 The rendered `index.html` must reference `/ops/assets/...`, not `/assets/...`.
 
+### SPA route collision with `/assets`
+
+The current production Caddy `handle_path /ops/*` removes the `/ops` prefix
+before forwarding to the host Nginx. Therefore the Vue route `/ops/assets`
+arrives at Nginx as `/assets`, which is also the static asset directory. The
+host Nginx configuration must keep these two meanings separate:
+
+```nginx
+location = /assets {
+    try_files /index.html =404;
+}
+
+location = /assets/ {
+    try_files /index.html =404;
+}
+
+location /assets/ {
+    try_files $uri $uri/ /index.html;
+}
+```
+
+Do not solve this by changing the Vue route or by redirecting to the upstream
+port. The exact `/assets` locations make browser refreshes load the SPA entry;
+the `/assets/` fallback preserves both static assets and asset detail routes.
+
 ## Fast Frontend Deploy
 
 Prefer the existing helper for frontend-only deploys:

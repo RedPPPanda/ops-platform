@@ -58,6 +58,12 @@ export interface DataSourceDiscoverResult {
     created: number
     updated: number
     total: number
+    diagnostics?: {
+      query: string
+      prometheus_result_count: number
+      recognized_node_count: number
+      discarded_result_count: number
+    }
   }>
 }
 
