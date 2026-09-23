@@ -161,7 +161,7 @@ func auditLegacyNodeHealthSource(ctx context.Context, variable models.PlatformVa
 		item.Error = "cluster monitoring data source not found"
 		return item
 	}
-	item.RenderedQuery = renderMetricQuery(configString(variable.Config, "query", ""), cluster.Code, "", "")
+	item.RenderedQuery = renderMetricQueryForCluster(configString(variable.Config, "query", ""), cluster, "", "")
 	if item.RenderedQuery == "" {
 		item.Error = "variable query is empty"
 		return item

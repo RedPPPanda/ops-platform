@@ -167,8 +167,8 @@ func auditNodeHealthRateSemantics(ctx context.Context, cluster models.Cluster, n
 			response.Items = append(response.Items, item)
 			continue
 		}
-		item.LegacyQuery = renderMetricQuery(configString(legacy.Config, "query", ""), cluster.Code, "", "")
-		item.CurrentQuery = renderMetricQuery(configString(current.Config, "query", ""), cluster.Code, "", "")
+		item.LegacyQuery = renderMetricQueryForCluster(configString(legacy.Config, "query", ""), cluster, "", "")
+		item.CurrentQuery = renderMetricQueryForCluster(configString(current.Config, "query", ""), cluster, "", "")
 		legacyValues, err := queryNodeHealthSemanticValues(ctx, dataSource, item.LegacyQuery, &evaluationTime, legacy.Unit, instanceLabel, nodeLabel, allowedHosts, "")
 		if err != nil {
 			item.Error = err.Error()
@@ -183,14 +183,14 @@ func auditNodeHealthRateSemantics(ctx context.Context, cluster models.Cluster, n
 			response.Items = append(response.Items, item)
 			continue
 		}
-		item.LegacyTiming, err = queryNodeHealthSampleAgeRange(ctx, dataSource, renderMetricQuery(pair.LegacyAgeQuery, cluster.Code, "", ""), &evaluationTime, instanceLabel, nodeLabel, allowedHosts)
+		item.LegacyTiming, err = queryNodeHealthSampleAgeRange(ctx, dataSource, renderMetricQueryForCluster(pair.LegacyAgeQuery, cluster, "", ""), &evaluationTime, instanceLabel, nodeLabel, allowedHosts)
 		if err != nil {
 			item.Error = err.Error()
 			response.Errors++
 			response.Items = append(response.Items, item)
 			continue
 		}
-		item.CurrentTiming, err = queryNodeHealthSampleAgeRange(ctx, dataSource, renderMetricQuery(pair.CurrentAgeQuery, cluster.Code, "", ""), &evaluationTime, instanceLabel, nodeLabel, allowedHosts)
+		item.CurrentTiming, err = queryNodeHealthSampleAgeRange(ctx, dataSource, renderMetricQueryForCluster(pair.CurrentAgeQuery, cluster, "", ""), &evaluationTime, instanceLabel, nodeLabel, allowedHosts)
 		if err != nil {
 			item.Error = err.Error()
 			response.Errors++
@@ -198,7 +198,7 @@ func auditNodeHealthRateSemantics(ctx context.Context, cluster models.Cluster, n
 			continue
 		}
 		for _, windowSeconds := range []int{120, 300, 900} {
-			rawQuery := renderMetricQuery(pair.RawQuery(windowSeconds), cluster.Code, "", "")
+			rawQuery := renderMetricQueryForCluster(pair.RawQuery(windowSeconds), cluster, "", "")
 			rawValues, queryErr := queryNodeHealthSemanticValues(ctx, dataSource, rawQuery, &evaluationTime, current.Unit, instanceLabel, nodeLabel, allowedHosts, "")
 			window := nodeHealthRateWindow{WindowSeconds: windowSeconds, RawQuery: rawQuery, RawSeries: rawValues.RawSeries, RawNodes: len(rawValues.Values), RawUnmatched: rawValues.UnmatchedSeries}
 			if queryErr != nil {

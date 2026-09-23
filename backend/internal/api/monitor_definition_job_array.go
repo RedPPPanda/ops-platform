@@ -565,6 +565,7 @@ func monitorDefinitionLegacyRuntimeCurrents(ctx context.Context, at time.Time) (
 		}
 		templateConfig, _ := jobMonitoringTemplateConfigWithRepository(repository, cluster)
 		config := parseJobMetricConfig(ensureJSONB(source.Config), templateConfig)
+		config.JobSuffix = clusterJobSuffix(cluster)
 		groups, _, queryErr := executeJobMonitoringQueryPlan(ctx, client, *source, cluster.Code, "", "", config)
 		if queryErr != nil {
 			return nil, fmt.Errorf("cluster %s: %w", cluster.Code, queryErr)

@@ -37,6 +37,7 @@ type JobMonitoringResponse struct {
 
 type jobMetricConfig struct {
 	LabelAliases     map[string]string
+	JobSuffix        string
 	RateWindow       string
 	CacheTTL         time.Duration
 	View             JobMonitoringViewConfig

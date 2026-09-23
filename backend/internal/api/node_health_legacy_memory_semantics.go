@@ -110,8 +110,8 @@ func auditNodeHealthMemorySemantics(ctx context.Context, cluster models.Cluster,
 	}
 	instanceLabel := metricLabelName(dataSourceConfig, "instance", "instance")
 	nodeLabel := metricLabelName(dataSourceConfig, "node", "node")
-	response.LegacyQuery = renderMetricQuery(configString(legacy.Config, "query", ""), cluster.Code, "", "")
-	response.CurrentQuery = renderMetricQuery(configString(current.Config, "query", ""), cluster.Code, "", "")
+	response.LegacyQuery = renderMetricQueryForCluster(configString(legacy.Config, "query", ""), cluster, "", "")
+	response.CurrentQuery = renderMetricQueryForCluster(configString(current.Config, "query", ""), cluster, "", "")
 	legacyValues, err := queryNodeHealthSemanticValues(ctx, dataSource, response.LegacyQuery, &evaluationTime, legacy.Unit, instanceLabel, nodeLabel, allowedHosts, "")
 	if err != nil {
 		return memorySemanticError(response, err)
@@ -121,16 +121,16 @@ func auditNodeHealthMemorySemantics(ctx context.Context, cluster models.Cluster,
 		return memorySemanticError(response, err)
 	}
 	response.LegacyToCurrent = summarizeNodeHealthRateComparison(legacyValues.Values, currentValues.Values)
-	response.LegacyTiming, err = queryNodeHealthSampleAgeRange(ctx, dataSource, renderMetricQuery(`time() - timestamp(node_memory_MemAvailable_bytes{cluster="$cluster"})`, cluster.Code, "", ""), &evaluationTime, instanceLabel, nodeLabel, allowedHosts)
+	response.LegacyTiming, err = queryNodeHealthSampleAgeRange(ctx, dataSource, renderMetricQueryForCluster(`time() - timestamp(node_memory_MemAvailable_bytes{cluster="$cluster"})`, cluster, "", ""), &evaluationTime, instanceLabel, nodeLabel, allowedHosts)
 	if err != nil {
 		return memorySemanticError(response, err)
 	}
-	response.CurrentTiming, err = queryNodeHealthSampleAgeRange(ctx, dataSource, renderMetricQuery(`time() - timestamp(node_ext_node_memory_usage_ratio{site="$cluster"})`, cluster.Code, "", ""), &evaluationTime, instanceLabel, nodeLabel, allowedHosts)
+	response.CurrentTiming, err = queryNodeHealthSampleAgeRange(ctx, dataSource, renderMetricQueryForCluster(`time() - timestamp(node_ext_node_memory_usage_ratio{site="$cluster"})`, cluster, "", ""), &evaluationTime, instanceLabel, nodeLabel, allowedHosts)
 	if err != nil {
 		return memorySemanticError(response, err)
 	}
 	for _, definition := range nodeHealthMemoryFormulaQueries {
-		query := renderMetricQuery(definition.Query, cluster.Code, "", "")
+		query := renderMetricQueryForCluster(definition.Query, cluster, "", "")
 		values, queryErr := queryNodeHealthSemanticValues(ctx, dataSource, query, &evaluationTime, current.Unit, instanceLabel, nodeLabel, allowedHosts, "")
 		if queryErr != nil {
 			return memorySemanticError(response, queryErr)
@@ -141,8 +141,8 @@ func auditNodeHealthMemorySemantics(ctx context.Context, cluster models.Cluster,
 			Exact: rateComparisonExact(comparison, len(values.Values)), Comparison: comparison,
 		})
 	}
-	usedQuery := renderMetricQuery(`node_ext_node_memory_used_bytes{site="$cluster"}`, cluster.Code, "", "")
-	reconstructedUsedQuery := renderMetricQuery(`node_ext_node_memory_total_bytes{site="$cluster"} - node_ext_node_memory_available_bytes{site="$cluster"}`, cluster.Code, "", "")
+	usedQuery := renderMetricQueryForCluster(`node_ext_node_memory_used_bytes{site="$cluster"}`, cluster, "", "")
+	reconstructedUsedQuery := renderMetricQueryForCluster(`node_ext_node_memory_total_bytes{site="$cluster"} - node_ext_node_memory_available_bytes{site="$cluster"}`, cluster, "", "")
 	usedValues, err := queryNodeHealthSemanticValues(ctx, dataSource, usedQuery, &evaluationTime, "B", instanceLabel, nodeLabel, allowedHosts, "")
 	if err != nil {
 		return memorySemanticError(response, err)

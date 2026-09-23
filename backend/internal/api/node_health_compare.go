@@ -143,7 +143,7 @@ func compareNodeHealthCandidateQueries(ctx context.Context, cluster models.Clust
 		item := nodeHealthComparisonItem{
 			FieldKey: field, VariableKey: candidate.Key,
 			ValueLabel:     strings.TrimSpace(configString(candidate.Config, "value_label", "")),
-			CandidateQuery: renderMetricQuery(configString(candidate.Config, "query", ""), cluster.Code, "", ""),
+			CandidateQuery: renderMetricQueryForCluster(configString(candidate.Config, "query", ""), cluster, "", ""),
 			Samples:        []nodeHealthComparisonSample{},
 		}
 		baseline, hasBaseline := columnByKey[field]
@@ -178,7 +178,7 @@ func compareNodeHealthCandidateQueries(ctx context.Context, cluster models.Clust
 			continue
 		}
 
-		item.BaselineQuery = renderMetricQuery(baseline.Query, cluster.Code, "", "")
+		item.BaselineQuery = renderMetricQueryForCluster(baseline.Query, cluster, "", "")
 		baselineValues, err := nodeHealthQueryComparisonValues(ctx, dataSource, item.BaselineQuery, &evaluationTime, item.ValueLabel, baseline.Unit, instanceLabel, nodeLabel, allowedHosts)
 		if err != nil {
 			item.Status = "error"

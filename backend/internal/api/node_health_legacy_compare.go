@@ -157,8 +157,8 @@ func compareLegacyNodeHealthPairs(ctx context.Context, cluster models.Cluster, n
 			response.Items = append(response.Items, item)
 			continue
 		}
-		item.LegacyQuery = renderMetricQuery(configString(legacy.Config, "query", ""), cluster.Code, "", "")
-		item.CurrentQuery = renderMetricQuery(configString(current.Config, "query", ""), cluster.Code, "", "")
+		item.LegacyQuery = renderMetricQueryForCluster(configString(legacy.Config, "query", ""), cluster, "", "")
+		item.CurrentQuery = renderMetricQueryForCluster(configString(current.Config, "query", ""), cluster, "", "")
 		legacyValues, err := queryNodeHealthSemanticValues(ctx, dataSource, item.LegacyQuery, &evaluationTime, legacy.Unit, instanceLabel, nodeLabel, allowedHosts, pair.Reducer)
 		if err != nil {
 			item.Status = "error"

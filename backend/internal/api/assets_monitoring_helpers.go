@@ -109,10 +109,28 @@ var metricVariablePattern = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\
 
 func renderMetricQuery(query string, clusterCode string, hostname string, instance string) string {
 	return renderMetricQueryWithVariables(query, map[string]string{
-		"cluster":  clusterCode,
-		"hostname": hostname,
-		"node":     hostname,
-		"instance": instance,
+		"cluster":    clusterCode,
+		"job_suffix": clusterCode,
+		"hostname":   hostname,
+		"node":       hostname,
+		"instance":   instance,
+	})
+}
+
+func clusterJobSuffix(cluster models.Cluster) string {
+	if suffix := strings.TrimSpace(configString(cluster.Metadata, "job_suffix", "")); suffix != "" {
+		return suffix
+	}
+	return cluster.Code
+}
+
+func renderMetricQueryForCluster(query string, cluster models.Cluster, hostname string, instance string) string {
+	return renderMetricQueryWithVariables(query, map[string]string{
+		"cluster":    cluster.Code,
+		"job_suffix": clusterJobSuffix(cluster),
+		"hostname":   hostname,
+		"node":       hostname,
+		"instance":   instance,
 	})
 }
 

@@ -48,7 +48,7 @@ func evaluateClusterAlertRules(ctx context.Context, cluster models.Cluster, now 
 		}
 		result.Evaluated++
 
-		query := renderMetricQuery(rule.Query, cluster.Code, "", "")
+		query := renderMetricQueryForCluster(rule.Query, cluster, "", "")
 		queryResult, err := queryPrometheus(ctx, dataSource, query)
 		if err != nil {
 			result.Errors++

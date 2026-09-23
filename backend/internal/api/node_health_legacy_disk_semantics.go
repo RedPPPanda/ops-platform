@@ -127,8 +127,8 @@ func auditNodeHealthDiskSemantics(ctx context.Context, cluster models.Cluster, n
 			response.Items = append(response.Items, item)
 			continue
 		}
-		item.LegacyQuery = renderMetricQuery(configString(legacy.Config, "query", ""), cluster.Code, "", "")
-		item.CurrentQuery = renderMetricQuery(configString(current.Config, "query", ""), cluster.Code, "", "")
+		item.LegacyQuery = renderMetricQueryForCluster(configString(legacy.Config, "query", ""), cluster, "", "")
+		item.CurrentQuery = renderMetricQueryForCluster(configString(current.Config, "query", ""), cluster, "", "")
 		legacyValues, err := queryNodeHealthSemanticValues(ctx, dataSource, item.LegacyQuery, &evaluationTime, legacy.Unit, instanceLabel, nodeLabel, allowedHosts, "")
 		if err != nil {
 			item.Error = err.Error()
@@ -146,14 +146,14 @@ func auditNodeHealthDiskSemantics(ctx context.Context, cluster models.Cluster, n
 		item.LegacyToCurrent = summarizeNodeHealthRateComparison(legacyValues.Values, currentValues.Values)
 		legacyAgeQuery := fmt.Sprintf(`time() - timestamp(%s{cluster="$cluster",device!~"loop.*|dm-.*|ram.*"})`, pair.LegacyBase)
 		currentAgeQuery := fmt.Sprintf(`time() - timestamp(%s{site="$cluster",device!~"loop.*|dm-.*|ram.*"})`, pair.CurrentBase)
-		item.LegacyTiming, err = queryNodeHealthSampleAgeRange(ctx, dataSource, renderMetricQuery(legacyAgeQuery, cluster.Code, "", ""), &evaluationTime, instanceLabel, nodeLabel, allowedHosts)
+		item.LegacyTiming, err = queryNodeHealthSampleAgeRange(ctx, dataSource, renderMetricQueryForCluster(legacyAgeQuery, cluster, "", ""), &evaluationTime, instanceLabel, nodeLabel, allowedHosts)
 		if err != nil {
 			item.Error = err.Error()
 			response.Errors++
 			response.Items = append(response.Items, item)
 			continue
 		}
-		item.CurrentTiming, err = queryNodeHealthSampleAgeRange(ctx, dataSource, renderMetricQuery(currentAgeQuery, cluster.Code, "", ""), &evaluationTime, instanceLabel, nodeLabel, allowedHosts)
+		item.CurrentTiming, err = queryNodeHealthSampleAgeRange(ctx, dataSource, renderMetricQueryForCluster(currentAgeQuery, cluster, "", ""), &evaluationTime, instanceLabel, nodeLabel, allowedHosts)
 		if err != nil {
 			item.Error = err.Error()
 			response.Errors++
@@ -162,7 +162,7 @@ func auditNodeHealthDiskSemantics(ctx context.Context, cluster models.Cluster, n
 		}
 		for _, windowSeconds := range []int{120, 300, 900} {
 			query := fmt.Sprintf(`sum by(instance) (rate(%s{site="$cluster",device!~"loop.*|dm-.*|ram.*|%s"}[%ds]))`, pair.CurrentBase, nodeHealthExtraNVMePartitionRegex, windowSeconds)
-			query = renderMetricQuery(query, cluster.Code, "", "")
+			query = renderMetricQueryForCluster(query, cluster, "", "")
 			restricted, queryErr := queryNodeHealthSemanticValues(ctx, dataSource, query, &evaluationTime, current.Unit, instanceLabel, nodeLabel, allowedHosts, "")
 			if queryErr != nil {
 				item.Error = queryErr.Error()

@@ -10,6 +10,9 @@ import (
 )
 
 func executeJobMonitoringQueryPlan(ctx context.Context, prometheus jobmonitoring.PrometheusClient, dataSource models.DataSource, clusterCode, user, node string, config jobMetricConfig) (map[string]*jobAggregation, *time.Time, error) {
+	if strings.TrimSpace(config.JobSuffix) == "" {
+		config.JobSuffix = clusterCode
+	}
 	groups := map[string]*jobAggregation{}
 	deviceSnapshots := queryDeviceSnapshots(ctx, prometheus, dataSource, clusterCode, node, config)
 	var latest *time.Time

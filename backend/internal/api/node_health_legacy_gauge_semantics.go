@@ -148,8 +148,8 @@ func auditNodeHealthLoadGauge(ctx context.Context, cluster models.Cluster, dataS
 		item.Error = "variable mapping is incomplete"
 		return item
 	}
-	item.LegacyQuery = renderMetricQuery(configString(legacy.Config, "query", ""), cluster.Code, "", "")
-	item.CurrentQuery = renderMetricQuery(configString(current.Config, "query", ""), cluster.Code, "", "")
+	item.LegacyQuery = renderMetricQueryForCluster(configString(legacy.Config, "query", ""), cluster, "", "")
+	item.CurrentQuery = renderMetricQueryForCluster(configString(current.Config, "query", ""), cluster, "", "")
 	legacyValues, err := queryNodeHealthSemanticValues(ctx, dataSource, item.LegacyQuery, at, legacy.Unit, instanceLabel, nodeLabel, allowedHosts, "")
 	if err != nil {
 		item.Error = err.Error()
@@ -161,12 +161,12 @@ func auditNodeHealthLoadGauge(ctx context.Context, cluster models.Cluster, dataS
 		return item
 	}
 	item.Comparison = gaugeComparisonFromNodeValues(legacyValues, currentValues)
-	item.LegacyTiming, err = queryNodeHealthSampleAgeRange(ctx, dataSource, renderMetricQuery(`time() - timestamp(ce_node_load1{cluster="$cluster"})`, cluster.Code, "", ""), at, instanceLabel, nodeLabel, allowedHosts)
+	item.LegacyTiming, err = queryNodeHealthSampleAgeRange(ctx, dataSource, renderMetricQueryForCluster(`time() - timestamp(ce_node_load1{cluster="$cluster"})`, cluster, "", ""), at, instanceLabel, nodeLabel, allowedHosts)
 	if err != nil {
 		item.Error = err.Error()
 		return item
 	}
-	item.CurrentTiming, err = queryNodeHealthSampleAgeRange(ctx, dataSource, renderMetricQuery(`time() - timestamp(node_ext_node_load1{site="$cluster"})`, cluster.Code, "", ""), at, instanceLabel, nodeLabel, allowedHosts)
+	item.CurrentTiming, err = queryNodeHealthSampleAgeRange(ctx, dataSource, renderMetricQueryForCluster(`time() - timestamp(node_ext_node_load1{site="$cluster"})`, cluster, "", ""), at, instanceLabel, nodeLabel, allowedHosts)
 	if err != nil {
 		item.Error = err.Error()
 	}
@@ -181,8 +181,8 @@ func auditNodeHealthGPUGauge(ctx context.Context, cluster models.Cluster, dataSo
 		item.Error = "variable mapping is incomplete"
 		return item
 	}
-	item.LegacyQuery = renderMetricQuery(legacyRaw, cluster.Code, "", "")
-	item.CurrentQuery = renderMetricQuery(currentRaw, cluster.Code, "", "")
+	item.LegacyQuery = renderMetricQueryForCluster(legacyRaw, cluster, "", "")
+	item.CurrentQuery = renderMetricQueryForCluster(currentRaw, cluster, "", "")
 	legacyValues, err := queryNodeHealthDeviceGaugeValues(ctx, dataSource, item.LegacyQuery, at, legacy.Unit, instanceLabel, nodeLabel, allowedHosts)
 	if err != nil {
 		item.Error = err.Error()
@@ -196,12 +196,12 @@ func auditNodeHealthGPUGauge(ctx context.Context, cluster models.Cluster, dataSo
 	item.Comparison = compareNodeHealthDeviceGauges(legacyValues, currentValues)
 	legacyAge := `time() - timestamp(` + strings.TrimSuffix(strings.TrimSpace(legacyRaw), " * 100") + `)`
 	currentAge := `time() - timestamp(` + strings.TrimSuffix(strings.TrimSpace(currentRaw), " * 100") + `)`
-	item.LegacyTiming, err = queryNodeHealthSampleAgeRange(ctx, dataSource, renderMetricQuery(legacyAge, cluster.Code, "", ""), at, instanceLabel, nodeLabel, allowedHosts)
+	item.LegacyTiming, err = queryNodeHealthSampleAgeRange(ctx, dataSource, renderMetricQueryForCluster(legacyAge, cluster, "", ""), at, instanceLabel, nodeLabel, allowedHosts)
 	if err != nil {
 		item.Error = err.Error()
 		return item
 	}
-	item.CurrentTiming, err = queryNodeHealthSampleAgeRange(ctx, dataSource, renderMetricQuery(currentAge, cluster.Code, "", ""), at, instanceLabel, nodeLabel, allowedHosts)
+	item.CurrentTiming, err = queryNodeHealthSampleAgeRange(ctx, dataSource, renderMetricQueryForCluster(currentAge, cluster, "", ""), at, instanceLabel, nodeLabel, allowedHosts)
 	if err != nil {
 		item.Error = err.Error()
 	}

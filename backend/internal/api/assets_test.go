@@ -9,6 +9,33 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func TestRenderMetricQueryForClusterUsesMetadataJobSuffix(t *testing.T) {
+	cluster := models.Cluster{Code: "local-cluster", Metadata: models.JSONB{"job_suffix": "local"}}
+	query := `node_ext_node_cpu_usage_ratio{site="$cluster",job="node-metrics-fast-$job_suffix"} or node_ext_ipmi_power_watts{site="$cluster",job="node-metrics-long-$job_suffix"} or node_ext_service_up{site="$cluster",job="node-metrics-slow-$job_suffix"} or node_ext_slurm_job_processes{site="$cluster",job="node-metrics-jobs-$job_suffix"}`
+	got := renderMetricQueryForCluster(query, cluster, "", "")
+	want := `node_ext_node_cpu_usage_ratio{site="local-cluster",job="node-metrics-fast-local"} or node_ext_ipmi_power_watts{site="local-cluster",job="node-metrics-long-local"} or node_ext_service_up{site="local-cluster",job="node-metrics-slow-local"} or node_ext_slurm_job_processes{site="local-cluster",job="node-metrics-jobs-local"}`
+	if got != want {
+		t.Fatalf("rendered query mismatch\nwant: %s\n got: %s", want, got)
+	}
+}
+
+func TestRenderMetricQueryForClusterFallsBackToClusterCode(t *testing.T) {
+	cluster := models.Cluster{Code: "hanhai25"}
+	got := renderMetricQueryForCluster(`metric{site="$cluster",job="node-metrics-fast-$job_suffix"}`, cluster, "", "")
+	want := `metric{site="hanhai25",job="node-metrics-fast-hanhai25"}`
+	if got != want {
+		t.Fatalf("rendered query mismatch\nwant: %s\n got: %s", want, got)
+	}
+}
+
+func TestRenderJobMonitoringQueryUsesConfiguredJobSuffix(t *testing.T) {
+	got := renderJobMonitoringQuery(`metric{site="$cluster",job="node-metrics-jobs-$job_suffix"}`, "local-cluster", jobMetricConfig{JobSuffix: "local"}, "", "")
+	want := `metric{site="local-cluster",job="node-metrics-jobs-local"}`
+	if got != want {
+		t.Fatalf("job monitoring query mismatch\nwant: %s\n got: %s", want, got)
+	}
+}
+
 func TestRenderMetricQueryWithBareVariableInBraces(t *testing.T) {
 	query := `sum by (job_id) (rate(node_ext_slurm_job_cpu_seconds_total{$selector}[$rate_window]))`
 	rendered := renderMetricQueryWithVariables(query, map[string]string{

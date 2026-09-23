@@ -257,6 +257,7 @@ func jobArchiveNodeFilterMatches(nodes []string, filter string) bool {
 }
 
 func fillJobMonitoringResponse(ctx context.Context, repository jobmonitoring.MonitoringStore, prometheus jobmonitoring.PrometheusClient, dataSource models.DataSource, cluster models.Cluster, config jobMetricConfig, req jobMonitoringRequest, response *JobMonitoringResponse) error {
+	config.JobSuffix = clusterJobSuffix(cluster)
 	groups, observedAt, err := executeJobMonitoringQueryPlan(ctx, prometheus, dataSource, cluster.Code, req.User, req.Node, config)
 	if err != nil {
 		return err

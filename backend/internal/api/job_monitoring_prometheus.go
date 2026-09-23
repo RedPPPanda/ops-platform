@@ -34,6 +34,7 @@ func renderJobMonitoringQuery(query string, clusterCode string, config jobMetric
 	nodeLabel := resolveJobAggregationLabel("$node_label", config)
 	variables := map[string]string{
 		"cluster":               clusterCode,
+		"job_suffix":            defaultString(strings.TrimSpace(config.JobSuffix), clusterCode),
 		"rate_window":           config.RateWindow,
 		"job_id_label":          resolveJobAggregationLabel("$job_id_label", config),
 		"user_label":            userLabel,

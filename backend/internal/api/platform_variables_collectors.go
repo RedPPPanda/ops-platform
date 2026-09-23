@@ -116,6 +116,7 @@ func jobMonitoringVariableShouldCollectDirectly(variable models.PlatformVariable
 }
 
 func collectJobMonitoringMetricQueryVariableSamples(ctx context.Context, variable models.PlatformVariable, cluster models.Cluster, dataSource models.DataSource, jobConfig jobMetricConfig, limit int) ([]models.PlatformVariableSample, error) {
+	jobConfig.JobSuffix = clusterJobSuffix(cluster)
 	query := renderJobMonitoringQuery(configString(variable.Config, "query", ""), cluster.Code, jobConfig, "", "")
 	now := time.Now()
 	window := jobMonitoringMetricQuerySampleWindow(variable)

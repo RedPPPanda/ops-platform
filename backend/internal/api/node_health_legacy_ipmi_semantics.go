@@ -146,8 +146,8 @@ func auditNodeHealthIPMISemantics(ctx context.Context, cluster models.Cluster, n
 			response.Items = append(response.Items, item)
 			continue
 		}
-		item.LegacyQuery = renderMetricQuery(configString(legacy.Config, "query", ""), cluster.Code, "", "")
-		item.CurrentQuery = renderMetricQuery(configString(current.Config, "query", ""), cluster.Code, "", "")
+		item.LegacyQuery = renderMetricQueryForCluster(configString(legacy.Config, "query", ""), cluster, "", "")
+		item.CurrentQuery = renderMetricQueryForCluster(configString(current.Config, "query", ""), cluster, "", "")
 		legacyValues, err := queryNodeHealthSemanticValues(ctx, dataSource, item.LegacyQuery, &evaluationTime, legacy.Unit, instanceLabel, nodeLabel, allowedHosts, "")
 		if err != nil {
 			item.Error = err.Error()
@@ -166,28 +166,28 @@ func auditNodeHealthIPMISemantics(ctx context.Context, cluster models.Cluster, n
 		item.OnlyLegacyNodes, item.OnlyCurrentNodes = nodeHealthCoverageSamples(legacyValues.Values, currentValues.Values, 20)
 		item.CoverageStatus = nodeHealthIPMICoverageStatus(legacyValues.Values, currentValues.Values, pair.AllowedCurrent)
 		item.ValueStatus = nodeHealthIPMIValueStatus(item.Comparison)
-		item.LegacyTiming, err = queryNodeHealthSampleAgeRange(ctx, dataSource, renderMetricQuery(pair.LegacyAgeQuery, cluster.Code, "", ""), &evaluationTime, instanceLabel, nodeLabel, allowedHosts)
+		item.LegacyTiming, err = queryNodeHealthSampleAgeRange(ctx, dataSource, renderMetricQueryForCluster(pair.LegacyAgeQuery, cluster, "", ""), &evaluationTime, instanceLabel, nodeLabel, allowedHosts)
 		if err != nil {
 			item.Error = err.Error()
 			response.Errors++
 			response.Items = append(response.Items, item)
 			continue
 		}
-		item.CurrentTiming, err = queryNodeHealthSampleAgeRange(ctx, dataSource, renderMetricQuery(pair.CurrentAgeQuery, cluster.Code, "", ""), &evaluationTime, instanceLabel, nodeLabel, allowedHosts)
+		item.CurrentTiming, err = queryNodeHealthSampleAgeRange(ctx, dataSource, renderMetricQueryForCluster(pair.CurrentAgeQuery, cluster, "", ""), &evaluationTime, instanceLabel, nodeLabel, allowedHosts)
 		if err != nil {
 			item.Error = err.Error()
 			response.Errors++
 			response.Items = append(response.Items, item)
 			continue
 		}
-		item.LegacySensors, err = queryNodeHealthIPMISensorInventory(ctx, dataSource, renderMetricQuery(pair.LegacyRawQuery, cluster.Code, "", ""), &evaluationTime, instanceLabel, nodeLabel, allowedHosts)
+		item.LegacySensors, err = queryNodeHealthIPMISensorInventory(ctx, dataSource, renderMetricQueryForCluster(pair.LegacyRawQuery, cluster, "", ""), &evaluationTime, instanceLabel, nodeLabel, allowedHosts)
 		if err != nil {
 			item.Error = err.Error()
 			response.Errors++
 			response.Items = append(response.Items, item)
 			continue
 		}
-		item.CurrentSensors, err = queryNodeHealthIPMISensorInventory(ctx, dataSource, renderMetricQuery(pair.CurrentRawQuery, cluster.Code, "", ""), &evaluationTime, instanceLabel, nodeLabel, allowedHosts)
+		item.CurrentSensors, err = queryNodeHealthIPMISensorInventory(ctx, dataSource, renderMetricQueryForCluster(pair.CurrentRawQuery, cluster, "", ""), &evaluationTime, instanceLabel, nodeLabel, allowedHosts)
 		if err != nil {
 			item.Error = err.Error()
 			response.Errors++

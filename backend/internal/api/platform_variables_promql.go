@@ -28,7 +28,7 @@ func (promQLVariableSource) Preview(ctx context.Context, variable models.Platfor
 		return nil, nil, fmt.Errorf("unsupported data source type")
 	}
 	if cluster != nil {
-		query = renderMetricQuery(query, cluster.Code, "", "")
+		query = renderMetricQueryForCluster(query, *cluster, "", "")
 	}
 	result, err := queryPrometheus(ctx, dataSource, query)
 	if err != nil {
