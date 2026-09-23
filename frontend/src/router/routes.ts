@@ -7,17 +7,17 @@ export interface AdminRoutePermission {
 
 const adminChildRoutes: RouteRecordRaw[] = [
   {
-    path: '/assets',
+    path: '/asset-management',
     component: () => import('../views/Assets.vue'),
     meta: { permissions: ['asset_read_cluster', 'asset_read_node'] },
   },
   {
-    path: '/assets/clusters/:id',
+    path: '/asset-management/clusters/:id',
     component: () => import('../views/ClusterDetail.vue'),
     meta: { permissions: ['asset_read_cluster'] },
   },
   {
-    path: '/assets/nodes/:id',
+    path: '/asset-management/nodes/:id',
     component: () => import('../views/NodeDetail.vue'),
     meta: { permissions: ['asset_read_node'] },
   },

@@ -38,6 +38,7 @@ import {
   type StorageProviderKey,
   type StorageProviderMode,
 } from './providers'
+import { createGPFSProviderUISchema, mergeGPFSProviderRuntime } from './gpfsSchema'
 import type {
   StorageTableBlockRow,
   StorageTableBlockSort,
@@ -56,6 +57,7 @@ type LoadStorageDataOptions = {
   silent?: boolean
   panelGroups?: MonitoringPanelGroup[]
 }
+type StoragePanelSource = 'none' | 'schema' | 'template'
 
 interface StorageMonitoringPageOptions {
   shouldLoadData?: () => boolean
@@ -75,6 +77,10 @@ export function useStorageMonitoringPage(options: StorageMonitoringPageOptions =
   const trendRange = ref(storedString(storageTrendRangeStorageKey, '1h'))
   const clusters = ref<ClusterItem[]>([])
   const storageGroups = ref<StorageTrendGroup[]>([])
+  const storagePanelSource = ref<StoragePanelSource>('none')
+  const templateLoading = ref(false)
+  const templateLoaded = ref(false)
+  const templateLoadError = ref(false)
   const trendCards = ref<StorageTrendCard[]>([])
   const tableBlockRows = ref<Record<string, StorageTableBlockRow[]>>({})
   const tableBlockRowClusterIDs = ref<Record<string, number>>({})
@@ -99,7 +105,7 @@ export function useStorageMonitoringPage(options: StorageMonitoringPageOptions =
   const activeTableBlock = computed(() => activeTableBlocks.value.find((block) => block.key === activeTableBlockKey.value) || activeTableBlocks.value[0])
   const activeTrendDefinitions = computed<StorageTrendDefinition[]>(() =>
     activeLineBlocks.value
-      .filter((block) => block.key && block.query)
+      .filter((block) => block.key)
       .map((block) => ({
         key: block.key,
         title: block.title || block.key,
@@ -126,9 +132,16 @@ export function useStorageMonitoringPage(options: StorageMonitoringPageOptions =
     return gpfsAttributionMetrics.filter((metric) => values.has(metric))
   })
   const trendLegend = computed(() => selectedCluster.value?.name || '集群')
+  const dataAvailable = computed(() =>
+    trendCards.value.some((card) => card.points.length > 0) || Object.values(tableBlockRows.value).some((rows) => rows.length > 0),
+  )
   const storageStatus = computed(() => {
     if (!selectedClusterID.value) return { text: '未选择', type: 'info' as const }
-    if (!activeGroup.value) return { text: '未启用', type: 'info' as const }
+    if (storagePanelSource.value === 'none') return { text: '未接入', type: 'info' as const }
+    if (templateLoading.value && !templateLoaded.value) return { text: '加载中', type: 'warning' as const }
+    if (templateLoadError.value) return { text: '配置加载失败', type: 'warning' as const }
+    if (storagePanelSource.value === 'schema' && templateLoaded.value) return { text: '未接入', type: 'info' as const }
+    if (!dataAvailable.value) return { text: '暂无监控数据', type: 'info' as const }
     const hasError = trendCards.value.some((item) => item.status === 'error') || Object.values(tableBlockLoading.value).some(Boolean)
     return hasError ? { text: '查询中', type: 'warning' as const } : { text: '已启用', type: 'success' as const }
   })
@@ -203,7 +216,24 @@ export function useStorageMonitoringPage(options: StorageMonitoringPageOptions =
     loading.value = false
     trendsLoading.value = false
     storageGroups.value = []
+    storagePanelSource.value = 'none'
+    templateLoading.value = false
+    templateLoaded.value = false
+    templateLoadError.value = false
     trendCards.value = []
+    clearGPFSAttribution()
+    clearTableBlockRows()
+    resetTableBlockPagination()
+  }
+
+  function initializeGPFSProviderUISchema(templateIsLoading = false) {
+    storageGroups.value = [createGPFSProviderUISchema()]
+    storagePanelSource.value = 'schema'
+    templateLoading.value = templateIsLoading
+    templateLoaded.value = false
+    templateLoadError.value = false
+    trendsLoading.value = templateIsLoading
+    trendCards.value = defaultTrendCards(templateIsLoading ? 'loading' : 'no_data', templateIsLoading ? '' : '暂无监控数据')
     clearGPFSAttribution()
     clearTableBlockRows()
     resetTableBlockPagination()
@@ -214,6 +244,10 @@ export function useStorageMonitoringPage(options: StorageMonitoringPageOptions =
       requestSeq += 1
       lastLoadedAt = 0
       storageGroups.value = []
+      storagePanelSource.value = 'none'
+      templateLoading.value = false
+      templateLoaded.value = false
+      templateLoadError.value = false
       trendCards.value = []
       clearTableBlockRows()
       resetTableBlockPagination()
@@ -222,10 +256,33 @@ export function useStorageMonitoringPage(options: StorageMonitoringPageOptions =
     const currentSeq = ++requestSeq
     const clusterID = selectedClusterID.value
     if (!options.silent) loading.value = true
+    if (!options.silent) {
+      templateLoading.value = true
+      templateLoaded.value = false
+      templateLoadError.value = false
+    }
     try {
       const response = options.panelGroups ? { groups: options.panelGroups } : await getMonitoringPanelGroups(clusterID)
       if (currentSeq !== requestSeq || selectedClusterID.value !== clusterID || !shouldLoadData()) return
-      storageGroups.value = normalizeStorageGroups(filterStorageGroupsByProvider(response.groups || [], resolvedProvider.value))
+      const normalizedGroups = normalizeStorageGroups(filterStorageGroupsByProvider(response.groups || [], resolvedProvider.value))
+      if (resolvedProvider.value === 'gpfs') {
+        if (normalizedGroups.length) {
+          storageGroups.value = normalizeStorageGroups([mergeGPFSProviderRuntime(normalizedGroups)])
+          storagePanelSource.value = 'template'
+        } else {
+          storageGroups.value = [createGPFSProviderUISchema()]
+          storagePanelSource.value = 'schema'
+        }
+      } else if (normalizedGroups.length) {
+        storageGroups.value = normalizedGroups
+        storagePanelSource.value = 'template'
+      } else {
+        storageGroups.value = []
+        storagePanelSource.value = 'none'
+      }
+      templateLoading.value = false
+      templateLoaded.value = true
+      templateLoadError.value = false
       clearGPFSAttribution()
       if (!options.silent || !trendCards.value.length) trendCards.value = defaultTrendCards('loading')
       await Promise.all([
@@ -234,8 +291,22 @@ export function useStorageMonitoringPage(options: StorageMonitoringPageOptions =
       ])
       if (currentSeq === requestSeq && selectedClusterID.value === clusterID && shouldLoadData()) lastLoadedAt = Date.now()
     } catch {
-      if (currentSeq === requestSeq && !options.silent) ElMessage.error('加载存储监控失败')
+      if (currentSeq === requestSeq && selectedClusterID.value === clusterID && shouldLoadData()) {
+        templateLoading.value = false
+        templateLoaded.value = false
+        templateLoadError.value = true
+        if (resolvedProvider.value === 'gpfs') {
+          storageGroups.value = [createGPFSProviderUISchema()]
+          storagePanelSource.value = 'schema'
+          trendCards.value = defaultTrendCards('no_data', '暂无监控数据')
+          trendsLoading.value = false
+          clearTableBlockRows()
+          resetTableBlockPagination()
+        }
+        if (!options.silent) ElMessage.error('加载存储监控配置失败')
+      }
     } finally {
+      if (currentSeq === requestSeq) templateLoading.value = false
       if (currentSeq === requestSeq && !options.silent) loading.value = false
     }
   }
@@ -268,6 +339,7 @@ export function useStorageMonitoringPage(options: StorageMonitoringPageOptions =
         storeProviderForCluster(clusterID, resolvedProvider.value)
       }
       providerDetectionLoading.value = false
+      if (resolvedProvider.value === 'gpfs') initializeGPFSProviderUISchema(true)
       if (getStorageProvider(resolvedProvider.value)?.dataAvailable) {
         await loadStorageData({ panelGroups: response.groups || [] })
       }
@@ -299,6 +371,7 @@ export function useStorageMonitoringPage(options: StorageMonitoringPageOptions =
     detectedProviderKeys.value = []
     resolvedProvider.value = provider
     invalidateStorageData()
+    if (provider === 'gpfs') initializeGPFSProviderUISchema(true)
     if (getStorageProvider(provider)?.dataAvailable) {
       void loadStorageData()
     }
@@ -319,6 +392,7 @@ export function useStorageMonitoringPage(options: StorageMonitoringPageOptions =
         providerDetectionLoading.value = false
         detectedProviderKeys.value = []
         invalidateStorageData()
+        if (mode === 'gpfs') initializeGPFSProviderUISchema(false)
       }
       return
     }
@@ -343,7 +417,10 @@ export function useStorageMonitoringPage(options: StorageMonitoringPageOptions =
     }
     try {
       const results = await Promise.all(
-        definitions.map(async (definition) => {
+      definitions.map(async (definition) => {
+          if (!definition.query && !definition.variableKey) {
+            return { ...definition, points: [], status: 'no_data', message: '暂无监控数据' }
+          }
           try {
             const response = await queryMonitoringRange({
               cluster_id: clusterID,
@@ -706,6 +783,7 @@ export function useStorageMonitoringPage(options: StorageMonitoringPageOptions =
     activeTableBlockKey,
     activeTableBlocks,
     annotationsForTrendCard,
+    dataAvailable,
     providerMode,
     resolvedProvider,
     clusters,
@@ -728,6 +806,10 @@ export function useStorageMonitoringPage(options: StorageMonitoringPageOptions =
     setTableBlockPageSize,
     setTableBlockSearch,
     storageStatus,
+    storagePanelSource,
+    templateLoadError,
+    templateLoaded,
+    templateLoading,
     tableBlockEmptyText,
     tableBlockLoading,
     tableBlockPage,

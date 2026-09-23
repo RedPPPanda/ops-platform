@@ -33,7 +33,7 @@
         />
       </div>
 
-      <LustreStorageView v-else-if="!resolvedProviderDefinition.dataAvailable" />
+      <LustreStorageView v-else-if="resolvedProvider === 'lustre'" />
 
       <template v-else>
         <div class="panel-heading">
@@ -44,52 +44,56 @@
           <el-tag :type="storageStatus.type">{{ storageStatus.text }}</el-tag>
         </div>
 
-        <GPFSStorageEmptyView v-if="resolvedProvider === 'gpfs' && !loading && !activeGroup" />
+        <el-alert
+          v-if="templateLoadError"
+          class="storage-config-alert"
+          title="存储监控配置加载失败"
+          description="当前保留完整的 GPFS 监控结构，配置恢复后可加载真实监控数据。"
+          type="warning"
+          :closable="false"
+          show-icon
+        />
 
-        <el-empty v-else-if="!loading && !activeGroup" description="当前集群没有启用存储监控模板" :image-size="96" />
-
-        <template v-else-if="activeGroup">
-          <div class="trend-grid">
-            <MetricLineChart
-              v-for="item in trendCards"
-              :key="item.key"
-              :title="item.title"
-              :legend="trendLegend"
-              :unit="item.unit"
-              :points="item.points"
-              :series="item.series"
-              :loading="trendsLoading"
-              :status="item.status"
-              :message="item.message"
-              :annotations="annotationsForTrendCard(item)"
-            />
-          </div>
-
-          <StorageTableBlocks
-            v-model:active-table-block-key="activeTableBlockKey"
-            :active-table-block="activeTableBlock"
-            :active-table-blocks="activeTableBlocks"
-            :format-table-cell="formatTableCell"
-            :handle-table-block-sort="handleTableBlockSort"
-            :load-table-block="loadTableBlock"
-            :paged-table-block-rows="pagedTableBlockRows"
-            :set-table-block-page="setTableBlockPage"
-            :set-table-block-page-size="setTableBlockPageSize"
-            :set-table-block-search="setTableBlockSearch"
-            :status-cell-type="statusCellType"
-            :table-block-empty-text="tableBlockEmptyText"
-            :table-block-loading="tableBlockLoading"
-            :table-block-page="tableBlockPage"
-            :table-block-page-size="tableBlockPageSize"
-            :table-block-page-sizes-options="tableBlockPageSizesOptions"
-            :table-block-rows="tableBlockRows"
-            :table-block-search="tableBlockSearch"
-            :table-block-search-enabled="tableBlockSearchEnabled"
-            :table-block-tab-label="tableBlockTabLabel"
-            :table-block-visible-row-count="tableBlockVisibleRowCount"
-            :table-cell-value="tableCellValue"
+        <div class="trend-grid">
+          <MetricLineChart
+            v-for="item in trendCards"
+            :key="item.key"
+            :title="item.title"
+            :legend="trendLegend"
+            :unit="item.unit"
+            :points="item.points"
+            :series="item.series"
+            :loading="trendsLoading"
+            :status="item.status"
+            :message="item.message"
+            :annotations="annotationsForTrendCard(item)"
           />
-        </template>
+        </div>
+
+        <StorageTableBlocks
+          v-model:active-table-block-key="activeTableBlockKey"
+          :active-table-block="activeTableBlock"
+          :active-table-blocks="activeTableBlocks"
+          :format-table-cell="formatTableCell"
+          :handle-table-block-sort="handleTableBlockSort"
+          :load-table-block="loadTableBlock"
+          :paged-table-block-rows="pagedTableBlockRows"
+          :set-table-block-page="setTableBlockPage"
+          :set-table-block-page-size="setTableBlockPageSize"
+          :set-table-block-search="setTableBlockSearch"
+          :status-cell-type="statusCellType"
+          :table-block-empty-text="tableBlockEmptyText"
+          :table-block-loading="tableBlockLoading"
+          :table-block-page="tableBlockPage"
+          :table-block-page-size="tableBlockPageSize"
+          :table-block-page-sizes-options="tableBlockPageSizesOptions"
+          :table-block-rows="tableBlockRows"
+          :table-block-search="tableBlockSearch"
+          :table-block-search-enabled="tableBlockSearchEnabled"
+          :table-block-tab-label="tableBlockTabLabel"
+          :table-block-visible-row-count="tableBlockVisibleRowCount"
+          :table-cell-value="tableCellValue"
+        />
       </template>
     </section>
   </div>
@@ -99,7 +103,6 @@
 import { computed, onActivated, onMounted } from 'vue'
 import MetricLineChart from '../components/MetricLineChart.vue'
 import StorageDataSourceEmpty from '../components/storageMonitoring/StorageDataSourceEmpty.vue'
-import GPFSStorageEmptyView from '../components/storageMonitoring/GPFSStorageEmptyView.vue'
 import LustreStorageView from '../components/storageMonitoring/LustreStorageView.vue'
 import StorageProviderSelector from '../components/storageMonitoring/StorageProviderSelector.vue'
 import StorageMonitoringHeader from '../components/storageMonitoring/StorageMonitoringHeader.vue'
@@ -140,6 +143,7 @@ const {
   setTableBlockPageSize,
   setTableBlockSearch,
   storageStatus,
+  templateLoadError,
   tableBlockEmptyText,
   tableBlockLoading,
   tableBlockPage,
@@ -188,6 +192,10 @@ onActivated(() => {
   align-items: center;
   min-height: 28px;
   margin-bottom: 16px;
+}
+
+.storage-config-alert {
+  margin-bottom: 14px;
 }
 
 .storage-empty-layout {

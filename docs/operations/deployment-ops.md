@@ -57,30 +57,29 @@ curl -s http://127.0.0.1:9094/ops/jobs | sed -n '1,20p'
 
 The rendered `index.html` must reference `/ops/assets/...`, not `/assets/...`.
 
-### SPA route collision with `/assets`
+### SPA route and static asset paths
 
-The current production Caddy `handle_path /ops/*` removes the `/ops` prefix
-before forwarding to the host Nginx. Therefore the Vue route `/ops/assets`
-arrives at Nginx as `/assets`, which is also the static asset directory. The
-host Nginx configuration must keep these two meanings separate:
+The asset management page uses `/asset-management`, while Vite static files
+remain under `/ops/assets/`. This keeps the business route separate from the
+static asset directory in both supported deployment topologies:
 
-```nginx
-location = /assets {
-    try_files /index.html =404;
-}
-
-location = /assets/ {
-    try_files /index.html =404;
-}
-
-location /assets/ {
-    try_files $uri $uri/ /index.html;
-}
+```text
+/ops/asset-management             Vue history route
+/ops/asset-management/clusters/1  Vue history route
+/ops/asset-management/nodes/1     Vue history route
+/ops/assets/index-*.js            Vite static file
+/ops/assets/index-*.css           Vite static file
 ```
 
-Do not solve this by changing the Vue route or by redirecting to the upstream
-port. The exact `/assets` locations make browser refreshes load the SPA entry;
-the `/assets/` fallback preserves both static assets and asset detail routes.
+With the production Caddy `handle_path /ops/*` prefix removal, Nginx receives
+`/asset-management` and can use the ordinary SPA fallback. Static files still
+arrive as `/assets/*` and continue to use the ordinary static-file location.
+
+For the Caddy-to-host-Nginx topology, use
+`deploy/binary/nginx-caddy-stripped.conf.example`. For the standalone Release
+container topology, `deploy/binary/nginx-container.conf` keeps the `/ops/`
+prefix and uses the same generic SPA fallback. Neither configuration contains
+business-page-specific routing rules.
 
 ## Fast Frontend Deploy
 

@@ -15,7 +15,7 @@
         {
           "key": "assets",
           "title": "资产管理",
-          "path": "/assets",
+          "path": "/asset-management",
           "icon": "Monitor",
           "component_key": "Assets",
           "permissions": ["asset_read_cluster", "asset_read_node"],

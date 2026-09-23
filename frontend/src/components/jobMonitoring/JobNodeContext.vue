@@ -122,7 +122,7 @@ async function loadData() {
 }
 
 function openNode(id: number) {
-  router.push(`/assets/nodes/${id}`)
+  router.push(`/asset-management/nodes/${id}`)
 }
 
 function recordValue(key: string): unknown {

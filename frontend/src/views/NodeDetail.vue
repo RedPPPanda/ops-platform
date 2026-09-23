@@ -105,10 +105,10 @@ async function loadData() {
 
 function goBack() {
   if (node.value?.cluster_id) {
-    router.push(`/assets/clusters/${node.value.cluster_id}`)
+    router.push(`/asset-management/clusters/${node.value.cluster_id}`)
     return
   }
-  router.push('/assets')
+  router.push('/asset-management')
 }
 
 function nodeStatusType(value: string) {

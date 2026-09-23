@@ -171,7 +171,7 @@ export function tableBlockTabLabel(block: MonitoringTemplateBlock, tableBlockRow
 
 export function tableBlockEmptyText(block: MonitoringTemplateBlock, tableBlockLoading: Record<string, boolean>) {
   if (tableBlockLoading[block.key]) return '加载中'
-  return '当前表格暂无数据'
+  return '暂无监控数据'
 }
 
 export function normalizedTableBlockPageSize(block: MonitoringTemplateBlock) {
