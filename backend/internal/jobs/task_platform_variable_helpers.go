@@ -32,8 +32,21 @@ func mapPlatformVariableIDs(variables []models.PlatformVariable) []uint {
 	return ids
 }
 
-func latestPlatformVariableObservedAt(variables []models.PlatformVariable, now time.Time) (map[uint]time.Time, error) {
-	latest := map[uint]time.Time{}
+type platformVariableSampleScope struct {
+	VariableID uint
+	ClusterID  uint
+}
+
+func platformVariableSampleScopeKey(variableID uint, clusterID *uint) platformVariableSampleScope {
+	key := platformVariableSampleScope{VariableID: variableID}
+	if clusterID != nil {
+		key.ClusterID = *clusterID
+	}
+	return key
+}
+
+func latestPlatformVariableObservedAt(variables []models.PlatformVariable, now time.Time) (map[platformVariableSampleScope]time.Time, error) {
+	latest := map[platformVariableSampleScope]time.Time{}
 	variableIDs := mapPlatformVariableIDs(variables)
 	if len(variableIDs) == 0 {
 		return latest, nil
@@ -51,16 +64,17 @@ func latestPlatformVariableObservedAt(variables []models.PlatformVariable, now t
 	since := now.Add(-time.Duration(maxRefreshSeconds) * time.Second)
 	type latestRow struct {
 		VariableID uint
+		ClusterID  uint
 		ObservedAt time.Time
 	}
 	var rows []latestRow
 	if err := database.DB.
 		Raw(
-			`SELECT variable_id, MAX(updated_at) AS observed_at
+			`SELECT variable_id, COALESCE(cluster_id, 0) AS cluster_id, MAX(updated_at) AS observed_at
 			FROM platform_variable_latest_samples
 			WHERE variable_id IN ?
 			  AND updated_at >= ?
-			GROUP BY variable_id`,
+			GROUP BY variable_id, COALESCE(cluster_id, 0)`,
 			variableIDs,
 			since,
 		).
@@ -69,14 +83,14 @@ func latestPlatformVariableObservedAt(variables []models.PlatformVariable, now t
 	}
 	for _, row := range rows {
 		if row.VariableID > 0 && !row.ObservedAt.IsZero() {
-			latest[row.VariableID] = row.ObservedAt
+			latest[platformVariableSampleScope{VariableID: row.VariableID, ClusterID: row.ClusterID}] = row.ObservedAt
 		}
 	}
 	return latest, nil
 }
 
-func latestPlatformVariableHistoryStoredAt(variables []models.PlatformVariable, now time.Time) (map[uint]time.Time, error) {
-	latest := map[uint]time.Time{}
+func latestPlatformVariableHistoryStoredAt(variables []models.PlatformVariable, now time.Time) (map[platformVariableSampleScope]time.Time, error) {
+	latest := map[platformVariableSampleScope]time.Time{}
 	variableIDs := make([]uint, 0, len(variables))
 	for _, variable := range variables {
 		if !platformVariableHistoryEnabled(variable) {
@@ -89,47 +103,48 @@ func latestPlatformVariableHistoryStoredAt(variables []models.PlatformVariable, 
 	}
 	type latestRow struct {
 		VariableID uint
+		ClusterID  uint
 		StoredAt   time.Time
 	}
 	var rows []latestRow
 	if err := database.DB.Raw(
-		`SELECT variable.id AS variable_id, latest.created_at AS stored_at
-		 FROM platform_variables AS variable
-		 JOIN LATERAL (
-			 SELECT created_at
-			 FROM platform_variable_samples AS sample
-			 WHERE sample.variable_id = variable.id
-			 ORDER BY observed_at DESC, id DESC
-			 LIMIT 1
-		 ) AS latest ON true
-		 WHERE variable.id IN ?`,
+		`SELECT latest.variable_id,
+				COALESCE(latest.cluster_id, 0) AS cluster_id,
+				latest.created_at AS stored_at
+		 FROM (
+			 SELECT DISTINCT ON (variable_id, cluster_id)
+					variable_id, cluster_id, created_at
+			 FROM platform_variable_samples
+			 WHERE variable_id IN ?
+			 ORDER BY variable_id, cluster_id, observed_at DESC, id DESC
+		 ) AS latest`,
 		variableIDs,
 	).Scan(&rows).Error; err != nil {
-		return nil, err
+		return latest, err
 	}
 	for _, row := range rows {
-		latest[row.VariableID] = row.StoredAt
+		latest[platformVariableSampleScope{VariableID: row.VariableID, ClusterID: row.ClusterID}] = row.StoredAt
 	}
 	return latest, nil
 }
 
-func platformVariableDue(variable models.PlatformVariable, now time.Time, latestObservedAt map[uint]time.Time) bool {
+func platformVariableDue(variable models.PlatformVariable, clusterID *uint, now time.Time, latestObservedAt map[platformVariableSampleScope]time.Time) bool {
 	refreshSeconds := platformVariableSampleIntervalSeconds(variable)
 	if refreshSeconds <= 0 {
 		refreshSeconds = 60
 	}
-	latest, ok := latestObservedAt[variable.ID]
+	latest, ok := latestObservedAt[platformVariableSampleScopeKey(variable.ID, clusterID)]
 	if !ok || latest.IsZero() {
 		return true
 	}
 	return now.Sub(latest) >= time.Duration(refreshSeconds)*time.Second
 }
 
-func platformVariableHistoryDue(variable models.PlatformVariable, now time.Time, latestStoredAt map[uint]time.Time) bool {
+func platformVariableHistoryDue(variable models.PlatformVariable, clusterID *uint, now time.Time, latestStoredAt map[platformVariableSampleScope]time.Time) bool {
 	if !platformVariableHistoryEnabled(variable) {
 		return false
 	}
-	latest, ok := latestStoredAt[variable.ID]
+	latest, ok := latestStoredAt[platformVariableSampleScopeKey(variable.ID, clusterID)]
 	if !ok || latest.IsZero() {
 		return true
 	}

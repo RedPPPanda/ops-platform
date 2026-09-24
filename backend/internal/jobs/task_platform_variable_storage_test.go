@@ -42,7 +42,7 @@ func TestPlatformVariableHistorySamplesKeepsOnlyHistoryVariables(t *testing.T) {
 		{ID: 2, Config: models.JSONB{"sample_policy": models.JSONB{"history_enabled": true}}},
 	}
 	samples := []models.PlatformVariableSample{{VariableID: 1}, {VariableID: 2}, {VariableID: 2}}
-	history, latestOnly := partitionPlatformVariableSamples(samples, variables, time.Now(), map[uint]time.Time{})
+	history, latestOnly := partitionPlatformVariableSamples(samples, variables, nil, time.Now(), map[platformVariableSampleScope]time.Time{})
 	if len(history) != 2 || history[0].VariableID != 2 || history[1].VariableID != 2 {
 		t.Fatalf("unexpected history samples: %#v", history)
 	}
@@ -71,11 +71,82 @@ func TestPlatformVariableCollectionUsesIndependentLatestAndHistoryIntervals(t *t
 		t.Fatalf("history interval = %d, want 300", got)
 	}
 	now := time.Now()
-	if platformVariableHistoryDue(variable, now, map[uint]time.Time{variable.ID: now.Add(-time.Minute)}) {
+	if platformVariableHistoryDue(variable, nil, now, map[platformVariableSampleScope]time.Time{{VariableID: variable.ID}: now.Add(-time.Minute)}) {
 		t.Fatal("history unexpectedly due after one minute")
 	}
-	if !platformVariableHistoryDue(variable, now, map[uint]time.Time{variable.ID: now.Add(-5 * time.Minute)}) {
+	if !platformVariableHistoryDue(variable, nil, now, map[platformVariableSampleScope]time.Time{{VariableID: variable.ID}: now.Add(-5 * time.Minute)}) {
 		t.Fatal("history should be due after five minutes")
+	}
+}
+
+func TestPlatformVariableDueIsolatedByCluster(t *testing.T) {
+	variable := models.PlatformVariable{ID: 7, RefreshSeconds: 60}
+	now := time.Now()
+	clusterA := uint(101)
+	clusterB := uint(202)
+	latest := map[platformVariableSampleScope]time.Time{
+		{VariableID: variable.ID, ClusterID: clusterA}: now.Add(-time.Second),
+	}
+
+	if platformVariableDue(variable, &clusterA, now, latest) {
+		t.Fatal("cluster A should not be due after a recent sample")
+	}
+	if !platformVariableDue(variable, &clusterB, now, latest) {
+		t.Fatal("cluster B should be due without its own sample")
+	}
+}
+
+func TestPlatformVariableDueIsolatedByClusterWhenBothRecentlySampled(t *testing.T) {
+	variable := models.PlatformVariable{ID: 7, RefreshSeconds: 60}
+	now := time.Now()
+	clusterA := uint(101)
+	clusterB := uint(202)
+	latest := map[platformVariableSampleScope]time.Time{
+		{VariableID: variable.ID, ClusterID: clusterA}: now.Add(-time.Second),
+		{VariableID: variable.ID, ClusterID: clusterB}: now.Add(-time.Second),
+	}
+
+	if platformVariableDue(variable, &clusterA, now, latest) || platformVariableDue(variable, &clusterB, now, latest) {
+		t.Fatal("both clusters should be not due after recent samples")
+	}
+}
+
+func TestPlatformVariableHistoryDueIsolatedByCluster(t *testing.T) {
+	variable := models.PlatformVariable{
+		ID:             7,
+		RefreshSeconds: 60,
+		Config: models.JSONB{"sample_policy": models.JSONB{
+			"history_enabled":          true,
+			"history_interval_seconds": 300,
+		}},
+	}
+	now := time.Now()
+	clusterA := uint(101)
+	clusterB := uint(202)
+	latest := map[platformVariableSampleScope]time.Time{
+		{VariableID: variable.ID, ClusterID: clusterA}: now.Add(-time.Minute),
+	}
+
+	if platformVariableHistoryDue(variable, &clusterA, now, latest) {
+		t.Fatal("cluster A history should not be due after a recent sample")
+	}
+	if !platformVariableHistoryDue(variable, &clusterB, now, latest) {
+		t.Fatal("cluster B history should be due without its own sample")
+	}
+}
+
+func TestPlatformVariableDueKeepsSingleClusterNilScopeCompatibility(t *testing.T) {
+	variable := models.PlatformVariable{ID: 7, RefreshSeconds: 60}
+	now := time.Now()
+	latest := map[platformVariableSampleScope]time.Time{
+		{VariableID: variable.ID}: now.Add(-time.Second),
+	}
+
+	if platformVariableDue(variable, nil, now, latest) {
+		t.Fatal("legacy nil-cluster sample should keep the variable not due")
+	}
+	if !platformVariableDue(variable, nil, now, map[platformVariableSampleScope]time.Time{}) {
+		t.Fatal("legacy nil-cluster variable without a sample should be due")
 	}
 }
 

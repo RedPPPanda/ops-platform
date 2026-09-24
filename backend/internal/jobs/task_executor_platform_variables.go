@@ -83,14 +83,6 @@ func samplePlatformVariables(ctx context.Context, config models.JSONB) (taskRunR
 	if err != nil {
 		return taskRunResult{}, err
 	}
-	dueVariables := make([]models.PlatformVariable, 0, len(variables))
-	for _, variable := range variables {
-		if respectRefresh && !platformVariableDue(variable, now, latestObservedAt) {
-			skippedVariables++
-			continue
-		}
-		dueVariables = append(dueVariables, variable)
-	}
 	targetClusters := clusters
 	if len(targetClusters) == 0 {
 		targetClusters = []models.Cluster{{}}
@@ -101,7 +93,16 @@ func samplePlatformVariables(ctx context.Context, config models.JSONB) (taskRunR
 			id := cluster.ID
 			clusterID = &id
 		}
-		clusterVariables := platformVariablesForCluster(dueVariables, clusterID)
+		clusterVariables := platformVariablesForCluster(variables, clusterID)
+		dueVariables := make([]models.PlatformVariable, 0, len(clusterVariables))
+		for _, variable := range clusterVariables {
+			if respectRefresh && !platformVariableDue(variable, clusterID, now, latestObservedAt) {
+				skippedVariables++
+				continue
+			}
+			dueVariables = append(dueVariables, variable)
+		}
+		clusterVariables = dueVariables
 		if len(clusterVariables) == 0 {
 			continue
 		}
@@ -117,7 +118,7 @@ func samplePlatformVariables(ctx context.Context, config models.JSONB) (taskRunR
 			if len(samples) == 0 {
 				continue
 			}
-			historySamples, latestOnlySamples := partitionPlatformVariableSamples(samples, batch, now, latestHistoryStoredAt)
+			historySamples, latestOnlySamples := partitionPlatformVariableSamples(samples, batch, clusterID, now, latestHistoryStoredAt)
 			if len(historySamples) > 0 {
 				newHistorySamples, err := filterUnstoredPlatformVariableHistorySamples(historySamples)
 				if err != nil {
@@ -265,10 +266,10 @@ func platformVariableBoolIdentity(value *bool) string {
 	return strconv.FormatBool(*value)
 }
 
-func partitionPlatformVariableSamples(samples []models.PlatformVariableSample, variables []models.PlatformVariable, now time.Time, latestHistoryStoredAt map[uint]time.Time) ([]models.PlatformVariableSample, []models.PlatformVariableSample) {
+func partitionPlatformVariableSamples(samples []models.PlatformVariableSample, variables []models.PlatformVariable, clusterID *uint, now time.Time, latestHistoryStoredAt map[platformVariableSampleScope]time.Time) ([]models.PlatformVariableSample, []models.PlatformVariableSample) {
 	historyVariables := make(map[uint]struct{}, len(variables))
 	for _, variable := range variables {
-		if platformVariableHistoryDue(variable, now, latestHistoryStoredAt) {
+		if platformVariableHistoryDue(variable, clusterID, now, latestHistoryStoredAt) {
 			historyVariables[variable.ID] = struct{}{}
 		}
 	}
