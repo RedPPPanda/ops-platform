@@ -10,6 +10,7 @@ import {
   type JobArchiveHistory,
 } from '../../api/jobArchive'
 import type { JobHistoryTab } from './types'
+import { filterVisibleOperationalClusters } from '../../utils/clusterVisibility'
 
 const pageSize = 50
 
@@ -43,7 +44,7 @@ export function useJobHistoryData() {
 
   async function loadClusters() {
     const res = await getClusters({ page: 1, page_size: 200 })
-    clusters.value = res.items
+    clusters.value = filterVisibleOperationalClusters(res.items)
     applyRouteFilters()
     const selectedExists = clusters.value.some((cluster) => cluster.id === clusterID.value)
     if (!selectedExists && clusters.value.length) {

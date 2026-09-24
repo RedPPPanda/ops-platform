@@ -2,7 +2,7 @@
   <div class="page">
     <div class="page-header">
       <div>
-        <h1 class="page-title">{{ node?.hostname || '节点详情' }}</h1>
+        <h1 class="page-title">{{ nodeDisplayName(node) === '-' ? '节点详情' : nodeDisplayName(node) }}</h1>
         <p class="page-subtitle">{{ node?.cluster?.name || '-' }}</p>
       </div>
       <el-space>
@@ -39,9 +39,9 @@
     <section class="panel panel-body">
       <div class="panel-title">基础信息</div>
       <dl class="info-grid">
-        <div><dt>主机名</dt><dd>{{ node?.hostname || '-' }}</dd></div>
+        <div><dt>主机名</dt><dd>{{ nodeDisplayName(node) }}</dd></div>
         <div><dt>集群</dt><dd>{{ node?.cluster?.name || node?.cluster_id || '-' }}</dd></div>
-        <div><dt>管理 IP</dt><dd>{{ node?.management_ip || '-' }}</dd></div>
+        <div><dt>管理 IP</dt><dd>{{ nodeDisplayAddress(node) }}</dd></div>
         <div><dt>业务 IP</dt><dd>{{ node?.service_ip || '-' }}</dd></div>
         <div><dt>角色</dt><dd>{{ nodeRoleText(node?.role) }}</dd></div>
         <div><dt>系统</dt><dd>{{ node?.os || '-' }}</dd></div>
@@ -97,6 +97,7 @@ import SmartDiskTable from '../components/monitoring/SmartDiskTable.vue'
 import HighSpeedNetworkTable from '../components/monitoring/HighSpeedNetworkTable.vue'
 import { formatBytes, formatNumber, formatPercent, formatRate } from '../utils/format'
 import { safeMetricMessage } from '../utils/displayErrors'
+import { nodeDisplayAddress, nodeDisplayName } from '../utils/nodeDisplay'
 
 const route = useRoute()
 const router = useRouter()

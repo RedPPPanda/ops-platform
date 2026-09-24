@@ -72,11 +72,15 @@
           </div>
           <div class="panel-body">
             <el-table :data="nodes" v-loading="loading" border @sort-change="handleNodeSortChange">
-              <el-table-column prop="hostname" label="主机名" min-width="170" sortable="custom" />
+              <el-table-column prop="hostname" label="主机名" min-width="170" sortable="custom">
+                <template #default="{ row }">{{ nodeDisplayName(row) }}</template>
+              </el-table-column>
               <el-table-column prop="cluster" label="集群" min-width="140" sortable="custom">
                 <template #default="{ row }">{{ row.cluster?.name || row.cluster_id }}</template>
               </el-table-column>
-              <el-table-column prop="management_ip" label="管理 IP" min-width="140" />
+              <el-table-column label="管理 IP" min-width="140">
+                <template #default="{ row }">{{ nodeDisplayAddress(row) }}</template>
+              </el-table-column>
               <el-table-column prop="role" label="角色" width="150" sortable="custom">
                 <template #default="{ row }">{{ nodeRoleText(row.role) }}</template>
               </el-table-column>
@@ -209,6 +213,8 @@ import {
 } from '../api/assets'
 import { useDebouncedCallback } from '../composables/useDebouncedCallback'
 import { deleteClusterErrorMessage } from '../utils/apiErrors'
+import { filterVisibleOperationalClusters } from '../utils/clusterVisibility'
+import { nodeDisplayAddress, nodeDisplayName } from '../utils/nodeDisplay'
 
 const router = useRouter()
 const pageSize = 20
@@ -275,8 +281,8 @@ async function loadData() {
 
 async function loadClusters() {
   const res = await getClusters({ page: clusterPage.value, page_size: pageSize, keyword: clusterKeyword.value })
-  clusters.value = res.items
-  clusterTotal.value = res.total
+  clusters.value = filterVisibleOperationalClusters(res.items)
+  clusterTotal.value = res.total - (res.items.length - clusters.value.length)
 }
 
 async function loadNodes() {

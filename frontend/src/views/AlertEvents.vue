@@ -202,6 +202,7 @@ import { Refresh } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDebouncedCallback } from '../composables/useDebouncedCallback'
 import { getClusters, type ClusterItem } from '../api/assets'
+import { filterVisibleOperationalClusters } from '../utils/clusterVisibility'
 import { formatNumber } from '../utils/format'
 import {
   acknowledgeAlertEvent,
@@ -288,7 +289,7 @@ async function loadData() {
       items.value = eventsRes.items as AlertEventItem[]
     }
     total.value = eventsRes.total
-    clusters.value = clustersRes.items
+    clusters.value = filterVisibleOperationalClusters(clustersRes.items)
   } catch (error) {
     ElMessage.error('加载告警事件失败')
   } finally {

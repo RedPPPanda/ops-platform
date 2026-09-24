@@ -98,8 +98,12 @@
       </div>
       <div class="panel-body">
         <el-table :data="nodes" v-loading="loading" border @sort-change="handleNodeSortChange">
-          <el-table-column prop="hostname" label="主机名" min-width="170" sortable="custom" />
-          <el-table-column prop="management_ip" label="管理 IP" min-width="140" />
+          <el-table-column prop="hostname" label="主机名" min-width="170" sortable="custom">
+            <template #default="{ row }">{{ nodeDisplayName(row) }}</template>
+          </el-table-column>
+          <el-table-column label="管理 IP" min-width="140">
+            <template #default="{ row }">{{ nodeDisplayAddress(row) }}</template>
+          </el-table-column>
           <el-table-column prop="role" label="角色" width="150" sortable="custom">
             <template #default="{ row }">{{ nodeRoleText(row.role) }}</template>
           </el-table-column>
@@ -143,6 +147,7 @@ import {
   type NodeItem,
 } from '../api/assets'
 import { useDebouncedCallback } from '../composables/useDebouncedCallback'
+import { nodeDisplayAddress, nodeDisplayName } from '../utils/nodeDisplay'
 
 const route = useRoute()
 const router = useRouter()

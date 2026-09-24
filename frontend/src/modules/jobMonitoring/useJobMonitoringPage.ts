@@ -11,6 +11,7 @@ import {
   writeStoredString,
 } from '../../composables/usePersistedState'
 import { useDebouncedCallback } from '../../composables/useDebouncedCallback'
+import { filterVisibleOperationalClusters } from '../../utils/clusterVisibility'
 import {
   defaultJobMonitoringConfig,
   detailTrendJobIDs,
@@ -66,12 +67,12 @@ export function useJobMonitoringPage() {
 
   async function loadClusters() {
     const result = await getClusters({ page: 1, page_size: 100 })
-    clusters.value = result.items
+    clusters.value = filterVisibleOperationalClusters(result.items)
     applyRouteJobFilters()
     if (!clusterID.value) {
       const storedClusterID = readStoredNumber(jobsClusterStorageKey)
-      const storedCluster = result.items.find((item) => item.id === storedClusterID)
-      const defaultCluster = result.items[0]
+      const storedCluster = clusters.value.find((item) => item.id === storedClusterID)
+      const defaultCluster = clusters.value[0]
       clusterID.value = storedCluster?.id || defaultCluster?.id
       if (clusterID.value) writeStoredNumber(jobsClusterStorageKey, clusterID.value)
     }

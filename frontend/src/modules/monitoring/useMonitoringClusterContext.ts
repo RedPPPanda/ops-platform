@@ -11,6 +11,7 @@ import {
   dataSourceAutoRefreshSeconds,
   dataSourceIncludesCluster,
 } from './data'
+import { filterVisibleOperationalClusters } from '../../utils/clusterVisibility'
 
 const pageSize = 100
 const monitoringClusterStorageKey = 'ops.monitoring.cluster_id'
@@ -35,7 +36,7 @@ export function useMonitoringClusterContext(options: UseMonitoringClusterContext
         getClusters({ page: 1, page_size: pageSize }),
         getDataSources({ page: 1, page_size: 100, type: 'prometheus' }),
       ])
-      clusters.value = clusterRes.items
+      clusters.value = filterVisibleOperationalClusters(clusterRes.items)
       dataSources.value = dataSourceRes.items
       if (!selectedClusterID.value && clusters.value.length) {
         const storedClusterID = storedNumber(monitoringClusterStorageKey)

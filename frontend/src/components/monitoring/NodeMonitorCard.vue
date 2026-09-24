@@ -2,9 +2,9 @@
   <article class="node-monitor-card">
     <div class="node-monitor-card__main">
       <div class="node-monitor-card__identity">
-        <div class="node-monitor-card__name">{{ node.hostname }}</div>
+        <div class="node-monitor-card__name">{{ nodeDisplayName(node) }}</div>
         <div class="node-monitor-card__meta">
-          <span>IP：{{ node.management_ip || node.service_ip || '-' }}</span>
+          <span>IP：{{ nodeDisplayAddress(node) }}</span>
           <span>类型：{{ nodeRoleText(node.role) }}</span>
           <span>最近观测：{{ formatTime(node.last_observed_at) }}</span>
         </div>
@@ -104,6 +104,7 @@ import HardwareHealthSummary from './HardwareHealthSummary.vue'
 import HighSpeedNetworkTable from './HighSpeedNetworkTable.vue'
 import SmartDiskTable from './SmartDiskTable.vue'
 import type { NodeMetricPanel } from '../../api/assets'
+import { nodeDisplayAddress, nodeDisplayName } from '../../utils/nodeDisplay'
 
 export interface NodeMetricGroupView {
   key: string

@@ -1,6 +1,7 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getClusters, type ClusterItem } from '../../api/assets'
+import { filterVisibleOperationalClusters } from '../../utils/clusterVisibility'
 import {
   getGPFSIOAttribution,
   getStorageQuotaSnapshots,
@@ -152,7 +153,7 @@ export function useStorageMonitoringPage(options: StorageMonitoringPageOptions =
     clustersPromise = (async () => {
       try {
         const response = await getClusters({ page: 1, page_size: pageSize })
-        clusters.value = response.items
+        clusters.value = filterVisibleOperationalClusters(response.items)
         if (!selectedClusterID.value && clusters.value.length) {
           const storedClusterID = storedNumber(storageClusterStorageKey)
           selectedClusterID.value = clusters.value.find((item) => item.id === storedClusterID)?.id || clusters.value[0].id

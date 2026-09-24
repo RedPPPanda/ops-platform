@@ -156,6 +156,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getClusters, type ClusterItem } from '../api/assets'
+import { filterVisibleOperationalClusters } from '../utils/clusterVisibility'
 import { useDebouncedCallback } from '../composables/useDebouncedCallback'
 import {
   getUserLoginSessions,
@@ -219,7 +220,7 @@ onMounted(() => {
 async function loadClusters() {
   try {
     const response = await getClusters({ page: 1, page_size: 100 })
-    clusters.value = response.items || []
+    clusters.value = filterVisibleOperationalClusters(response.items || [])
   } catch {
     clusters.value = []
   }

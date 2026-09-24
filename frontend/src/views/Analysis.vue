@@ -330,6 +330,7 @@ import AnalysisChart from '../components/analysis/AnalysisChart.vue'
 import { formatNumber } from '../utils/format'
 import { safeMetricMessage } from '../utils/displayErrors'
 import { severityTagType, severityText } from '../modules/alertSeverity/display'
+import { filterVisibleOperationalClusters } from '../utils/clusterVisibility'
 
 const analysisClusterStorageKey = 'ops.analysis.cluster_id'
 const analysisTemplateStorageKey = 'ops.analysis.template'
@@ -437,7 +438,7 @@ async function loadInitialData() {
     getClusters({ page: 1, page_size: 100 }),
     getAnalysisTemplates(),
   ])
-  clusters.value = clusterRes.items
+  clusters.value = filterVisibleOperationalClusters(clusterRes.items)
   templates.value = templateRes.items
   const storedClusterID = storedNumber(analysisClusterStorageKey)
   clusterID.value = clusters.value.find((item) => item.id === storedClusterID)?.id || clusters.value[0]?.id
