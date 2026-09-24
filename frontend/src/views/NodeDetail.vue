@@ -24,7 +24,15 @@
       </div>
       <div class="stat-card">
         <div class="stat-label">角色</div>
-        <div class="stat-text">{{ node?.role || '-' }}</div>
+        <div class="stat-text">{{ nodeRoleText(node?.role) }}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">1 分钟负载</div>
+        <div class="stat-text">{{ load1Value }}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">负载率</div>
+        <div class="stat-text">{{ loadRatioText }}</div>
       </div>
     </div>
 
@@ -35,7 +43,7 @@
         <div><dt>集群</dt><dd>{{ node?.cluster?.name || node?.cluster_id || '-' }}</dd></div>
         <div><dt>管理 IP</dt><dd>{{ node?.management_ip || '-' }}</dd></div>
         <div><dt>业务 IP</dt><dd>{{ node?.service_ip || '-' }}</dd></div>
-        <div><dt>角色</dt><dd>{{ node?.role || '-' }}</dd></div>
+        <div><dt>角色</dt><dd>{{ nodeRoleText(node?.role) }}</dd></div>
         <div><dt>系统</dt><dd>{{ node?.os || '-' }}</dd></div>
         <div><dt>内核</dt><dd>{{ node?.kernel || '-' }}</dd></div>
         <div><dt>架构</dt><dd>{{ node?.arch || '-' }}</dd></div>
@@ -46,6 +54,12 @@
         <div><dt>说明</dt><dd>{{ node?.description || '-' }}</dd></div>
       </dl>
     </section>
+
+    <HardwareHealthSummary :summary="metricsResponse?.hardware_health" />
+
+    <SmartDiskTable :response="smartResponse" />
+
+    <HighSpeedNetworkTable :panels="metrics" />
 
     <section class="panel panel-body">
       <div class="panel-title">监控详情</div>
@@ -72,9 +86,15 @@ import { ArrowLeft, Refresh } from '@element-plus/icons-vue'
 import {
   getNode,
   getNodeMetrics,
+  getNodeSmart,
   type NodeMetricPanel,
+  type NodeMetricsResponse,
   type NodeItem,
+  type SmartDiskResponse,
 } from '../api/assets'
+import HardwareHealthSummary from '../components/monitoring/HardwareHealthSummary.vue'
+import SmartDiskTable from '../components/monitoring/SmartDiskTable.vue'
+import HighSpeedNetworkTable from '../components/monitoring/HighSpeedNetworkTable.vue'
 import { formatBytes, formatNumber, formatPercent, formatRate } from '../utils/format'
 import { safeMetricMessage } from '../utils/displayErrors'
 
@@ -85,19 +105,57 @@ const nodeID = Number(route.params.id)
 const loading = ref(false)
 const node = ref<NodeItem | null>(null)
 const metrics = ref<NodeMetricPanel[]>([])
+const metricsResponse = ref<NodeMetricsResponse | null>(null)
+const smartResponse = ref<SmartDiskResponse | undefined>()
 const currentStatus = computed(() => node.value?.status || '-')
+const load1Panel = computed(() => metrics.value.find((item) => item.key === 'load1' || item.key.endsWith('.load1')))
+const cpuOnlinePanel = computed(() => metrics.value.find((item) => ['cpu_online_cores', 'cpu_online', 'cpu_cores'].includes(item.key)))
+const load1Value = computed(() => load1Panel.value ? metricValue(load1Panel.value) : '不可用')
+const loadRatioText = computed(() => {
+  const load = load1Panel.value
+  const cpu = cpuOnlinePanel.value
+  if (!load || load.status !== 'normal' || cpu?.status !== 'normal' || load.value === undefined || cpu.value === undefined || cpu.value <= 0) return '不可用'
+  return formatPercent((load.value / cpu.value) * 100)
+})
 
 async function loadData() {
   loading.value = true
   try {
-    const [nodeRes, metricRes] = await Promise.all([
+    const [nodeResult, metricsResult, smartResult] = await Promise.allSettled([
       getNode(nodeID),
       getNodeMetrics(nodeID),
+      getNodeSmart(nodeID),
     ])
-    node.value = nodeRes
-    metrics.value = metricRes.panels || []
+
+    if (nodeResult.status !== 'fulfilled') {
+      throw nodeResult.reason
+    }
+    node.value = nodeResult.value
+
+    if (metricsResult.status === 'fulfilled') {
+      metrics.value = metricsResult.value.panels || []
+      metricsResponse.value = metricsResult.value
+    } else {
+      metrics.value = []
+      metricsResponse.value = null
+    }
+
+    if (smartResult.status === 'fulfilled') {
+      smartResponse.value = smartResult.value
+    } else {
+      smartResponse.value = {
+        status: 'unavailable',
+        reason: 'request_failed',
+        observed_at: null,
+        items: [],
+      }
+    }
   } catch (error) {
-    ElMessage.error('加载节点详情失败')
+    node.value = null
+    metrics.value = []
+    metricsResponse.value = null
+    smartResponse.value = undefined
+    ElMessage.error('加载节点基础信息失败')
   } finally {
     loading.value = false
   }
@@ -116,6 +174,14 @@ function nodeStatusType(value: string) {
   if (value === 'offline') return 'danger'
   if (value === 'maintenance' || value === 'stale') return 'warning'
   return 'info'
+}
+
+function nodeRoleText(value?: string) {
+  const role = String(value || '').trim().toLowerCase()
+  if (['service', 'infrastructure', 'management', 'login'].includes(role)) return '服务节点 / 基础设施'
+  if (role === 'gpu') return 'GPU 计算节点'
+  if (role === 'compute') return '计算节点'
+  return value || '未知'
 }
 
 function formatTime(value?: string | null) {

@@ -209,7 +209,9 @@ func buildNodeTableMetricsResponseWithLatest(ctx context.Context, cluster models
 			}
 		}
 	}
-	for _, row := range response.Rows {
+	for index := range response.Rows {
+		response.Rows[index].HardwareHealth = hardwareHealthFromNodeTableRow(response.Rows[index], columns, latestValuesErr)
+		row := response.Rows[index]
 		for _, value := range row.Values {
 			if value.ObservedAt != nil && (response.ObservedAt == nil || value.ObservedAt.After(*response.ObservedAt)) {
 				response.ObservedAt = value.ObservedAt

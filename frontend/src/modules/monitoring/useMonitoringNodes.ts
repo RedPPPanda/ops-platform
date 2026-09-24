@@ -5,6 +5,7 @@ import {
   getClusterNodeTableMetrics,
   getClusterNodes,
   type ClusterRoleCount,
+  type HardwareHealthSummary,
   type NodeItem,
   type NodeTableMetricColumn,
   type NodeTableMetricRow,
@@ -91,7 +92,10 @@ export function useMonitoringNodes(options: UseMonitoringNodesOptions) {
         page_size: nodePageSize,
         keyword,
         status,
-        monitoring: 'monitored',
+        // Asset membership is the source of truth for the node-health list.
+        // Monitoring samples enrich rows when available, but must not hide
+        // nodes that are currently unobserved or have no data source.
+        monitoring: 'all',
         role: role === 'all' ? undefined : role,
         slurm_state: slurmState,
         sort_by: sortBy,
@@ -145,6 +149,27 @@ export function useMonitoringNodes(options: UseMonitoringNodesOptions) {
     return nodeMetricRows.value[nodeID]?.values[key]
   }
 
+  function nodeHardwareHealthSummary(nodeID: number): HardwareHealthSummary | undefined {
+    return nodeMetricRows.value[nodeID]?.hardware_health
+  }
+
+  function nodeMetricPanels(nodeID: number) {
+    const row = nodeMetricRows.value[nodeID]
+    return nodeMetricColumns.value.map((column) => {
+      const value = row?.values[column.key]
+      return {
+        key: column.key,
+        title: column.title,
+        type: column.type,
+        unit: column.unit,
+        value: value?.value,
+        status: value?.status || 'no_data',
+        message: value?.message || '',
+        observed_at: value?.observed_at,
+      }
+    })
+  }
+
   function formatNodeTableMetric(nodeID: number, column: NodeTableMetricColumn) {
     return formatNodeTableMetricValue(nodeTableMetric(nodeID, column.key), column)
   }
@@ -155,6 +180,40 @@ export function useMonitoringNodes(options: UseMonitoringNodesOptions) {
 
   function nodeRunningJobCount(nodeID: number) {
     return nodeRunningJobCountFromMetric(nodeTableMetric(nodeID, 'running_jobs'), nodeRunningJobs(nodeID))
+  }
+
+  function nodeLoadRatio(nodeID: number) {
+    const load = nodeTableMetric(nodeID, 'load1')
+    const cpu = ['cpu_online_cores', 'cpu_online', 'cpu_cores'].map((key) => nodeTableMetric(nodeID, key)).find((item) => item?.value !== undefined)
+    if (!load || !cpu || load.status !== 'normal' || cpu.status !== 'normal' || load.value === undefined || cpu.value === undefined || cpu.value <= 0) return undefined
+    return (load.value / cpu.value) * 100
+  }
+
+  function hardwareHealthStatus(nodeID: number) {
+    const backendSummary = nodeMetricRows.value[nodeID]?.hardware_health
+    if (backendSummary?.status) return backendSummary.status
+
+    const values = Object.entries(nodeMetricRows.value[nodeID]?.values || {})
+      .filter(([key]) => key.startsWith('ipmi_') || key.startsWith('gpu_') || key.includes('edac') || key.includes('pcie') || key.startsWith('local_disk_') || key.startsWith('ib_'))
+      .map(([, value]) => value)
+    if (!values.length) return 'unavailable'
+    if (values.some((item) => item.status === 'error')) return 'unavailable'
+    if (values.some((item) => item.status === 'critical')) return 'critical'
+    if (values.some((item) => item.status === 'warning')) return 'warning'
+    if (values.some((item) => item.value !== undefined && item.value !== null)) return 'unknown'
+    return 'no_data'
+  }
+
+  function hardwareHealthText(value: string) {
+    const map: Record<string, string> = { normal: '正常', warning: '警告', critical: '严重', unknown: '未知', no_data: '暂无数据', unavailable: '未采集' }
+    return map[value] || '未知'
+  }
+
+  function hardwareHealthType(value: string) {
+    if (value === 'normal') return 'success'
+    if (value === 'warning') return 'warning'
+    if (value === 'critical') return 'danger'
+    return 'info'
   }
 
   function openNodeJobs(row: NodeItem) {
@@ -242,6 +301,7 @@ export function useMonitoringNodes(options: UseMonitoringNodesOptions) {
     nodeRoleTabs,
     nodeRunningJobCount,
     nodeRunningJobs,
+    nodeLoadRatio,
     nodeSlurmState,
     nodeSortBy,
     nodeSortOrder,
@@ -259,6 +319,11 @@ export function useMonitoringNodes(options: UseMonitoringNodesOptions) {
     slurmHealthType,
     slurmIssueLabel,
     slurmIssueTooltip,
+    hardwareHealthStatus,
+    nodeHardwareHealthSummary,
+    nodeMetricPanels,
+    hardwareHealthText,
+    hardwareHealthType,
     summaryNodeMetricColumns,
   }
 }

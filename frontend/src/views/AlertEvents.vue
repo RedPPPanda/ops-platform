@@ -27,8 +27,9 @@
           <el-option label="refiring" value="refiring" />
         </el-select>
         <el-select v-model="severity" placeholder="等级" clearable class="filter-select">
-          <el-option label="warning" value="warning" />
-          <el-option label="critical" value="critical" />
+          <el-option label="普通" value="info" />
+          <el-option label="警告" value="warning" />
+          <el-option label="严重" value="critical" />
         </el-select>
         <el-select v-model="clusterID" placeholder="集群" clearable class="filter-select">
           <el-option v-for="cluster in clusters" :key="cluster.id" :label="cluster.name" :value="cluster.id" />
@@ -36,7 +37,7 @@
       </div>
       <div class="panel-body">
         <el-tabs v-model="activeView" @tab-change="handleViewChange">
-          <el-tab-pane label="当前事件" name="current">
+          <el-tab-pane label="全部告警" name="current">
             <el-table :data="items" v-loading="loading" border>
               <el-table-column prop="title" label="告警" min-width="170" />
               <el-table-column label="集群" min-width="140">
@@ -45,7 +46,7 @@
               <el-table-column prop="hostname" label="对象" min-width="150" />
               <el-table-column prop="severity" label="等级" width="100">
                 <template #default="{ row }">
-                  <el-tag :type="row.severity === 'critical' ? 'danger' : 'warning'">{{ row.severity }}</el-tag>
+                  <SeverityBadge :severity="row.severity" size="small" />
                 </template>
               </el-table-column>
               <el-table-column prop="status" label="状态" width="120">
@@ -70,6 +71,38 @@
               </el-table-column>
             </el-table>
           </el-tab-pane>
+          <el-tab-pane label="存储告警" name="storage">
+            <el-alert
+              v-if="storageAlertsStatus === 'unavailable'"
+              title="存储告警数据不可用"
+              :description="storageReasonText(storageAlertsReason)"
+              type="info"
+              :closable="false"
+              show-icon
+            />
+            <el-table v-else :data="storageItems" v-loading="loading" border>
+              <el-table-column prop="provider" label="Provider" width="110" />
+              <el-table-column prop="filesystem" label="文件系统" min-width="130" />
+              <el-table-column prop="fileset" label="Fileset" min-width="130" />
+              <el-table-column prop="object_type" label="对象类型" min-width="120" />
+              <el-table-column prop="object_name" label="对象" min-width="150" />
+              <el-table-column prop="node" label="节点" min-width="140" />
+              <el-table-column prop="metric" label="指标" min-width="150" />
+              <el-table-column label="当前值" min-width="120">
+                <template #default="{ row }">{{ storageValue(row.current_value, row.unit) }}</template>
+              </el-table-column>
+              <el-table-column label="阈值" min-width="110">
+                <template #default="{ row }">{{ storageValue(row.threshold, row.unit) }}</template>
+              </el-table-column>
+              <el-table-column label="等级" width="100">
+                <template #default="{ row }"><SeverityBadge :severity="row.severity" size="small" /></template>
+              </el-table-column>
+              <el-table-column prop="status" label="状态" width="110" />
+              <el-table-column label="最近触发" min-width="170">
+                <template #default="{ row }">{{ formatTime(row.last_fired_at) }}</template>
+              </el-table-column>
+            </el-table>
+          </el-tab-pane>
           <el-tab-pane label="历史流水" name="history">
             <el-table :data="historyItems" v-loading="loading" border>
               <el-table-column prop="title" label="告警" min-width="170" />
@@ -83,7 +116,7 @@
               </el-table-column>
               <el-table-column prop="severity" label="等级" width="100">
                 <template #default="{ row }">
-                  <el-tag :type="row.severity === 'critical' ? 'danger' : 'warning'">{{ row.severity }}</el-tag>
+                  <SeverityBadge :severity="row.severity" size="small" />
                 </template>
               </el-table-column>
               <el-table-column label="发生时间" min-width="170">
@@ -121,7 +154,7 @@
         <el-descriptions-item label="动作">{{ selectedHistory.action || '-' }}</el-descriptions-item>
         <el-descriptions-item label="状态变化">{{ selectedHistory.status_before || '-' }} -> {{ selectedHistory.status_after || '-' }}</el-descriptions-item>
         <el-descriptions-item label="等级">
-          <el-tag :type="selectedHistory.severity === 'critical' ? 'danger' : 'warning'">{{ selectedHistory.severity || '-' }}</el-tag>
+          <SeverityBadge :severity="selectedHistory.severity" />
         </el-descriptions-item>
         <el-descriptions-item label="值">{{ formatValue(selectedHistory.value) }}{{ selectedHistory.unit || '' }}</el-descriptions-item>
         <el-descriptions-item label="操作人">{{ selectedHistory.actor || '-' }}</el-descriptions-item>
@@ -140,17 +173,17 @@
         <el-descriptions-item label="告警">{{ selectedEvent.title }}</el-descriptions-item>
         <el-descriptions-item label="集群">{{ selectedEvent.cluster?.name || selectedEvent.cluster_id }}</el-descriptions-item>
         <el-descriptions-item label="对象">{{ selectedEvent.hostname || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="等级">
-          <el-tag :type="selectedEvent.severity === 'critical' ? 'danger' : 'warning'">{{ selectedEvent.severity || '-' }}</el-tag>
-        </el-descriptions-item>
-        <el-descriptions-item label="状态">
+        <el-descriptions-item label="等级"><SeverityBadge :severity="selectedEvent.severity" /></el-descriptions-item>
+        <el-descriptions-item label="系统状态">
           <el-tag :type="eventStatusType(selectedEvent.status)">{{ selectedEvent.status || '-' }}</el-tag>
         </el-descriptions-item>
+        <el-descriptions-item label="人工处理状态">{{ handlingStatus(selectedEvent) }}</el-descriptions-item>
         <el-descriptions-item label="值">{{ formatValue(selectedEvent.value) }}{{ selectedEvent.unit || '' }}</el-descriptions-item>
         <el-descriptions-item label="首次触发">{{ formatTime(selectedEvent.first_fired_at) }}</el-descriptions-item>
         <el-descriptions-item label="最近触发">{{ formatTime(selectedEvent.last_fired_at) }}</el-descriptions-item>
         <el-descriptions-item label="确认人">{{ selectedEvent.acknowledged_by || '-' }}</el-descriptions-item>
         <el-descriptions-item label="确认时间">{{ formatTime(selectedEvent.acknowledged_at) }}</el-descriptions-item>
+        <el-descriptions-item label="处理记录">{{ selectedEvent.acknowledged_at ? '已记录告警确认' : '暂无人工处理记录' }}</el-descriptions-item>
         <el-descriptions-item label="说明">{{ selectedEvent.message || '-' }}</el-descriptions-item>
       </el-descriptions>
       <div class="history-detail-actions">
@@ -178,12 +211,14 @@ import {
   type AlertEventItem,
   type AlertEventHistoryItem,
 } from '../api/alertRules'
+import { getStorageAlerts, type StorageAlertItem } from '../api/monitoring'
 import { getJobArchiveCurrent } from '../api/jobArchive'
+import SeverityBadge from '../components/common/SeverityBadge.vue'
 
 const pageSize = 50
 const loading = ref(false)
 const evaluating = ref(false)
-const activeView = ref<'current' | 'history'>('current')
+const activeView = ref<'current' | 'storage' | 'history'>('current')
 const keyword = ref('')
 const status = ref('firing')
 const action = ref('')
@@ -191,6 +226,10 @@ const severity = ref('')
 const clusterID = ref<number | undefined>()
 const items = ref<AlertEventItem[]>([])
 const historyItems = ref<AlertEventHistoryItem[]>([])
+const storageItems = ref<StorageAlertItem[]>([])
+const storageAlertsStatus = ref('no_data')
+const storageAlertsReason = ref('')
+const storageProvider = ref('')
 const clusters = ref<ClusterItem[]>([])
 const total = ref(0)
 const page = ref(1)
@@ -216,7 +255,16 @@ async function loadData() {
           severity: severity.value,
           cluster_id: clusterID.value,
         })
-      : getAlertEvents({
+      : activeView.value === 'storage'
+        ? getStorageAlerts({
+            page: page.value,
+            page_size: pageSize,
+            provider: storageProvider.value || undefined,
+            status: status.value,
+            severity: severity.value,
+            cluster_id: clusterID.value,
+          })
+        : getAlertEvents({
           page: page.value,
           page_size: pageSize,
           alert_event_id: alertEventID.value,
@@ -229,8 +277,16 @@ async function loadData() {
       dataRequest,
       getClusters({ page: 1, page_size: 100 }),
     ])
-    if (activeView.value === 'history') historyItems.value = eventsRes.items as AlertEventHistoryItem[]
-    else items.value = eventsRes.items as AlertEventItem[]
+    if (activeView.value === 'history') {
+      historyItems.value = eventsRes.items as AlertEventHistoryItem[]
+    } else if (activeView.value === 'storage') {
+      const response = eventsRes as Awaited<ReturnType<typeof getStorageAlerts>>
+      storageItems.value = response.items || []
+      storageAlertsStatus.value = response.status
+      storageAlertsReason.value = response.reason || ''
+    } else {
+      items.value = eventsRes.items as AlertEventItem[]
+    }
     total.value = eventsRes.total
     clusters.value = clustersRes.items
   } catch (error) {
@@ -282,6 +338,20 @@ function eventStatusType(value: string) {
   if (value === 'acknowledged') return 'warning'
   if (value === 'resolved') return 'success'
   return 'info'
+}
+
+function handlingStatus(item: AlertEventItem) {
+  return item.acknowledged_at ? '已确认' : '未确认'
+}
+
+function storageValue(value?: number, unit?: string) {
+  if (value === undefined || value === null || !Number.isFinite(value)) return '-'
+  return `${formatNumber(value, 2)}${unit || ''}`
+}
+
+function storageReasonText(value: string) {
+  if (value === 'collector_not_configured') return '当前存储告警采集尚未接入。'
+  return value || '当前存储告警数据不可用。'
 }
 
 function formatValue(value?: number) {
@@ -478,7 +548,11 @@ function firstLabelText(labels: Record<string, unknown>, keys: string[]) {
 
 function applyRouteFilters() {
   const view = routeQueryString('view')
-  if (view === 'history' || view === 'current') activeView.value = view
+  if (view === 'history' || view === 'current' || view === 'storage') activeView.value = view
+  const queryClusterID = Number(routeQueryString('cluster_id'))
+  clusterID.value = Number.isFinite(queryClusterID) && queryClusterID > 0 ? queryClusterID : undefined
+  const queryProvider = routeQueryString('provider').toLowerCase()
+  storageProvider.value = queryProvider === 'gpfs' || queryProvider === 'lustre' ? queryProvider : ''
   const queryAlertEventID = Number(routeQueryString('alert_event_id'))
   if (Number.isFinite(queryAlertEventID) && queryAlertEventID > 0) {
     alertEventID.value = queryAlertEventID

@@ -21,9 +21,11 @@ import {
 } from './display'
 
 export interface AlertNotificationChannelConfigForm {
+  access_key: string
   action_url: string
   category: string
   content_type: string
+  endpoint: string
   from: string
   method: string
   password: string
@@ -33,6 +35,9 @@ export interface AlertNotificationChannelConfigForm {
   retry_attempts: number
   retry_delay_seconds: number
   respect_user_preferences: boolean
+  provider: string
+  recipients: string
+  secret: string
   smtp_channel_key: string
   smtp_host: string
   smtp_port: number
@@ -42,6 +47,8 @@ export interface AlertNotificationChannelConfigForm {
   timeout_seconds: number
   url: string
   username: string
+  template_id: string
+  sign_name: string
 }
 
 interface AlertNotificationChannelEditorOptions {
@@ -73,6 +80,7 @@ export function useAlertNotificationChannelEditor(options: AlertNotificationChan
   })
 
   const channelConfig = reactive<AlertNotificationChannelConfigForm>({
+    access_key: '',
     url: '',
     method: 'POST',
     content_type: 'application/json',
@@ -82,6 +90,12 @@ export function useAlertNotificationChannelEditor(options: AlertNotificationChan
     smtp_port: 25,
     security: 'starttls',
     username: '',
+    endpoint: '',
+    provider: '',
+    recipients: '',
+    secret: '',
+    template_id: '',
+    sign_name: '',
     password: '',
     from: '',
     subject: '运维平台告警通知',
@@ -169,13 +183,13 @@ export function useAlertNotificationChannelEditor(options: AlertNotificationChan
   }
 
   async function testChannel(item: AlertNotificationChannelItem) {
-    await ElMessageBox.confirm(`确认向通知通道 ${item.name} 发送测试消息？`, '测试通知通道', { type: 'info' })
+    await ElMessageBox.confirm(`确认验证通知通道 ${item.name} 的配置？`, '验证通知通道配置', { type: 'info' })
     testingChannelId.value = item.id
     try {
       const result = await testAlertNotificationChannel(item.id)
-      ElMessage.success(`测试发送成功，响应 ${result.response_status || '-'}`)
+      ElMessage.success(`配置验证成功，响应 ${result.response_status || '-'}`)
     } catch (error) {
-      ElMessage.error(`测试发送失败：${errorMessage(error)}`)
+      ElMessage.error(`配置验证失败：${errorMessage(error)}`)
     } finally {
       testingChannelId.value = null
       options.deliveryPage.value = 1
@@ -186,8 +200,10 @@ export function useAlertNotificationChannelEditor(options: AlertNotificationChan
   function resetChannelConfig(config: Record<string, unknown>) {
     Object.assign(channelConfig, {
       url: String(config.url || ''),
+      access_key: String(config.access_key || ''),
       method: String(config.method || 'POST'),
       content_type: String(config.content_type || (channelForm.type === 'email' ? 'text/plain; charset=UTF-8' : 'application/json')),
+      endpoint: String(config.endpoint || ''),
       timeout_seconds: Number(config.timeout_seconds || (channelForm.type === 'email' ? 10 : 5)),
       template: String(config.template || '[{{severity}}] {{rule_name}} {{status}}：{{message}}'),
       smtp_host: String(config.smtp_host || ''),
@@ -206,6 +222,11 @@ export function useAlertNotificationChannelEditor(options: AlertNotificationChan
       retry_attempts: Number(config.retry_attempts || 1),
       retry_delay_seconds: Number(config.retry_delay_seconds || 2),
       respect_user_preferences: typeof config.respect_user_preferences === 'boolean' ? config.respect_user_preferences : true,
+      provider: String(config.provider || ''),
+      recipients: configListText(config.recipients),
+      secret: String(config.secret || ''),
+      template_id: String(config.template_id || ''),
+      sign_name: String(config.sign_name || ''),
     })
   }
 
@@ -227,6 +248,12 @@ export function useAlertNotificationChannelEditor(options: AlertNotificationChan
       channelConfig.retry_delay_seconds = channelConfig.retry_delay_seconds || 2
       channelConfig.subject = '运维平台用户告警通知'
       channelConfig.template = '【{{severity}}】{{rule_name}}\n状态：{{status}}\n用户：{{user}}\n对象：{{subject}}\n说明：{{message}}'
+      return
+    }
+    if (channelForm.type === 'sms') {
+      channelConfig.content_type = 'application/json'
+      channelConfig.timeout_seconds = 10
+      channelConfig.template = '【{{severity}}】{{rule_name}}\n状态：{{status}}\n对象：{{subject}}\n说明：{{message}}'
       return
     }
     if (channelForm.type === 'email') {
@@ -287,6 +314,21 @@ export function useAlertNotificationChannelEditor(options: AlertNotificationChan
         context,
       }
     }
+    if (channelForm.type === 'sms') {
+      return {
+        provider: channelConfig.provider,
+        endpoint: channelConfig.endpoint,
+        access_key: channelConfig.access_key,
+        secret: channelConfig.secret,
+        template_id: channelConfig.template_id,
+        sign_name: channelConfig.sign_name,
+        recipients: csvList(channelConfig.recipients),
+        content_type: channelConfig.content_type || 'application/json',
+        timeout_seconds: channelConfig.timeout_seconds || 10,
+        template: channelConfig.template,
+        context,
+      }
+    }
     return {
       url: channelConfig.url,
       method: channelConfig.method,
@@ -315,6 +357,11 @@ export function useAlertNotificationChannelEditor(options: AlertNotificationChan
       const smtp = String(item.config?.smtp_channel_key || '')
       const fields = configListText(item.config?.recipient_user_fields)
       return `${smtp || '未配置 SMTP'}${fields ? ` / 字段 ${fields}` : ''}`
+    }
+    if (item.type === 'sms') {
+      const provider = String(item.config?.provider || '')
+      const recipients = configListText(item.config?.recipients)
+      return `${provider || '未配置服务提供方'}${recipients ? ` / ${recipients}` : ''}`
     }
     const url = String(item.config?.url || '')
     return url || '未配置'

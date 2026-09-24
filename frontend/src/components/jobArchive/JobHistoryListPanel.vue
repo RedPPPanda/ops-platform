@@ -26,7 +26,8 @@
 
     <el-tabs v-model="activeTab" class="history-tabs">
       <el-tab-pane label="历史终态" name="history">
-        <el-table :data="historyItems" v-loading="loading" border :default-sort="defaultTableSort" @sort-change="handleSortChange">
+        <div class="job-history-table-wrap">
+          <el-table class="job-history-table" :data="historyItems" v-loading="loading" border :default-sort="defaultTableSort" @sort-change="handleSortChange">
           <el-table-column prop="job_id" label="作业 ID" min-width="130" sortable="custom" />
           <el-table-column prop="user" label="用户" min-width="110" sortable="custom" />
           <el-table-column prop="job_name" label="名称" min-width="150" show-overflow-tooltip sortable="custom" />
@@ -58,11 +59,13 @@
               </div>
             </template>
           </el-table-column>
-        </el-table>
+          </el-table>
+        </div>
       </el-tab-pane>
 
       <el-tab-pane label="事件流水" name="events">
-        <el-table :data="eventItems" v-loading="loading" border :default-sort="defaultTableSort" @sort-change="handleSortChange">
+        <div class="job-history-table-wrap">
+          <el-table class="job-history-table" :data="eventItems" v-loading="loading" border :default-sort="defaultTableSort" @sort-change="handleSortChange">
           <el-table-column prop="observed_at" label="时间" min-width="170" sortable="custom">
             <template #default="{ row }">{{ formatTime(row.observed_at) }}</template>
           </el-table-column>
@@ -77,7 +80,8 @@
           </el-table-column>
           <el-table-column prop="reason" label="原因" min-width="180" show-overflow-tooltip sortable="custom" />
           <el-table-column prop="message" label="说明" min-width="220" show-overflow-tooltip sortable="custom" />
-        </el-table>
+          </el-table>
+        </div>
       </el-tab-pane>
     </el-tabs>
 
@@ -158,6 +162,22 @@ defineProps<{
 
 .history-tabs {
   margin-top: 4px;
+}
+
+.job-history-table-wrap {
+  padding: 0 16px;
+}
+
+.job-history-table {
+  width: 100%;
+}
+
+.job-history-table :deep(.el-table__cell) {
+  padding: 9px 8px;
+}
+
+.job-history-table :deep(.cell) {
+  padding: 0 4px;
 }
 
 .pagination {

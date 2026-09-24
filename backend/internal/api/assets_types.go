@@ -61,11 +61,18 @@ type ClusterCapacity struct {
 	GPUCount  int64 `json:"gpu_count"`
 }
 
+type ClusterCapacityBreakdown struct {
+	Compute        ClusterCapacity            `json:"compute"`
+	Infrastructure ClusterCapacity            `json:"infrastructure"`
+	Roles          map[string]ClusterCapacity `json:"roles"`
+}
+
 type ClusterDetailResponse struct {
-	Cluster      models.Cluster       `json:"cluster"`
-	Capacity     ClusterCapacity      `json:"capacity"`
-	StatusCounts []ClusterStatusCount `json:"status_counts"`
-	RoleCounts   []ClusterRoleCount   `json:"role_counts"`
+	Cluster           models.Cluster           `json:"cluster"`
+	Capacity          ClusterCapacity          `json:"capacity"`
+	CapacityBreakdown ClusterCapacityBreakdown `json:"capacity_breakdown"`
+	StatusCounts      []ClusterStatusCount     `json:"status_counts"`
+	RoleCounts        []ClusterRoleCount       `json:"role_counts"`
 }
 
 type NodeStatusSnapshot struct {
@@ -99,12 +106,57 @@ type NodeMetricPanel struct {
 }
 
 type NodeMetricsResponse struct {
-	NodeID     uint              `json:"node_id"`
-	Source     string            `json:"source"`
-	ObservedAt *time.Time        `json:"observed_at"`
-	CacheKey   string            `json:"cache_key"`
-	CacheHit   bool              `json:"cache_hit"`
-	Panels     []NodeMetricPanel `json:"panels"`
+	NodeID         uint                   `json:"node_id"`
+	Source         string                 `json:"source"`
+	ObservedAt     *time.Time             `json:"observed_at"`
+	CacheKey       string                 `json:"cache_key"`
+	CacheHit       bool                   `json:"cache_hit"`
+	Panels         []NodeMetricPanel      `json:"panels"`
+	HardwareHealth *HardwareHealthSummary `json:"hardware_health,omitempty"`
+}
+
+type HardwareHealthSummary struct {
+	Status     string                         `json:"status"`
+	Reasons    []string                       `json:"reasons"`
+	Evidence   []HardwareHealthEvidence       `json:"evidence"`
+	Categories map[string]HardwareHealthGroup `json:"categories"`
+}
+
+type HardwareHealthGroup struct {
+	Status  string                   `json:"status"`
+	Items   []HardwareHealthEvidence `json:"items"`
+	Message string                   `json:"message,omitempty"`
+}
+
+type HardwareHealthEvidence struct {
+	Key        string     `json:"key"`
+	Title      string     `json:"title"`
+	Value      *float64   `json:"value,omitempty"`
+	Unit       string     `json:"unit,omitempty"`
+	Status     string     `json:"status"`
+	Message    string     `json:"message,omitempty"`
+	ObservedAt *time.Time `json:"observed_at,omitempty"`
+}
+
+type SmartDiskResponse struct {
+	Status     string          `json:"status"`
+	Reason     string          `json:"reason,omitempty"`
+	ObservedAt *time.Time      `json:"observed_at"`
+	Items      []SmartDiskItem `json:"items"`
+}
+
+type SmartDiskItem struct {
+	Device              string   `json:"device"`
+	Model               string   `json:"model"`
+	Serial              string   `json:"serial"`
+	MediaType           string   `json:"media_type"`
+	Health              string   `json:"health"`
+	Temperature         *float64 `json:"temperature"`
+	PowerOnHours        *float64 `json:"power_on_hours"`
+	MediaErrors         *float64 `json:"media_errors"`
+	ReallocatedSectors  *float64 `json:"reallocated_sectors"`
+	PendingSectors      *float64 `json:"pending_sectors"`
+	NVMeCriticalWarning *float64 `json:"nvme_critical_warning"`
 }
 
 type ClusterMetricsResponse struct {
@@ -134,9 +186,10 @@ type NodeTableMetricColumn struct {
 }
 
 type NodeTableMetricRow struct {
-	NodeID   uint                            `json:"node_id"`
-	Hostname string                          `json:"hostname"`
-	Values   map[string]NodeTableMetricValue `json:"values"`
+	NodeID         uint                            `json:"node_id"`
+	Hostname       string                          `json:"hostname"`
+	Values         map[string]NodeTableMetricValue `json:"values"`
+	HardwareHealth *HardwareHealthSummary          `json:"hardware_health,omitempty"`
 }
 
 type NodeTableMetricsResponse struct {

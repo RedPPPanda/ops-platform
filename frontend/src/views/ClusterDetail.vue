@@ -30,7 +30,7 @@
       <section class="panel panel-body">
         <div class="panel-title">基础信息</div>
         <dl class="info-list">
-          <div><dt>类型</dt><dd>{{ detail?.cluster.type || '-' }}</dd></div>
+          <div><dt>类型</dt><dd>{{ clusterTypeText(detail?.cluster.type) }}</dd></div>
           <div><dt>环境</dt><dd>{{ detail?.cluster.environment || '-' }}</dd></div>
           <div><dt>状态</dt><dd><el-tag :type="detail?.cluster.status === 'active' ? 'success' : 'info'">{{ detail?.cluster.status || '-' }}</el-tag></dd></div>
           <div><dt>数据源</dt><dd>{{ detail?.cluster.data_source_type || '-' }}</dd></div>
@@ -52,12 +52,39 @@
         </div>
         <div class="role-list">
           <div v-for="item in detail?.role_counts" :key="item.role || 'empty'">
-            <span>{{ item.role || '-' }}</span>
+            <span>{{ nodeRoleText(item.role) }}</span>
             <strong>{{ item.count }}</strong>
           </div>
         </div>
       </section>
     </div>
+
+    <section class="panel panel-body capacity-panel">
+      <div class="panel-title">资源分类</div>
+      <div class="capacity-grid">
+        <div class="capacity-card">
+          <strong>计算资源</strong>
+          <span>节点 {{ detail?.capacity_breakdown?.compute?.node_count ?? 0 }}</span>
+          <span>CPU {{ detail?.capacity_breakdown?.compute?.cpu_core ?? 0 }} 核</span>
+          <span>内存 {{ detail?.capacity_breakdown?.compute?.memory_gb ?? 0 }} GB</span>
+          <span>GPU {{ detail?.capacity_breakdown?.compute?.gpu_count ?? 0 }}</span>
+        </div>
+        <div class="capacity-card">
+          <strong>基础设施资源</strong>
+          <span>节点 {{ detail?.capacity_breakdown?.infrastructure?.node_count ?? 0 }}</span>
+          <span>CPU {{ detail?.capacity_breakdown?.infrastructure?.cpu_core ?? 0 }} 核</span>
+          <span>内存 {{ detail?.capacity_breakdown?.infrastructure?.memory_gb ?? 0 }} GB</span>
+          <span>GPU {{ detail?.capacity_breakdown?.infrastructure?.gpu_count ?? 0 }}</span>
+        </div>
+        <div v-for="(value, role) in detail?.capacity_breakdown?.roles || {}" :key="role" class="capacity-card">
+          <strong>{{ nodeRoleText(role) }}</strong>
+          <span>节点 {{ value.node_count }}</span>
+          <span>CPU {{ value.cpu_core }} 核</span>
+          <span>内存 {{ value.memory_gb }} GB</span>
+          <span>GPU {{ value.gpu_count }}</span>
+        </div>
+      </div>
+    </section>
 
     <section class="panel">
       <div class="table-toolbar node-toolbar">
@@ -73,7 +100,9 @@
         <el-table :data="nodes" v-loading="loading" border @sort-change="handleNodeSortChange">
           <el-table-column prop="hostname" label="主机名" min-width="170" sortable="custom" />
           <el-table-column prop="management_ip" label="管理 IP" min-width="140" />
-          <el-table-column prop="role" label="角色" width="110" sortable="custom" />
+          <el-table-column prop="role" label="角色" width="150" sortable="custom">
+            <template #default="{ row }">{{ nodeRoleText(row.role) }}</template>
+          </el-table-column>
           <el-table-column prop="status" label="状态" width="110" sortable="custom">
             <template #default="{ row }">
               <el-tag :type="nodeStatusType(row.status)">{{ row.status }}</el-tag>
@@ -139,6 +168,22 @@ const abnormalNodeCount = computed(() => {
 
 function statusCount(statusName: string) {
   return statusItems.value.find((item) => item.status === statusName)?.count || 0
+}
+
+function clusterTypeText(value?: string) {
+  const type = String(value || '').trim().toLowerCase()
+  if (type === 'ai' || type === 'gpu') return 'AI 集群'
+  if (type === 'hpc') return 'HPC 集群'
+  if (['service', 'infrastructure', 'management'].includes(type)) return '基础设施'
+  return value || '未分类'
+}
+
+function nodeRoleText(value?: string) {
+  const role = String(value || '').trim().toLowerCase()
+  if (['service', 'infrastructure', 'management', 'login'].includes(role)) return '服务节点 / 基础设施'
+  if (role === 'gpu') return 'GPU 计算节点'
+  if (role === 'compute') return '计算节点'
+  return value || '未知'
 }
 async function loadData() {
   loading.value = true
@@ -275,6 +320,30 @@ onMounted(loadData)
 }
 
 .role-list strong {
+  color: var(--ops-text);
+}
+
+.capacity-panel {
+  margin-top: 16px;
+}
+
+.capacity-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+}
+
+.capacity-card {
+  display: grid;
+  gap: 6px;
+  border: 1px solid var(--ops-border);
+  border-radius: 8px;
+  padding: 12px;
+  color: var(--ops-text-muted);
+  font-size: 13px;
+}
+
+.capacity-card strong {
   color: var(--ops-text);
 }
 

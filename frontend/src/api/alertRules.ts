@@ -157,6 +157,7 @@ export async function getAlertRules(params: {
   page_size: number
   data_source_id?: number
   scope_type?: string
+  severity?: string
   keyword?: string
 }): Promise<PageResponse<AlertRuleItem>> {
   return request.get('/api/v1/alert-rules', { params })

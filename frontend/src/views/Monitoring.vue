@@ -92,6 +92,12 @@
                 :slurm-health-type="slurmHealthType"
                 :slurm-issue-label="slurmIssueLabel"
                 :slurm-issue-tooltip="slurmIssueTooltip"
+                :load-ratio="nodeLoadRatio"
+                :hardware-health-status="hardwareHealthStatus"
+                :hardware-health-text="hardwareHealthText"
+                :hardware-health-type="hardwareHealthType"
+                :hardware-health-summary="nodeHardwareHealthSummary"
+                :metric-panels="nodeMetricPanels"
                 @open-jobs="openNodeJobs"
               />
               <el-empty v-if="!nodesLoading && !nodes.length" description="暂无节点数据" :image-size="72" />
@@ -165,6 +171,7 @@ const {
   nodeRoleTabs,
   nodeRunningJobCount,
   nodeRunningJobs,
+  nodeLoadRatio,
   nodeSlurmState,
   nodeSortBy,
   nodeSortOrder,
@@ -185,6 +192,11 @@ const {
   slurmHealthType,
   slurmIssueLabel,
   slurmIssueTooltip,
+  hardwareHealthStatus,
+  nodeHardwareHealthSummary,
+  nodeMetricPanels,
+  hardwareHealthText,
+  hardwareHealthType,
   setTableBlockPage,
   setTableBlockPageSize,
   statusCellType,

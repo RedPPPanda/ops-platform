@@ -344,6 +344,12 @@ func registerMonitoringRoutes(apiV1 *gin.RouterGroup) {
 			api.ListStorageQuotas,
 		)
 		monitoringRoutes.GET(
+			"/storage-alerts",
+			middleware.RequirePermission("monitoring_read_query"),
+			middleware.Audit("monitoring.storage_alerts", "monitoring"),
+			api.ListStorageAlerts,
+		)
+		monitoringRoutes.GET(
 			"/capabilities",
 			middleware.RequirePermission("monitoring_read_query"),
 			middleware.Audit("monitoring.capabilities", "monitoring"),

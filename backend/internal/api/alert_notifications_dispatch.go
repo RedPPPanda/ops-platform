@@ -165,6 +165,13 @@ func DispatchAlertNotificationsNow(ctx context.Context, options AlertNotificatio
 					result.Skipped++
 					continue
 				}
+				if !alertNotificationChannelAvailable(channel) {
+					// SMS can be configured and selected in a policy, but there is
+					// no sender/provider in this build. Do not create a failed
+					// delivery that the repeat policy would retry indefinitely.
+					result.Skipped++
+					continue
+				}
 				result.Matched++
 				if alertNotificationAggregationApplies(route.Aggregation, event) {
 					if !alertNotificationDigestReady(event, route.Aggregation, now) {
@@ -207,6 +214,13 @@ func DispatchAlertNotificationsNow(ctx context.Context, options AlertNotificatio
 		result.Sent++
 	}
 	return result, nil
+}
+
+func alertNotificationChannelAvailable(channel models.AlertNotificationChannel) bool {
+	// SMS is intentionally a configuration-only channel until a provider and
+	// sender are implemented. It remains testable through the explicit 409
+	// response, but must not enter the background delivery path.
+	return !strings.EqualFold(strings.TrimSpace(channel.Type), "sms")
 }
 
 func alertEventNotificationOwnedByExtension(event models.AlertEvent) bool {

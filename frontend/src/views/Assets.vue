@@ -19,7 +19,9 @@
             <el-table :data="clusters" v-loading="loading" border>
               <el-table-column prop="name" label="名称" min-width="160" />
               <el-table-column prop="code" label="编码" min-width="130" />
-              <el-table-column prop="type" label="类型" width="100" />
+              <el-table-column label="类型" width="130">
+                <template #default="{ row }">{{ clusterTypeText(row.type) }}</template>
+              </el-table-column>
               <el-table-column prop="environment" label="环境" width="100" />
               <el-table-column label="状态" width="110">
                 <template #default="{ row }">
@@ -75,7 +77,9 @@
                 <template #default="{ row }">{{ row.cluster?.name || row.cluster_id }}</template>
               </el-table-column>
               <el-table-column prop="management_ip" label="管理 IP" min-width="140" />
-              <el-table-column prop="role" label="角色" width="110" sortable="custom" />
+              <el-table-column prop="role" label="角色" width="150" sortable="custom">
+                <template #default="{ row }">{{ nodeRoleText(row.role) }}</template>
+              </el-table-column>
               <el-table-column prop="status" label="状态" width="110" sortable="custom">
                 <template #default="{ row }">
                   <el-tag :type="nodeStatusType(row.status)">{{ row.status }}</el-tag>
@@ -314,6 +318,22 @@ function openClusterEdit(cluster: ClusterItem) {
 
 function goClusterDetail(cluster: ClusterItem) {
   router.push(`/asset-management/clusters/${cluster.id}`)
+}
+
+function clusterTypeText(value: string) {
+  const type = String(value || '').trim().toLowerCase()
+  if (type === 'ai' || type === 'gpu') return 'AI 集群'
+  if (type === 'hpc') return 'HPC 集群'
+  if (['service', 'infrastructure', 'management'].includes(type)) return '基础设施'
+  return value || '未分类'
+}
+
+function nodeRoleText(value?: string) {
+  const role = String(value || '').trim().toLowerCase()
+  if (['service', 'infrastructure', 'management', 'login'].includes(role)) return '服务节点 / 基础设施'
+  if (role === 'gpu') return 'GPU 计算节点'
+  if (role === 'compute') return '计算节点'
+  return value || '未知'
 }
 
 async function saveCluster() {

@@ -4,15 +4,21 @@
       <div class="node-monitor-card__identity">
         <div class="node-monitor-card__name">{{ node.hostname }}</div>
         <div class="node-monitor-card__meta">
-          <span>类型：{{ node.role || 'unknown' }}</span>
+          <span>IP：{{ node.management_ip || node.service_ip || '-' }}</span>
+          <span>类型：{{ nodeRoleText(node.role) }}</span>
           <span>最近观测：{{ formatTime(node.last_observed_at) }}</span>
         </div>
       </div>
       <div class="node-monitor-card__status">
         <el-tag :type="nodeStatusType(node.status)" size="small">{{ formatNodeStatus(node.status) }}</el-tag>
+        <el-tag :type="hardwareHealthType(hardwareHealthStatus(node.id))" size="small">硬件：{{ hardwareHealthText(hardwareHealthStatus(node.id)) }}</el-tag>
         <el-tooltip v-if="slurmIssueLabel(node.id)" :content="slurmIssueTooltip(node.id)" placement="top">
           <el-tag :type="slurmHealthType(node.id)" size="small">{{ slurmIssueLabel(node.id) }}</el-tag>
         </el-tooltip>
+      </div>
+      <div class="node-metric-item node-metric-item--derived">
+        <span class="node-metric-item__label">负载率</span>
+        <strong class="node-metric-item__value">{{ loadRatio(node.id) === undefined ? '不可用' : `${loadRatio(node.id)!.toFixed(1)}%` }}</strong>
       </div>
     </div>
 
@@ -32,7 +38,32 @@
         <strong>{{ runningJobCount(node.id) }}</strong>
       </summary>
       <div class="node-job-context__body">
-        <div v-if="detailGroups.length" class="node-detail-groups">
+        <section class="node-detail-group">
+          <div class="node-detail-group__title">系统资源</div>
+          <div class="node-monitor-card__metrics node-monitor-card__metrics--detail">
+            <div v-for="column in systemColumns" :key="column.key" class="node-metric-item" :class="metricStateClass(node.id, column)">
+              <span class="node-metric-item__label">{{ column.title }}</span>
+              <el-tooltip v-if="metricTooltip(node.id, column)" :content="metricTooltip(node.id, column)" placement="top">
+                <strong class="node-metric-item__value">{{ formatMetric(node.id, column) }}</strong>
+              </el-tooltip>
+              <strong v-else class="node-metric-item__value">{{ formatMetric(node.id, column) }}</strong>
+            </div>
+            <div class="node-metric-item">
+              <span class="node-metric-item__label">负载率</span>
+              <strong class="node-metric-item__value">{{ loadRatio(node.id) === undefined ? '不可用' : `${loadRatio(node.id)!.toFixed(1)}%` }}</strong>
+            </div>
+          </div>
+        </section>
+
+        <HardwareHealthSummary :summary="hardwareHealthSummary(node.id)" compact />
+
+        <SmartDiskTable compact />
+
+        <HighSpeedNetworkTable :panels="metricPanels(node.id)" compact />
+
+        <section class="node-detail-group">
+          <div class="node-detail-group__title">其他监控指标</div>
+          <div v-if="detailGroups.length" class="node-detail-groups">
           <section v-for="group in detailGroups" :key="group.key" class="node-detail-group">
             <div class="node-detail-group__title">{{ group.title }}</div>
             <div class="node-monitor-card__metrics node-monitor-card__metrics--detail">
@@ -45,7 +76,9 @@
               </div>
             </div>
           </section>
-        </div>
+          </div>
+          <el-empty v-else description="暂无监控数据" :image-size="56" />
+        </section>
         <section class="node-detail-group">
           <div class="node-detail-group__title">作业</div>
           <div class="node-job-context__header">
@@ -67,6 +100,10 @@
 
 <script setup lang="ts">
 import type { NodeItem, NodeTableMetricColumn } from '../../api/assets'
+import HardwareHealthSummary from './HardwareHealthSummary.vue'
+import HighSpeedNetworkTable from './HighSpeedNetworkTable.vue'
+import SmartDiskTable from './SmartDiskTable.vue'
+import type { NodeMetricPanel } from '../../api/assets'
 
 export interface NodeMetricGroupView {
   key: string
@@ -95,11 +132,35 @@ defineProps<{
   slurmHealthType: (nodeID: number) => string
   slurmIssueLabel: (nodeID: number) => string
   slurmIssueTooltip: (nodeID: number) => string
+  loadRatio: (nodeID: number) => number | undefined
+  hardwareHealthStatus: (nodeID: number) => string
+  hardwareHealthText: (value: string) => string
+  hardwareHealthType: (value: string) => string
+  hardwareHealthSummary: (nodeID: number) => import('../../api/assets').HardwareHealthSummary | undefined
+  metricPanels: (nodeID: number) => NodeMetricPanel[]
 }>()
 
 const emit = defineEmits<{
   (event: 'open-jobs', value: NodeItem): void
 }>()
+
+function nodeRoleText(value?: string) {
+  const role = String(value || '').trim().toLowerCase()
+  if (['service', 'infrastructure', 'management', 'login'].includes(role)) return '服务节点 / 基础设施'
+  if (role === 'gpu') return 'GPU 计算节点'
+  if (role === 'compute') return '计算节点'
+  return value || '未知'
+}
+
+const systemColumns: NodeTableMetricColumn[] = [
+  { key: 'cpu_usage', title: 'CPU 使用率', unit: '%', type: 'gauge' },
+  { key: 'memory_usage', title: '内存使用率', unit: '%', type: 'gauge' },
+  { key: 'load1', title: '1 分钟负载', unit: '', type: 'gauge' },
+  { key: 'network_rx', title: '网络接收', unit: 'B/s', type: 'gauge' },
+  { key: 'network_tx', title: '网络发送', unit: 'B/s', type: 'gauge' },
+  { key: 'local_disk_read_iops', title: '磁盘读 IOPS', unit: 'IOPS', type: 'gauge' },
+  { key: 'local_disk_write_iops', title: '磁盘写 IOPS', unit: 'IOPS', type: 'gauge' },
+]
 </script>
 
 <style scoped>
@@ -115,13 +176,17 @@ const emit = defineEmits<{
 }
 
 .node-monitor-card__main {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "identity load"
+    "status load";
   align-items: flex-start;
-  justify-content: space-between;
   gap: 12px;
 }
 
 .node-monitor-card__identity {
+  grid-area: identity;
   min-width: 0;
 }
 
@@ -148,12 +213,19 @@ const emit = defineEmits<{
 }
 
 .node-monitor-card__status {
+  grid-area: status;
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.node-metric-item--derived {
+  grid-area: load;
+  align-self: stretch;
+  min-width: 132px;
 }
 
 .node-monitor-card__metrics {
@@ -366,7 +438,14 @@ const emit = defineEmits<{
   .node-monitor-card__main,
   .node-job-context__header {
     align-items: flex-start;
-    flex-direction: column;
+  }
+
+  .node-monitor-card__main {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "identity"
+      "status"
+      "load";
   }
 }
 

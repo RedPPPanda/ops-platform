@@ -95,12 +95,36 @@
           :table-cell-value="tableCellValue"
         />
       </template>
+
+      <section class="storage-alert-summary">
+        <div class="panel-heading">
+          <div>
+            <div class="panel-title">存储异常摘要</div>
+            <div class="panel-subtitle">查看当前集群的存储告警与对象证据</div>
+          </div>
+          <el-button size="small" @click="goStorageAlerts">查看存储告警</el-button>
+        </div>
+        <el-alert
+          v-if="storageAlertStatus === 'unavailable'"
+          title="存储告警数据不可用"
+          :description="storageReasonText(storageAlertReason)"
+          type="info"
+          :closable="false"
+          show-icon
+        />
+        <div v-else class="storage-alert-count">
+          <span>当前告警数</span>
+          <strong>{{ storageAlertTotal }}</strong>
+          <span v-if="storageAlertStatus === 'no_data'" class="muted">暂无告警数据</span>
+        </div>
+      </section>
     </section>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onActivated, onMounted } from 'vue'
+import { computed, onActivated, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import MetricLineChart from '../components/MetricLineChart.vue'
 import StorageDataSourceEmpty from '../components/storageMonitoring/StorageDataSourceEmpty.vue'
 import LustreStorageView from '../components/storageMonitoring/LustreStorageView.vue'
@@ -114,6 +138,7 @@ import {
 } from '../modules/storageMonitoring/display'
 import { getStorageProvider } from '../modules/storageMonitoring/providers'
 import { useStorageMonitoringPage } from '../modules/storageMonitoring/useStorageMonitoringPage'
+import { getStorageAlerts } from '../api/monitoring'
 
 defineOptions({ name: 'StorageMonitoring' })
 
@@ -161,6 +186,10 @@ const {
 } = useStorageMonitoringPage()
 
 const resolvedProviderDefinition = computed(() => getStorageProvider(resolvedProvider.value))
+const router = useRouter()
+const storageAlertTotal = ref(0)
+const storageAlertStatus = ref('no_data')
+const storageAlertReason = ref('')
 
 function handleProviderClusterChange() {
   handleClusterChange()
@@ -169,6 +198,49 @@ function handleProviderClusterChange() {
 function refreshProviderData() {
   if (resolvedProviderDefinition.value?.dataAvailable) return loadStorageData()
 }
+
+async function loadStorageAlertSummary() {
+  if (!selectedClusterID.value) {
+    storageAlertTotal.value = 0
+    storageAlertStatus.value = 'no_data'
+    storageAlertReason.value = ''
+    return
+  }
+  try {
+    const result = await getStorageAlerts({
+      page: 1,
+      page_size: 1,
+      provider: resolvedProvider.value || undefined,
+      cluster_id: selectedClusterID.value,
+      status: 'firing',
+    })
+    storageAlertTotal.value = result.total || 0
+    storageAlertStatus.value = result.status
+    storageAlertReason.value = result.reason || ''
+  } catch {
+    storageAlertTotal.value = 0
+    storageAlertStatus.value = 'unavailable'
+    storageAlertReason.value = '存储告警接口暂时不可用'
+  }
+}
+
+function goStorageAlerts() {
+  router.push({
+    path: '/alert-events',
+    query: {
+      view: 'storage',
+      cluster_id: selectedClusterID.value ? String(selectedClusterID.value) : undefined,
+      provider: resolvedProvider.value || undefined,
+    },
+  })
+}
+
+function storageReasonText(value: string) {
+  if (value === 'collector_not_configured') return '当前存储告警采集尚未接入。'
+  return value || '当前存储告警数据不可用。'
+}
+
+watch([selectedClusterID, resolvedProvider], loadStorageAlertSummary, { immediate: true })
 
 onMounted(loadClusters)
 onActivated(() => {
@@ -196,6 +268,29 @@ onActivated(() => {
 
 .storage-config-alert {
   margin-bottom: 14px;
+}
+
+.storage-alert-summary {
+  margin-top: 18px;
+  border-top: 1px solid var(--ops-border);
+  padding-top: 16px;
+}
+
+.storage-alert-count {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  color: var(--ops-text-muted);
+}
+
+.storage-alert-count strong {
+  color: var(--ops-text);
+  font-size: 24px;
+}
+
+.muted {
+  color: var(--ops-text-muted);
+  font-size: 13px;
 }
 
 .storage-empty-layout {

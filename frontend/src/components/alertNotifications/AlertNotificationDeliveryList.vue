@@ -157,6 +157,7 @@ function channelTypeText(value?: string) {
     email: '邮件',
     user_email: '用户邮件',
     webhook: 'Webhook',
+    sms: '短信 / SMS',
   }
   return map[key] || value || '-'
 }

@@ -8,6 +8,10 @@ import (
 )
 
 func alertRuleFromRequest(req AlertRuleRequest) (models.AlertRule, error) {
+	severity, err := normalizeAlertRuleSeverity(req.Severity)
+	if err != nil {
+		return models.AlertRule{}, err
+	}
 	ruleType := defaultString(strings.TrimSpace(req.RuleType), "promql")
 	if ruleType != "promql" && ruleType != "variable" && ruleType != "job_idle_window" {
 		return models.AlertRule{}, fmt.Errorf("invalid rule type")
@@ -82,11 +86,19 @@ func alertRuleFromRequest(req AlertRuleRequest) (models.AlertRule, error) {
 		ValueString:  strings.TrimSpace(req.ValueString),
 		ForSeconds:   req.ForSeconds,
 		GroupBy:      ensureJSONB(req.GroupBy),
-		Severity:     defaultString(req.Severity, "warning"),
+		Severity:     severity,
 		Unit:         strings.TrimSpace(req.Unit),
 		Limit:        limit,
 		Priority:     priority,
 		Enabled:      enabled,
 		Description:  strings.TrimSpace(req.Description),
 	}, nil
+}
+
+func normalizeAlertRuleSeverity(value string) (string, error) {
+	severity := defaultString(strings.ToLower(strings.TrimSpace(value)), "warning")
+	if severity != "info" && severity != "warning" && severity != "critical" {
+		return "", fmt.Errorf("invalid severity: must be info, warning, or critical")
+	}
+	return severity, nil
 }

@@ -16,6 +16,7 @@
     <AlertRuleList
       v-model:keyword="keyword"
       v-model:scope-type="scopeType"
+      v-model:severity="severity"
       :bind-text="bindText"
       :condition-text="conditionText"
       :items="items"
@@ -86,6 +87,7 @@ const {
   nodes,
   nodesLoading,
   ruleConfigStatus,
+  severity,
   scopeType,
   searchNodes,
   variables,

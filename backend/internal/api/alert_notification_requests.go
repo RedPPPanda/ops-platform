@@ -37,7 +37,7 @@ func alertNotificationChannelFromRequest(req AlertNotificationChannelRequest) (m
 		return models.AlertNotificationChannel{}, fmt.Errorf("key is required")
 	}
 	channelType := defaultString(strings.TrimSpace(req.Type), "webhook")
-	if channelType != "webhook" && channelType != "email" && channelType != "platform" && channelType != "user_email" {
+	if channelType != "webhook" && channelType != "email" && channelType != "platform" && channelType != "user_email" && channelType != "sms" {
 		return models.AlertNotificationChannel{}, fmt.Errorf("unsupported channel type")
 	}
 	enabled := true

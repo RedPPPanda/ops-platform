@@ -63,6 +63,12 @@ export interface ClusterCapacity {
   gpu_count: number
 }
 
+export interface ClusterCapacityBreakdown {
+  compute: ClusterCapacity
+  infrastructure: ClusterCapacity
+  roles: Record<string, ClusterCapacity>
+}
+
 export interface ClusterStatusCount {
   status: string
   count: number
@@ -76,6 +82,7 @@ export interface ClusterRoleCount {
 export interface ClusterDetail {
   cluster: ClusterItem
   capacity: ClusterCapacity
+  capacity_breakdown?: ClusterCapacityBreakdown
   status_counts: ClusterStatusCount[]
   role_counts: ClusterRoleCount[]
 }
@@ -109,6 +116,51 @@ export interface NodeMetricsResponse {
   cache_key: string
   cache_hit: boolean
   panels: NodeMetricPanel[]
+  hardware_health?: HardwareHealthSummary
+}
+
+export interface HardwareHealthEvidence {
+  key: string
+  title: string
+  value?: number
+  unit?: string
+  status: string
+  message?: string
+  observed_at?: string
+}
+
+export interface HardwareHealthGroup {
+  status: string
+  items: HardwareHealthEvidence[]
+  message?: string
+}
+
+export interface HardwareHealthSummary {
+  status: string
+  reasons: string[]
+  evidence: HardwareHealthEvidence[]
+  categories: Record<string, HardwareHealthGroup>
+}
+
+export interface SmartDiskItem {
+  device: string
+  model: string
+  serial: string
+  media_type: string
+  health: string
+  temperature?: number
+  power_on_hours?: number
+  media_errors?: number
+  reallocated_sectors?: number
+  pending_sectors?: number
+  nvme_critical_warning?: number
+}
+
+export interface SmartDiskResponse {
+  status: string
+  reason?: string
+  observed_at?: string | null
+  items: SmartDiskItem[]
 }
 
 export interface NodeTableMetricValue {
@@ -132,6 +184,7 @@ export interface NodeTableMetricRow {
   node_id: number
   hostname: string
   values: Record<string, NodeTableMetricValue>
+  hardware_health?: HardwareHealthSummary
 }
 
 export interface NodeTableMetricsResponse {
@@ -287,6 +340,10 @@ export async function getNodeStatus(id: number): Promise<NodeStatusSnapshot> {
 
 export async function getNodeMetrics(id: number): Promise<NodeMetricsResponse> {
   return request.get(`/api/v1/assets/nodes/${id}/metrics`)
+}
+
+export async function getNodeSmart(id: number): Promise<SmartDiskResponse> {
+  return request.get(`/api/v1/assets/nodes/${id}/smart`)
 }
 
 export async function createNode(data: NodePayload): Promise<NodeItem> {

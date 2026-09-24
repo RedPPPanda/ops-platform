@@ -204,3 +204,44 @@ export async function getStorageQuotaSnapshots(clusterID: number): Promise<{
 export async function getGPFSIOAttribution(params: GPFSIOAttributionParams): Promise<GPFSIOAttributionResponse> {
   return request.get('/api/v1/storage/gpfs/io-attribution', { params, timeout: 60000 })
 }
+
+export interface StorageAlertItem {
+  event_id?: number
+  cluster_id: number
+  cluster: string
+  provider: string
+  filesystem: string
+  fileset: string
+  object_type: string
+  object_name: string
+  node: string
+  metric: string
+  current_value?: number
+  unit: string
+  threshold?: number
+  severity: string
+  status: string
+  first_fired_at?: string
+  last_fired_at?: string
+  evidence: Record<string, unknown>
+}
+
+export interface StorageAlertsResponse {
+  status: string
+  reason?: string
+  items: StorageAlertItem[]
+  total: number
+  page: number
+  page_size: number
+}
+
+export async function getStorageAlerts(params: {
+  page: number
+  page_size: number
+  provider?: string
+  cluster_id?: number
+  status?: string
+  severity?: string
+}): Promise<StorageAlertsResponse> {
+  return request.get('/api/v1/monitoring/storage-alerts', { params })
+}

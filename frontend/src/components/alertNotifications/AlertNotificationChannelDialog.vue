@@ -9,7 +9,8 @@
             <el-option label="Webhook" value="webhook" />
             <el-option label="邮件" value="email" />
             <el-option label="用户邮件" value="user_email" />
-            <el-option label="站内消息" value="platform" />
+            <el-option label="平台内通知" value="platform" />
+            <el-option label="短信 / SMS" value="sms" />
           </el-select>
         </el-form-item>
         <el-form-item label="启用"><el-switch v-model="channelForm.enabled" /></el-form-item>
@@ -68,6 +69,18 @@
           <el-form-item label="角色" class="wide"><el-input v-model="channelRolesText" placeholder="例如 admin, operator；多个角色用英文逗号分隔" /></el-form-item>
           <el-form-item label="用户标签" class="wide"><el-input v-model="channelUserLabelKeysText" placeholder="从告警 labels 取用户的字段，例如 user, job_user, owner" /></el-form-item>
           <el-form-item label="跳转路径" class="wide"><el-input v-model="channelConfig.action_url" placeholder="/alert-events 或 /jobs/history" /></el-form-item>
+        </template>
+        <template v-else-if="channelForm.type === 'sms'">
+          <el-form-item label="Provider"><el-input v-model="channelConfig.provider" placeholder="短信服务提供方" /></el-form-item>
+          <el-form-item label="Endpoint"><el-input v-model="channelConfig.endpoint" placeholder="短信服务接口地址" /></el-form-item>
+          <el-form-item label="Access Key"><el-input v-model="channelConfig.access_key" /></el-form-item>
+          <el-form-item label="Secret"><el-input v-model="channelConfig.secret" type="password" show-password /></el-form-item>
+          <el-form-item label="Template ID"><el-input v-model="channelConfig.template_id" /></el-form-item>
+          <el-form-item label="Sign Name"><el-input v-model="channelConfig.sign_name" /></el-form-item>
+          <el-form-item label="Recipients" class="wide"><el-input v-model="channelConfig.recipients" placeholder="多个号码用英文逗号分隔" /></el-form-item>
+          <el-form-item label="状态" class="wide">
+            <el-alert title="短信服务提供方尚未配置，当前状态为“未配置”。" type="info" :closable="false" show-icon />
+          </el-form-item>
         </template>
         <el-form-item v-if="channelForm.type !== 'platform'" label="超时秒数"><el-input-number v-model="channelConfig.timeout_seconds" :min="1" :max="60" class="full-width" /></el-form-item>
         <el-form-item v-if="channelForm.type === 'webhook'" label="Headers" class="wide">

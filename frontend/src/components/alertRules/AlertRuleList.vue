@@ -8,6 +8,11 @@
         <el-option label="node" value="node" />
         <el-option label="label" value="label" />
       </el-select>
+      <el-select v-model="severity" placeholder="等级" clearable class="filter-select">
+        <el-option label="普通" value="info" />
+        <el-option label="警告" value="warning" />
+        <el-option label="严重" value="critical" />
+      </el-select>
     </div>
     <div class="panel-body">
       <el-alert
@@ -45,7 +50,7 @@
         </el-table-column>
         <el-table-column prop="severity" label="等级" width="100">
           <template #default="{ row }">
-            <el-tag :type="row.severity === 'critical' ? 'danger' : 'warning'">{{ row.severity }}</el-tag>
+            <SeverityBadge :severity="row.severity" size="small" />
           </template>
         </el-table-column>
         <el-table-column label="状态" width="90">
@@ -67,9 +72,11 @@
 <script setup lang="ts">
 import type { ConfigStatus } from '../../api/assets'
 import type { AlertRuleItem } from '../../api/alertRules'
+import SeverityBadge from '../common/SeverityBadge.vue'
 
 const keyword = defineModel<string>('keyword', { required: true })
 const scopeType = defineModel<string>('scopeType', { required: true })
+const severity = defineModel<string>('severity', { required: true })
 
 defineProps<{
   bindText: (item: AlertRuleItem) => string | number

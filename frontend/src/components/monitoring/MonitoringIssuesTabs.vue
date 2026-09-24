@@ -26,7 +26,7 @@
         </el-table-column>
         <el-table-column prop="severity" label="等级" width="100" sortable>
           <template #default="{ row }">
-            <el-tag :type="row.severity === 'critical' ? 'danger' : 'warning'" size="small">{{ row.severity }}</el-tag>
+            <SeverityBadge :severity="row.severity" size="small" />
           </template>
         </el-table-column>
         <el-table-column prop="observed_at" label="观测时间" min-width="170" sortable>
@@ -42,6 +42,7 @@
 
 <script setup lang="ts">
 import type { ClusterMetricAlert, ClusterMonitoringNode } from '../../api/assets'
+import SeverityBadge from '../common/SeverityBadge.vue'
 
 defineProps<{
   nodes: ClusterMonitoringNode[]

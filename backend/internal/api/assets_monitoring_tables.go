@@ -41,7 +41,7 @@ func fillTableColumnError(rows []NodeTableMetricRow, key string, message string)
 }
 
 func nodeTableMetricsSignature(nodes []models.Node, columns []metricPanelConfig) string {
-	parts := make([]string, 0, len(nodes)+len(columns))
+	parts := []string{"node-table-hardware-health:v1"}
 	for _, node := range nodes {
 		parts = append(parts, fmt.Sprintf("node:%d:%s", node.ID, node.Hostname))
 	}

@@ -56,6 +56,13 @@ func GetCluster(c *gin.Context) {
 		return
 	}
 
+	var capacityNodes []models.Node
+	if err := database.DB.Select("role, cpu_core_count, memory_gb, gpu_count").Where("cluster_id = ?", cluster.ID).Find(&capacityNodes).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster capacity breakdown failed"})
+		return
+	}
+	capacityBreakdown := clusterCapacityBreakdown(capacityNodes)
+
 	var statusCounts []ClusterStatusCount
 	if err := database.DB.Model(&models.Node{}).
 		Select("status, COUNT(*) AS count").
@@ -79,11 +86,50 @@ func GetCluster(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, ClusterDetailResponse{
-		Cluster:      cluster,
-		Capacity:     capacity,
-		StatusCounts: statusCounts,
-		RoleCounts:   roleCounts,
+		Cluster:           cluster,
+		Capacity:          capacity,
+		CapacityBreakdown: capacityBreakdown,
+		StatusCounts:      statusCounts,
+		RoleCounts:        roleCounts,
 	})
+}
+
+func clusterCapacityBreakdown(nodes []models.Node) ClusterCapacityBreakdown {
+	breakdown := ClusterCapacityBreakdown{Roles: map[string]ClusterCapacity{}}
+	for _, node := range nodes {
+		role := strings.ToLower(strings.TrimSpace(node.Role))
+		if role == "" {
+			role = "unknown"
+		}
+		item := breakdown.Roles[role]
+		item.NodeCount++
+		item.CPUCore += int64(node.CPUCoreCount)
+		item.MemoryGB += int64(node.MemoryGB)
+		item.GPUCount += int64(node.GPUCount)
+		breakdown.Roles[role] = item
+
+		if infrastructureNodeRole(role) {
+			breakdown.Infrastructure.NodeCount++
+			breakdown.Infrastructure.CPUCore += int64(node.CPUCoreCount)
+			breakdown.Infrastructure.MemoryGB += int64(node.MemoryGB)
+			breakdown.Infrastructure.GPUCount += int64(node.GPUCount)
+			continue
+		}
+		breakdown.Compute.NodeCount++
+		breakdown.Compute.CPUCore += int64(node.CPUCoreCount)
+		breakdown.Compute.MemoryGB += int64(node.MemoryGB)
+		breakdown.Compute.GPUCount += int64(node.GPUCount)
+	}
+	return breakdown
+}
+
+func infrastructureNodeRole(role string) bool {
+	switch strings.ToLower(strings.TrimSpace(role)) {
+	case "service", "infrastructure", "management", "login", "storage":
+		return true
+	default:
+		return false
+	}
 }
 
 func ListClusterNodes(c *gin.Context) {

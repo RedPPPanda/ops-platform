@@ -223,6 +223,13 @@ func TestAlertNotificationChannel(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "alert notification channel not found"})
 		return
 	}
+	if strings.EqualFold(strings.TrimSpace(channel.Type), "sms") {
+		c.JSON(http.StatusConflict, gin.H{
+			"error":   "provider_not_configured",
+			"message": "短信服务提供方尚未配置",
+		})
+		return
+	}
 	var req AlertNotificationChannelTestRequest
 	if c.Request.Body != nil && c.Request.ContentLength != 0 {
 		if err := c.ShouldBindJSON(&req); err != nil {

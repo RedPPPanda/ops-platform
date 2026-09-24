@@ -100,6 +100,28 @@ func TestAggregatePrometheusNodesReportsEmptyAndDiscardedResults(t *testing.T) {
 	}
 }
 
+func TestMergeDiscoveredNodeRolePreservesExplicitInventoryRole(t *testing.T) {
+	tests := []struct {
+		name     string
+		existing string
+		incoming string
+		want     string
+	}{
+		{name: "unknown keeps service", existing: "service", incoming: "unknown", want: "service"},
+		{name: "empty keeps service", existing: "service", incoming: "", want: "service"},
+		{name: "explicit role updates service", existing: "service", incoming: "compute", want: "compute"},
+		{name: "unknown initializes empty role", existing: "", incoming: "unknown", want: "unknown"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := mergeDiscoveredNodeRole(tt.existing, tt.incoming); got != tt.want {
+				t.Fatalf("mergeDiscoveredNodeRole(%q, %q) = %q, want %q", tt.existing, tt.incoming, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestValidateDataSourceNodeDiscoveryRequiresBoundPrometheusClusters(t *testing.T) {
 	if err := validateDataSourceNodeDiscovery(models.DataSource{Type: "prometheus"}); err == nil || err.Error() != "data source has no bound clusters" {
 		t.Fatalf("unexpected unbound datasource error: %v", err)

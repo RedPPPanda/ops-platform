@@ -46,7 +46,7 @@
           <div class="route-main">
             <el-form-item label="通知通道">
               <el-select v-model="route.channel_key" filterable class="full-width" placeholder="选择通道">
-                <el-option v-for="channel in channels" :key="channel.key" :label="channel.name" :value="channel.key" />
+                <el-option v-for="channel in channels" :key="channel.key" :label="channelLabel(channel)" :value="channel.key" />
               </el-select>
             </el-form-item>
             <el-form-item label="通知动作">
@@ -109,6 +109,10 @@ defineProps<{
   saving: boolean
   severityOptions: AlertNotificationOptionItem[]
 }>()
+
+function channelLabel(channel: AlertNotificationChannelItem) {
+  return channel.type === 'sms' ? `${channel.name}（短信服务提供方尚未配置）` : channel.name
+}
 </script>
 
 <style scoped>

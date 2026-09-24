@@ -12,6 +12,7 @@ export function useAlertRuleData() {
   const nodesLoading = ref(false)
   const keyword = ref('')
   const scopeType = ref('')
+  const severity = ref('')
   const items = ref<AlertRuleItem[]>([])
   const ruleConfigStatus = ref<ConfigStatus | null>(null)
   const impact = ref<AlertRuleImpactResponse | null>(null)
@@ -39,7 +40,7 @@ export function useAlertRuleData() {
       })
     try {
       const [rulesRes, sourcesRes, clustersRes, nodesRes, variablesRes] = await Promise.all([
-        getAlertRules({ page: 1, page_size: pageSize, keyword: keyword.value, scope_type: scopeType.value }),
+        getAlertRules({ page: 1, page_size: pageSize, keyword: keyword.value, scope_type: scopeType.value, severity: severity.value }),
         getDataSources({ page: 1, page_size: 100 }),
         getClusters({ page: 1, page_size: 100 }),
         getNodes({ page: 1, page_size: 200, sort_by: 'hostname', sort_order: 'asc' }),
@@ -83,6 +84,10 @@ export function useAlertRuleData() {
     loadData()
   })
 
+  watch(severity, () => {
+    loadData()
+  })
+
   return {
     clusters,
     dataSources,
@@ -96,6 +101,7 @@ export function useAlertRuleData() {
     nodes,
     nodesLoading,
     ruleConfigStatus,
+    severity,
     scopeType,
     searchNodes,
     variables,

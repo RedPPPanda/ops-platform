@@ -40,7 +40,7 @@
         </el-table-column>
         <el-table-column label="级别" width="88">
           <template #default="{ row }">
-            <el-tag :type="severityTag(row.severity)">{{ severityText(row.severity) }}</el-tag>
+            <SeverityBadge :severity="row.severity" />
           </template>
         </el-table-column>
         <el-table-column prop="category" label="类型" width="90">
@@ -76,7 +76,7 @@
         <h2>{{ selected.title }}</h2>
         <div class="meta-grid">
           <span>接收用户</span><strong>{{ selected.recipient_name }}</strong>
-          <span>级别</span><strong>{{ severityText(selected.severity) }}</strong>
+          <span>级别</span><SeverityBadge :severity="selected.severity" />
           <span>类型</span><strong>{{ categoryText(selected.category) }}</strong>
           <span>时间</span><strong>{{ timeText(selected.created_at) }}</strong>
         </div>
@@ -134,6 +134,7 @@ import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { createManualMessage, getAllMessages, getMyMessages, markAllMyMessagesRead, markMyMessageRead, markUserMessageRead, type UserMessageItem } from '../api/messages'
 import { useAuthStore } from '../stores/auth'
+import SeverityBadge from '../components/common/SeverityBadge.vue'
 
 const router = useRouter()
 const authStore = useAuthStore()
@@ -284,17 +285,6 @@ function messageActionTarget(message: UserMessageItem) {
     }
   }
   return message.action_url || ''
-}
-
-function severityTag(value: string) {
-  if (value === 'critical') return 'danger'
-  if (value === 'warning') return 'warning'
-  return 'info'
-}
-
-function severityText(value: string) {
-  const map: Record<string, string> = { critical: '严重', warning: '警告', info: '普通' }
-  return map[value] || value || '-'
 }
 
 function categoryText(value: string) {

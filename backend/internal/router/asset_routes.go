@@ -107,6 +107,12 @@ func registerAssetRoutes(apiV1 *gin.RouterGroup) {
 			middleware.Audit("asset.node.metrics", "node"),
 			api.GetNodeMetrics,
 		)
+		assetRoutes.GET(
+			"/nodes/:id/smart",
+			middleware.RequirePermission("asset_read_node"),
+			middleware.Audit("asset.node.smart", "node"),
+			api.GetNodeSmart,
+		)
 		assetRoutes.POST(
 			"/nodes",
 			middleware.RequirePermission("asset_write_node"),

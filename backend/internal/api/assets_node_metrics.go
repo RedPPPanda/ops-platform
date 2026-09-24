@@ -60,6 +60,10 @@ func GetNodeMetrics(c *gin.Context) {
 		cached.CacheKey = cacheKey
 		cached.CacheHit = true
 		normalizeMetricResponsePanels(cached.Panels)
+		// Rebuild the summary from the cached panel values as well. This keeps
+		// an older cached no-data response from retaining the previous
+		// unknown-status interpretation.
+		cached.HardwareHealth = hardwareHealthFromCachedPanels(cached.Panels)
 		c.JSON(http.StatusOK, cached)
 		return
 	}
@@ -70,7 +74,7 @@ func GetNodeMetrics(c *gin.Context) {
 		return
 	}
 	if !ok {
-		c.JSON(http.StatusOK, NodeMetricsResponse{NodeID: node.ID, Source: "none", CacheKey: cacheKey, Panels: []NodeMetricPanel{}})
+		c.JSON(http.StatusOK, NodeMetricsResponse{NodeID: node.ID, Source: "none", CacheKey: cacheKey, Panels: []NodeMetricPanel{}, HardwareHealth: unavailableHardwareHealth("当前节点未接入监控数据源")})
 		return
 	}
 
@@ -79,7 +83,7 @@ func GetNodeMetrics(c *gin.Context) {
 		panels = metricPanels(config)
 	}
 	if len(panels) == 0 {
-		c.JSON(http.StatusOK, NodeMetricsResponse{NodeID: node.ID, Source: "database", CacheKey: cacheKey, Panels: []NodeMetricPanel{}})
+		c.JSON(http.StatusOK, NodeMetricsResponse{NodeID: node.ID, Source: "database", CacheKey: cacheKey, Panels: []NodeMetricPanel{}, HardwareHealth: unavailableHardwareHealth("当前节点未配置监控面板")})
 		return
 	}
 
@@ -118,6 +122,7 @@ func GetNodeMetrics(c *gin.Context) {
 		}
 		response.Panels = append(response.Panels, item)
 	}
+	response.HardwareHealth = buildHardwareHealthSummary(panels, latestValues, node.ID, latestErr)
 
 	if err := cache.SetJSON(c.Request.Context(), cacheKey, response, ttl); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "cache node metrics failed"})

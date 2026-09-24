@@ -32,6 +32,9 @@ func ListAlertRules(c *gin.Context) {
 	if scopeType := strings.TrimSpace(c.Query("scope_type")); scopeType != "" {
 		query = query.Where("scope_type = ?", scopeType)
 	}
+	if severity := strings.TrimSpace(c.Query("severity")); severity != "" {
+		query = query.Where("severity = ?", severity)
+	}
 	if keyword := strings.TrimSpace(c.Query("keyword")); keyword != "" {
 		like := "%" + keyword + "%"
 		query = query.Where("name ILIKE ? OR key ILIKE ?", like, like)

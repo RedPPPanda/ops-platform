@@ -32,8 +32,7 @@
         </el-form-item>
         <el-form-item label="等级">
           <el-select v-model="form.severity" class="full-width">
-            <el-option label="warning" value="warning" />
-            <el-option label="critical" value="critical" />
+            <el-option v-for="item in alertSeverityOptions" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
         </el-form-item>
         <el-form-item label="启用"><el-switch v-model="form.enabled" /></el-form-item>
@@ -120,6 +119,7 @@ import type {
   PlatformVariableValueOption,
 } from '../../api/platformVariables'
 import type { AlertRuleItem, AlertRulePayload } from '../../api/alertRules'
+import { alertSeverityOptions } from '../../modules/alertSeverity/display'
 
 const visible = defineModel<boolean>('visible', { required: true })
 const groupByText = defineModel<string>('groupByText', { required: true })

@@ -329,6 +329,7 @@ import { getAlertEffectDetails, getAnalysisDashboard, getAnalysisTemplates, type
 import AnalysisChart from '../components/analysis/AnalysisChart.vue'
 import { formatNumber } from '../utils/format'
 import { safeMetricMessage } from '../utils/displayErrors'
+import { severityTagType, severityText } from '../modules/alertSeverity/display'
 
 const analysisClusterStorageKey = 'ops.analysis.cluster_id'
 const analysisTemplateStorageKey = 'ops.analysis.template'
@@ -656,21 +657,6 @@ function statusText(status: unknown) {
   if (value === 'success') return '成功'
   if (value === 'failed') return '失败'
   return String(status || '-')
-}
-
-function severityTagType(severity: unknown): '' | 'success' | 'warning' | 'danger' | 'info' {
-  const value = String(severity || '').toLowerCase()
-  if (value === 'critical' || value === 'fatal') return 'danger'
-  if (value === 'warning' || value === 'warn') return 'warning'
-  return 'info'
-}
-
-function severityText(severity: unknown) {
-  const value = String(severity || '').toLowerCase()
-  if (value === 'critical') return '严重'
-  if (value === 'warning' || value === 'warn') return '警告'
-  if (value === 'info') return '提示'
-  return String(severity || '-')
 }
 
 function userChangeLabel(row: { fields?: Record<string, unknown> }) {

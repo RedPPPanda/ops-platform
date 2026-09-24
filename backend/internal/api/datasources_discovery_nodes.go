@@ -46,9 +46,7 @@ func aggregatePrometheusNodesWithDiagnostics(config models.JSONB, results []Prom
 		}
 
 		role := strings.TrimSpace(result.Metric[roleLabel])
-		if node.Role == "" && role != "" {
-			node.Role = role
-		}
+		node.Role = mergeDiscoveredNodeRole(node.Role, role)
 
 		job := strings.TrimSpace(result.Metric[jobLabel])
 		if job != "" {
@@ -102,7 +100,7 @@ func upsertDiscoveredNode(tx *gorm.DB, clusterID uint, item *discoveredNode, obs
 		"instances":        uniqueStrings(item.Instances),
 	}
 
-	role := item.Role
+	role := strings.TrimSpace(item.Role)
 	if role == "" {
 		role = "unknown"
 	}
@@ -123,7 +121,13 @@ func upsertDiscoveredNode(tx *gorm.DB, clusterID uint, item *discoveredNode, obs
 		return node, true, nil
 	}
 
-	node.Role = role
+	// A discovery result without an explicit, usable role must not erase a role
+	// assigned in the asset inventory (for example, service). "unknown" is a
+	// lack of role information, not an authoritative role assignment.
+	node.Role = mergeDiscoveredNodeRole(node.Role, item.Role)
+	if strings.TrimSpace(node.Role) == "" {
+		node.Role = role
+	}
 	node.Status = item.Status
 	node.LastObservedAt = &observedAt
 	node.Metadata = mergeJSONB(node.Metadata, metadata)
@@ -131,6 +135,23 @@ func upsertDiscoveredNode(tx *gorm.DB, clusterID uint, item *discoveredNode, obs
 		return node, false, err
 	}
 	return node, false, nil
+}
+
+func mergeDiscoveredNodeRole(existing string, incoming string) string {
+	existing = strings.TrimSpace(existing)
+	incoming = strings.TrimSpace(incoming)
+	if isExplicitDiscoveredNodeRole(incoming) {
+		return incoming
+	}
+	if existing != "" {
+		return existing
+	}
+	return incoming
+}
+
+func isExplicitDiscoveredNodeRole(role string) bool {
+	role = strings.TrimSpace(role)
+	return role != "" && !strings.EqualFold(role, "unknown")
 }
 
 func sortedKeys(values map[string]struct{}) []string {

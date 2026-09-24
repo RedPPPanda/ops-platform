@@ -70,7 +70,8 @@ export function timeText(value?: string) {
 }
 
 export function errorMessage(error: unknown) {
-  const responseError = (error as { response?: { data?: { error?: string } } })?.response?.data?.error
-  if (responseError) return responseError
+  const responseData = (error as { response?: { data?: { error?: string; message?: string } } })?.response?.data
+  if (responseData?.message) return responseData.message
+  if (responseData?.error) return responseData.error
   return error instanceof Error ? error.message : String(error)
 }
