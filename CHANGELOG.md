@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.7 - 2026-09-28
+
+### Fixed
+
+- BUG-008：集群管理侧 GPFS 用户配额表遇到历史模板缺少 `queries` 时为空。对 `gpfs_quota_usage` 恢复统一 exporter 的七条 quota 查询；不改变 filesystem/fileset 范围，也不影响用户侧 quota API。
+
 ## v1.0.6 - 2026-09-28
 
 ### Fixed

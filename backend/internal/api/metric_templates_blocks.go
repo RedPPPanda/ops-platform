@@ -62,11 +62,11 @@ func resolveMonitoringTemplateBlockVariable(block MonitoringTemplateBlock) Monit
 func resolveMonitoringTemplateBlockQueries(block MonitoringTemplateBlock) MonitoringTemplateBlock {
 	rawQueries, ok := block["queries"]
 	if !ok || rawQueries == nil {
-		return block
+		return restoreGPFSQuotaQueries(block)
 	}
 	queryMap, ok := jsonMap(rawQueries)
 	if !ok || len(queryMap) == 0 {
-		return block
+		return restoreGPFSQuotaQueries(block)
 	}
 	nextQueries := models.JSONB{}
 	for key, rawQuery := range queryMap {
@@ -84,13 +84,38 @@ func resolveMonitoringTemplateBlockQueries(block MonitoringTemplateBlock) Monito
 		}
 	}
 	if len(nextQueries) == 0 {
-		return block
+		return restoreGPFSQuotaQueries(block)
 	}
 	next := MonitoringTemplateBlock{}
 	for key, value := range block {
 		next[key] = value
 	}
 	next["queries"] = nextQueries
+	return next
+}
+
+// restoreGPFSQuotaQueries keeps older projected storage templates usable when
+// their quota table lost its query map. The fallback is deliberately limited
+// to this public table; other table blocks must retain their configured data
+// source and query definitions.
+func restoreGPFSQuotaQueries(block MonitoringTemplateBlock) MonitoringTemplateBlock {
+	if blockString(block, "key") != "gpfs_quota_usage" {
+		return block
+	}
+	queries := models.JSONB{
+		"info":              `cluster_ext_gpfs_api_quota_info{site="$cluster"}`,
+		"block_usage_bytes": `cluster_ext_gpfs_api_quota_block_usage_bytes{site="$cluster"}`,
+		"block_quota_bytes": `cluster_ext_gpfs_api_quota_block_quota_bytes{site="$cluster"}`,
+		"block_limit_bytes": `cluster_ext_gpfs_api_quota_block_limit_bytes{site="$cluster"}`,
+		"files_usage":       `cluster_ext_gpfs_api_quota_files_usage{site="$cluster"}`,
+		"files_quota":       `cluster_ext_gpfs_api_quota_files_quota{site="$cluster"}`,
+		"files_limit":       `cluster_ext_gpfs_api_quota_files_limit{site="$cluster"}`,
+	}
+	next := MonitoringTemplateBlock{}
+	for key, value := range block {
+		next[key] = value
+	}
+	next["queries"] = queries
 	return next
 }
 

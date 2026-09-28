@@ -74,3 +74,23 @@ func TestUnifiedExporterJobPanelGetsCurrentDefaultContract(t *testing.T) {
 	}
 	t.Fatal("unified_exporter config has no job_panel")
 }
+
+func TestMonitoringTemplateBlocksRestoreMissingGPFSQuotaQueries(t *testing.T) {
+	groups := monitoringTemplateBlocks(models.JSONB{
+		"blocks": []any{models.JSONB{
+			"key":     "gpfs_quota_usage",
+			"type":    "table",
+			"queries": models.JSONB{},
+		}},
+	})
+	if len(groups) != 1 {
+		t.Fatalf("expected one monitoring block, got %d", len(groups))
+	}
+	queries, ok := jsonMap(groups[0]["queries"])
+	if !ok || len(queries) != 7 {
+		t.Fatalf("expected seven GPFS quota queries, got %#v", groups[0]["queries"])
+	}
+	if queries["block_usage_bytes"] != `cluster_ext_gpfs_api_quota_block_usage_bytes{site="$cluster"}` {
+		t.Fatalf("unexpected GPFS usage query: %#v", queries["block_usage_bytes"])
+	}
+}
