@@ -1,0 +1,25 @@
+{
+  "key": "slurm_oom_risk_alert",
+  "name": "Slurm OOM 风险扩展",
+  "type": "extension_evaluation",
+  "enabled": true,
+  "interval_seconds": 300,
+  "config": {
+    "extension_key": "slurm-oom-risk",
+    "execution_mode": "legacy",
+    "source": {
+      "kind": "database",
+      "cluster_codes": []
+    },
+    "query": {
+      "mode": "slurm_oom_risk"
+    },
+    "policy": {
+      "enabled": true,
+      "notification_enabled": false,
+      "cooldown_seconds": 43200,
+      "memory_usage_threshold_ratio": 0.6,
+      "max_data_age_seconds": 300
+    }
+  }
+}

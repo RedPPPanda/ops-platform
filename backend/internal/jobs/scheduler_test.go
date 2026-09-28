@@ -131,16 +131,29 @@ func TestTaskCatalogPrefersConfigPackageDefaults(t *testing.T) {
 	t.Skip("no matching scheduled task defaults in config package")
 }
 
-func TestUnsupportedScheduledTaskDefinitionsDoNotBlockPublicTasks(t *testing.T) {
+func TestExtensionEvaluationTaskDefinitionsAreSupported(t *testing.T) {
 	items := []TaskUpdateRequest{
 		{Key: "platform_variable_sampling", Type: TaskPlatformVariableSample},
-		{Key: "company_extension_task", Type: "extension_evaluation"},
+		{Key: "public_extension_task", Type: TaskExtensionEvaluation, Config: models.JSONB{"extension_key": "job-health-alert", "execution_mode": "legacy"}},
 	}
 
 	filtered := supportedScheduledTaskItems(items)
 
-	if len(filtered) != 1 || filtered[0].Key != "platform_variable_sampling" {
-		t.Fatalf("expected unsupported task definitions to be ignored, got %#v", filtered)
+	if len(filtered) != 2 || filtered[1].Key != "public_extension_task" {
+		t.Fatalf("expected public extension task to be supported, got %#v", filtered)
+	}
+}
+
+func TestNormalizeExtensionEvaluationRequiresPublicProviderKey(t *testing.T) {
+	config, err := normalizeTaskConfig(TaskExtensionEvaluation, models.JSONB{
+		"extension_key":  "job-health-alert",
+		"execution_mode": "legacy",
+	})
+	if err != nil {
+		t.Fatalf("expected public extension task to normalize: %v", err)
+	}
+	if config["execution_mode"] != "legacy" {
+		t.Fatalf("expected normalized execution mode, got %#v", config["execution_mode"])
 	}
 }
 

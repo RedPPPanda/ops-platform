@@ -1,0 +1,29 @@
+{
+  "key": "storage_quota_alert",
+  "name": "GPFS 用户配额扩展",
+  "type": "extension_evaluation",
+  "enabled": true,
+  "interval_seconds": 300,
+  "config": {
+    "extension_key": "gpfs-storage-quota",
+    "execution_mode": "legacy",
+    "source": {
+      "kind": "database",
+      "cluster_codes": [],
+      "filesystem": "",
+      "fileset": "",
+      "quota_scope": ""
+    },
+    "query": {
+      "mode": "storage_quota_alert",
+      "usage_field": "block_usage_ratio"
+    },
+    "policy": {
+      "enabled": true,
+      "notification_enabled": false,
+      "cooldown_seconds": 604800,
+      "threshold_ratio": 0.8,
+      "sample_max_age_seconds": 900
+    }
+  }
+}

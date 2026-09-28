@@ -40,6 +40,7 @@ type ScheduledTaskState struct {
 	LastDurationMS int64      `json:"last_duration_ms"`
 	LastMessage    string     `gorm:"size:1024" json:"last_message"`
 	LastError      string     `gorm:"size:1024" json:"last_error"`
+	LastDetails    JSONB      `gorm:"type:jsonb;default:'{}'" json:"last_details,omitempty"`
 	RunCount       int64      `json:"run_count"`
 	FailCount      int64      `json:"fail_count"`
 	CreatedAt      time.Time  `json:"created_at"`

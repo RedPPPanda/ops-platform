@@ -148,15 +148,40 @@ func (engine *Engine) notifyResult(ctx context.Context, request EvaluationReques
 	}
 	report := EvaluationReport{Findings: len(result.Findings), Quality: result.Quality}
 	policy := NotificationPolicyFromConfig(request.Config)
-	if !policy.Enabled || len(result.Findings) == 0 {
+	if len(result.Findings) == 0 {
+		return report, nil
+	}
+	if request.Runtime.State == nil {
+		return report, fmt.Errorf("extension %s requires a state store", request.ExtensionKey)
+	}
+	// State observation is independent from notification delivery. This keeps
+	// an extension operational when it is enabled for evaluation but its
+	// notifications are intentionally disabled by configuration.
+	for _, finding := range result.Findings {
+		if err := finding.Validate(); err != nil {
+			return report, fmt.Errorf("extension %s returned invalid finding: %w", request.ExtensionKey, err)
+		}
+		key := StateKey{
+			ExtensionKey: finding.ExtensionKey,
+			RuleKey:      finding.RuleKey,
+			ClusterID:    finding.Identity.ClusterID,
+			ObjectType:   finding.Identity.ObjectType,
+			ObjectKey:    finding.Identity.ObjectKey,
+		}
+		if err := key.Validate(); err != nil {
+			return report, err
+		}
+		observedAt := finding.ObservedAt
+		if err := request.Runtime.State.Observe(ctx, key, StateObservation{ObservedAt: &observedAt, Data: findingStateData(finding)}); err != nil {
+			return report, fmt.Errorf("observe extension %s finding %s: %w", request.ExtensionKey, finding.DedupKey, err)
+		}
+	}
+	if !policy.Enabled {
 		return report, nil
 	}
 	formatter, ok := provider.(NotificationFormatter)
 	if !ok {
 		return report, fmt.Errorf("extension %s produces findings but has no notification formatter", request.ExtensionKey)
-	}
-	if request.Runtime.State == nil {
-		return report, fmt.Errorf("extension %s requires a state store", request.ExtensionKey)
 	}
 	if request.Runtime.Notifications == nil {
 		return report, fmt.Errorf("extension %s requires a notification sender", request.ExtensionKey)
@@ -180,13 +205,6 @@ func (engine *Engine) notifyResult(ctx context.Context, request EvaluationReques
 		}
 		if err := key.Validate(); err != nil {
 			return report, err
-		}
-		observedAt := finding.ObservedAt
-		if err := request.Runtime.State.Observe(ctx, key, StateObservation{
-			ObservedAt: &observedAt,
-			Data:       findingStateData(finding),
-		}); err != nil {
-			return report, fmt.Errorf("observe extension %s finding %s: %w", request.ExtensionKey, finding.DedupKey, err)
 		}
 		if finding.Notify != nil && !*finding.Notify {
 			continue

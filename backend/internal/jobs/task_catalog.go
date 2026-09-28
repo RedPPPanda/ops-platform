@@ -39,6 +39,7 @@ var taskTypeDefinitions = []taskTypeDefinition{
 	{Type: TaskAlertRuleEvaluation, Label: "告警规则评估", DefaultIntervalSeconds: 60, DefaultConfig: defaultAlertRuleEvaluationConfig, Dependencies: []string{"datasources", "platform_variables", "alert_rules"}},
 	{Type: TaskAlertNotification, Label: "告警通知分发", DefaultIntervalSeconds: 60, DefaultConfig: defaultAlertNotificationConfig, Dependencies: []string{"alert_notifications"}},
 	{Type: TaskUserEmailSync, Label: "用户邮箱同步", DefaultIntervalSeconds: 21600, DefaultConfig: defaultUserEmailSyncTaskConfig},
+	{Type: TaskExtensionEvaluation, Label: "扩展平台评估", DefaultIntervalSeconds: 300, DefaultConfig: defaultExtensionEvaluationConfig},
 }
 
 func ListTaskTypes(c *gin.Context) {

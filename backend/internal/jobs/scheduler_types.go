@@ -64,6 +64,7 @@ type ScheduledTaskView struct {
 	LastDurationMS  int64                  `json:"last_duration_ms"`
 	LastMessage     string                 `json:"last_message"`
 	LastError       string                 `json:"last_error"`
+	LastDetails     models.JSONB           `json:"last_details,omitempty"`
 	RunCount        int64                  `json:"run_count"`
 	FailCount       int64                  `json:"fail_count"`
 	CreatedAt       time.Time              `json:"created_at"`
@@ -81,6 +82,7 @@ type TaskDependencyStatus struct {
 
 type taskRunResult struct {
 	Message string
+	Details models.JSONB
 }
 
 type prometheusQueryResponse struct {

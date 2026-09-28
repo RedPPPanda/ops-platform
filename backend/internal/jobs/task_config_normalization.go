@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"ops-platform/backend/internal/extensions"
 	"ops-platform/backend/internal/models"
 )
 
@@ -29,9 +30,37 @@ func normalizeTaskConfig(taskType string, config models.JSONB) (models.JSONB, er
 		return normalizeAlertNotificationConfig(config)
 	case TaskUserEmailSync:
 		return normalizeUserEmailSyncConfig(config)
+	case TaskExtensionEvaluation:
+		return normalizeExtensionEvaluationConfig(config)
 	default:
 		return config, fmt.Errorf("unsupported task type")
 	}
+}
+
+func normalizeExtensionEvaluationConfig(config models.JSONB) (models.JSONB, error) {
+	if config == nil {
+		return nil, fmt.Errorf("task config is required")
+	}
+	if err := requireTaskString(config, "extension_key"); err != nil {
+		return nil, err
+	}
+	mode, err := extensions.ParseExecutionMode(taskConfigString(config, "execution_mode"))
+	if err != nil {
+		return nil, err
+	}
+	config["execution_mode"] = mode.String()
+	return config, nil
+}
+
+func taskConfigString(config models.JSONB, key string) string {
+	if config == nil || config[key] == nil {
+		return ""
+	}
+	value := strings.TrimSpace(fmt.Sprint(config[key]))
+	if value == "<nil>" {
+		return ""
+	}
+	return value
 }
 
 func normalizeUserEmailSyncConfig(config models.JSONB) (models.JSONB, error) {

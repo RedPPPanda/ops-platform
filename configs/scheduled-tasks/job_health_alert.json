@@ -1,0 +1,28 @@
+{
+  "key": "job_health_alert",
+  "name": "Slurm 作业健康扩展",
+  "type": "extension_evaluation",
+  "enabled": true,
+  "interval_seconds": 60,
+  "config": {
+    "extension_key": "job-health-alert",
+    "execution_mode": "legacy",
+    "source": {
+      "kind": "database",
+      "cluster_codes": []
+    },
+    "query": {
+      "mode": "job_health_alert",
+      "rule_keys": [
+        "job-health-idle-window-ratio",
+        "job-health-overloaded-sustained"
+      ]
+    },
+    "policy": {
+      "enabled": true,
+      "notification_enabled": false,
+      "cooldown_seconds": 604800,
+      "max_data_age_seconds": 300
+    }
+  }
+}

@@ -578,6 +578,19 @@ func loadExtensionPlatformItems(c *gin.Context) ([]extensionPlatformItem, error)
 			item.ShadowEnabled = taskSectionBool(taskSection(task.Config, "shadow"), "enabled", false)
 			item.UpdatedAt = timePointerOrNil(task.UpdatedAt)
 			item.RuntimeStatus = extensionRuntimeStatus(c, registration, *task, current)
+			if item.Enabled && manifest.Key == builtin.StorageQuotaExtensionKey {
+				ready, readyErr := gpfsQuotaExtensionReady(c)
+				if readyErr != nil {
+					return nil, fmt.Errorf("load extension %s readiness failed: %w", manifest.Key, readyErr)
+				}
+				if !ready {
+					item.Enabled = false
+					item.CurrentMode = "not_configured"
+					item.RuntimeStatus.Enabled = false
+					item.RuntimeStatus.Status = "not_configured"
+					item.RuntimeStatus.LastMessage = "GPFS quota provider has no recent user quota samples"
+				}
+			}
 		} else {
 			item.RuntimeStatus.Status = "not_configured"
 		}
@@ -586,8 +599,19 @@ func loadExtensionPlatformItems(c *gin.Context) ([]extensionPlatformItem, error)
 	return items, nil
 }
 
+func gpfsQuotaExtensionReady(c *gin.Context) (bool, error) {
+	if database.DB == nil {
+		return false, nil
+	}
+	var count int64
+	err := database.DB.WithContext(c.Request.Context()).Model(&models.StorageQuotaSample{}).
+		Where("object_type = ? AND last_collected_at >= ?", "user", time.Now().UTC().Add(-15*time.Minute)).
+		Count(&count).Error
+	return count > 0, err
+}
+
 func extensionRuntimeStatus(c *gin.Context, registration extensions.ExtensionRegistration, task ScheduledTaskView, current models.JSONB) extensionPlatformRuntimeStatus {
-	lastDetails := models.JSONB{}
+	lastDetails := task.LastDetails
 	status := extensionPlatformRuntimeStatus{
 		Enabled: task.Enabled, Cluster: configString(current, "cluster", ""), Status: task.Status,
 		LastStartedAt: task.LastStartedAt, LastFinishedAt: task.LastFinishedAt, LastDurationMS: task.LastDurationMS,

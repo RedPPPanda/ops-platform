@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.6 - 2026-09-28
+
+### Fixed
+
+- BUG-006：OOM、Job Health 和 GPFS 之前只有公共注册和 UI，没有对应的公共调度任务/运行时适配，导致始终显示 `not_configured`。恢复统一 Extension Platform 调度、数据库数据源适配和状态持久化；OOM/Job Health 默认可评估但不发送通知，GPFS 在无 quota 数据时保持无数据状态。
+- BUG-007：补充 GPFS quota 归档对 `user`/`username`/`uid` exporter 标签的兼容，避免用户身份字段为空导致用户配额行无法形成；保留现有 quota archive、数据库投影和用户 API 链路。
+
 ## v1.0.5 - 2026-09-28
 
 ### Fixed

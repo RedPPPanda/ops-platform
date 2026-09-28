@@ -114,6 +114,9 @@ func RunTask(ctx context.Context, task ScheduledTaskView) (taskRunResult, error)
 		updates["last_error"] = truncateTaskMessage(err.Error())
 		updates["fail_count"] = gorm.Expr("fail_count + 1")
 	}
+	if result.Details != nil {
+		updates["last_details"] = result.Details
+	}
 	_ = database.DB.Model(&models.ScheduledTaskState{}).Where("key = ?", task.Key).Updates(updates).Error
 	return result, err
 }
@@ -146,6 +149,8 @@ func executeTask(ctx context.Context, task ScheduledTaskView) (taskRunResult, er
 		return dispatchAlertNotifications(ctx, task.Config)
 	case TaskUserEmailSync:
 		return syncUserEmails(ctx, task.Config)
+	case TaskExtensionEvaluation:
+		return evaluateConfiguredExtension(ctx, task.Config)
 	default:
 		return taskRunResult{}, fmt.Errorf("unsupported task type: %s", task.Type)
 	}

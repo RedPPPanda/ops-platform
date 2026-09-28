@@ -219,6 +219,16 @@ func defaultStorageQuotaArchiveConfig() models.JSONB {
 	}
 }
 
+func defaultExtensionEvaluationConfig() models.JSONB {
+	return models.JSONB{
+		"extension_key":  "job-health-alert",
+		"execution_mode": "legacy",
+		"source":         models.JSONB{"kind": "database", "cluster_codes": []string{}},
+		"query":          models.JSONB{"rule_keys": []string{}},
+		"policy":         models.JSONB{"enabled": true, "notification_enabled": false, "cooldown_seconds": 0},
+	}
+}
+
 func defaultUserLoginArchiveConfig() models.JSONB {
 	return models.JSONB{
 		"source": defaultSourceConfig("prometheus"),

@@ -160,7 +160,11 @@ func storageQuotaSampleForMetric(rows map[string]*models.StorageQuotaSample, clu
 	filesystem := sample.Metric["filesystem"]
 	fileset := sample.Metric["fileset"]
 	objectType := storageQuotaDefaultString(sample.Metric["object_type"], "user")
-	objectName := sample.Metric["object_name"]
+	// Unified exporter versions use object_name, user, or username for the
+	// human-readable quota owner. Accept all public labels so older GPFS
+	// deployments do not archive rows with an empty user identity.
+	objectName := storageQuotaDefaultString(sample.Metric["object_name"], sample.Metric["user"])
+	objectName = storageQuotaDefaultString(objectName, sample.Metric["username"])
 	key := strings.Join([]string{fmt.Sprint(cluster.ID), filesystem, fileset, objectType, objectName}, "\x00")
 	if row, ok := rows[key]; ok {
 		return row
@@ -172,12 +176,14 @@ func storageQuotaSampleForMetric(rows map[string]*models.StorageQuotaSample, clu
 		Fileset:         fileset,
 		ObjectType:      objectType,
 		ObjectName:      objectName,
-		ObjectID:        storageQuotaDefaultString(sample.Metric["object_id"], sample.Metric["object"]),
+		ObjectID:        storageQuotaDefaultString(sample.Metric["object_id"], sample.Metric["uid"]),
 		Labels:          labels,
 		Values:          models.JSONB{},
 		ObservedAt:      collectedAt,
 		LastCollectedAt: collectedAt,
 	}
+	row.ObjectID = storageQuotaDefaultString(row.ObjectID, sample.Metric["user_id"])
+	row.ObjectID = storageQuotaDefaultString(row.ObjectID, sample.Metric["object"])
 	rows[key] = row
 	return row
 }
