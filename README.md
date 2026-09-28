@@ -6,7 +6,7 @@
 
 > 开发总原则见 [DEVELOPMENT_PRINCIPLES.md](DEVELOPMENT_PRINCIPLES.md)：框架提供机制，业务内容由配置装配，尽可能减少硬编码。
 
-> 部署机更新流程和 `/ops/` 前缀注意事项见 [docs/deployment-ops.md](docs/deployment-ops.md)。生产前端必须使用 `VITE_BASE=/ops/` 构建，否则 `9094/ops/*` 入口会加载到错误的 `/assets/*` 路径。
+> 部署机更新流程和 `/ops/` 前缀注意事项见 [docs/deployment-ops.md](docs/deployment-ops.md)。生产前端必须使用 `VITE_BASE=/ops/` 构建，否则 `5173/ops/*` 入口会加载到错误的 `/assets/*` 路径。
 
 ---
 

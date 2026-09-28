@@ -130,10 +130,23 @@ export function useMonitoringPage() {
     const clusterID = selectedClusterID.value
     if (!options.silent) loading.value = true
     try {
-      const [monitoringRes, detailRes] = await Promise.all([getClusterMonitoring(clusterID), getCluster(clusterID), loadNodes()])
+      const [monitoringResult, detailResult] = await Promise.allSettled([
+        getClusterMonitoring(clusterID),
+        getCluster(clusterID),
+        loadNodes(),
+      ])
       if (requestSeq !== monitoringRequestSeq || selectedClusterID.value !== clusterID) return
-      monitoring.value = monitoringRes
-      if (!nodeRoleCounts.value.length) nodeRoleCounts.value = detailRes.role_counts || []
+      const monitoringEntry = monitoringResult
+      const detailEntry = detailResult
+      if (monitoringEntry.status === 'fulfilled') {
+        monitoring.value = monitoringEntry.value
+      } else {
+        monitoring.value = unavailableMonitoringSummary(clusterID)
+        ElMessage.warning('监控数据暂不可用，页面仍可查看资产信息')
+      }
+      if (detailEntry.status === 'fulfilled' && !nodeRoleCounts.value.length) {
+        nodeRoleCounts.value = detailEntry.value.role_counts || []
+      }
       await loadTrendGroups()
       await loadTrends()
     } catch (error) {
@@ -188,10 +201,19 @@ export function useMonitoringPage() {
     const clusterID = selectedClusterID.value
     try {
       if (monitorMode.value === 'cluster') {
-        const [monitoringRes, detailRes] = await Promise.all([getClusterMonitoring(clusterID), getCluster(clusterID)])
+        const [monitoringResult, detailResult] = await Promise.allSettled([
+          getClusterMonitoring(clusterID),
+          getCluster(clusterID),
+        ])
         if (selectedClusterID.value !== clusterID || monitorMode.value !== 'cluster') return
-        monitoring.value = monitoringRes
-        if (!nodeRoleCounts.value.length) nodeRoleCounts.value = detailRes.role_counts || []
+        if (monitoringResult.status === 'fulfilled') {
+          monitoring.value = monitoringResult.value
+        } else {
+          monitoring.value = unavailableMonitoringSummary(clusterID)
+        }
+        if (detailResult.status === 'fulfilled' && !nodeRoleCounts.value.length) {
+          nodeRoleCounts.value = detailResult.value.role_counts || []
+        }
         await loadTrends({ silent: true })
         return
       }
@@ -295,5 +317,18 @@ export function useMonitoringPage() {
     trendLegend,
     trendRange,
     trendsLoading,
+  }
+}
+
+function unavailableMonitoringSummary(clusterID: number): ClusterMonitoringSummary {
+  return {
+    cluster_id: clusterID,
+    source: 'unavailable',
+    status_counts: [],
+    offline_nodes: [],
+    stale_nodes: [],
+    unknown_nodes: [],
+    old_observed_nodes: [],
+    metric_alerts: [],
   }
 }

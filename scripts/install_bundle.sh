@@ -140,10 +140,10 @@ systemctl is-active --quiet docker || {
 docker info >/dev/null 2>&1 || die 'Docker daemon is unavailable'
 docker compose version >/dev/null 2>&1 || die 'Docker Compose v2 is required'
 
-requested_port=9094
+requested_port=5173
 if [[ -f "$install_dir/.env" ]]; then
   configured_port=$(awk -F= '$1=="PUBLIC_PORT" {print $2}' "$install_dir/.env" | tail -n1)
-  requested_port=${configured_port:-9094}
+  requested_port=${configured_port:-5173}
 fi
 if ss -H -ltn "sport = :$requested_port" 2>/dev/null | grep -q . && ! docker ps --format '{{.Names}}' | grep -qx ops-platform-web; then
   die "public port $requested_port is already occupied"
@@ -204,8 +204,8 @@ if [[ ! -f .env ]]; then
   admin_password="Ops-$(random_hex 12)"
   umask 077
   cat > .env <<EOF
-PUBLIC_BIND_ADDRESS=0.0.0.0
-PUBLIC_PORT=9094
+PUBLIC_BIND_ADDRESS=127.0.0.1
+PUBLIC_PORT=5173
 POSTGRES_PASSWORD=$(random_hex 24)
 REDIS_PASSWORD=$(random_hex 24)
 JWT_SECRET=$(random_hex 32)

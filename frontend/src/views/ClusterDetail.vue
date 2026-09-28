@@ -142,13 +142,20 @@ function statusCount(statusName: string) {
 async function loadData() {
   loading.value = true
   try {
-    const [clusterRes, statusRes] = await Promise.all([
+    const [clusterResult, statusResult, nodesResult] = await Promise.allSettled([
       getCluster(clusterID),
       getClusterStatus(clusterID),
       loadNodes(),
     ])
-    detail.value = clusterRes
-    statusSummary.value = statusRes
+    if (clusterResult.status === 'rejected') {
+      ElMessage.error('加载集群详情失败')
+      return
+    }
+    detail.value = clusterResult.value
+    statusSummary.value = statusResult.status === 'fulfilled' ? statusResult.value : null
+    if (nodesResult.status === 'rejected') {
+      ElMessage.warning('节点监控数据暂不可用，基础信息仍可查看')
+    }
   } catch (error) {
     ElMessage.error('加载集群详情失败')
   } finally {

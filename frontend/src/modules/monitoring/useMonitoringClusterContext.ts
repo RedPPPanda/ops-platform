@@ -31,12 +31,20 @@ export function useMonitoringClusterContext(options: UseMonitoringClusterContext
   async function loadClusters() {
     clustersLoading.value = true
     try {
-      const [clusterRes, dataSourceRes] = await Promise.all([
+      const [clusterResult, dataSourceResult] = await Promise.allSettled([
         getClusters({ page: 1, page_size: pageSize }),
         getDataSources({ page: 1, page_size: 100, type: 'prometheus' }),
       ])
-      clusters.value = clusterRes.items
-      dataSources.value = dataSourceRes.items
+      if (clusterResult.status === 'rejected') {
+        throw clusterResult.reason
+      }
+      clusters.value = clusterResult.value.items
+      if (dataSourceResult.status === 'fulfilled') {
+        dataSources.value = dataSourceResult.value.items
+      } else {
+        dataSources.value = []
+        ElMessage.warning('数据源暂不可用，监控页面将继续显示资产信息')
+      }
       if (!selectedClusterID.value && clusters.value.length) {
         const storedClusterID = storedNumber(monitoringClusterStorageKey)
         const storedCluster = clusters.value.find((item) => item.id === storedClusterID)

@@ -1,0 +1,26 @@
+# Changelog
+
+## v1.0.1 - 2026-09-28
+
+### Fixed
+
+- Prometheus 或其他外部数据源暂时不可用时，资产详情和监控页面仍保留数据库中的主体信息，监控区域显示不可用状态。
+- 保持正式 `/ops/` 部署下的资产管理路由为 `/asset-management`，避免与 `/ops/assets` 静态资源路径冲突。
+
+### Changed
+
+- 修正公开 Release 的默认 Web 入口为 `127.0.0.1:5173`。
+
+### Known Issues
+
+- 数据源地址和容器到 Prometheus 的网络可达性仍取决于部署环境配置。
+
+## v1.0.0 - 2026-09-28
+
+### Fixed
+
+- Monitoring template import 统一使用 `CONFIG_ROOT`。
+- Prometheus job suffix 与 cluster identity 解耦，支持 `metadata.job_suffix` 并保留 code fallback。
+- 修正 unified exporter 导入生成的 job monitoring 模板 contract。
+- Prometheus datasource 绑定新 cluster 后自动初始化 unified exporter 通用监控。
+- 正式部署 CONFIG_ROOT 支持持久化写入和升级保留运行期配置。

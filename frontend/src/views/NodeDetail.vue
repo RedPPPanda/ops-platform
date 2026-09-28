@@ -49,7 +49,7 @@
 
     <section class="panel panel-body">
       <div class="panel-title">监控详情</div>
-      <div v-if="metrics.length === 0" class="empty-text">暂无监控数据</div>
+      <div v-if="metrics.length === 0" class="empty-text">{{ metricMessage || '暂无监控数据' }}</div>
       <div v-else class="metric-grid">
         <div v-for="item in metrics" :key="item.key" class="metric-tile">
           <div class="metric-label">{{ item.title || item.key }}</div>
@@ -85,17 +85,28 @@ const nodeID = Number(route.params.id)
 const loading = ref(false)
 const node = ref<NodeItem | null>(null)
 const metrics = ref<NodeMetricPanel[]>([])
+const metricMessage = ref('')
 const currentStatus = computed(() => node.value?.status || '-')
 
 async function loadData() {
   loading.value = true
   try {
-    const [nodeRes, metricRes] = await Promise.all([
+    const [nodeResult, metricResult] = await Promise.allSettled([
       getNode(nodeID),
       getNodeMetrics(nodeID),
     ])
-    node.value = nodeRes
-    metrics.value = metricRes.panels || []
+    if (nodeResult.status === 'rejected') {
+      ElMessage.error('加载节点详情失败')
+      return
+    }
+    node.value = nodeResult.value
+    if (metricResult.status === 'fulfilled') {
+      metrics.value = metricResult.value.panels || []
+      metricMessage.value = ''
+    } else {
+      metrics.value = []
+      metricMessage.value = '监控数据暂不可用'
+    }
   } catch (error) {
     ElMessage.error('加载节点详情失败')
   } finally {

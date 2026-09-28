@@ -13,6 +13,7 @@ export function monitoringIssueNodes(current: ClusterMonitoringSummary | null): 
 
 export function monitoringLevel(current: ClusterMonitoringSummary | null) {
   if (!current) return { text: '无数据', type: 'info' as const }
+  if (current.source === 'unavailable') return { text: '数据暂不可用', type: 'warning' as const }
   if (current.offline_nodes.length || current.metric_alerts.some((item) => item.severity === 'critical')) {
     return { text: '需要关注', type: 'danger' as const }
   }

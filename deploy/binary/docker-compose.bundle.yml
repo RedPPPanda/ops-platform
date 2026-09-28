@@ -64,7 +64,7 @@ services:
     container_name: ops-platform-web
     restart: unless-stopped
     ports:
-      - ${PUBLIC_BIND_ADDRESS:-0.0.0.0}:${PUBLIC_PORT:-9094}:80
+      - ${PUBLIC_BIND_ADDRESS:-127.0.0.1}:${PUBLIC_PORT:-5173}:80
     volumes:
       - ../frontend:/usr/share/nginx/html/ops:ro
       - ./nginx-container.conf:/etc/nginx/conf.d/default.conf:ro

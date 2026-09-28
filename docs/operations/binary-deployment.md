@@ -84,7 +84,7 @@ sudo ./install.sh --yes --install-dir /data/ops-platform
 安装成功后访问：
 
 ```text
-http://<服务器IP>:9094/ops/admin/login
+http://127.0.0.1:5173/ops/admin/login
 ```
 
 用户名为 `admin`，初始化密码保存在：
@@ -100,8 +100,8 @@ http://<服务器IP>:9094/ops/admin/login
 运行配置位于 `/opt/ops-platform/.env`，权限为 `0600`：
 
 ```dotenv
-PUBLIC_BIND_ADDRESS=0.0.0.0
-PUBLIC_PORT=9094
+PUBLIC_BIND_ADDRESS=127.0.0.1
+PUBLIC_PORT=5173
 POSTGRES_PASSWORD=...
 REDIS_PASSWORD=...
 JWT_SECRET=...
@@ -160,7 +160,7 @@ docker compose -f deploy/docker-compose.yml --env-file .env down
 docker compose -f deploy/docker-compose.yml --env-file .env up -d
 
 # 健康检查
-curl -fsS http://127.0.0.1:9094/health
+curl -fsS http://127.0.0.1:5173/health
 ```
 
 不要执行 `docker compose down -v`，也不要删除 `/opt/ops-platform/data`，否则可能丢失数据库数据。
@@ -183,12 +183,12 @@ sudo ./install.sh --yes
 
 检查主机是否具备 `iptables`、cgroup 和 64 位 Linux 内核等 Docker 前置条件。包内运行时安装后可用 `systemctl status docker containerd` 和 `docker info` 排查。Docker 官方列出的完整前置条件见二进制安装说明。
 
-### 9094 端口被占用
+### 5173 端口被占用
 
 安装前查看占用者：
 
 ```bash
-sudo ss -ltnp | grep ':9094'
+sudo ss -ltnp | grep ':5173'
 ```
 
 停止冲突服务，或预先在已有 `/opt/ops-platform/.env` 中修改 `PUBLIC_PORT`。
@@ -199,7 +199,7 @@ sudo ss -ltnp | grep ':9094'
 cd /opt/ops-platform
 docker compose -f deploy/docker-compose.yml --env-file .env ps
 docker compose -f deploy/docker-compose.yml --env-file .env logs --tail=200 backend
-curl -v http://127.0.0.1:9094/health
+curl -v http://127.0.0.1:5173/health
 ```
 
 ### 初始化密码丢失
