@@ -10,6 +10,7 @@ import (
 
 	"ops-platform/backend/internal/database"
 	"ops-platform/backend/internal/extensions"
+	"ops-platform/backend/internal/extensions/builtin"
 	"ops-platform/backend/internal/models"
 
 	"github.com/gin-gonic/gin"
@@ -166,7 +167,7 @@ func ListExtensionShadowValidation(c *gin.Context) {
 	query := database.DB.WithContext(c.Request.Context()).Model(&models.ExtensionShadowValidation{}).
 		Where("compared_at >= ? AND compared_at <= ?", since.UTC(), until.UTC())
 	if extensionKey := strings.TrimSpace(c.Query("extension_key")); extensionKey != "" {
-		if _, ok := extensions.PublicManagementRegistry().Get(extensionKey); !ok {
+		if _, ok := builtin.PublicManagementRegistry().Get(extensionKey); !ok {
 			c.JSON(http.StatusNotFound, gin.H{"error": "extension not found"})
 			return
 		}

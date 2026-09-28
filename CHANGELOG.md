@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.5 - 2026-09-28
+
+### Fixed
+
+- BUG-003 follow-up：恢复公开版 Extension Platform 的 OOM、Job Health 和 GPFS 扩展实例注册。OOM 与 Job Health 使用公共 Rule/State/Cooldown/Dedup/Shadow 契约；GPFS 作为可选扩展提供但默认 disabled。缺少 scheduler、metrics 或 GPFS provider 时显示未配置/不可用，不影响其他页面。
+
 ## v1.0.4 - 2026-09-28
 
 ### Fixed

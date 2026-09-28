@@ -16,6 +16,7 @@ import (
 
 	"ops-platform/backend/internal/database"
 	"ops-platform/backend/internal/extensions"
+	"ops-platform/backend/internal/extensions/builtin"
 	"ops-platform/backend/internal/models"
 
 	"github.com/gin-gonic/gin"
@@ -114,7 +115,7 @@ func ListExtensions(c *gin.Context) {
 
 func GetExtension(c *gin.Context) {
 	key := strings.TrimSpace(c.Param("key"))
-	registry := extensions.PublicManagementRegistry()
+	registry := builtin.PublicManagementRegistry()
 	if _, ok := registry.Get(key); !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "extension not found"})
 		return
@@ -135,7 +136,7 @@ func GetExtension(c *gin.Context) {
 
 func UpdateExtensionConfig(c *gin.Context) {
 	key := strings.TrimSpace(c.Param("key"))
-	registry := extensions.PublicManagementRegistry()
+	registry := builtin.PublicManagementRegistry()
 	registration, ok := registry.Get(key)
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "extension not found"})
@@ -223,7 +224,7 @@ func UpdateExtensionConfig(c *gin.Context) {
 // current delivery lifecycle is quiescent.
 func UpdateExtensionMode(c *gin.Context) {
 	key := strings.TrimSpace(c.Param("key"))
-	registration, ok := extensions.PublicManagementRegistry().Get(key)
+	registration, ok := builtin.PublicManagementRegistry().Get(key)
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "extension not found"})
 		return
@@ -395,7 +396,7 @@ func extensionModeRuntimeBlockReason(task ScheduledTaskView, schedulerRunning bo
 
 func ListExtensionNotificationOutcomes(c *gin.Context) {
 	key := strings.TrimSpace(c.Param("key"))
-	if _, ok := extensions.PublicManagementRegistry().Get(key); !ok {
+	if _, ok := builtin.PublicManagementRegistry().Get(key); !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "extension not found"})
 		return
 	}
@@ -474,7 +475,7 @@ func ListExtensionNotificationOutcomes(c *gin.Context) {
 // the detail page.
 func ListExtensionShadowState(c *gin.Context) {
 	key := strings.TrimSpace(c.Param("key"))
-	if _, ok := extensions.PublicManagementRegistry().Get(key); !ok {
+	if _, ok := builtin.PublicManagementRegistry().Get(key); !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "extension not found"})
 		return
 	}
@@ -524,7 +525,7 @@ func loadExtensionPlatformItems(c *gin.Context) ([]extensionPlatformItem, error)
 	if err != nil {
 		return nil, err
 	}
-	registry := extensions.PublicManagementRegistry()
+	registry := builtin.PublicManagementRegistry()
 	registrations := registry.List()
 	items := make([]extensionPlatformItem, 0, len(registrations))
 	for _, registration := range registrations {

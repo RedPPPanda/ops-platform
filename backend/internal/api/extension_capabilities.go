@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"ops-platform/backend/internal/extensions"
+	"ops-platform/backend/internal/extensions/builtin"
 
 	"github.com/gin-gonic/gin"
 )
@@ -13,7 +14,7 @@ import (
 // can discover objects and metrics without having to understand or select a
 // provider-specific configuration form.
 func ListExtensionCapabilities(c *gin.Context) {
-	items, err := extensions.PublicProviderRegistry().Capabilities()
+	items, err := builtin.PublicProviderRegistry().Capabilities()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

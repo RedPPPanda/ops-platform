@@ -269,12 +269,18 @@ type HealthStatus struct {
 // Runtime is the capability bundle passed to a provider. A provider should
 // only use the capabilities it declares in Manifest.Capabilities.
 type Runtime struct {
-	Metrics              MetricsQuerier
-	State                StateStore
-	ShadowValidation     ShadowValidationStore
-	NotificationOutcomes NotificationOutcomeStore
-	Notifications        NotificationSender
-	Logger               EventLogger
+	Metrics                   MetricsQuerier
+	JobHealth                 JobHealthDataSource
+	JobHealthNotifications    JobHealthNotificationFormatter
+	StorageQuota              StorageQuotaAlertDataSource
+	StorageQuotaNotifications StorageQuotaAlertNotificationFormatter
+	SlurmOOMRisk              SlurmOOMRiskDataSource
+	SlurmOOMRiskNotifications SlurmOOMRiskNotificationFormatter
+	State                     StateStore
+	ShadowValidation          ShadowValidationStore
+	NotificationOutcomes      NotificationOutcomeStore
+	Notifications             NotificationSender
+	Logger                    EventLogger
 }
 
 // TaskRequest and TaskResult are the compatibility boundary used while the

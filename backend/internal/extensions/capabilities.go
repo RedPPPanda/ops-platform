@@ -39,6 +39,114 @@ type MetricsQuerier interface {
 	Query(context.Context, MetricsQueryRequest) (MetricsQueryResponse, error)
 }
 
+// JobHealthQuery is the public read contract for the built-in Job Health
+// extension. The adapter owns the current-job and alert-event stores; the
+// provider only receives correlated, freshness-checked records.
+type JobHealthQuery struct {
+	RuleKeys     []string
+	ClusterCodes []string
+	Now          time.Time
+	MaxAge       time.Duration
+}
+
+type JobHealthAlertRecord struct {
+	Rule       models.AlertRule
+	Event      models.AlertEvent
+	Job        models.JobCurrent
+	JobID      string
+	ObservedAt time.Time
+}
+
+type JobHealthQueryResult struct {
+	Records []JobHealthAlertRecord
+	Stats   models.JSONB
+	Quality []DataQuality
+}
+
+type JobHealthDataSource interface {
+	Query(context.Context, JobHealthQuery) (JobHealthQueryResult, error)
+}
+
+type JobHealthNotificationFormatter interface {
+	Format(context.Context, EvaluationRequest, []Finding) ([]NotificationRequest, error)
+}
+
+// StorageQuotaAlertQuery is the public read contract for the optional GPFS
+// extension. It consumes the existing archived sample model and does not make
+// GPFS a required datasource or configuration dependency.
+type StorageQuotaAlertQuery struct {
+	ClusterCodes []string
+	Filesystem   string
+	Fileset      string
+	QuotaScope   string
+	Now          time.Time
+	MaxAge       time.Duration
+}
+
+type StorageQuotaAlertRecord struct {
+	Sample      models.StorageQuotaSample
+	Ratio       float64
+	ObservedAt  time.Time
+	IdentityKey string
+}
+
+type StorageQuotaAlertQueryResult struct {
+	Records []StorageQuotaAlertRecord
+	Stats   models.JSONB
+	Quality []DataQuality
+}
+
+type StorageQuotaAlertDataSource interface {
+	Query(context.Context, StorageQuotaAlertQuery) (StorageQuotaAlertQueryResult, error)
+}
+
+type StorageQuotaAlertNotificationFormatter interface {
+	Format(context.Context, EvaluationRequest, []Finding) ([]NotificationRequest, error)
+}
+
+type SlurmOOMRiskQuery struct {
+	Config models.JSONB
+	Now    time.Time
+}
+
+type SlurmOOMRiskNode struct {
+	Node                     string
+	Instance                 string
+	InternalJobID            string
+	PredictedGrowthBytes     float64
+	CurrentMemoryBytes       *float64
+	NodeMemoryUsageRatio     *float64
+	NodeMemoryAvailableBytes *float64
+	ObservedAt               time.Time
+}
+
+type SlurmOOMRiskRecord struct {
+	ClusterID              uint
+	ClusterCode            string
+	JobID                  string
+	User                   string
+	InternalJobIDs         []string
+	JobName                string
+	Partition              string
+	Nodes                  []SlurmOOMRiskNode
+	ObservedAt             time.Time
+	RunningStateObservedAt time.Time
+}
+
+type SlurmOOMRiskQueryResult struct {
+	Records []SlurmOOMRiskRecord
+	Stats   models.JSONB
+	Quality []DataQuality
+}
+
+type SlurmOOMRiskDataSource interface {
+	Query(context.Context, SlurmOOMRiskQuery) (SlurmOOMRiskQueryResult, error)
+}
+
+type SlurmOOMRiskNotificationFormatter interface {
+	Format(context.Context, EvaluationRequest, []Finding) ([]NotificationRequest, error)
+}
+
 type StateKey struct {
 	ExtensionKey string
 	RuleKey      string

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"ops-platform/backend/internal/extensions"
+	"ops-platform/backend/internal/extensions/builtin"
 
 	"github.com/gin-gonic/gin"
 )
@@ -16,7 +16,7 @@ import (
 // extension platform surface.
 func ListExtensionShadowDiagnostics(c *gin.Context) {
 	key := strings.TrimSpace(c.Param("key"))
-	if _, ok := extensions.PublicManagementRegistry().Get(key); !ok {
+	if _, ok := builtin.PublicManagementRegistry().Get(key); !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "extension not found"})
 		return
 	}
