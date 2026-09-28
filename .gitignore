@@ -37,6 +37,9 @@ release/
 # Local dev runtime
 .run/
 .cache/
+.codex-tmp/
+var/
+backend/server
 
 # Local code intelligence index
 .codegraph/

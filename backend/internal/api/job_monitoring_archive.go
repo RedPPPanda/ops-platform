@@ -79,7 +79,7 @@ func ArchiveJobMonitoring(ctx context.Context, taskConfig models.JSONB) (JobMoni
 			result.Skipped++
 			continue
 		}
-		jobConfig := parseJobMetricConfig(dsConfig, templateConfig)
+		jobConfig := parseJobMetricConfigForCluster(cluster, dsConfig, templateConfig)
 		response := JobMonitoringResponse{Records: []JobMonitoringRecord{}, TopResults: map[string][]JobMonitoringRecord{}, SummaryValues: models.JSONB{}}
 		request := (&http.Request{}).WithContext(ctx)
 		ginCtx := &gin.Context{Request: request}

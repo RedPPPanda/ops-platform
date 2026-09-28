@@ -23,7 +23,7 @@ func clusterMetricAlerts(ctx context.Context, cluster models.Cluster, config mod
 	instanceLabel := metricLabelName(config, "instance", "instance")
 	alerts := make([]ClusterMetricAlert, 0)
 	for _, rule := range rules {
-		query := renderMetricQuery(rule.Query, cluster.Code, "", "")
+		query := renderMetricQueryForCluster(rule.Query, cluster, "", "")
 		if strings.TrimSpace(query) == "" {
 			continue
 		}

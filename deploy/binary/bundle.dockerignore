@@ -1,0 +1,6 @@
+*
+!bin/
+!bin/ops-platform-server
+!runtime/
+!runtime/ca-certificates.crt
+!runtime/Shanghai

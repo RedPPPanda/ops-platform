@@ -89,6 +89,12 @@ func parseJobMetricConfig(config models.JSONB, templateConfig models.JSONB) jobM
 	}
 }
 
+func parseJobMetricConfigForCluster(cluster models.Cluster, config models.JSONB, templateConfig models.JSONB) jobMetricConfig {
+	result := parseJobMetricConfig(config, templateConfig)
+	result.JobSuffix = clusterJobSuffix(cluster)
+	return result
+}
+
 func parseJobMonitoringViewConfig(config models.JSONB) JobMonitoringViewConfig {
 	return JobMonitoringViewConfig{
 		IdleCPUUsagePercent:       configFloat(config, "idle_cpu_usage_percent", 10),

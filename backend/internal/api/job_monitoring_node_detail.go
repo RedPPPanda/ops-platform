@@ -60,7 +60,7 @@ func GetJobNodeDetails(c *gin.Context) {
 	}
 
 	templateConfig, _ := jobMonitoringTemplateConfig(cluster)
-	config := parseJobMetricConfig(dataSourceConfig, templateConfig)
+	config := parseJobMetricConfigForCluster(cluster, dataSourceConfig, templateConfig)
 	relation := config.View.NodeRelation
 	if relation.SourceField == "" && relation.SourceVariable == "" {
 		relation = defaultJobMonitoringNodeRelationConfig()

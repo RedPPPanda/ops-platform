@@ -21,7 +21,7 @@ func (jobMonitoringVariableSource) Preview(ctx context.Context, variable models.
 		return nil, nil, err
 	}
 	templateConfig, _ := jobMonitoringTemplateConfig(cluster)
-	jobConfig := parseJobMetricConfig(config, templateConfig)
+	jobConfig := parseJobMetricConfigForCluster(cluster, config, templateConfig)
 	sortBy := configString(variable.Config, "sort", "cpu")
 	sortOrder := configString(variable.Config, "sort_order", "desc")
 	response := JobMonitoringResponse{Records: []JobMonitoringRecord{}}

@@ -92,6 +92,7 @@ func monitoringRangeVariables(clusterID *uint, nodeID *uint, config models.JSONB
 			variables["cluster_name"] = node.Cluster.Name
 			mergeMetricVariables(variables, node.Cluster.Labels)
 			mergeMetricVariables(variables, node.Cluster.Metadata)
+			variables["job_suffix"] = clusterJobSuffix(node.Cluster)
 			return variables
 		}
 	}
@@ -108,5 +109,10 @@ func monitoringRangeVariables(clusterID *uint, nodeID *uint, config models.JSONB
 	variables["cluster_name"] = cluster.Name
 	mergeMetricVariables(variables, cluster.Labels)
 	mergeMetricVariables(variables, cluster.Metadata)
+	variables["job_suffix"] = clusterJobSuffix(cluster)
 	return variables
+}
+
+func clusterJobSuffix(cluster models.Cluster) string {
+	return configString(cluster.Metadata, "job_suffix", cluster.Code)
 }

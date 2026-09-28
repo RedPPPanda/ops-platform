@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"ops-platform/backend/internal/config"
 	"ops-platform/backend/internal/models"
 )
 
@@ -31,12 +32,24 @@ func loadMonitoringTemplateImportItems(source string, cluster models.Cluster) ([
 		if strings.TrimSpace(template.Name) == "" || strings.TrimSpace(template.Type) == "" {
 			continue
 		}
+		itemConfig := renderMonitoringTemplateConfig(template.Config, prefix)
+		if strings.TrimSpace(template.Type) == "job_panel" {
+			candidate := models.MetricTemplate{Type: "job_panel", Config: itemConfig}
+			if err := validateMetricTemplateConfig(candidate); err != nil {
+				if defaultConfig, ok := defaultJobMonitoringTemplateConfig(); ok {
+					itemConfig["job_monitoring"] = defaultConfig
+					if err := validateMetricTemplateConfig(candidate); err != nil {
+						return nil, nil, false
+					}
+				}
+			}
+		}
 		items = append(items, monitoringTemplateImportItem{
 			Name:        renderMonitoringTemplateString(template.Name, prefix),
 			Type:        strings.TrimSpace(template.Type),
 			Description: renderMonitoringTemplateString(template.Description, prefix),
 			Priority:    template.Priority,
-			Config:      renderMonitoringTemplateConfig(template.Config, prefix),
+			Config:      itemConfig,
 		})
 	}
 	if len(items) == 0 {
@@ -47,17 +60,32 @@ func loadMonitoringTemplateImportItems(source string, cluster models.Cluster) ([
 
 func monitoringTemplateFilePath(source string) (string, bool) {
 	filename := strings.TrimSpace(source) + ".json"
-	for _, base := range []string{
-		filepath.Join("configs", "monitoring-templates"),
-		filepath.Join("..", "configs", "monitoring-templates"),
-		filepath.Join("/root/ops-platform", "configs", "monitoring-templates"),
-	} {
-		path := filepath.Join(base, filename)
-		if _, err := os.Stat(path); err == nil {
-			return path, true
-		}
+	dir, err := config.ResolveConfigDir("monitoring-templates")
+	if err != nil {
+		return "", false
+	}
+	path := filepath.Join(dir, filename)
+	if _, err := os.Stat(path); err == nil {
+		return path, true
 	}
 	return "", false
+}
+
+func defaultJobMonitoringTemplateConfig() (models.JSONB, bool) {
+	dir, err := config.ResolveConfigDir("metric-templates")
+	if err != nil {
+		return nil, false
+	}
+	content, err := os.ReadFile(filepath.Join(dir, "job-monitoring-default.json"))
+	if err != nil {
+		return nil, false
+	}
+	var item metricTemplateConfigItem
+	if err := json.Unmarshal(content, &item); err != nil {
+		return nil, false
+	}
+	jobConfig := configObjectFromJSONB(item.Config, "job_monitoring")
+	return jobConfig, len(jobConfig) > 0
 }
 
 func renderMonitoringTemplateConfig(config models.JSONB, prefix string) models.JSONB {

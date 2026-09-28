@@ -81,7 +81,7 @@ func GetJobArchiveGPUDetail(c *gin.Context) {
 	}
 
 	templateConfig, _ := jobMonitoringTemplateConfig(cluster)
-	config := parseJobMetricConfig(dataSourceConfig, templateConfig)
+	config := parseJobMetricConfigForCluster(cluster, dataSourceConfig, templateConfig)
 	gpuConfig := config.View.GPUDetail
 	response := JobArchiveGPUDetailResponse{
 		ClusterID: uint(clusterID),

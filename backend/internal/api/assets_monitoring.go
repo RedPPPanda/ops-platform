@@ -99,7 +99,7 @@ func GetClusterMetrics(c *gin.Context) {
 	ttl := monitoringConfigCacheTTL(config, 60)
 
 	for _, panel := range panels {
-		renderedQuery := renderMetricQuery(panel.Query, cluster.Code, "", "")
+		renderedQuery := renderMetricQueryForCluster(panel.Query, cluster, "", "")
 		item := queryMetricPanel(c.Request.Context(), dataSource, panel, renderedQuery)
 		response.Panels = append(response.Panels, item)
 	}

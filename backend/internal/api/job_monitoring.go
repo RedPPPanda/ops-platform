@@ -27,7 +27,7 @@ func GetJobMonitoring(c *gin.Context) {
 	}
 
 	templateConfig, templateStatus := jobMonitoringTemplateConfig(cluster)
-	jobConfig := parseJobMetricConfig(config, templateConfig)
+	jobConfig := parseJobMetricConfigForCluster(cluster, config, templateConfig)
 	req, err := parseJobMonitoringRequest(c, jobConfig)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})

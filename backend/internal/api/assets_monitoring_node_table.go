@@ -111,7 +111,7 @@ func buildNodeTableMetricsResponse(ctx context.Context, cluster models.Cluster, 
 			continue
 		}
 
-		renderedQuery := renderMetricQuery(column.Query, cluster.Code, "", "")
+		renderedQuery := renderMetricQueryForCluster(column.Query, cluster, "", "")
 		if strings.TrimSpace(renderedQuery) == "" {
 			fillTableColumnError(response.Rows, column.Key, "query is empty")
 			continue

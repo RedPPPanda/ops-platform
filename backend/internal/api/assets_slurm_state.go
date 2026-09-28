@@ -24,7 +24,7 @@ func clusterNodeSlurmStates(ctx context.Context, cluster models.Cluster, nodes [
 		return map[string]string{}
 	}
 
-	query := renderMetricQuery(slurmColumn.Query, cluster.Code, "", "")
+	query := renderMetricQueryForCluster(slurmColumn.Query, cluster, "", "")
 	result, err := queryPrometheus(ctx, dataSource, query)
 	if err != nil {
 		return map[string]string{}

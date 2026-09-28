@@ -1,0 +1,22 @@
+[Unit]
+Description=Ops Platform Backend
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ops-platform
+Group=ops-platform
+WorkingDirectory=/opt/ops-platform
+EnvironmentFile=/etc/ops-platform/ops-platform.env
+ExecStart=/opt/ops-platform/bin/ops-platform-server
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

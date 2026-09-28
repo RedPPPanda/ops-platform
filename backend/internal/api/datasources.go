@@ -99,11 +99,14 @@ func CreateDataSource(c *gin.Context) {
 		return
 	}
 
+	var addedClusterIDs []uint
 	err = database.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&dataSource).Error; err != nil {
 			return err
 		}
-		return replaceDataSourceClusters(tx, dataSource.ID, clusterIDs)
+		var err error
+		addedClusterIDs, err = replaceDataSourceClustersWithAdded(tx, dataSource.ID, clusterIDs)
+		return err
 	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "create data source failed"})
@@ -120,6 +123,13 @@ func CreateDataSource(c *gin.Context) {
 	}
 	if err := writeDataSourceConfigFile(dataSource, req.ClusterCodes); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "write data source config failed"})
+		return
+	}
+	if err := initializeUnifiedExporterForNewClusters(dataSource, addedClusterIDs); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error":   "datasource binding succeeded, monitoring initialization failed",
+			"details": err.Error(),
+		})
 		return
 	}
 
@@ -161,11 +171,14 @@ func UpdateDataSource(c *gin.Context) {
 		return
 	}
 
+	var addedClusterIDs []uint
 	err = database.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Save(&updated).Error; err != nil {
 			return err
 		}
-		return replaceDataSourceClusters(tx, updated.ID, clusterIDs)
+		var err error
+		addedClusterIDs, err = replaceDataSourceClustersWithAdded(tx, updated.ID, clusterIDs)
+		return err
 	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "update data source failed"})
@@ -178,6 +191,13 @@ func UpdateDataSource(c *gin.Context) {
 	}
 	if err := writeDataSourceConfigFile(updated, req.ClusterCodes); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "write data source config failed"})
+		return
+	}
+	if err := initializeUnifiedExporterForNewClusters(updated, addedClusterIDs); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error":   "datasource binding succeeded, monitoring initialization failed",
+			"details": err.Error(),
+		})
 		return
 	}
 

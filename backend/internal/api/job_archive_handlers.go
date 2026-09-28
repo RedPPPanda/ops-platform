@@ -241,7 +241,7 @@ func GetJobArchiveNodeUtilization(c *gin.Context) {
 	}
 
 	templateConfig, _ := jobMonitoringTemplateConfig(cluster)
-	config := parseJobMetricConfig(dataSourceConfig, templateConfig)
+	config := parseJobMetricConfigForCluster(cluster, dataSourceConfig, templateConfig)
 	rows := make([]JobNodeDetailRow, 0, len(nodes))
 	for _, node := range nodes {
 		rows = append(rows, JobNodeDetailRow{Name: node, Node: models.Node{Hostname: node}})

@@ -9,21 +9,46 @@ import (
 )
 
 func replaceDataSourceClusters(tx *gorm.DB, dataSourceID uint, clusterIDs []uint) error {
+	_, err := replaceDataSourceClustersWithAdded(tx, dataSourceID, clusterIDs)
+	return err
+}
+
+func replaceDataSourceClustersWithAdded(tx *gorm.DB, dataSourceID uint, clusterIDs []uint) ([]uint, error) {
+	var existing []models.DataSourceCluster
+	if err := tx.Where("data_source_id = ?", dataSourceID).Find(&existing).Error; err != nil {
+		return nil, err
+	}
+	added := addedDataSourceClusterIDs(existing, clusterIDs)
+
 	if err := tx.Where("data_source_id = ?", dataSourceID).Delete(&models.DataSourceCluster{}).Error; err != nil {
-		return err
+		return nil, err
 	}
 
 	for _, clusterID := range uniqueUint(clusterIDs) {
 		if !clusterExists(clusterID) {
-			return fmt.Errorf("cluster not found")
+			return nil, fmt.Errorf("cluster not found")
 		}
 		binding := models.DataSourceCluster{DataSourceID: dataSourceID, ClusterID: clusterID}
 		if err := tx.Create(&binding).Error; err != nil {
-			return err
+			return nil, err
 		}
 	}
 
-	return nil
+	return added, nil
+}
+
+func addedDataSourceClusterIDs(existing []models.DataSourceCluster, requested []uint) []uint {
+	existingIDs := make(map[uint]struct{}, len(existing))
+	for _, binding := range existing {
+		existingIDs[binding.ClusterID] = struct{}{}
+	}
+	added := make([]uint, 0)
+	for _, clusterID := range uniqueUint(requested) {
+		if _, exists := existingIDs[clusterID]; !exists {
+			added = append(added, clusterID)
+		}
+	}
+	return added
 }
 
 func dataSourceClusterIDsFromCodes(codes []string) ([]uint, error) {

@@ -32,8 +32,13 @@ func unifiedExporterNodeJobMetricSelector(clusterCode string, user string, node 
 func renderJobMonitoringQuery(query string, clusterCode string, config jobMetricConfig, user string, node string) string {
 	userLabel := resolveJobAggregationLabel("$user_label", config)
 	nodeLabel := resolveJobAggregationLabel("$node_label", config)
+	jobSuffix := config.JobSuffix
+	if strings.TrimSpace(jobSuffix) == "" {
+		jobSuffix = clusterCode
+	}
 	variables := map[string]string{
 		"cluster":               clusterCode,
+		"job_suffix":            jobSuffix,
 		"rate_window":           config.RateWindow,
 		"job_id_label":          resolveJobAggregationLabel("$job_id_label", config),
 		"user_label":            userLabel,

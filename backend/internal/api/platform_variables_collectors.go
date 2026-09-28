@@ -39,6 +39,7 @@ func collectJobMonitoringVariablesSamples(ctx context.Context, variables []model
 	}
 	templateConfig, _ := jobMonitoringTemplateConfig(cluster)
 	jobConfig := parseJobMetricConfig(config, templateConfig)
+	jobConfig.JobSuffix = clusterJobSuffix(cluster)
 	directSamples, deferredVariables, directErr := collectJobMonitoringMetricQuerySamples(ctx, variables, cluster, dataSource, jobConfig, limit)
 	response := JobMonitoringResponse{Records: []JobMonitoringRecord{}}
 	ginCtx := &gin.Context{Request: &http.Request{}}
