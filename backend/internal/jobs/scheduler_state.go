@@ -34,6 +34,7 @@ func loadScheduledTaskViews() ([]ScheduledTaskView, error) {
 	if err != nil {
 		return nil, err
 	}
+	items = supportedScheduledTaskItems(items)
 	if err := syncScheduledTaskStateFromPackage(items); err != nil {
 		return nil, err
 	}
@@ -58,7 +59,18 @@ func loadScheduledTaskViews() ([]ScheduledTaskView, error) {
 	return views, nil
 }
 
+func supportedScheduledTaskItems(items []TaskUpdateRequest) []TaskUpdateRequest {
+	filtered := make([]TaskUpdateRequest, 0, len(items))
+	for _, item := range items {
+		if supportedTaskType(item.Type) {
+			filtered = append(filtered, item)
+		}
+	}
+	return filtered
+}
+
 func syncScheduledTaskStateFromPackage(items []TaskUpdateRequest) error {
+	items = supportedScheduledTaskItems(items)
 	var states []models.ScheduledTaskState
 	if err := database.DB.Order("id ASC").Find(&states).Error; err != nil {
 		return err

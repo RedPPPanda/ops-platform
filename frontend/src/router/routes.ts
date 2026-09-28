@@ -173,6 +173,10 @@ export const routes: RouteRecordRaw[] = [
       },
     ],
   },
+  {
+    path: '/:pathMatch(.*)*',
+    component: () => import('../views/NotFound.vue'),
+  },
 ]
 
 export const adminRoutePermissions: AdminRoutePermission[] = [

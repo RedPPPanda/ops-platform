@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.2 - 2026-09-28
+
+### Fixed
+
+- BUG-003：公开版直接访问 company-only 的 `/extensions` 不再白屏，改为显示明确的页面不存在提示；未引入 company extension 功能。
+- BUG-004：运行时保留的其他版本 scheduled task 定义不再阻塞公开版任务列表、调度器和平台变量采样；不支持的定义保留在配置目录中并由当前版本忽略。
+
 ## v1.0.1 - 2026-09-28
 
 ### Fixed
