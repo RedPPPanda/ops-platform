@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.4 - 2026-09-28
+
+### Fixed
+
+- BUG-003：/ops/extensions 白屏。根因是 main 分支缺失 Extension Platform 公共前端/API 能力；恢复公共平台页面、扩展注册契约、配置/运行状态/Shadow/诊断/通知结果接口，并保留 company-only 扩展不注册、不启用。
+
 ## v1.0.3 - 2026-09-28
 
 ### Fixed
@@ -10,7 +16,7 @@
 
 ### Fixed
 
-- BUG-003：公开版直接访问 company-only 的 `/extensions` 不再白屏，改为显示明确的页面不存在提示；未引入 company extension 功能。
+- BUG-003：未知前端路由显示明确的 NotFound 页面；Extension Platform 公共能力的恢复见 v1.0.4。
 - BUG-004：运行时保留的其他版本 scheduled task 定义不再阻塞公开版任务列表、调度器和平台变量采样；不支持的定义保留在配置目录中并由当前版本忽略。
 
 ## v1.0.1 - 2026-09-28

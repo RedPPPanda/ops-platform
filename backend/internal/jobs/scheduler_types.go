@@ -22,6 +22,7 @@ const (
 	TaskAlertRuleEvaluation    = "alert_rule_evaluation"
 	TaskAlertNotification      = "alert_notification_dispatch"
 	TaskUserEmailSync          = "user_email_sync"
+	TaskExtensionEvaluation    = "extension_evaluation"
 )
 
 var runningTasks sync.Map

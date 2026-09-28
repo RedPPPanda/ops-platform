@@ -37,6 +37,48 @@ func registerSystemRoutes(apiV1 *gin.RouterGroup) {
 			jobs.ListTaskTypes,
 		)
 		systemRoutes.GET(
+			"/extensions",
+			middleware.RequirePermission("system_task_read"),
+			middleware.Audit("system.extensions.read", "system"),
+			jobs.ListExtensions,
+		)
+		systemRoutes.GET(
+			"/extensions/:key",
+			middleware.RequirePermission("system_task_read"),
+			middleware.Audit("system.extension.read", "system"),
+			jobs.GetExtension,
+		)
+		systemRoutes.GET(
+			"/extensions/:key/shadow-state",
+			middleware.RequirePermission("system_task_read"),
+			middleware.Audit("system.extension.shadow_state.read", "system"),
+			jobs.ListExtensionShadowState,
+		)
+		systemRoutes.GET(
+			"/extensions/:key/shadow-diagnostics",
+			middleware.RequirePermission("system_task_read"),
+			middleware.Audit("system.extension.shadow_diagnostics.read", "system"),
+			jobs.ListExtensionShadowDiagnostics,
+		)
+		systemRoutes.GET(
+			"/extensions/:key/notification-outcomes",
+			middleware.RequirePermission("system_task_read"),
+			middleware.Audit("system.extension.notification_outcomes.read", "system"),
+			jobs.ListExtensionNotificationOutcomes,
+		)
+		systemRoutes.PUT(
+			"/extensions/:key/config",
+			middleware.RequirePermission("system_task_write_update"),
+			middleware.Audit("system.extension.config.update", "system"),
+			jobs.UpdateExtensionConfig,
+		)
+		systemRoutes.PUT(
+			"/extensions/:key/mode",
+			middleware.RequirePermission("system_task_write_update"),
+			middleware.Audit("system.extension.mode.update", "system"),
+			jobs.UpdateExtensionMode,
+		)
+		systemRoutes.GET(
 			"/config/diagnostics",
 			middleware.RequirePermission("system_config_read_diagnostics"),
 			middleware.Audit("system.config.diagnostics", "system"),
@@ -225,6 +267,18 @@ func registerMonitoringRoutes(apiV1 *gin.RouterGroup) {
 			middleware.RequirePermission("monitoring_read_query"),
 			middleware.Audit("monitoring.query", "monitoring"),
 			api.QueryMonitoringInstant,
+		)
+		monitoringRoutes.GET(
+			"/capabilities",
+			middleware.RequirePermission("monitoring_read_query"),
+			middleware.Audit("monitoring.capabilities", "monitoring"),
+			api.ListExtensionCapabilities,
+		)
+		monitoringRoutes.GET(
+			"/shadow-validation",
+			middleware.RequirePermission("monitoring_read_query"),
+			middleware.Audit("monitoring.shadow_validation", "monitoring"),
+			api.ListExtensionShadowValidation,
 		)
 	}
 
