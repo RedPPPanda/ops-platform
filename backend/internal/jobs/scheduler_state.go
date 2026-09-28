@@ -60,6 +60,8 @@ func loadScheduledTaskViews() ([]ScheduledTaskView, error) {
 }
 
 func supportedScheduledTaskItems(items []TaskUpdateRequest) []TaskUpdateRequest {
+	// Unknown definitions remain in the config directory for other editions,
+	// but must not block tasks supported by this binary.
 	filtered := make([]TaskUpdateRequest, 0, len(items))
 	for _, item := range items {
 		if supportedTaskType(item.Type) {

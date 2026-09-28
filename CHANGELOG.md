@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.3 - 2026-09-28
+
+### Fixed
+
+- BUG-005：Release 升级替换 frontend 目录后自动重建 Nginx，避免 bind mount 仍指向旧目录导致 `/ops/` 403 或深层路由 500。
+
 ## v1.0.2 - 2026-09-28
 
 ### Fixed

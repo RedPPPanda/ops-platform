@@ -234,6 +234,10 @@ docker build --pull=false -t "$backend_image" -f deploy/Dockerfile.backend .
 
 log 'starting platform containers'
 docker compose -f deploy/docker-compose.yml --env-file .env up -d --remove-orphans
+# The frontend directory is replaced atomically during upgrades. Recreate only
+# Nginx so its bind mount points at the new directory inode without touching
+# PostgreSQL, Redis, or the backend container.
+docker compose -f deploy/docker-compose.yml --env-file .env up -d --no-deps --force-recreate web
 
 public_port=$(awk -F= '$1=="PUBLIC_PORT" {print $2}' .env | tail -n1)
 public_port=${public_port:-9094}
