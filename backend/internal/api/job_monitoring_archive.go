@@ -446,6 +446,7 @@ func upsertJobCurrents(db *gorm.DB, items []models.JobCurrent) error {
 			"start_time",
 			"elapsed_seconds",
 			"queue_seconds",
+			"labels",
 			"values",
 			"first_observed_at",
 			"last_observed_at",
@@ -541,12 +542,21 @@ func jobNodeSampleKey(jobID string, node string) string {
 }
 
 func jobCurrentFromItem(clusterID uint, item JobMonitoringItem, record JobMonitoringRecord, observedAt time.Time, seenAt time.Time) models.JobCurrent {
+	state := strings.ToUpper(strings.TrimSpace(item.State))
+	if state == "" {
+		for _, key := range []string{"state", "job.state"} {
+			if value := strings.TrimSpace(fmt.Sprint(record.Labels[key])); value != "" && value != "<nil>" {
+				state = strings.ToUpper(value)
+				break
+			}
+		}
+	}
 	return models.JobCurrent{
 		ClusterID:       clusterID,
 		JobID:           item.JobID,
 		User:            item.User,
 		JobName:         item.JobName,
-		State:           strings.ToUpper(strings.TrimSpace(item.State)),
+		State:           state,
 		Reason:          item.Reason,
 		Partition:       item.Partition,
 		Health:          item.Health,
@@ -572,7 +582,7 @@ func jobCurrentFromItem(clusterID uint, item JobMonitoringItem, record JobMonito
 		LastObservedAt:  observedAt,
 		LastSeenAt:      seenAt,
 		Active:          true,
-		Terminal:        terminalJobState(item.State),
+		Terminal:        terminalJobState(state),
 	}
 }
 

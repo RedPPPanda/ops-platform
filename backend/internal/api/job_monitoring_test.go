@@ -629,6 +629,30 @@ func TestJobIdleWindowJobIDsFiltersNonRunningAndOverloadedJobs(t *testing.T) {
 	}
 }
 
+func TestJobIdleWindowMinimumElapsedSecondsUsesConfiguredRuntimeGate(t *testing.T) {
+	if got := jobIdleWindowMinimumElapsedSeconds(models.JSONB{"min_elapsed_seconds": 21600}, 10800); got != 21600 {
+		t.Fatalf("minimum elapsed seconds = %d, want configured 21600", got)
+	}
+	if got := jobIdleWindowMinimumElapsedSeconds(models.JSONB{}, 10800); got != 10800 {
+		t.Fatalf("minimum elapsed seconds = %d, want window fallback 10800", got)
+	}
+	if got := jobIdleWindowMinimumElapsedSeconds(models.JSONB{"min_elapsed_seconds": -1}, 10800); got != 0 {
+		t.Fatalf("negative minimum elapsed seconds = %d, want 0", got)
+	}
+}
+
+func TestJobCurrentFromItemFallsBackToPersistedStateLabel(t *testing.T) {
+	current := jobCurrentFromItem(7, JobMonitoringItem{JobID: "1001"}, JobMonitoringRecord{
+		Labels: models.JSONB{"state": "running"},
+	}, time.Now(), time.Now())
+	if current.State != "RUNNING" {
+		t.Fatalf("state = %q, want RUNNING", current.State)
+	}
+	if current.Terminal {
+		t.Fatal("running fallback state must not be terminal")
+	}
+}
+
 func TestApplyJobIdleWindowHealthRowUpdatesHealthAndValues(t *testing.T) {
 	first := time.Date(2026, 7, 7, 14, 0, 0, 0, time.UTC)
 	last := first.Add(time.Hour)

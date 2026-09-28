@@ -227,8 +227,9 @@ func evaluateJobIdleWindowAlertRules(now time.Time, activeFingerprints map[strin
 			minCoverageRatio = 1
 		}
 		minCoverageSeconds := float64(windowSeconds) * minCoverageRatio
+		minElapsedSeconds := jobIdleWindowMinimumElapsedSeconds(rule.Selector, windowSeconds)
 
-		candidates, err := jobIdleWindowCandidates(rule, now.Add(-time.Duration(windowSeconds)*time.Second), minSamples, ratioThreshold, minCoverageSeconds)
+		candidates, err := jobIdleWindowCandidates(rule, now.Add(-time.Duration(windowSeconds)*time.Second), minSamples, ratioThreshold, minCoverageSeconds, minElapsedSeconds)
 		if err != nil {
 			result.Errors++
 			continue
@@ -282,7 +283,15 @@ func evaluateJobIdleWindowAlertRules(now time.Time, activeFingerprints map[strin
 	return result
 }
 
-func jobIdleWindowCandidates(rule models.AlertRule, cutoff time.Time, minSamples int, ratioThreshold float64, minCoverageSeconds float64) ([]jobIdleWindowCandidate, error) {
+func jobIdleWindowMinimumElapsedSeconds(selector models.JSONB, windowSeconds int) int {
+	minimum := configInt(selector, "min_elapsed_seconds", windowSeconds)
+	if minimum < 0 {
+		return 0
+	}
+	return minimum
+}
+
+func jobIdleWindowCandidates(rule models.AlertRule, cutoff time.Time, minSamples int, ratioThreshold float64, minCoverageSeconds float64, minElapsedSeconds int) ([]jobIdleWindowCandidate, error) {
 	query := database.DB.Table("job_currents AS c").
 		Select(`c.cluster_id, c.job_id, c."user", c.job_name, c.partition, c.state, c.elapsed_seconds,
 			COUNT(s.id) AS samples,
@@ -299,7 +308,8 @@ func jobIdleWindowCandidates(rule models.AlertRule, cutoff time.Time, minSamples
 		Group(`c.cluster_id, c.job_id, c."user", c.job_name, c.partition, c.state, c.elapsed_seconds`).
 		Having(`COUNT(s.id) >= ?
 			AND (COUNT(s.id) FILTER (WHERE lower(s.health) = 'idle')::float / NULLIF(COUNT(s.id), 0)) >= ?
-			AND EXTRACT(EPOCH FROM (MAX(s.observed_at) - MIN(s.observed_at))) >= ?`, minSamples, ratioThreshold, minCoverageSeconds).
+			AND EXTRACT(EPOCH FROM (MAX(s.observed_at) - MIN(s.observed_at))) >= ?
+			AND COALESCE(c.elapsed_seconds, 0) >= ?`, minSamples, ratioThreshold, minCoverageSeconds, minElapsedSeconds).
 		Order("idle_ratio DESC, idle_samples DESC").
 		Limit(rule.Limit)
 	if rule.ClusterID != nil {

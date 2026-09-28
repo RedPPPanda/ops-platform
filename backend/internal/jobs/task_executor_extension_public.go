@@ -26,18 +26,11 @@ func evaluateConfiguredExtension(ctx context.Context, config models.JSONB) (task
 		return taskRunResult{}, fmt.Errorf("public extension provider not found: %s", extensionKey)
 	}
 	runtime := extensionruntime.New(database.DB)
-	evaluationConfig := cloneExtensionTaskConfig(config)
 	// Existing installations may retain an older task file with notification
 	// enabled. The public runtime intentionally has no private notification
 	// sender; keep evaluation/state observation working while suppressing only
 	// the unavailable delivery path.
-	policy := taskSection(config, "policy")
-	notificationSuppressed := runtime.Notifications == nil && taskSectionBool(policy, "notification_enabled", false)
-	if notificationSuppressed {
-		policy = cloneExtensionTaskConfig(policy)
-		policy["notification_enabled"] = false
-		evaluationConfig["policy"] = policy
-	}
+	evaluationConfig, notificationSuppressed := suppressUnavailableExtensionNotifications(config, runtime.Notifications != nil)
 	request := extensions.EvaluationRequest{
 		ExtensionKey: extensionKey,
 		Config:       evaluationConfig,
@@ -61,4 +54,15 @@ func evaluateConfiguredExtension(ctx context.Context, config models.JSONB) (task
 		Message: fmt.Sprintf("extension=%s findings=%d eligible=%d sent=%d failed=%d", extensionKey, report.Findings, report.Eligible, report.Sent, report.Failed),
 		Details: details,
 	}, nil
+}
+
+func suppressUnavailableExtensionNotifications(config models.JSONB, senderAvailable bool) (models.JSONB, bool) {
+	if senderAvailable {
+		return config, false
+	}
+	policy := cloneExtensionTaskConfig(taskSection(config, "policy"))
+	policy["notification_enabled"] = false
+	evaluationConfig := cloneExtensionTaskConfig(config)
+	evaluationConfig["policy"] = policy
+	return evaluationConfig, true
 }
