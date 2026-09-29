@@ -649,6 +649,7 @@ func TestApplyJobDerivedFieldsDoesNotClassifyMissingCPUAllocationAsOverloaded(t 
 				DefaultValue: "normal",
 				Rules: []JobMonitoringDerivedRule{
 					{Field: "allocated_cpu", Operator: "missing", Result: "unknown", Conditions: []JobMonitoringDerivedCondition{{Field: "allocated_gpu", Operator: "missing"}}},
+					{Field: "allocated_cpu", Operator: "missing", Result: "unknown", Conditions: []JobMonitoringDerivedCondition{{Field: "allocated_gpu", Operator: "lte", Value: "0"}}},
 					{Field: "allocated_cpu", Operator: "lte", Value: "0", Result: "unknown", Conditions: []JobMonitoringDerivedCondition{{Field: "allocated_gpu", Operator: "missing"}}},
 					{Field: "cpu_usage_percent", Operator: "gt", Value: "$overloaded_cpu_usage_percent", Result: "overloaded", Conditions: []JobMonitoringDerivedCondition{{Field: "allocated_gpu", Operator: "missing"}}},
 				},
@@ -666,6 +667,30 @@ func TestApplyJobDerivedFieldsDoesNotClassifyMissingCPUAllocationAsOverloaded(t 
 	applyJobDerivedFields(&item, config)
 	if item.Health != "unknown" {
 		t.Fatalf("expected missing allocation to be unknown, got %q", item.Health)
+	}
+
+	allocatedGPU := 0.0
+	item = JobMonitoringItem{
+		JobID:           "12346",
+		State:           "running",
+		CPUUsagePercent: &cpuUsagePercent,
+		AllocatedGPU:    &allocatedGPU,
+	}
+	applyJobDerivedFields(&item, config)
+	if item.Health != "unknown" {
+		t.Fatalf("expected missing CPU allocation with zero GPU allocation to be unknown, got %q", item.Health)
+	}
+
+	allocatedCPU = 10
+	item = JobMonitoringItem{
+		JobID:           "12347",
+		State:           "running",
+		CPUUsagePercent: &cpuUsagePercent,
+		AllocatedCPU:    &allocatedCPU,
+	}
+	applyJobDerivedFields(&item, config)
+	if item.Health != "overloaded" {
+		t.Fatalf("expected valid allocation above threshold to remain overloaded, got %q", item.Health)
 	}
 }
 

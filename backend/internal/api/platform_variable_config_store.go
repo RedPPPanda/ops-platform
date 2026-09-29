@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"reflect"
 	"sort"
 	"strings"
@@ -52,6 +53,13 @@ func syncPlatformVariableConfigProjectionLocked() error {
 	items, err := loadPlatformVariableConfigFiles()
 	if err != nil {
 		return err
+	}
+	items, reconciled := reconcileLegacyJobHealthConfig(items)
+	if reconciled {
+		if err := savePlatformVariableConfigPackage(items); err != nil {
+			return fmt.Errorf("persist legacy job health config reconciliation: %w", err)
+		}
+		log.Printf("legacy config reconciliation: variable=job.health history_enabled=true cache_only=false")
 	}
 	desired := map[string]struct{}{}
 	for _, item := range items {
@@ -108,6 +116,41 @@ func syncPlatformVariableConfigProjectionLocked() error {
 	}
 	platformVariableConfigLastSyncedAt = time.Now()
 	return nil
+}
+
+// reconcileLegacyJobHealthConfig fixes only the old sampling flags that make
+// Job Health history unavailable. Other policy values, including a deliberate
+// non-default sampling interval, are preserved.
+func reconcileLegacyJobHealthConfig(items []PlatformVariableRequest) ([]PlatformVariableRequest, bool) {
+	reconciled := false
+	for index := range items {
+		if strings.TrimSpace(items[index].Key) != "job.health" {
+			continue
+		}
+		policy, ok := configMap(items[index].Config, "sample_policy")
+		if !ok {
+			continue
+		}
+		_, cacheOnlyConfigured := policy["cache_only"]
+		_, historyEnabledConfigured := policy["history_enabled"]
+		legacy := (cacheOnlyConfigured && configBool(policy, "cache_only", false)) ||
+			(historyEnabledConfigured && !configBool(policy, "history_enabled", false))
+		if !legacy {
+			continue
+		}
+
+		policy["cache_only"] = false
+		policy["history_enabled"] = true
+		if configInt(policy, "history_interval_seconds", 0) <= 0 {
+			policy["history_interval_seconds"] = 60
+		}
+		if items[index].Config == nil {
+			items[index].Config = models.JSONB{}
+		}
+		items[index].Config["sample_policy"] = policy
+		reconciled = true
+	}
+	return items, reconciled
 }
 
 func loadPlatformVariableConfigFiles() ([]PlatformVariableRequest, error) {
