@@ -41,6 +41,11 @@ if mode == "source":
     navigation = json.loads((root / "configs/ui-navigation/admin.json").read_text())
     navigation_paths = []
     walk_paths(navigation, navigation_paths)
+else:
+    if not (root / "frontend/index.html").exists():
+        fail("release", "frontend production entry", "frontend/index.html")
+    if not (root / "bin/ops-platform-server").exists():
+        fail("release", "backend binary", "bin/ops-platform-server")
 
 for feature in data.get("features", []):
     name = feature["name"]
@@ -49,7 +54,8 @@ for feature in data.get("features", []):
             fail(name, "frontend route", feature.get("route"))
         if feature.get("navigation_path") not in navigation_paths:
             fail(name, "navigation path", feature.get("navigation_path"))
-    for kind in ("frontend", "backend", "configs"):
+    kinds = ("frontend", "backend", "configs") if mode == "source" else ("configs",)
+    for kind in kinds:
         for item in feature.get(kind, []):
             if not (root / item).exists():
                 fail(name, kind, item)

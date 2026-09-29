@@ -28,6 +28,11 @@ func TestHealthReportsUninitializedDependencies(t *testing.T) {
 	if body["status"] != "degraded" {
 		t.Fatalf("status = %v, want degraded", body["status"])
 	}
+	for _, key := range []string{"version", "git_commit", "build_time"} {
+		if value, ok := body[key].(string); !ok || value == "" {
+			t.Fatalf("%s = %#v, want non-empty string", key, body[key])
+		}
+	}
 	assertHealthDependencyStatus(t, body, "postgres", "not_initialized")
 	assertHealthDependencyStatus(t, body, "redis", "not_initialized")
 }

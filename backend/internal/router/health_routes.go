@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"ops-platform/backend/internal/app"
+	"ops-platform/backend/internal/buildinfo"
 
 	"github.com/gin-gonic/gin"
 )
@@ -15,6 +16,9 @@ func registerHealthRoutes(r *gin.Engine, dependencies *app.Dependencies) {
 		overallStatus := "ok"
 		status := gin.H{
 			"service": "ops-platform-backend",
+			"version": buildinfo.Version,
+			"git_commit": buildinfo.GitCommit,
+			"build_time": buildinfo.BuildTime,
 		}
 
 		if dependencies == nil || dependencies.DB == nil {
