@@ -133,6 +133,18 @@ func TestTaskCatalogPrefersConfigPackageDefaults(t *testing.T) {
 	t.Skip("no matching scheduled task defaults in config package")
 }
 
+func TestUnsupportedScheduledTaskDefinitionsDoNotBlockPublicTasks(t *testing.T) {
+	items := []TaskUpdateRequest{
+		{Key: "platform_variable_sampling", Type: TaskPlatformVariableSample},
+		{Key: "legacy_company_task", Type: "legacy_company_only_task"},
+	}
+
+	filtered := supportedScheduledTaskItems(items)
+	if len(filtered) != 1 || filtered[0].Key != "platform_variable_sampling" {
+		t.Fatalf("expected unsupported task definitions to be ignored, got %#v", filtered)
+	}
+}
+
 func TestValidateTaskHandlerReturnsNormalizedConfig(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	req := TaskUpdateRequest{

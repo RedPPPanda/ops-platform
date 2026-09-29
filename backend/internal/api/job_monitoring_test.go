@@ -984,3 +984,47 @@ func TestValidateRepositoryJobMonitoringTemplateConfig(t *testing.T) {
 		t.Fatalf("template config is invalid: %v", err)
 	}
 }
+
+func TestRepositoryJobMonitoringTemplateTreatsIncompleteAllocationAsUnknown(t *testing.T) {
+	path := filepath.Join("..", "..", "..", "configs", "metric-templates", "job-monitoring-default.json")
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read template config: %v", err)
+	}
+	var raw models.JSONB
+	if err := json.Unmarshal(content, &raw); err != nil {
+		t.Fatalf("decode template config: %v", err)
+	}
+	templateConfig, ok := raw["config"].(map[string]any)
+	if !ok {
+		t.Fatal("template config payload is missing config object")
+	}
+	jobMonitoring, ok := templateConfig["job_monitoring"].(map[string]any)
+	if !ok {
+		t.Fatal("template config payload is missing job_monitoring object")
+	}
+	config := jobMetricConfig{View: JobMonitoringViewConfig{
+		IdleCPUUsagePercent:       configFloat(jobMonitoring, "idle_cpu_usage_percent", 10),
+		IdleGPUUsagePercent:       configFloat(jobMonitoring, "idle_gpu_usage_percent", 10),
+		OverloadedCPUUsagePercent: configFloat(jobMonitoring, "overloaded_cpu_usage_percent", 120),
+		DerivedFields:             parseJobMonitoringDerivedFields(jobMonitoring["derived_fields"]),
+	}}
+
+	zero := 0.0
+	cases := []struct {
+		name string
+		item JobMonitoringItem
+	}{
+		{name: "missing cpu with zero gpu", item: JobMonitoringItem{State: "running", AllocatedGPU: &zero}},
+		{name: "zero cpu with missing gpu", item: JobMonitoringItem{State: "running", AllocatedCPU: &zero}},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			item := testCase.item
+			applyJobDerivedFields(&item, config)
+			if item.Health != "unknown" {
+				t.Fatalf("health = %q, want unknown for incomplete allocation", item.Health)
+			}
+		})
+	}
+}

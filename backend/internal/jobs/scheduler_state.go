@@ -34,6 +34,7 @@ func loadScheduledTaskViews() ([]ScheduledTaskView, error) {
 	if err != nil {
 		return nil, err
 	}
+	items = supportedScheduledTaskItems(items)
 	if err := syncScheduledTaskStateFromPackage(items); err != nil {
 		return nil, err
 	}
@@ -59,6 +60,7 @@ func loadScheduledTaskViews() ([]ScheduledTaskView, error) {
 }
 
 func syncScheduledTaskStateFromPackage(items []TaskUpdateRequest) error {
+	items = supportedScheduledTaskItems(items)
 	var states []models.ScheduledTaskState
 	if err := database.DB.Order("id ASC").Find(&states).Error; err != nil {
 		return err
@@ -98,6 +100,19 @@ func syncScheduledTaskStateFromPackage(items []TaskUpdateRequest) error {
 		}
 	}
 	return nil
+}
+
+// supportedScheduledTaskItems keeps legacy or edition-specific definitions
+// from making the public scheduler projection fail as a whole. Supported
+// tasks continue through normal validation and state synchronization.
+func supportedScheduledTaskItems(items []TaskUpdateRequest) []TaskUpdateRequest {
+	filtered := make([]TaskUpdateRequest, 0, len(items))
+	for _, item := range items {
+		if supportedTaskType(item.Type) {
+			filtered = append(filtered, item)
+		}
+	}
+	return filtered
 }
 
 func applyScheduledTaskState(task *ScheduledTaskView, state models.ScheduledTaskState) {

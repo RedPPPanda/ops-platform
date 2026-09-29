@@ -29,7 +29,10 @@ func archiveJobMonitoringItems(repository *jobmonitoring.Repository, cluster mod
 	for _, item := range items {
 		canonicalItems = append(canonicalItems, canonicalizeJobMonitoringArchiveItem(item))
 	}
-	items = canonicalItems
+	// Deduplicate after canonicalization so array task identities remain distinct,
+	// while duplicate observations for one canonical job cannot produce duplicate
+	// rows in the same PostgreSQL upsert batch.
+	items = deduplicateJobMonitoringItems(canonicalItems)
 	seen := make([]string, 0, len(items))
 	seenSet := map[string]bool{}
 	archiveCurrent := configBool(policyConfig, "archive_current", true)
@@ -176,6 +179,40 @@ func archiveJobMonitoringItems(repository *jobmonitoring.Repository, cluster mod
 		return result, err
 	}
 	return result, nil
+}
+
+// deduplicateJobMonitoringItems keeps the newest observation for each
+// canonical job identity. Prometheus can return duplicate rows for a job, and
+// passing both rows to one PostgreSQL upsert batch violates the unique key
+// contract. Array task identities are already canonicalized by the caller, so
+// sibling tasks remain separate entries.
+func deduplicateJobMonitoringItems(items []JobMonitoringItem) []JobMonitoringItem {
+	result := make([]JobMonitoringItem, 0, len(items))
+	indexes := make(map[string]int, len(items))
+	observedAt := make([]time.Time, 0, len(items))
+	for _, item := range items {
+		jobID := strings.TrimSpace(item.JobID)
+		if jobID == "" {
+			continue
+		}
+		item.JobID = jobID
+		itemObservedAt := time.Time{}
+		if item.ObservedAt != nil && !item.ObservedAt.IsZero() {
+			itemObservedAt = *item.ObservedAt
+		}
+		index, exists := indexes[jobID]
+		if !exists {
+			indexes[jobID] = len(result)
+			result = append(result, item)
+			observedAt = append(observedAt, itemObservedAt)
+			continue
+		}
+		if itemObservedAt.After(observedAt[index]) {
+			result[index] = item
+			observedAt[index] = itemObservedAt
+		}
+	}
+	return result
 }
 
 // canonicalizeJobMonitoringArchiveItem is the last identity boundary before a

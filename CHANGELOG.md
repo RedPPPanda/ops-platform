@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.1.1 - Unreleased
+
+### Fixed
+
+- Preserved the production `/asset-management` business routes for node-context links; they no longer collide with `/ops/assets/*` static assets.
+- Restored archive-batch deduplication after canonical job identity normalization, keeping the newest observation while retaining separate Slurm array tasks.
+- Restored `unknown` Job Health results and messages for either missing/zero CPU allocation paired with an incomplete GPU allocation, avoiding overloaded decisions without sufficient allocation data.
+- Restored compatibility filtering for unsupported legacy scheduled-task definitions so they cannot block public scheduler projection or task APIs.
+
 ## v1.1.0 - 2026-09-29
 
 ### Added
