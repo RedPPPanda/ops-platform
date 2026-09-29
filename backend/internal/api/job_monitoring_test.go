@@ -613,6 +613,62 @@ func TestApplyJobDerivedFieldsTreatsNilGPUAllocationAsMissing(t *testing.T) {
 	}
 }
 
+func TestDeduplicateJobMonitoringItemsUsesLatestObservation(t *testing.T) {
+	firstObservedAt := time.Date(2026, 9, 29, 8, 0, 0, 0, time.UTC)
+	latestObservedAt := firstObservedAt.Add(time.Minute)
+	items := deduplicateJobMonitoringItems([]JobMonitoringItem{
+		{JobID: " 12345_1 ", State: "running", ObservedAt: &firstObservedAt},
+		{JobID: "12345_1", State: "completed", ObservedAt: &latestObservedAt},
+		{JobID: "12346", State: "running"},
+		{JobID: ""},
+	})
+	if len(items) != 2 {
+		t.Fatalf("expected one item per job plus one distinct job, got %d", len(items))
+	}
+	if items[0].JobID != "12345_1" || items[0].State != "completed" {
+		t.Fatalf("expected latest normalized item for 12345_1, got %#v", items[0])
+	}
+}
+
+func TestApplyJobDerivedFieldsDoesNotClassifyMissingCPUAllocationAsOverloaded(t *testing.T) {
+	allocatedCPU := 0.0
+	cpuUsagePercent := 250.0
+	item := JobMonitoringItem{
+		JobID:           "12345",
+		State:           "running",
+		CPUUsagePercent: &cpuUsagePercent,
+		AllocatedCPU:    &allocatedCPU,
+		AllocatedGPU:    nil,
+	}
+	config := jobMetricConfig{
+		View: JobMonitoringViewConfig{
+			OverloadedCPUUsagePercent: 120,
+			DerivedFields: []JobMonitoringDerivedField{{
+				Key:          "health",
+				Type:         "condition",
+				DefaultValue: "normal",
+				Rules: []JobMonitoringDerivedRule{
+					{Field: "allocated_cpu", Operator: "missing", Result: "unknown", Conditions: []JobMonitoringDerivedCondition{{Field: "allocated_gpu", Operator: "missing"}}},
+					{Field: "allocated_cpu", Operator: "lte", Value: "0", Result: "unknown", Conditions: []JobMonitoringDerivedCondition{{Field: "allocated_gpu", Operator: "missing"}}},
+					{Field: "cpu_usage_percent", Operator: "gt", Value: "$overloaded_cpu_usage_percent", Result: "overloaded", Conditions: []JobMonitoringDerivedCondition{{Field: "allocated_gpu", Operator: "missing"}}},
+				},
+			}},
+		},
+		Fields: map[string]JobMonitoringFieldDefinition{
+			"allocated_cpu":     {Key: "allocated_cpu", VariableKey: "job.allocated_cpu_cores", Field: "allocated_cpu"},
+			"allocated_gpu":     {Key: "allocated_gpu", VariableKey: "job.allocated_gpu_count", Field: "allocated_gpu"},
+			"cpu_usage_percent": {Key: "cpu_usage_percent", VariableKey: "job.cpu_usage_percent", Field: "cpu_usage_percent"},
+			"health":            {Key: "health", VariableKey: "job.health", Field: "health"},
+		},
+	}
+	config.FieldCandidates = jobMonitoringFieldCandidateMap(config.Fields)
+
+	applyJobDerivedFields(&item, config)
+	if item.Health != "unknown" {
+		t.Fatalf("expected missing allocation to be unknown, got %q", item.Health)
+	}
+}
+
 func TestJobIdleWindowJobIDsFiltersNonRunningAndOverloadedJobs(t *testing.T) {
 	items := []JobMonitoringItem{
 		{JobID: "1001", State: "running", Health: "normal"},

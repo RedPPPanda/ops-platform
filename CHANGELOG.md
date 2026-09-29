@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.9 - 2026-09-29
+
+### Fixed
+
+- BUG-012：Job Monitoring 归档写入前按 cluster/job identity 去重，避免重复输入触发 PostgreSQL `ON CONFLICT DO UPDATE` 21000，导致归档、历史采样和生命周期同步失败。
+- BUG-013：Job Health 在 CPU 申请量无效且 GPU 申请量缺失时改为 `unknown`，不再把缺失分配数据误判为高利用率。
+
 ## v1.0.8 - 2026-09-28
 
 ### Fixed

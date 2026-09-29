@@ -1319,6 +1319,18 @@
         },
         {
           "field": "allocated_cpu",
+          "result": "unknown",
+          "operator": "missing",
+          "conditions": [
+            {
+              "field": "allocated_gpu",
+              "value": "0",
+              "operator": "lte"
+            }
+          ]
+        },
+        {
+          "field": "allocated_cpu",
           "value": "0",
           "result": "unknown",
           "operator": "lte",
@@ -1327,6 +1339,18 @@
               "field": "allocated_gpu",
               "value": "0",
               "operator": "lte"
+            }
+          ]
+        },
+        {
+          "field": "allocated_cpu",
+          "value": "0",
+          "result": "unknown",
+          "operator": "lte",
+          "conditions": [
+            {
+              "field": "allocated_gpu",
+              "operator": "missing"
             }
           ]
         },
@@ -1743,6 +1767,18 @@
         },
         {
           "field": "allocated_cpu",
+          "operator": "missing",
+          "template": "缺少 Job 级申请 CPU，无法判断闲置或超额运行",
+          "conditions": [
+            {
+              "field": "allocated_gpu",
+              "value": "0",
+              "operator": "lte"
+            }
+          ]
+        },
+        {
+          "field": "allocated_cpu",
           "value": "0",
           "operator": "lte",
           "template": "缺少 Job 级申请 CPU，无法判断闲置或超额运行",
@@ -1751,6 +1787,18 @@
               "field": "allocated_gpu",
               "value": "0",
               "operator": "lte"
+            }
+          ]
+        },
+        {
+          "field": "allocated_cpu",
+          "value": "0",
+          "operator": "lte",
+          "template": "缺少 Job 级申请 CPU，无法判断闲置或超额运行",
+          "conditions": [
+            {
+              "field": "allocated_gpu",
+              "operator": "missing"
             }
           ]
         },
