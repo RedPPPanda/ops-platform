@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"ops-platform/backend/internal/buildinfo"
 	"ops-platform/backend/internal/database"
 
 	"github.com/gin-gonic/gin"
@@ -16,6 +17,10 @@ func registerHealthRoutes(r *gin.Engine) {
 		status := gin.H{
 			"service": "ops-platform-backend",
 		}
+		info := buildinfo.Current()
+		status["version"] = info.Version
+		status["git_commit"] = info.GitCommit
+		status["build_time"] = info.BuildTime
 
 		if database.DB == nil {
 			overallStatus = "degraded"

@@ -49,6 +49,7 @@
           </el-menu-item>
         </template>
       </el-menu>
+      <div class="sidebar-version" :title="buildInfoTitle">{{ runtimeVersion }}</div>
     </el-aside>
 
     <el-container class="content-shell">
@@ -90,6 +91,7 @@ import { Bell, Coin, Connection, DataAnalysis, FolderOpened, List, Lock, Message
 import { getNavigation, type NavigationItem } from '../api/navigation'
 import { useAuthStore } from '../stores/auth'
 import { getMyMessageSummary } from '../api/messages'
+import { getHealth } from '../api/system'
 
 const routeCacheTtlMs = 3 * 60 * 1000
 const maxCachedRoutes = 24
@@ -98,6 +100,8 @@ const router = useRouter()
 const authStore = useAuthStore()
 const navigationItems = ref<NavigationItem[]>([])
 const unreadMessages = ref(0)
+const runtimeVersion = ref('Version unavailable')
+const buildInfoTitle = ref('')
 const menuRef = ref()
 const routeCacheVersions = ref<Record<string, number>>({})
 const routeInactiveAt = new Map<string, number>()
@@ -125,10 +129,22 @@ onMounted(() => {
   Promise.all([authStore.fetchMe(), authStore.fetchPermissions()]).then(() => {
     loadNavigation()
     loadMessageSummary()
+    loadBuildInfo()
   }).catch(() => {
     authStore.logout()
   })
 })
+
+async function loadBuildInfo() {
+  try {
+    const health = await getHealth()
+    if (health.version) runtimeVersion.value = health.version
+    const details = [health.git_commit, health.build_time].filter(Boolean)
+    if (details.length) buildInfoTitle.value = details.join(' · ')
+  } catch {
+    runtimeVersion.value = 'Version unavailable'
+  }
+}
 
 async function loadNavigation() {
   try {
@@ -208,6 +224,8 @@ function activeMenuParents(path: string, items: NavigationItem[], parents: strin
   background: var(--ops-sidebar);
   border-right: 1px solid #1f2937;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
 .content-shell {
@@ -280,13 +298,27 @@ function activeMenuParents(path: string, items: NavigationItem[], parents: strin
 }
 
 :deep(.el-menu) {
-  height: calc(100vh - 60px);
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
   box-sizing: border-box;
   overflow-y: auto;
   overflow-x: hidden;
   border-right: 0;
   padding: 10px;
   scrollbar-width: none;
+}
+
+.sidebar-version {
+  flex: 0 0 auto;
+  padding: 10px 16px 14px;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-top: 1px solid #273244;
 }
 
 :deep(.el-menu::-webkit-scrollbar) {

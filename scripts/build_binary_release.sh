@@ -3,6 +3,8 @@ set -euo pipefail
 
 repo_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 version=${1:-$(git -C "$repo_dir" describe --tags --always --dirty 2>/dev/null || date +%Y%m%d%H%M%S)}
+git_commit=$(git -C "$repo_dir" rev-parse HEAD 2>/dev/null || echo unknown)
+build_time=${BUILD_TIME:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}
 goarch=${GOARCH:-amd64}
 release_name="ops-platform-${version}-linux-${goarch}"
 release_dir="$repo_dir/release/$release_name"
@@ -26,7 +28,9 @@ echo "[2/7] Building static backend for linux/$goarch"
   cd "$repo_dir/backend"
   CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" \
     GOCACHE="${GOCACHE:-/tmp/ops-platform-go-build}" \
-    go build -buildvcs=false -trimpath -ldflags='-s -w' -o "$release_dir/bin/ops-platform-server" ./cmd/server
+    go build -buildvcs=false -trimpath \
+      -ldflags="-s -w -X ops-platform/backend/internal/buildinfo.Version=$version -X ops-platform/backend/internal/buildinfo.GitCommit=$git_commit -X ops-platform/backend/internal/buildinfo.BuildTime=$build_time" \
+      -o "$release_dir/bin/ops-platform-server" ./cmd/server
 )
 
 echo "[3/7] Building frontend with /ops/ base path"

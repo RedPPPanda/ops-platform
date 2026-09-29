@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.11 - 2026-09-29
+
+### Added
+
+- The left navigation now displays the version reported by the running backend.
+- Release builds inject version, commit, and build time information into the backend health response.
+
 ## v1.0.10 - 2026-09-29
 
 ### Fixed
@@ -11,6 +18,15 @@
 ### Known Issues
 
 - AUDIT-016：旧部署机的大量历史积压可能使 `job_history_backfill` 超过 15 分钟运行上限；本版本暂不调整 backfill 策略，升级后观察归档恢复后的积压变化。
+
+### Production Deployment
+
+- Version/tag：`v1.0.10` / commit `1f9b593d2c79dbe64442f2640025703a3a270106`。
+- Release：`ops-platform-v1.0.10-linux-amd64.tar.gz`；SHA256 `faa888beec2163c89403bf3e0bbc1d475c1a244ba3da1bfb8af97ebb6dd8357d`。
+- Deployed：2026-09-29，生产主机 `192-168-79-3`（`114.214.240.90:10022`）。
+- Backup/rollback：`/prometheus/ops-platform/ops-platform-main/deploy-backups/20260929-101518-pre-v1.0.10/`。
+- Resolved in production：job monitoring archive PostgreSQL 21000、allocation 缺失导致的 overloaded 误判，以及 legacy `job.health` 配置兼容处理；数据库、运行期 configs、现有 Nginx/Caddy/Podman 数据服务均保留。
+- AUDIT-016：升级后 backfill 自行完成，本次运行处理 5 个 jobs、31 个 samples、22 个 node samples，errors=0；保留为常规观察项，不阻塞其他 scheduled tasks。
 
 ## v1.0.9 - 2026-09-29
 

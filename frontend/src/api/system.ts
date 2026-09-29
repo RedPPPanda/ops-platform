@@ -7,6 +7,9 @@ export interface HealthComponent {
 
 export interface HealthStatus {
   service: string
+  version: string
+  git_commit?: string
+  build_time?: string
   status: 'ok' | 'degraded'
   postgres: HealthComponent
   redis: HealthComponent
