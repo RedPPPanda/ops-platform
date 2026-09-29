@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.1.2 - Unreleased
+
+### Fixed
+
+- Job Health cutover rollback now resolves missing legacy references by stable cluster, rule, canonical job identity, and fingerprint; ambiguous or unresolved matches remain blocked without guessing.
+- Failed rollback reconciliation now restores the previous safe ownership phase instead of leaving the durable cutover permanently in `ROLLBACK_RECONCILING`.
+- Added startup recovery for interrupted rollback, with rearmed/non-firing reconciliation and no replay of historical notifications or delivery.
+
 ## v1.1.1 - Unreleased
 
 ### Fixed

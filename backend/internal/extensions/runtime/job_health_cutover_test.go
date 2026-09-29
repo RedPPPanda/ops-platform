@@ -273,6 +273,78 @@ func TestJobHealthBootstrapUsesLegacyEventAsLifecycleBoundary(t *testing.T) {
 	}
 }
 
+func TestJobHealthLegacyReferenceFallbackUsesUniqueIdentityAndFingerprint(t *testing.T) {
+	rule := models.AlertRule{ID: 11, Key: "job-health-overloaded-sustained", DefinitionKey: "job-health-overloaded-sustained"}
+	event := models.AlertEvent{
+		ID: 2807, AlertRuleID: rule.ID, ClusterID: 3, Fingerprint: "3:3:job:261745:job-health-overloaded-sustained",
+		Status: "resolved", Labels: models.JSONB{"job_id": "261745"},
+	}
+	ruleState := models.AlertRuleState{
+		ID: 98460, AlertRuleID: rule.ID, ClusterID: uintPtr(3), Fingerprint: event.Fingerprint,
+		SubjectKey: "261745", Labels: models.JSONB{"job_id": "261745"}, ConditionMet: false,
+	}
+	index := buildJobHealthLegacyReferenceIndex([]models.AlertRule{rule}, []models.AlertEvent{event}, []models.AlertRuleState{ruleState})
+	extensionState := models.ExtensionState{
+		ClusterID: 3, RuleKey: rule.DefinitionKey, ObjectKey: "261745",
+		Data: models.JSONB{
+			"state":              "rearmed",
+			"legacy_fingerprint": event.Fingerprint,
+			"evidence":           models.JSONB{"job_id": "261745"},
+		},
+	}
+	match, reason, ambiguous := index.resolveJobHealthLegacyReference(extensionState)
+	if ambiguous || reason != "" || match.event == nil || match.state == nil {
+		t.Fatalf("unique legacy fallback failed: match=%#v reason=%q ambiguous=%v", match, reason, ambiguous)
+	}
+	if match.event.ID != event.ID || match.state.ID != ruleState.ID {
+		t.Fatalf("resolved legacy rows = event %d/state %d, want event %d/state %d", match.event.ID, match.state.ID, event.ID, ruleState.ID)
+	}
+	if fallbackLegacyStateActive(extensionState, match) {
+		t.Fatal("rearmed state with resolved legacy rows was treated as active")
+	}
+}
+
+func TestJobHealthLegacyReferenceFallbackRejectsUnresolvedAndAmbiguousMatches(t *testing.T) {
+	rule := models.AlertRule{ID: 12, Key: "job-health-overloaded-sustained", DefinitionKey: "job-health-overloaded-sustained"}
+	state := models.ExtensionState{ClusterID: 3, RuleKey: rule.DefinitionKey, ObjectKey: "261745", Data: models.JSONB{"evidence": models.JSONB{"job_id": "261745"}}}
+	index := buildJobHealthLegacyReferenceIndex([]models.AlertRule{rule}, nil, nil)
+	match, reason, ambiguous := index.resolveJobHealthLegacyReference(state)
+	if match.event != nil || match.state != nil || reason == "" || ambiguous {
+		t.Fatalf("unresolved fallback was not reported deterministically: match=%#v reason=%q ambiguous=%v", match, reason, ambiguous)
+	}
+	eventOne := models.AlertEvent{ID: 1, AlertRuleID: rule.ID, ClusterID: 3, Fingerprint: "fp-1", Labels: models.JSONB{"job_id": "261745"}}
+	eventTwo := eventOne
+	eventTwo.ID = 2
+	index = buildJobHealthLegacyReferenceIndex([]models.AlertRule{rule}, []models.AlertEvent{eventOne, eventTwo}, nil)
+	match, reason, ambiguous = index.resolveJobHealthLegacyReference(state)
+	if match.event != nil || !ambiguous || reason == "" {
+		t.Fatalf("ambiguous fallback was not rejected: match=%#v reason=%q ambiguous=%v", match, reason, ambiguous)
+	}
+	// Retention may remove the event while the rule state and its fingerprint
+	// remain. The resolver must still return that one state, without inventing
+	// an event or a notification.
+	retainedState := models.AlertRuleState{ID: 99, AlertRuleID: rule.ID, ClusterID: uintPtr(3), Fingerprint: "retained-fingerprint", SubjectKey: "261745", Labels: models.JSONB{"job_id": "261745"}}
+	index = buildJobHealthLegacyReferenceIndex([]models.AlertRule{rule}, nil, []models.AlertRuleState{retainedState})
+	stateWithFingerprint := state
+	stateWithFingerprint.Data = models.JSONB{"legacy_fingerprint": retainedState.Fingerprint, "evidence": models.JSONB{"job_id": "261745"}}
+	match, reason, ambiguous = index.resolveJobHealthLegacyReference(stateWithFingerprint)
+	if ambiguous || reason != "" || match.event != nil || match.state == nil || match.state.ID != retainedState.ID {
+		t.Fatalf("retained rule state was not resolved safely: match=%#v reason=%q ambiguous=%v", match, reason, ambiguous)
+	}
+}
+
+func TestFallbackLegacyStateActiveNeverRearmsResolvedRowsIntoFiring(t *testing.T) {
+	state := models.ExtensionState{Data: models.JSONB{"state": "firing"}}
+	resolvedEvent := models.AlertEvent{Status: "resolved"}
+	if fallbackLegacyStateActive(state, jobHealthLegacyReferenceMatch{event: &resolvedEvent}) {
+		t.Fatal("resolved legacy event was revived as firing")
+	}
+	activeEvent := models.AlertEvent{Status: "firing"}
+	if !fallbackLegacyStateActive(state, jobHealthLegacyReferenceMatch{event: &activeEvent}) {
+		t.Fatal("active legacy event was not preserved")
+	}
+}
+
 func TestAdoptablePreBootstrapStateAllowsSafeRebaseAfterPreviousCutover(t *testing.T) {
 	mapping := JobHealthLegacyStateMapping{
 		ExtensionKey: JobHealthCutoverExtensionKey, RuleKey: "job-health-idle-window-ratio",

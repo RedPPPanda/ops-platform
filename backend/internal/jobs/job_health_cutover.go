@@ -414,24 +414,28 @@ func RollbackExtensionCutover(c *gin.Context) {
 		return
 	}
 	reconcile, err := jobhealthruntime.ReconcileJobHealthExtensionToLegacy(c.Request.Context(), database.DB, now)
-	if err != nil || len(reconcile.Unreconciled) > 0 {
+	if err != nil || len(reconcile.Unreconciled) > 0 || len(reconcile.Ambiguous) > 0 {
 		message := "legacy reconciliation failed"
 		if err != nil {
 			message = err.Error()
 		} else {
 			message = "legacy reconciliation has unreconciled objects"
 		}
-		_ = database.DB.Model(&models.ExtensionCutover{}).Where("extension_key = ?", key).Updates(map[string]any{"last_error": message, "updated_at": time.Now().UTC()}).Error
-		_ = appendCutoverEvent(c.Request.Context(), control, "rollback_reconcile_failed", extensions.CutoverPhaseRollbackReconciling, extensions.CutoverPhaseRollbackReconciling, c.GetString("username"), models.JSONB{
-			"error": message, "reconcile": reconcile,
-		})
-		c.JSON(http.StatusConflict, gin.H{"error": message, "reconcile": reconcile})
+		recoveryErr := restoreRollbackAfterFailure(c.Request.Context(), key, control, c.GetString("username"), message, reconcile)
+		response := gin.H{"error": message, "reconcile": reconcile}
+		if recoveryErr != nil {
+			response["recovery_error"] = recoveryErr.Error()
+		}
+		c.JSON(http.StatusConflict, response)
 		return
 	}
 	if err := restoreCutoverTaskConfig(key, control.ConfigSnapshot); err != nil {
-		_ = database.DB.Model(&models.ExtensionCutover{}).Where("extension_key = ?", key).Updates(map[string]any{"last_error": err.Error(), "updated_at": time.Now().UTC()}).Error
-		_ = appendCutoverEvent(c.Request.Context(), control, "rollback_task_restore_failed", extensions.CutoverPhaseRollbackReconciling, extensions.CutoverPhaseRollbackReconciling, c.GetString("username"), models.JSONB{"error": err.Error()})
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "reconcile": reconcile})
+		recoveryErr := restoreRollbackAfterFailure(c.Request.Context(), key, control, c.GetString("username"), err.Error(), reconcile)
+		response := gin.H{"error": err.Error(), "reconcile": reconcile}
+		if recoveryErr != nil {
+			response["recovery_error"] = recoveryErr.Error()
+		}
+		c.JSON(http.StatusInternalServerError, response)
 		return
 	}
 	if err := database.DB.Transaction(func(tx *gorm.DB) error {
@@ -443,12 +447,154 @@ func RollbackExtensionCutover(c *gin.Context) {
 		}
 		return tx.Create(&models.ExtensionCutoverEvent{ExtensionKey: key, CutoverID: control.CutoverID, Action: "rollback", FromPhase: extensions.CutoverPhaseRollbackReconciling, ToPhase: extensions.CutoverPhaseLegacyActive, Actor: c.GetString("username"), Details: models.JSONB{"reconcile": reconcile}}).Error
 	}); err != nil {
-		_ = appendCutoverEvent(c.Request.Context(), control, "rollback_persist_failed", extensions.CutoverPhaseRollbackReconciling, extensions.CutoverPhaseRollbackReconciling, c.GetString("username"), models.JSONB{"error": err.Error(), "reconcile": reconcile})
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "persist rollback state failed", "reconcile": reconcile})
+		recoveryErr := restoreRollbackAfterFailure(c.Request.Context(), key, control, c.GetString("username"), err.Error(), reconcile)
+		response := gin.H{"error": "persist rollback state failed", "reconcile": reconcile}
+		if recoveryErr != nil {
+			response["recovery_error"] = recoveryErr.Error()
+		}
+		c.JSON(http.StatusInternalServerError, response)
 		return
 	}
 	middleware.SetAuditMessage(c, fmt.Sprintf("extension=%s rollback=cutover-%s", key, control.CutoverID))
 	c.JSON(http.StatusOK, gin.H{"phase": extensions.CutoverPhaseLegacyActive, "reconcile": reconcile, "state_action": "extension state frozen; no rows deleted"})
+}
+
+// restoreRollbackAfterFailure is the compensating half of the rollback
+// transition. The phase is written back before task configuration is repaired,
+// so an error in the file projection cannot leave the durable cutover fence in
+// ROLLBACK_RECONCILING. It deliberately restores notification safety for an
+// extension-owned phase instead of re-enabling delivery while recovering.
+func restoreRollbackAfterFailure(ctx context.Context, key string, control models.ExtensionCutover, actor, message string, reconcile jobhealthruntime.JobHealthReconcileReport) error {
+	if database.DB == nil {
+		return fmt.Errorf("database is unavailable while recovering rollback")
+	}
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		updated := tx.Model(&models.ExtensionCutover{}).
+			Where("extension_key = ? AND phase = ?", key, extensions.CutoverPhaseRollbackReconciling).
+			Updates(map[string]any{
+				"phase": control.Phase, "state_owner": control.StateOwner,
+				"notification_mode": control.NotificationMode, "last_error": message,
+				"version": gorm.Expr("version + 1"), "updated_at": time.Now().UTC(),
+			})
+		if updated.Error != nil {
+			return updated.Error
+		}
+		if updated.RowsAffected != 1 {
+			return fmt.Errorf("rollback recovery lost the cutover row")
+		}
+		return tx.Create(&models.ExtensionCutoverEvent{
+			ExtensionKey: key, CutoverID: control.CutoverID,
+			Action: "rollback_reconcile_failed", FromPhase: extensions.CutoverPhaseRollbackReconciling,
+			ToPhase: control.Phase, Actor: actor,
+			Details: models.JSONB{"error": message, "reconcile": reconcile, "recovered": true},
+		}).Error
+	})
+	if err != nil {
+		return err
+	}
+	// Keep the scheduled task aligned with the restored extension ownership.
+	// Dry-run is retained even if the previous phase was full active; failure
+	// recovery must never create a notification side effect.
+	if control.StateOwner == extensions.CutoverOwnerExtension {
+		if taskErr := updateJobHealthTaskModeAndDryRun(key, extensions.ExecutionModeActive, true, control.Phase); taskErr != nil {
+			_ = database.DB.Model(&models.ExtensionCutover{}).Where("extension_key = ?", key).Updates(map[string]any{"last_error": message + "; task recovery failed: " + taskErr.Error(), "updated_at": time.Now().UTC()}).Error
+			return taskErr
+		}
+	}
+	return nil
+}
+
+// recoverStuckJobHealthRollback is called before the scheduler starts due
+// tasks. It is the formal recovery path for a process that died after the
+// durable rollback phase was claimed but before reconciliation completed.
+// Success continues to legacy ownership; failure returns to a safe extension
+// dry-run phase. Neither branch replays historical notifications.
+func recoverStuckJobHealthRollback(ctx context.Context) error {
+	if database.DB == nil {
+		return fmt.Errorf("database is unavailable while recovering job health rollback")
+	}
+	control, found, err := jobhealthruntime.CutoverControl(ctx, database.DB, jobhealthruntime.JobHealthCutoverExtensionKey)
+	if err != nil || !found || control.Phase != extensions.CutoverPhaseRollbackReconciling {
+		return err
+	}
+	task, taskErr := loadExtensionCutoverTask(jobhealthruntime.JobHealthCutoverExtensionKey)
+	if taskErr != nil {
+		return taskErr
+	}
+	if task == nil {
+		return restoreStuckRollbackToSafeExtension(ctx, control, fmt.Errorf("job health task is not configured"))
+	}
+	if reason, guardErr := extensionModeChangeBlockReason(ctx, task); guardErr != nil {
+		return restoreStuckRollbackToSafeExtension(ctx, control, guardErr)
+	} else if reason != "" {
+		return restoreStuckRollbackToSafeExtension(ctx, control, fmt.Errorf("rollback recovery blocked: %s", reason))
+	}
+	reconcile, reconcileErr := jobhealthruntime.ReconcileJobHealthExtensionToLegacy(ctx, database.DB, time.Now().UTC())
+	if reconcileErr != nil || len(reconcile.Unreconciled) > 0 || len(reconcile.Ambiguous) > 0 {
+		if reconcileErr == nil {
+			reconcileErr = fmt.Errorf("legacy reconciliation has %d unresolved object(s)", len(reconcile.Unreconciled)+len(reconcile.Ambiguous))
+		}
+		return restoreStuckRollbackToSafeExtension(ctx, control, reconcileErr)
+	}
+	if err := restoreCutoverTaskConfig(jobhealthruntime.JobHealthCutoverExtensionKey, control.ConfigSnapshot); err != nil {
+		return restoreStuckRollbackToSafeExtension(ctx, control, err)
+	}
+	if err := database.DB.Transaction(func(tx *gorm.DB) error {
+		updated := tx.Model(&models.ExtensionCutover{}).
+			Where("extension_key = ? AND phase = ?", jobhealthruntime.JobHealthCutoverExtensionKey, extensions.CutoverPhaseRollbackReconciling).
+			Updates(map[string]any{
+				"phase": extensions.CutoverPhaseLegacyActive, "state_owner": extensions.CutoverOwnerLegacy,
+				"notification_mode": extensions.CutoverNotificationLegacy, "last_error": "",
+				"version": gorm.Expr("version + 1"), "updated_at": time.Now().UTC(),
+			})
+		if updated.Error != nil {
+			return updated.Error
+		}
+		if updated.RowsAffected != 1 {
+			return fmt.Errorf("rollback recovery lost the cutover row")
+		}
+		return tx.Create(&models.ExtensionCutoverEvent{
+			ExtensionKey: jobhealthruntime.JobHealthCutoverExtensionKey, CutoverID: control.CutoverID,
+			Action: "rollback_recovered", FromPhase: extensions.CutoverPhaseRollbackReconciling,
+			ToPhase: extensions.CutoverPhaseLegacyActive, Actor: "startup-recovery",
+			Details: models.JSONB{"reconcile": reconcile, "notifications": "suppressed"},
+		}).Error
+	}); err != nil {
+		return restoreStuckRollbackToSafeExtension(ctx, control, err)
+	}
+	return nil
+}
+
+func restoreStuckRollbackToSafeExtension(ctx context.Context, control models.ExtensionCutover, cause error) error {
+	message := cause.Error()
+	if err := updateJobHealthTaskModeAndDryRun(jobhealthruntime.JobHealthCutoverExtensionKey, extensions.ExecutionModeActive, true, extensions.CutoverPhaseExtensionStateActiveNotificationDry); err != nil {
+		message += "; task recovery failed: " + err.Error()
+	}
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		updated := tx.Model(&models.ExtensionCutover{}).
+			Where("extension_key = ? AND phase = ?", jobhealthruntime.JobHealthCutoverExtensionKey, extensions.CutoverPhaseRollbackReconciling).
+			Updates(map[string]any{
+				"phase":       extensions.CutoverPhaseExtensionStateActiveNotificationDry,
+				"state_owner": extensions.CutoverOwnerExtension, "notification_mode": extensions.CutoverNotificationDryRun,
+				"last_error": message, "version": gorm.Expr("version + 1"), "updated_at": time.Now().UTC(),
+			})
+		if updated.Error != nil {
+			return updated.Error
+		}
+		if updated.RowsAffected != 1 {
+			return fmt.Errorf("rollback recovery lost the cutover row")
+		}
+		return tx.Create(&models.ExtensionCutoverEvent{
+			ExtensionKey: jobhealthruntime.JobHealthCutoverExtensionKey, CutoverID: control.CutoverID,
+			Action: "rollback_recovery_failed", FromPhase: extensions.CutoverPhaseRollbackReconciling,
+			ToPhase: extensions.CutoverPhaseExtensionStateActiveNotificationDry, Actor: "startup-recovery",
+			Details: models.JSONB{"error": message, "notifications": "suppressed"},
+		}).Error
+	})
+	if err != nil {
+		return err
+	}
+	return cause
 }
 
 func loadExtensionCutoverView(ctx context.Context, key string) (extensionCutoverView, error) {

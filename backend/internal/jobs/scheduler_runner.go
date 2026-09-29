@@ -18,6 +18,9 @@ func StartScheduler(ctx context.Context) {
 	if err := recoverInterruptedScheduledTasks(time.Now()); err != nil {
 		log.Printf("recover interrupted scheduled tasks failed: %v", err)
 	}
+	if err := recoverStuckJobHealthRollback(ctx); err != nil {
+		log.Printf("recover stuck job health rollback failed: %v", err)
+	}
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	runDueTasks(ctx)

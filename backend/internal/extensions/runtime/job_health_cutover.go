@@ -1265,6 +1265,171 @@ type JobHealthReconcileReport struct {
 	ExtensionStatesFrozen int      `json:"extension_states_frozen"`
 	PendingRetryCount     int      `json:"pending_retry_count"`
 	Unreconciled          []string `json:"unreconciled,omitempty"`
+	Ambiguous             []string `json:"ambiguous,omitempty"`
+}
+
+// jobHealthLegacyReferenceIndex is built from the legacy rows themselves. It
+// is intentionally separate from the extension-state payload: states written
+// after the initial bootstrap do not necessarily carry the legacy IDs, while
+// the legacy rule/event identity is stable across the cutover.
+type jobHealthLegacyReferenceIndex struct {
+	eventsByIdentity        map[string][]models.AlertEvent
+	ruleStatesByIdentity    map[string][]models.AlertRuleState
+	eventsByFingerprint     map[string][]models.AlertEvent
+	ruleStatesByFingerprint map[string][]models.AlertRuleState
+}
+
+type jobHealthLegacyReferenceMatch struct {
+	event *models.AlertEvent
+	state *models.AlertRuleState
+}
+
+func newJobHealthLegacyReferenceIndex() jobHealthLegacyReferenceIndex {
+	return jobHealthLegacyReferenceIndex{
+		eventsByIdentity:        map[string][]models.AlertEvent{},
+		ruleStatesByIdentity:    map[string][]models.AlertRuleState{},
+		eventsByFingerprint:     map[string][]models.AlertEvent{},
+		ruleStatesByFingerprint: map[string][]models.AlertRuleState{},
+	}
+}
+
+func buildJobHealthLegacyReferenceIndex(rules []models.AlertRule, events []models.AlertEvent, states []models.AlertRuleState) jobHealthLegacyReferenceIndex {
+	index := newJobHealthLegacyReferenceIndex()
+	rulesByID := make(map[uint]models.AlertRule, len(rules))
+	for _, rule := range rules {
+		rulesByID[rule.ID] = rule
+	}
+	for _, event := range events {
+		rule, ok := rulesByID[event.AlertRuleID]
+		if !ok {
+			continue
+		}
+		displayID := firstJSONText(event.Labels, "job_id", "display_job_id", "array_display_id")
+		identity := legacyJobIdentity(event.ClusterID, event.Labels, displayID)
+		key := jobHealthCutoverObjectKey(event.ClusterID, rule, identity.DisplayJobID)
+		if key == "" {
+			continue
+		}
+		index.eventsByIdentity[key] = append(index.eventsByIdentity[key], event)
+		if event.Fingerprint != "" {
+			index.eventsByFingerprint[jobHealthLegacyFingerprintKey(event.ClusterID, rule, event.Fingerprint)] = append(index.eventsByFingerprint[jobHealthLegacyFingerprintKey(event.ClusterID, rule, event.Fingerprint)], event)
+		}
+	}
+	for _, state := range states {
+		rule, ok := rulesByID[state.AlertRuleID]
+		if !ok {
+			continue
+		}
+		clusterID := pointerUintValue(state.ClusterID)
+		identity := legacyJobIdentity(clusterID, state.Labels, state.SubjectKey)
+		key := jobHealthCutoverObjectKey(clusterID, rule, identity.DisplayJobID)
+		if key == "" {
+			continue
+		}
+		index.ruleStatesByIdentity[key] = append(index.ruleStatesByIdentity[key], state)
+		if state.Fingerprint != "" {
+			index.ruleStatesByFingerprint[jobHealthLegacyFingerprintKey(clusterID, rule, state.Fingerprint)] = append(index.ruleStatesByFingerprint[jobHealthLegacyFingerprintKey(clusterID, rule, state.Fingerprint)], state)
+		}
+	}
+	return index
+}
+
+func loadJobHealthLegacyReferenceIndex(ctx context.Context, db *gorm.DB) (jobHealthLegacyReferenceIndex, error) {
+	index := newJobHealthLegacyReferenceIndex()
+	if db == nil {
+		return index, fmt.Errorf("job health legacy reference database is required")
+	}
+	keys := []string{"job-health-idle-window-ratio", "job-health-overloaded-sustained"}
+	var rules []models.AlertRule
+	if err := db.WithContext(ctx).Where("key IN ? OR definition_key IN ?", keys, keys).Find(&rules).Error; err != nil {
+		return index, err
+	}
+	if len(rules) == 0 {
+		return index, nil
+	}
+	ruleIDs := make([]uint, 0, len(rules))
+	for _, rule := range rules {
+		ruleIDs = append(ruleIDs, rule.ID)
+	}
+	var events []models.AlertEvent
+	if err := db.WithContext(ctx).Where("alert_rule_id IN ?", ruleIDs).Find(&events).Error; err != nil {
+		return index, err
+	}
+	var states []models.AlertRuleState
+	if err := db.WithContext(ctx).Where("alert_rule_id IN ?", ruleIDs).Find(&states).Error; err != nil {
+		return index, err
+	}
+	return buildJobHealthLegacyReferenceIndex(rules, events, states), nil
+}
+
+func jobHealthLegacyFingerprintKey(clusterID uint, rule models.AlertRule, fingerprint string) string {
+	return fmt.Sprintf("%d:%s:%s", clusterID, ruleKey(rule), strings.TrimSpace(fingerprint))
+}
+
+func resolveUniqueLegacyEvent(rows []models.AlertEvent) (*models.AlertEvent, bool) {
+	if len(rows) != 1 {
+		return nil, len(rows) > 1
+	}
+	row := rows[0]
+	return &row, false
+}
+
+func resolveUniqueLegacyRuleState(rows []models.AlertRuleState) (*models.AlertRuleState, bool) {
+	if len(rows) != 1 {
+		return nil, len(rows) > 1
+	}
+	row := rows[0]
+	return &row, false
+}
+
+// resolveJobHealthLegacyReference returns a unique match only. An absent
+// reference is never repaired by choosing the newest row: duplicate identity
+// matches are reported as ambiguous so a rollback cannot join two array tasks.
+func (index jobHealthLegacyReferenceIndex) resolveJobHealthLegacyReference(state models.ExtensionState) (jobHealthLegacyReferenceMatch, string, bool) {
+	rule := models.AlertRule{Key: state.RuleKey, DefinitionKey: state.RuleKey}
+	identity := legacyJobIdentity(state.ClusterID, cutoverJSON(state.Data["evidence"]), state.ObjectKey)
+	key := jobHealthCutoverObjectKey(state.ClusterID, rule, identity.DisplayJobID)
+	fingerprint := firstJSONText(state.Data, "legacy_fingerprint", "fingerprint")
+	events := index.eventsByIdentity[key]
+	ruleStates := index.ruleStatesByIdentity[key]
+	if fingerprint != "" {
+		fingerprintKey := jobHealthLegacyFingerprintKey(state.ClusterID, rule, fingerprint)
+		if candidates := index.eventsByFingerprint[fingerprintKey]; len(candidates) > 0 {
+			events = candidates
+		}
+		if candidates := index.ruleStatesByFingerprint[fingerprintKey]; len(candidates) > 0 {
+			ruleStates = candidates
+		}
+	}
+	event, eventAmbiguous := resolveUniqueLegacyEvent(events)
+	ruleState, ruleStateAmbiguous := resolveUniqueLegacyRuleState(ruleStates)
+	if eventAmbiguous || ruleStateAmbiguous {
+		return jobHealthLegacyReferenceMatch{}, "ambiguous identity/fingerprint match", true
+	}
+	if event == nil && ruleState == nil {
+		reference := "identity:" + key
+		if fingerprint != "" {
+			reference += ",fingerprint:" + fingerprint
+		}
+		return jobHealthLegacyReferenceMatch{}, reference, false
+	}
+	return jobHealthLegacyReferenceMatch{event: event, state: ruleState}, "", false
+}
+
+func fallbackLegacyStateActive(extensionState models.ExtensionState, match jobHealthLegacyReferenceMatch) bool {
+	stateName := strings.ToLower(strings.TrimSpace(fmt.Sprint(extensionState.Data["state"])))
+	active := stateName == "firing" || stateName == "active" || stateName == "cooldown"
+	// A fallback match is allowed to use the durable legacy lifecycle boundary.
+	// This is important for rearmed extension rows whose current payload has no
+	// legacy IDs: a resolved legacy event/false rule state must not be revived
+	// into a new firing event during rollback.
+	if match.event != nil && strings.EqualFold(strings.TrimSpace(match.event.Status), "resolved") {
+		return false
+	}
+	if match.state != nil && !match.state.ConditionMet {
+		return false
+	}
+	return active
 }
 
 func ReconcileJobHealthExtensionToLegacy(ctx context.Context, db *gorm.DB, now time.Time) (JobHealthReconcileReport, error) {
@@ -1279,7 +1444,11 @@ func ReconcileJobHealthExtensionToLegacy(ctx context.Context, db *gorm.DB, now t
 		return JobHealthReconcileReport{}, err
 	}
 	report := JobHealthReconcileReport{Unreconciled: []string{}}
-	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	legacyIndex, err := loadJobHealthLegacyReferenceIndex(ctx, db)
+	if err != nil {
+		return JobHealthReconcileReport{}, err
+	}
+	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		for _, extensionState := range states {
 			report.Examined++
 			legacyEventID := uintFromJSON(extensionState.Data["legacy_alert_event_id"])
@@ -1288,6 +1457,7 @@ func ReconcileJobHealthExtensionToLegacy(ctx context.Context, db *gorm.DB, now t
 			var ruleState models.AlertRuleState
 			eventFound := false
 			ruleStateFound := false
+			fallbackMatched := false
 			if legacyEventID > 0 {
 				if err := tx.First(&event, legacyEventID).Error; err == nil {
 					eventFound = true
@@ -1320,15 +1490,39 @@ func ReconcileJobHealthExtensionToLegacy(ctx context.Context, db *gorm.DB, now t
 				}
 			}
 			if !eventFound && !ruleStateFound {
-				reference := fmt.Sprintf("rule_state:%d", legacyRuleStateID)
-				if legacyRuleStateID == 0 {
-					reference = fmt.Sprintf("event:%d", legacyEventID)
+				match, reference, ambiguous := legacyIndex.resolveJobHealthLegacyReference(extensionState)
+				if ambiguous {
+					report.Ambiguous = append(report.Ambiguous, fmt.Sprintf("state=%s has ambiguous legacy reference (%s)", extensionState.ObjectKey, reference))
+					continue
 				}
-				report.Unreconciled = append(report.Unreconciled, fmt.Sprintf("state=%s has no resolvable legacy reference (%s)", extensionState.ObjectKey, reference))
-				continue
+				if match.event != nil {
+					event = *match.event
+					eventFound = true
+				}
+				if match.state != nil {
+					ruleState = *match.state
+					ruleStateFound = true
+				}
+				if !eventFound && !ruleStateFound {
+					report.Unreconciled = append(report.Unreconciled, fmt.Sprintf("state=%s has no resolvable legacy reference (%s)", extensionState.ObjectKey, reference))
+					continue
+				}
+				fallbackMatched = true
 			}
-			stateName := strings.ToLower(strings.TrimSpace(fmt.Sprint(extensionState.Data["state"])))
-			active := stateName == "firing" || stateName == "active" || stateName == "cooldown"
+			active := fallbackMatched && (eventFound || ruleStateFound)
+			if fallbackMatched {
+				match := jobHealthLegacyReferenceMatch{}
+				if eventFound {
+					match.event = &event
+				}
+				if ruleStateFound {
+					match.state = &ruleState
+				}
+				active = fallbackLegacyStateActive(extensionState, match)
+			} else {
+				stateName := strings.ToLower(strings.TrimSpace(fmt.Sprint(extensionState.Data["state"])))
+				active = stateName == "firing" || stateName == "active" || stateName == "cooldown"
+			}
 			updates := map[string]any{"updated_at": now.UTC()}
 			if active {
 				updates["status"] = "firing"
@@ -1416,6 +1610,10 @@ func ReconcileJobHealthExtensionToLegacy(ctx context.Context, db *gorm.DB, now t
 			frozenData["cutover_state_frozen"] = true
 			frozenData["cutover_frozen_at"] = now.UTC()
 			frozenData["cutover_frozen_reason"] = "rollback"
+			if fallbackMatched && !active {
+				frozenData["state"] = "rearmed"
+				frozenData["cutover_reconciled_state"] = "rearmed"
+			}
 			if err := tx.Model(&models.ExtensionState{}).Where("id = ?", extensionState.ID).Updates(map[string]any{
 				"data": frozenData, "version": gorm.Expr("version + 1"), "updated_at": now.UTC(),
 			}).Error; err != nil {
@@ -1423,8 +1621,8 @@ func ReconcileJobHealthExtensionToLegacy(ctx context.Context, db *gorm.DB, now t
 			}
 			report.ExtensionStatesFrozen++
 		}
-		if len(report.Unreconciled) > 0 {
-			return fmt.Errorf("legacy reconciliation has %d unreconciled object(s)", len(report.Unreconciled))
+		if len(report.Unreconciled) > 0 || len(report.Ambiguous) > 0 {
+			return fmt.Errorf("legacy reconciliation has %d unresolved object(s)", len(report.Unreconciled)+len(report.Ambiguous))
 		}
 		return nil
 	})
