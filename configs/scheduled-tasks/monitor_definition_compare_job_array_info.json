@@ -1,0 +1,15 @@
+{
+  "key": "monitor_definition_compare_job_array_info",
+  "name": "数组作业字段一致性巡检",
+  "type": "monitor_definition_dual_read",
+  "enabled": true,
+  "interval_seconds": 300,
+  "config": {
+    "policy": {
+      "enabled": true
+    },
+    "query": {
+      "monitor_definition_id": 1
+    }
+  }
+}

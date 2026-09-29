@@ -129,7 +129,7 @@ export interface UserEmailSyncConfigItem {
   updated_at: string
 }
 
-export type UserEmailSyncConfigPayload = Omit<UserEmailSyncConfigItem, 'id' | 'key' | 'created_at' | 'updated_at'>
+export type UserEmailSyncConfigPayload = Omit<UserEmailSyncConfigItem, 'id' | 'created_at' | 'updated_at'>
 
 export interface UserEmailSyncRunItem {
   id: number
@@ -239,8 +239,16 @@ export async function getUserEmailSyncConfig(): Promise<UserEmailSyncConfigItem>
   return request.get('/api/v1/alert-notifications/user-email-sync/config')
 }
 
+export async function getUserEmailSyncConfigs(): Promise<{ items: UserEmailSyncConfigItem[]; total: number }> {
+  return request.get('/api/v1/alert-notifications/user-email-sync/configs')
+}
+
 export async function updateUserEmailSyncConfig(data: UserEmailSyncConfigPayload): Promise<UserEmailSyncConfigItem> {
   return request.put('/api/v1/alert-notifications/user-email-sync/config', data)
+}
+
+export async function updateUserEmailSyncConfigByID(id: number, data: UserEmailSyncConfigPayload): Promise<UserEmailSyncConfigItem> {
+  return request.put(`/api/v1/alert-notifications/user-email-sync/configs/${id}`, data)
 }
 
 export async function runUserEmailSync(): Promise<UserEmailSyncResult> {

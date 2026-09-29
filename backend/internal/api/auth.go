@@ -2,6 +2,8 @@ package api
 
 import (
 	"net/http"
+	"strconv"
+	"time"
 
 	"ops-platform/backend/internal/config"
 	"ops-platform/backend/internal/database"
@@ -31,9 +33,16 @@ func Login(c *gin.Context) {
 		})
 		return
 	}
+	if blocked, retryAfter := loginBlocked(c.ClientIP(), req.Username, time.Now()); blocked {
+		c.Header("Retry-After", strconv.Itoa(max(1, int(retryAfter.Seconds()))))
+		writeLoginAudit(c, req.Username, http.StatusTooManyRequests, "login rate limited")
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many login attempts"})
+		return
+	}
 
 	var user models.User
 	if err := database.DB.Where("username = ?", req.Username).First(&user).Error; err != nil {
+		recordLoginFailure(c.ClientIP(), req.Username, time.Now())
 		writeLoginAudit(c, req.Username, http.StatusUnauthorized, "invalid username or password")
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"error": "invalid username or password",
@@ -50,6 +59,7 @@ func Login(c *gin.Context) {
 	}
 
 	if !services.CheckPassword(req.Password, user.PasswordHash) {
+		recordLoginFailure(c.ClientIP(), req.Username, time.Now())
 		writeLoginAudit(c, user.Username, http.StatusUnauthorized, "invalid username or password")
 		c.JSON(http.StatusUnauthorized, gin.H{
 			"error": "invalid username or password",
@@ -64,6 +74,7 @@ func Login(c *gin.Context) {
 		})
 		return
 	}
+	clearLoginFailures(c.ClientIP(), req.Username)
 
 	cfg := config.Load()
 

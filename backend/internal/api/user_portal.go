@@ -23,6 +23,7 @@ type UserStorageQuotaRow struct {
 	ClusterCode     string     `json:"cluster_code"`
 	Filesystem      string     `json:"filesystem"`
 	Fileset         string     `json:"fileset"`
+	QuotaScope      string     `json:"quota_scope"`
 	ObjectName      string     `json:"object_name"`
 	ObjectID        string     `json:"object_id"`
 	BlockUsageBytes *float64   `json:"block_usage_bytes"`
@@ -104,6 +105,39 @@ func ListMyStorageQuotas(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
+// ListStorageQuotas exposes the existing storage_quota_samples read model to
+// the administrator storage page. It deliberately does not query Prometheus or
+// create a second quota projection.
+func ListStorageQuotas(c *gin.Context) {
+	clusterID := parseOptionalUint(c.Query("cluster_id"))
+	if clusterID == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "cluster_id is required"})
+		return
+	}
+	var items []models.StorageQuotaSample
+	if err := database.DB.Model(&models.StorageQuotaSample{}).
+		Where("cluster_id = ? AND object_type = ?", *clusterID, "user").
+		Where("last_collected_at >= ?", time.Now().Add(-15*time.Minute)).
+		Order("filesystem ASC, fileset ASC, object_name ASC").
+		Find(&items).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "list storage quotas failed"})
+		return
+	}
+	rows := make([]UserStorageQuotaRow, 0, len(items))
+	for _, item := range items {
+		rows = append(rows, storageQuotaRow(item))
+	}
+	status := "normal"
+	message := ""
+	if len(rows) == 0 {
+		status = "no_data"
+		message = "数据库中暂无 15 分钟内的存储配额快照"
+	}
+	c.JSON(http.StatusOK, UserStorageQuotaResponse{
+		Items: rows, Total: len(rows), Status: status, Message: message, Source: "database",
+	})
+}
+
 func requestBool(value string) bool {
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "1", "true", "yes", "y", "on":
@@ -137,28 +171,32 @@ func listUserStorageQuotasFromDB(username string, clusterID *uint) ([]UserStorag
 	}
 	rows := make([]UserStorageQuotaRow, 0, len(items))
 	for _, item := range items {
-		observedAt := item.ObservedAt
-		row := UserStorageQuotaRow{
-			ClusterID:       item.ClusterID,
-			ClusterName:     item.Cluster.Name,
-			ClusterCode:     item.Cluster.Code,
-			Filesystem:      item.Filesystem,
-			Fileset:         item.Fileset,
-			ObjectName:      item.ObjectName,
-			ObjectID:        item.ObjectID,
-			BlockUsageBytes: nonNegativeFloatPtr(item.BlockUsageBytes),
-			BlockQuotaBytes: item.BlockQuotaBytes,
-			BlockLimitBytes: item.BlockLimitBytes,
-			BlockUsageRatio: nonNegativeFloatPtr(item.BlockUsageRatio),
-			FilesUsage:      nonNegativeFloatPtr(item.FilesUsage),
-			FilesQuota:      item.FilesQuota,
-			FilesLimit:      item.FilesLimit,
-			FilesUsageRatio: nonNegativeFloatPtr(item.FilesUsageRatio),
-			ObservedAt:      &observedAt,
-		}
-		rows = append(rows, row)
+		rows = append(rows, storageQuotaRow(item))
 	}
 	return rows, nil
+}
+
+func storageQuotaRow(item models.StorageQuotaSample) UserStorageQuotaRow {
+	observedAt := item.ObservedAt
+	return UserStorageQuotaRow{
+		ClusterID:       item.ClusterID,
+		ClusterName:     item.Cluster.Name,
+		ClusterCode:     item.Cluster.Code,
+		Filesystem:      item.Filesystem,
+		Fileset:         item.Fileset,
+		QuotaScope:      item.QuotaScope,
+		ObjectName:      item.ObjectName,
+		ObjectID:        item.ObjectID,
+		BlockUsageBytes: nonNegativeFloatPtr(item.BlockUsageBytes),
+		BlockQuotaBytes: item.BlockQuotaBytes,
+		BlockLimitBytes: item.BlockLimitBytes,
+		BlockUsageRatio: nonNegativeFloatPtr(item.BlockUsageRatio),
+		FilesUsage:      nonNegativeFloatPtr(item.FilesUsage),
+		FilesQuota:      item.FilesQuota,
+		FilesLimit:      item.FilesLimit,
+		FilesUsageRatio: nonNegativeFloatPtr(item.FilesUsageRatio),
+		ObservedAt:      &observedAt,
+	}
 }
 
 func nonNegativeFloatPtr(value *float64) *float64 {

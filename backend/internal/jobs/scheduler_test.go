@@ -97,14 +97,16 @@ func TestNormalizeTaskConfigAcceptsExplicitDefinition(t *testing.T) {
 	}
 }
 
-func TestTaskCatalogDefaultConfigsPassNormalization(t *testing.T) {
-	for _, definition := range taskTypeDefinitions {
-		t.Run(definition.Type, func(t *testing.T) {
-			if definition.DefaultConfig == nil {
-				t.Fatalf("expected default config for task type %s", definition.Type)
+func TestTaskCatalogConfigPackageDefaultsPassNormalization(t *testing.T) {
+	defaults := loadScheduledTaskTypeConfigDefaults()
+	for _, handler := range taskHandlerRegistry.List() {
+		t.Run(handler.Type(), func(t *testing.T) {
+			item, ok := defaults[handler.Type()]
+			if !ok {
+				t.Fatalf("expected versioned config for task type %s", handler.Type())
 			}
-			if _, err := normalizeTaskConfig(definition.Type, definition.DefaultConfig()); err != nil {
-				t.Fatalf("expected task catalog default config to pass normalization: %v", err)
+			if _, err := normalizeTaskConfig(handler.Type(), item.Config); err != nil {
+				t.Fatalf("expected task package config to pass normalization: %v", err)
 			}
 		})
 	}
@@ -115,46 +117,20 @@ func TestTaskCatalogPrefersConfigPackageDefaults(t *testing.T) {
 	if len(defaults) == 0 {
 		t.Skip("scheduled task config package is not available")
 	}
-	for _, definition := range taskTypeDefinitions {
-		if _, ok := defaults[definition.Type]; !ok {
+	for _, handler := range taskHandlerRegistry.List() {
+		if _, ok := defaults[handler.Type()]; !ok {
 			continue
 		}
-		item := scheduledTaskTypeMetadata(definition, defaults)
+		item := scheduledTaskTypeMetadata(handler, defaults)
 		if item.DefaultSource != "config" {
-			t.Fatalf("expected %s default source to be config, got %s", definition.Type, item.DefaultSource)
+			t.Fatalf("expected %s default source to be config, got %s", handler.Type(), item.DefaultSource)
 		}
 		if item.DefaultConfig == nil {
-			t.Fatalf("expected %s default config from package", definition.Type)
+			t.Fatalf("expected %s default config from package", handler.Type())
 		}
 		return
 	}
 	t.Skip("no matching scheduled task defaults in config package")
-}
-
-func TestExtensionEvaluationTaskDefinitionsAreSupported(t *testing.T) {
-	items := []TaskUpdateRequest{
-		{Key: "platform_variable_sampling", Type: TaskPlatformVariableSample},
-		{Key: "public_extension_task", Type: TaskExtensionEvaluation, Config: models.JSONB{"extension_key": "job-health-alert", "execution_mode": "legacy"}},
-	}
-
-	filtered := supportedScheduledTaskItems(items)
-
-	if len(filtered) != 2 || filtered[1].Key != "public_extension_task" {
-		t.Fatalf("expected public extension task to be supported, got %#v", filtered)
-	}
-}
-
-func TestNormalizeExtensionEvaluationRequiresPublicProviderKey(t *testing.T) {
-	config, err := normalizeTaskConfig(TaskExtensionEvaluation, models.JSONB{
-		"extension_key":  "job-health-alert",
-		"execution_mode": "legacy",
-	})
-	if err != nil {
-		t.Fatalf("expected public extension task to normalize: %v", err)
-	}
-	if config["execution_mode"] != "legacy" {
-		t.Fatalf("expected normalized execution mode, got %#v", config["execution_mode"])
-	}
 }
 
 func TestValidateTaskHandlerReturnsNormalizedConfig(t *testing.T) {

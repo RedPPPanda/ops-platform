@@ -18,6 +18,9 @@ type ShadowValidationSummary struct {
 	RuleKey         string
 	ComparisonPhase string
 	ComparedAt      time.Time
+	EvaluationID    string
+	EvaluatedAt     time.Time
+	SnapshotCutoff  time.Time
 	Clusters        []ShadowClusterStats
 }
 
@@ -48,7 +51,7 @@ func (summary ShadowValidationSummary) Validate() error {
 			return fmt.Errorf("duplicate shadow validation cluster: %d", cluster.ClusterID)
 		}
 		seen[cluster.ClusterID] = struct{}{}
-		if cluster.EvaluationCount < 0 || cluster.ObjectCount < 0 || cluster.RuleMatchCount < 0 || cluster.PartialDataCount < 0 || cluster.QueryFailureCount < 0 || cluster.ShadowErrorCount < 0 || cluster.LegacyErrorCount < 0 {
+		if cluster.EvaluationCount < 0 || cluster.ObjectCount < 0 || cluster.CandidateObjectCount < 0 || cluster.EvaluatedObjectCount < 0 || cluster.NotEvaluableObjectCount < 0 || cluster.MatchedObjectCount < 0 || cluster.FiringObjectCount < 0 || cluster.RuleMatchCount < 0 || cluster.PartialDataCount < 0 || cluster.ObjectPartialDataCount < 0 || cluster.ClusterDegradedCount < 0 || cluster.ClusterFatalDataCount < 0 || cluster.QueryFailureCount < 0 || cluster.ObjectQueryFailureCount < 0 || cluster.ClusterFatalQueryCount < 0 || cluster.ShadowErrorCount < 0 || cluster.LegacyErrorCount < 0 {
 			return fmt.Errorf("shadow validation counts cannot be negative")
 		}
 		for _, counts := range []map[string]int64{
@@ -80,6 +83,9 @@ func BuildShadowValidationSummary(condition ShadowEvaluationResult, state *State
 		RuleKey:         condition.RuleKey,
 		ComparisonPhase: normalizedShadowResultPhase(condition.ComparisonPhase),
 		ComparedAt:      condition.ComparedAt.UTC(),
+		EvaluationID:    condition.EvaluationID,
+		EvaluatedAt:     condition.EvaluatedAt.UTC(),
+		SnapshotCutoff:  condition.SnapshotCutoff.UTC(),
 		Clusters:        cloneShadowClusterStats(condition.ClusterStats),
 	}
 	byCluster := make(map[uint]int, len(summary.Clusters))
@@ -196,7 +202,9 @@ func (summary *ShadowValidationSummary) AddQueryFailure(clusterID uint) {
 	}
 	apply := func(cluster *ShadowClusterStats) {
 		cluster.PartialDataCount++
+		cluster.ClusterFatalDataCount++
 		cluster.QueryFailureCount++
+		cluster.ClusterFatalQueryCount++
 	}
 	if clusterID == 0 {
 		knownCluster := false

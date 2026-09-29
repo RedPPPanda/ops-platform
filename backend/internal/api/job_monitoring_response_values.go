@@ -16,6 +16,7 @@ func jobMonitoringRecords(items []JobMonitoringItem, config jobMetricConfig) []J
 }
 
 func jobMonitoringRecord(item JobMonitoringItem, config jobMetricConfig) JobMonitoringRecord {
+	syncJobGPUIdentityValues(&item)
 	values := item.Values
 	if len(values) == 0 {
 		values = jobMonitoringItemValues(item, config)

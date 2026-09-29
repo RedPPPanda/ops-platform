@@ -45,6 +45,32 @@ export interface ExtensionConfigView {
   schema: ExtensionConfigSchema
 }
 
+export interface ExtensionRuleConditionPreview {
+  metric_key: string
+  operator: string
+  value: unknown
+}
+
+export interface ExtensionRulePreview {
+  contract_version: string
+  key: string
+  name: string
+  extension_key: string
+  object_type: string
+  enabled: boolean
+  conditions: ExtensionRuleConditionPreview[]
+}
+
+export type ExtensionConfigurationMode = 'generic' | 'custom' | 'readonly' | 'disabled' | string
+
+export interface ExtensionUICapabilities {
+  configuration: ExtensionConfigurationMode
+  runtime: boolean
+  shadow: boolean
+  diagnostics: boolean
+  notification_outcomes: boolean
+}
+
 export interface ExtensionRuntimeStatus {
   enabled: boolean
   cluster: string
@@ -62,6 +88,9 @@ export interface ExtensionRuntimeStatus {
   firing_state_count: number
   partial_data_count: number
   query_failure_count: number
+  current_user_count?: number
+  current_running_job_count?: number
+  risk_job_count?: number
   suppressed_count?: number
   last_details?: Record<string, unknown>
 }
@@ -85,6 +114,8 @@ export interface ExtensionPlatformItem {
   shadow_enabled: boolean
   notification_failure_count: number
   updated_at?: string
+  ui: ExtensionUICapabilities
+  rule_preview?: ExtensionRulePreview
   config: ExtensionConfigView
   runtime: ExtensionRuntimeStatus
 }
@@ -118,8 +149,54 @@ export interface ExtensionShadowStateResponse {
   note?: string
 }
 
-export interface ExtensionShadowDiagnosticRecord {
-  [key: string]: unknown
+export interface NodeRiskShadowIncident {
+  id: number
+  observed_at?: string
+  task_result?: string
+  cluster_id: number
+  cluster?: string
+  node?: string
+  instance?: string
+  incident_id?: string
+  incident_state?: string
+  incident_started_at?: string
+  last_risk_at?: string
+  closed_at?: string
+  no_risk_cycles?: number
+  recovered_below_80?: boolean
+  predictive?: boolean
+  critical?: boolean
+  current_memory_usage?: number
+  memory_usage_10m_ago?: number
+  memory_increase_10m?: number
+  affected_jobs?: unknown[]
+  affected_users?: string[]
+  contributor_jobs?: unknown[]
+  theoretical_notified_users?: string[]
+  suppression_reason?: unknown
+  dedup_reason?: string
+  notification_plan?: Record<string, unknown>
+  transition?: string
+  partial_data?: boolean
+  query_failure?: boolean
+  data_quality?: unknown[]
+}
+
+export interface NodeRiskShadowSummary {
+  from: string
+  to: string
+  critical_incident_count: number
+  theoretical_notification_batches: number
+  unique_affected_users: number
+  average_notifications_per_user: number
+  max_notifications_per_user: number
+  partial_data_count: number
+  query_failure_count: number
+  d2_closed_count: number
+  d2_reopened_count: number
+  active_incident_count: number
+  slurm_oom_validation_count: number
+  probable_node_oom_validation_count: number
 }
 
 export interface ExtensionShadowDiagnosticsResponse {
@@ -129,10 +206,10 @@ export interface ExtensionShadowDiagnosticsResponse {
   from: string
   to: string
   retention_days: number
-  incidents: ExtensionShadowDiagnosticRecord[]
-  incident_history: ExtensionShadowDiagnosticRecord[]
+  incidents: NodeRiskShadowIncident[]
+  incident_history: NodeRiskShadowIncident[]
   validation_records: Array<Record<string, unknown>>
-  summaries: Record<string, ExtensionShadowDiagnosticRecord>
+  summaries: Record<string, NodeRiskShadowSummary>
   coverage: Record<string, unknown>
 }
 
@@ -283,7 +360,7 @@ export async function getExtensionShadowState(key: string): Promise<ExtensionSha
 
 export async function getExtensionShadowDiagnostics(key: string): Promise<ExtensionShadowDiagnosticsResponse> {
   return request.get(`/api/v1/system/extensions/${encodeURIComponent(key)}/shadow-diagnostics`, {
-    params: { comparison_phase: 'pre_send' },
+    params: { supplement_key: 'slurm-node-risk', comparison_phase: 'pre_send' },
   })
 }
 

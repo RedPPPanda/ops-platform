@@ -13,6 +13,8 @@ docker_version=${DOCKER_VERSION:-29.3.1}
 compose_version=${COMPOSE_VERSION:-5.1.4}
 asset_cache="$repo_dir/.cache/release-assets"
 
+bash "$repo_dir/scripts/check_public_feature_manifest.sh" source "$repo_dir"
+
 rm -rf "$release_dir"
 mkdir -p "$release_dir/bin" "$release_dir/frontend" "$release_dir/deploy" \
   "$release_dir/runtime" "$release_dir/images"
@@ -67,6 +69,7 @@ if rg -n '"cluster_code(s)?"[[:space:]]*:[[:space:]]*("hanhai|\[[^]]*hanhai)' "$
   exit 1
 fi
 cp "$repo_dir/docs/operations/binary-deployment.md" "$release_dir/DEPLOYMENT.md"
+cp "$repo_dir/scripts/public-feature-manifest.json" "$release_dir/PUBLIC_FEATURE_MANIFEST.json"
 cp "$repo_dir/deploy/binary/bundle.env.example" "$release_dir/deploy/"
 cp "$repo_dir/deploy/binary/Dockerfile.backend" "$release_dir/deploy/"
 cp "$repo_dir/deploy/binary/docker-compose.bundle.yml" "$release_dir/deploy/docker-compose.yml"
@@ -104,6 +107,8 @@ chmod 0755 "$release_dir/runtime/docker/docker-compose"
 printf 'Docker Engine %s\nDocker Compose %s\n' "$docker_version" "$compose_version" \
   > "$release_dir/runtime/docker/VERSIONS"
 
+bash "$repo_dir/scripts/check_public_feature_manifest.sh" release "$release_dir"
+
 echo "[4/7] Checking bundled container images"
 for image in postgres:16 redis:7 nginx:1.29-alpine; do
   image_arch=$(docker image inspect --format '{{.Architecture}}' "$image" 2>/dev/null || true)
@@ -119,7 +124,7 @@ docker image save postgres:16 redis:7 nginx:1.29-alpine | gzip -1 > "$release_di
 echo "[6/7] Writing checksums"
 (
   cd "$release_dir"
-  find bin frontend configs deploy runtime images .dockerignore install.sh DEPLOYMENT.md RELEASE_ARCH \
+  find bin frontend configs deploy runtime images .dockerignore install.sh DEPLOYMENT.md RELEASE_ARCH PUBLIC_FEATURE_MANIFEST.json \
     -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
 )
 

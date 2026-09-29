@@ -15,7 +15,7 @@ import (
 // RuleDefinition is the platform-level rule shape. The schema has room for
 // lifecycle and notification metadata, but the v1 evaluator intentionally
 // executes only a flat list of metric comparisons with implicit AND semantics.
-// This is the smallest combination needed to express extension business
+// This is the smallest combination needed to express the current OOM business
 // conditions; it does not introduce all/any/not, metric-to-metric relations,
 // aggregation expressions, or a general DSL.
 type RuleDefinition struct {
@@ -88,9 +88,9 @@ func (rule RuleDefinition) Validate() error {
 }
 
 // EvaluationConditions returns the v1 flat condition list. Condition remains
-// supported so existing serialized configurations keep their original shape;
-// Conditions is used when a rule needs more than one independently observable
-// business condition.
+// supported so existing GPFS definitions and serialized configurations keep
+// their original shape; Conditions is used when a rule needs more than one
+// independently observable business condition, as OOM does.
 func (rule RuleDefinition) EvaluationConditions() []RuleCondition {
 	if len(rule.Conditions) > 0 {
 		return append([]RuleCondition(nil), rule.Conditions...)

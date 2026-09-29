@@ -1,15 +1,30 @@
 {
   "key": "job_health_alert",
-  "name": "Slurm 作业健康扩展",
+  "name": "Slurm 作业闲置/超用告警",
   "type": "extension_evaluation",
   "enabled": true,
   "interval_seconds": 60,
   "config": {
-    "extension_key": "job-health-alert",
+    "dependency_keys": [
+      "alert_rules",
+      "job_monitoring",
+      "alert_notifications"
+    ],
     "execution_mode": "legacy",
-    "source": {
-      "kind": "database",
-      "cluster_codes": []
+    "extension_key": "job-health-alert",
+    "notification": {
+      "channel_key": "ops-email",
+      "content_type": "text/plain; charset=UTF-8",
+      "email_connector_key": "ustc-email-lookup",
+      "subject": "作业资源使用提醒"
+    },
+    "policy": {
+      "claim_lease_seconds": 900,
+      "cooldown_seconds": 604800,
+      "dry_run": true,
+      "enabled": true,
+      "max_data_age_seconds": 300,
+      "retry_interval_seconds": 900
     },
     "query": {
       "mode": "job_health_alert",
@@ -18,11 +33,21 @@
         "job-health-overloaded-sustained"
       ]
     },
-    "policy": {
-      "enabled": true,
-      "notification_enabled": false,
-      "cooldown_seconds": 604800,
-      "max_data_age_seconds": 300
+    "shadow": {
+      "enabled": true
+    },
+    "sink": {
+      "kind": "extension_state",
+      "target": "extension_states",
+      "ttl_seconds": 31536000
+    },
+    "source": {
+      "cluster_codes": [],
+      "data_source_keys": [],
+      "kind": "database"
+    },
+    "transform": {
+      "mode": "active_alert_events_to_findings"
     }
   }
 }

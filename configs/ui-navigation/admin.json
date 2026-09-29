@@ -109,6 +109,16 @@
           "enabled": true
         },
         {
+          "key": "monitor_definitions",
+          "title": "指标与字段",
+          "path": "/monitor-definitions",
+          "icon": "Share",
+          "component_key": "MonitorDefinitions",
+          "permissions": ["platform_variable_read_list"],
+          "order": 35,
+          "enabled": true
+        },
+        {
           "key": "scheduled_tasks",
           "title": "调度任务",
           "path": "/scheduled-tasks",

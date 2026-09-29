@@ -9,58 +9,62 @@ import (
 )
 
 func normalizeTaskConfig(taskType string, config models.JSONB) (models.JSONB, error) {
-	switch taskType {
-	case TaskPrometheusStatusSync:
-		return normalizePrometheusStatusSyncConfig(config)
-	case TaskMonitoringCacheWarm:
-		return normalizeMonitoringCacheWarmConfig(config)
-	case TaskPlatformVariableSample:
-		return normalizePlatformVariableSampleConfig(config)
-	case TaskPlatformVariableMaint:
-		return normalizePlatformVariableMaintenanceConfig(config)
-	case TaskJobMonitoringArchive, TaskJobAccountingArchive, TaskJobHistoryBackfill, TaskJobArchiveCleanup:
-		return normalizeJobMonitoringArchiveConfig(config)
-	case TaskStorageQuotaArchive:
-		return normalizeStorageQuotaArchiveConfig(config)
-	case TaskUserLoginArchive:
-		return normalizeUserLoginArchiveConfig(config)
-	case TaskAlertRuleEvaluation:
-		return normalizeAlertRuleEvaluationConfig(config)
-	case TaskAlertNotification:
-		return normalizeAlertNotificationConfig(config)
-	case TaskUserEmailSync:
-		return normalizeUserEmailSyncConfig(config)
-	case TaskExtensionEvaluation:
-		return normalizeExtensionEvaluationConfig(config)
-	default:
+	handler, ok := taskHandlerRegistry.Get(taskType)
+	if !ok {
 		return config, fmt.Errorf("unsupported task type")
 	}
+	return handler.Normalize(config)
 }
 
-func normalizeExtensionEvaluationConfig(config models.JSONB) (models.JSONB, error) {
-	if config == nil {
-		return nil, fmt.Errorf("task config is required")
+func normalizeMonitorDefinitionCollectConfig(config models.JSONB) (models.JSONB, error) {
+	policy, _ := configMap(config, "policy")
+	if policy == nil {
+		policy = models.JSONB{"enabled": true}
 	}
-	if err := requireTaskString(config, "extension_key"); err != nil {
+	defaults := models.JSONB{
+		"cleanup_run_logs":            true,
+		"success_retention_seconds":   86400,
+		"failure_retention_seconds":   2592000,
+		"dual_read_retention_seconds": 2592000,
+		"cleanup_batch_size":          2000,
+		"cleanup_max_batches":         5,
+	}
+	for key, value := range defaults {
+		if _, ok := policy[key]; !ok {
+			policy[key] = value
+		}
+	}
+	if err := requireTaskBool(policy, "enabled"); err != nil {
 		return nil, err
 	}
-	mode, err := extensions.ParseExecutionMode(taskConfigString(config, "execution_mode"))
-	if err != nil {
+	if err := requireTaskBool(policy, "cleanup_run_logs"); err != nil {
 		return nil, err
 	}
-	config["execution_mode"] = mode.String()
-	return config, nil
+	for _, key := range []string{"success_retention_seconds", "failure_retention_seconds", "dual_read_retention_seconds", "cleanup_batch_size", "cleanup_max_batches"} {
+		if err := requireTaskInt(policy, key); err != nil {
+			return nil, err
+		}
+	}
+	return models.JSONB{"policy": policy}, nil
 }
 
-func taskConfigString(config models.JSONB, key string) string {
-	if config == nil || config[key] == nil {
-		return ""
+func normalizeMonitorDefinitionDualReadConfig(config models.JSONB) (models.JSONB, error) {
+	query, ok := configMap(config, "query")
+	if !ok {
+		return nil, fmt.Errorf("task config query is required")
 	}
-	value := strings.TrimSpace(fmt.Sprint(config[key]))
-	if value == "<nil>" {
-		return ""
+	id := taskSectionInt(query, "monitor_definition_id", 0)
+	if id <= 0 {
+		return nil, fmt.Errorf("task config query.monitor_definition_id is required")
 	}
-	return value
+	policy, _ := configMap(config, "policy")
+	if policy == nil {
+		policy = models.JSONB{"enabled": true}
+	}
+	if err := requireTaskBool(policy, "enabled"); err != nil {
+		return nil, err
+	}
+	return models.JSONB{"query": models.JSONB{"monitor_definition_id": id}, "policy": policy}, nil
 }
 
 func normalizeUserEmailSyncConfig(config models.JSONB) (models.JSONB, error) {
@@ -147,6 +151,233 @@ func normalizeStorageQuotaArchiveConfig(config models.JSONB) (models.JSONB, erro
 		return nil, err
 	}
 	return models.JSONB{"source": source, "query": query, "transform": transform, "sink": sink, "policy": policy}, nil
+}
+
+func normalizeStorageQuotaAlertConfig(config models.JSONB) (models.JSONB, error) {
+	source, query, transform, sink, policy, err := requireTaskConfigSections(config)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireTaskSource(source); err != nil {
+		return nil, err
+	}
+	if err := requireTaskString(query, "mode"); err != nil {
+		return nil, err
+	}
+	if err := requireTaskString(query, "usage_field"); err != nil {
+		return nil, err
+	}
+	if err := requireTaskString(transform, "mode"); err != nil {
+		return nil, err
+	}
+	if err := requireTaskString(sink, "kind"); err != nil {
+		return nil, err
+	}
+	if err := requireTaskString(sink, "target"); err != nil {
+		return nil, err
+	}
+	if err := requireTaskInt(sink, "ttl_seconds"); err != nil {
+		return nil, err
+	}
+	if err := requireTaskBool(policy, "enabled"); err != nil {
+		return nil, err
+	}
+	if err := requireTaskNumberInRange(policy, "threshold_ratio", 0, 1); err != nil {
+		return nil, err
+	}
+	if err := requireTaskNonNegativeInt(policy, "cooldown_seconds"); err != nil {
+		return nil, err
+	}
+	if err := requireTaskInt(policy, "sample_max_age_seconds"); err != nil {
+		return nil, err
+	}
+	notification, ok := configMap(config, "notification")
+	if !ok {
+		return nil, fmt.Errorf("task config notification is required")
+	}
+	for _, key := range []string{"channel_key", "email_connector_key", "subject", "content_type"} {
+		if err := requireTaskString(notification, key); err != nil {
+			return nil, err
+		}
+	}
+	result := models.JSONB{
+		"source":       source,
+		"query":        query,
+		"transform":    transform,
+		"sink":         sink,
+		"policy":       policy,
+		"notification": notification,
+	}
+	shadow, err := normalizeExtensionShadowConfig(config)
+	if err != nil {
+		return nil, err
+	}
+	if shadow != nil {
+		result["shadow"] = shadow
+	}
+	return result, nil
+}
+
+func normalizeSlurmOOMRiskAlertConfig(config models.JSONB) (models.JSONB, error) {
+	source, query, transform, sink, policy, err := requireTaskConfigSections(config)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireTaskSource(source); err != nil {
+		return nil, err
+	}
+	if err := requireTaskString(query, "mode"); err != nil {
+		return nil, err
+	}
+	for _, key := range []string{
+		"risk_template",
+		"running_state_template",
+		"coverage_template",
+		"current_memory_template",
+		"node_usage_template",
+		"node_available_template",
+	} {
+		if err := requireTaskString(query, key); err != nil {
+			return nil, err
+		}
+	}
+	if err := requireTaskString(transform, "mode"); err != nil {
+		return nil, err
+	}
+	if err := requireTaskSink(sink); err != nil {
+		return nil, err
+	}
+	for _, key := range []string{
+		"enabled",
+		"trend_window_seconds",
+		"forecast_seconds",
+		"max_sample_age_seconds",
+		"history_tolerance_seconds",
+		"cooldown_seconds",
+		"retry_interval_seconds",
+		"claim_lease_seconds",
+		"cleanup_retention_seconds",
+		"cleanup_batch_size",
+	} {
+		if key == "enabled" {
+			if err := requireTaskBool(policy, key); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if err := requireTaskInt(policy, key); err != nil {
+			return nil, err
+		}
+	}
+	notification, ok := configMap(config, "notification")
+	if !ok {
+		return nil, fmt.Errorf("task config notification is required")
+	}
+	for _, key := range []string{"channel_key", "email_connector_key", "subject", "content_type"} {
+		if err := requireTaskString(notification, key); err != nil {
+			return nil, err
+		}
+	}
+	result := models.JSONB{
+		"source":       source,
+		"query":        query,
+		"transform":    transform,
+		"sink":         sink,
+		"policy":       policy,
+		"notification": notification,
+	}
+	shadow, err := normalizeExtensionShadowConfig(config)
+	if err != nil {
+		return nil, err
+	}
+	if shadow != nil {
+		result["shadow"] = shadow
+	}
+	return result, nil
+}
+
+func normalizeExtensionShadowConfig(config models.JSONB) (models.JSONB, error) {
+	shadow, ok := configMap(config, "shadow")
+	if !ok {
+		return nil, nil
+	}
+	if err := requireTaskBool(shadow, "enabled"); err != nil {
+		return nil, err
+	}
+	return shadow, nil
+}
+
+func normalizeJobHealthAlertConfig(config models.JSONB) (models.JSONB, error) {
+	source, query, transform, sink, policy, err := requireTaskConfigSections(config)
+	if err != nil {
+		return nil, err
+	}
+	if err := requireTaskSource(source); err != nil {
+		return nil, err
+	}
+	if err := requireTaskString(query, "mode"); err != nil {
+		return nil, err
+	}
+	if _, ok := query["rule_keys"]; !ok {
+		return nil, fmt.Errorf("task config query.rule_keys is required")
+	}
+	if err := requireTaskString(transform, "mode"); err != nil {
+		return nil, err
+	}
+	if err := requireTaskSink(sink); err != nil {
+		return nil, err
+	}
+	if err := requireTaskBool(policy, "enabled"); err != nil {
+		return nil, err
+	}
+	for _, key := range []string{"cooldown_seconds", "retry_interval_seconds", "claim_lease_seconds", "max_data_age_seconds"} {
+		if err := requireTaskInt(policy, key); err != nil {
+			return nil, err
+		}
+	}
+	notification, ok := configMap(config, "notification")
+	if !ok {
+		return nil, fmt.Errorf("task config notification is required")
+	}
+	for _, key := range []string{"channel_key", "subject", "content_type"} {
+		if err := requireTaskString(notification, key); err != nil {
+			return nil, err
+		}
+	}
+	return models.JSONB{
+		"source": source, "query": query, "transform": transform, "sink": sink,
+		"policy": policy, "notification": notification,
+	}, nil
+}
+
+func normalizeExtensionEvaluationConfig(config models.JSONB) (models.JSONB, error) {
+	if config == nil {
+		return nil, fmt.Errorf("task config is required")
+	}
+	if err := requireTaskString(config, "extension_key"); err != nil {
+		return nil, err
+	}
+	mode, err := extensions.ParseExecutionMode(taskConfigString(config, "execution_mode"))
+	if err != nil {
+		return nil, err
+	}
+	config["execution_mode"] = mode.String()
+	return config, nil
+}
+
+func taskConfigString(config models.JSONB, key string) string {
+	if config == nil {
+		return ""
+	}
+	value, ok := config[key]
+	if !ok || value == nil {
+		return ""
+	}
+	text := strings.TrimSpace(fmt.Sprint(value))
+	if text == "<nil>" {
+		return ""
+	}
+	return text
 }
 
 func normalizeAlertNotificationConfig(config models.JSONB) (models.JSONB, error) {
@@ -484,4 +715,68 @@ func requireTaskInt(section models.JSONB, key string) error {
 		}
 	}
 	return fmt.Errorf("task config %s must be positive number", key)
+}
+
+func requireTaskNonNegativeInt(section models.JSONB, key string) error {
+	value, ok := section[key]
+	if !ok {
+		return fmt.Errorf("task config %s is required", key)
+	}
+	switch typed := value.(type) {
+	case int:
+		if typed >= 0 {
+			return nil
+		}
+	case int8:
+		if typed >= 0 {
+			return nil
+		}
+	case int16:
+		if typed >= 0 {
+			return nil
+		}
+	case int32:
+		if typed >= 0 {
+			return nil
+		}
+	case int64:
+		if typed >= 0 {
+			return nil
+		}
+	case uint, uint8, uint16, uint32, uint64:
+		return nil
+	case float32:
+		if typed >= 0 && float32(int(typed)) == typed {
+			return nil
+		}
+	case float64:
+		if typed >= 0 && float64(int(typed)) == typed {
+			return nil
+		}
+	}
+	return fmt.Errorf("task config %s must be a non-negative integer", key)
+}
+
+func requireTaskNumberInRange(section models.JSONB, key string, minimum float64, maximum float64) error {
+	value, ok := section[key]
+	if !ok {
+		return fmt.Errorf("task config %s is required", key)
+	}
+	var number float64
+	switch typed := value.(type) {
+	case float64:
+		number = typed
+	case float32:
+		number = float64(typed)
+	case int:
+		number = float64(typed)
+	case int64:
+		number = float64(typed)
+	default:
+		return fmt.Errorf("task config %s must be a number", key)
+	}
+	if number < minimum || number > maximum {
+		return fmt.Errorf("task config %s must be between %v and %v", key, minimum, maximum)
+	}
+	return nil
 }

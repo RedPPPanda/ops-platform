@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"fmt"
+	"log"
+	"strings"
 	"time"
 
 	"ops-platform/backend/internal/database"
@@ -46,7 +48,7 @@ func evaluateClusterAlertRules(ctx context.Context, cluster models.Cluster, now 
 		}
 		result.Evaluated++
 
-		query := renderMetricQueryForCluster(rule.Query, cluster, "", "")
+		query := renderMetricQuery(rule.Query, cluster.Code, "", "")
 		queryResult, err := queryPrometheus(ctx, dataSource, query)
 		if err != nil {
 			result.Errors++
@@ -112,6 +114,9 @@ func evaluateVariableAlertRules(now time.Time, activeFingerprints map[string]str
 	}
 
 	for _, rule := range rules {
+		if options.SkipJobHealthRules && isJobHealthRuleKey(rule.Key, rule.DefinitionKey) {
+			continue
+		}
 		if !alertRuleAllowed(rule, options.RuleKeys) {
 			continue
 		}
@@ -122,23 +127,30 @@ func evaluateVariableAlertRules(now time.Time, activeFingerprints map[string]str
 		if !alertVariableAllowed(*rule.Variable, options.VariableKeys) {
 			continue
 		}
-		evaluatedRuleIDs[rule.ID] = struct{}{}
 		result.Evaluated++
-		samples, err := latestSamplesForVariableRule(rule)
+		samples, err := samplesForVariableRule(rule, now)
 		if err != nil {
+			log.Printf("alert rule %s source unavailable: %v", rule.Key, err)
 			result.Errors++
 			continue
 		}
+		// Only a successfully and completely read source may resolve states
+		// that were not matched in this pass.
+		evaluatedRuleIDs[rule.ID] = struct{}{}
 		for _, sample := range samples {
 			if !sampleMatchesAlertRuleScope(sample, rule) {
 				continue
 			}
 			matched, numericValue, textValue := variableAlertRuleMatched(rule, *rule.Variable, sample)
-			fingerprint := variableAlertFingerprint(rule, sample)
-			if matched {
-				matchedFingerprints[fingerprint] = struct{}{}
+			if !matched {
+				// Non-matching states and events are resolved in one bounded pass
+				// after every successfully evaluated rule. Avoid one state lookup
+				// for every healthy object in the full current set.
+				continue
 			}
-			state, firing, err := updateAlertRuleState(rule, sample, fingerprint, matched, now)
+			fingerprint := variableAlertFingerprint(rule, sample)
+			matchedFingerprints[fingerprint] = struct{}{}
+			state, firing, err := updateAlertRuleState(rule, sample, fingerprint, true, now)
 			if err != nil {
 				result.Errors++
 				continue
@@ -195,10 +207,12 @@ func evaluateJobIdleWindowAlertRules(now time.Time, activeFingerprints map[strin
 		return result
 	}
 	for _, rule := range rules {
+		if options.SkipJobHealthRules && isJobHealthRuleKey(rule.Key, rule.DefinitionKey) {
+			continue
+		}
 		if !alertRuleAllowed(rule, options.RuleKeys) {
 			continue
 		}
-		evaluatedRuleIDs[rule.ID] = struct{}{}
 		result.Evaluated++
 
 		windowSeconds := configInt(rule.Selector, "window_seconds", 3600)
@@ -227,13 +241,17 @@ func evaluateJobIdleWindowAlertRules(now time.Time, activeFingerprints map[strin
 			minCoverageRatio = 1
 		}
 		minCoverageSeconds := float64(windowSeconds) * minCoverageRatio
-		minElapsedSeconds := jobIdleWindowMinimumElapsedSeconds(rule.Selector, windowSeconds)
+		minElapsedSeconds := configInt(rule.Selector, "min_elapsed_seconds", windowSeconds)
 
-		candidates, err := jobIdleWindowCandidates(rule, now.Add(-time.Duration(windowSeconds)*time.Second), minSamples, ratioThreshold, minCoverageSeconds, minElapsedSeconds)
+		candidates, err := jobIdleWindowCandidates(rule, now.Add(-time.Duration(windowSeconds)*time.Second), now, minSamples, ratioThreshold, minCoverageSeconds, minElapsedSeconds)
 		if err != nil {
+			log.Printf("alert rule %s history source unavailable: %v", rule.Key, err)
 			result.Errors++
 			continue
 		}
+		// A failed history query must not turn every existing alert into a
+		// synthetic recovery.
+		evaluatedRuleIDs[rule.ID] = struct{}{}
 		for _, item := range candidates {
 			fingerprint := alertFingerprint(rule.ID, item.ClusterID, item.JobID, rule.Key)
 			matchedFingerprints[fingerprint] = struct{}{}
@@ -253,6 +271,10 @@ func evaluateJobIdleWindowAlertRules(now time.Time, activeFingerprints map[strin
 				"last_observed_at":    item.LastObservedAt.Format(time.RFC3339),
 				"last_health":         item.LastHealth,
 				"last_health_message": item.LastHealthMessage,
+			}
+			if nodes := jobCurrentNodeText(item.ClusterID, item.JobID); nodes != "" {
+				labels["node"] = nodes
+				labels["nodes"] = nodes
 			}
 			if item.ElapsedSeconds != nil {
 				labels["elapsed_seconds"] = *item.ElapsedSeconds
@@ -283,15 +305,17 @@ func evaluateJobIdleWindowAlertRules(now time.Time, activeFingerprints map[strin
 	return result
 }
 
-func jobIdleWindowMinimumElapsedSeconds(selector models.JSONB, windowSeconds int) int {
-	minimum := configInt(selector, "min_elapsed_seconds", windowSeconds)
-	if minimum < 0 {
-		return 0
+func isJobHealthRuleKey(keys ...string) bool {
+	for _, key := range keys {
+		switch strings.TrimSpace(key) {
+		case "job-health-idle-window-ratio", "job-health-overloaded-sustained":
+			return true
+		}
 	}
-	return minimum
+	return false
 }
 
-func jobIdleWindowCandidates(rule models.AlertRule, cutoff time.Time, minSamples int, ratioThreshold float64, minCoverageSeconds float64, minElapsedSeconds int) ([]jobIdleWindowCandidate, error) {
+func jobIdleWindowCandidates(rule models.AlertRule, cutoff, upperBound time.Time, minSamples int, ratioThreshold float64, minCoverageSeconds float64, minElapsedSeconds int) ([]jobIdleWindowCandidate, error) {
 	query := database.DB.Table("job_currents AS c").
 		Select(`c.cluster_id, c.job_id, c."user", c.job_name, c.partition, c.state, c.elapsed_seconds,
 			COUNT(s.id) AS samples,
@@ -302,16 +326,27 @@ func jobIdleWindowCandidates(rule models.AlertRule, cutoff time.Time, minSamples
 			MAX(s.observed_at) AS last_observed_at,
 			MAX(c.health) AS last_health,
 			MAX(c.health_message) AS last_health_message`).
-		Joins("JOIN job_history_samples AS s ON s.cluster_id = c.cluster_id AND s.job_id = c.job_id").
-		Where("c.active = ? AND upper(c.state) IN ? AND s.observed_at >= ?", true, []string{"RUNNING", "COMPLETING"}, cutoff).
+		Joins(`JOIN job_history_samples AS s ON s.cluster_id = c.cluster_id AND
+			(s.job_id = c.job_id OR s.labels->>'array_display_id' = c.job_id OR s.values->>'array_display_id' = c.job_id OR
+			 s.labels->>'internal_job_id' = NULLIF(c.labels->>'internal_job_id', '') OR s.values->>'internal_job_id' = NULLIF(c.values->>'internal_job_id', '') OR
+			 s.job_id = NULLIF(c.labels->>'internal_job_id', '') OR s.job_id = NULLIF(c.values->>'internal_job_id', ''))`).
+		Where("c.active = ? AND upper(c.state) IN ? AND upper(s.state) IN ? AND s.observed_at >= ? AND s.observed_at <= ? AND s.created_at <= ?",
+			true,
+			jobIdleWindowRunningStates(),
+			jobIdleWindowRunningStates(),
+			cutoff,
+			upperBound,
+			upperBound,
+		).
+		Where("s.values->>'data_quality' = ? AND s.values->>'data_quality.cpu' IN ? AND s.values->>'data_quality.memory' IN ? AND s.values->>'data_quality.processes' IN ?",
+			"ok", []string{"observed", "observed_zero"}, []string{"observed", "observed_zero"}, []string{"observed", "observed_zero"}).
 		Where(`coalesce(c."user", '') <> ''`).
+		Where("COALESCE(c.elapsed_seconds, 0) >= ?", minElapsedSeconds).
 		Group(`c.cluster_id, c.job_id, c."user", c.job_name, c.partition, c.state, c.elapsed_seconds`).
 		Having(`COUNT(s.id) >= ?
-			AND (COUNT(s.id) FILTER (WHERE lower(s.health) = 'idle')::float / NULLIF(COUNT(s.id), 0)) >= ?
-			AND EXTRACT(EPOCH FROM (MAX(s.observed_at) - MIN(s.observed_at))) >= ?
-			AND COALESCE(c.elapsed_seconds, 0) >= ?`, minSamples, ratioThreshold, minCoverageSeconds, minElapsedSeconds).
-		Order("idle_ratio DESC, idle_samples DESC").
-		Limit(rule.Limit)
+				AND (COUNT(s.id) FILTER (WHERE lower(s.health) = 'idle')::float / NULLIF(COUNT(s.id), 0)) >= ?
+				AND EXTRACT(EPOCH FROM (MAX(s.observed_at) - MIN(s.observed_at))) >= ?`, minSamples, ratioThreshold, minCoverageSeconds).
+		Order("idle_ratio DESC, idle_samples DESC")
 	if rule.ClusterID != nil {
 		query = query.Where("c.cluster_id = ?", *rule.ClusterID)
 	}
@@ -320,13 +355,15 @@ func jobIdleWindowCandidates(rule models.AlertRule, cutoff time.Time, minSamples
 }
 
 func jobIdleWindowAlertMessage(item jobIdleWindowCandidate, windowSeconds int, ratioThreshold float64) string {
-	return fmt.Sprintf("作业 %s 最近 %.0f 分钟低利用采样占比 %.1f%%，超过阈值 %.1f%%（%d/%d 个采样点）；当前状态 %s",
+	return fmt.Sprintf("作业 %s 最近 %.0f 分钟运行态低利用采样占比 %.1f%%，超过阈值 %.1f%%（%d/%d 个采样点，采样范围 %s 至 %s）；当前状态 %s",
 		item.JobID,
 		float64(windowSeconds)/60,
 		item.IdleRatio*100,
 		ratioThreshold*100,
 		item.IdleSamples,
 		item.Samples,
+		item.FirstObservedAt.Format("2006-01-02 15:04:05"),
+		item.LastObservedAt.Format("2006-01-02 15:04:05"),
 		defaultString(item.LastHealth, "-"),
 	)
 }

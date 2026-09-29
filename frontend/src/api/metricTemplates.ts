@@ -72,8 +72,10 @@ export interface MonitoringTemplateBlock {
   description?: string
   type: string
   display_type?: string
+  data_source?: 'platform_variable' | 'storage_quota'
   variable_key?: string
   series_label?: string
+  attribution_enabled?: boolean
   unit?: string
   query?: string
   node_query?: string
@@ -82,6 +84,7 @@ export interface MonitoringTemplateBlock {
     label?: string
     query?: string
     unit?: string
+    variable_key?: string
   }>
   row_key?: string[]
   min_uid?: number

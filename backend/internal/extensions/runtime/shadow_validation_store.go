@@ -16,6 +16,14 @@ type PostgresShadowValidationStore struct {
 	db *gorm.DB
 }
 
+func timePointerIfNonZero(value time.Time) *time.Time {
+	if value.IsZero() {
+		return nil
+	}
+	value = value.UTC()
+	return &value
+}
+
 func NewPostgresShadowValidationStore(db *gorm.DB) *PostgresShadowValidationStore {
 	return &PostgresShadowValidationStore{db: db}
 }
@@ -54,22 +62,35 @@ func (store *PostgresShadowValidationStore) RecordShadowValidation(ctx context.C
 			}
 		}
 		rows = append(rows, models.ExtensionShadowValidation{
-			ExtensionKey:          summary.ExtensionKey,
-			RuleKey:               summary.RuleKey,
-			ComparisonPhase:       summary.ComparisonPhase,
-			ClusterID:             cluster.ClusterID,
-			ComparedAt:            summary.ComparedAt.UTC(),
-			EvaluationCount:       cluster.EvaluationCount,
-			ObjectCount:           cluster.ObjectCount,
-			RuleMatchCount:        cluster.RuleMatchCount,
-			MismatchCounts:        mismatchCounts,
-			HardMismatchCounts:    hardMismatchCounts,
-			QualityMismatchCounts: qualityMismatchCounts,
-			OtherMismatchCounts:   otherMismatchCounts,
-			ShadowErrorCount:      cluster.ShadowErrorCount,
-			LegacyErrorCount:      cluster.LegacyErrorCount,
-			PartialDataCount:      cluster.PartialDataCount,
-			QueryFailureCount:     cluster.QueryFailureCount,
+			ExtensionKey:            summary.ExtensionKey,
+			RuleKey:                 summary.RuleKey,
+			ComparisonPhase:         summary.ComparisonPhase,
+			ClusterID:               cluster.ClusterID,
+			ComparedAt:              summary.ComparedAt.UTC(),
+			EvaluationID:            summary.EvaluationID,
+			EvaluatedAt:             timePointerIfNonZero(summary.EvaluatedAt),
+			SnapshotCutoff:          timePointerIfNonZero(summary.SnapshotCutoff),
+			EvaluationCount:         cluster.EvaluationCount,
+			ObjectCount:             cluster.ObjectCount,
+			CandidateObjectCount:    cluster.CandidateObjectCount,
+			EvaluatedObjectCount:    cluster.EvaluatedObjectCount,
+			NotEvaluableObjectCount: cluster.NotEvaluableObjectCount,
+			MatchedObjectCount:      cluster.MatchedObjectCount,
+			FiringObjectCount:       cluster.FiringObjectCount,
+			RuleMatchCount:          cluster.RuleMatchCount,
+			MismatchCounts:          mismatchCounts,
+			HardMismatchCounts:      hardMismatchCounts,
+			QualityMismatchCounts:   qualityMismatchCounts,
+			OtherMismatchCounts:     otherMismatchCounts,
+			ShadowErrorCount:        cluster.ShadowErrorCount,
+			LegacyErrorCount:        cluster.LegacyErrorCount,
+			PartialDataCount:        cluster.PartialDataCount,
+			ObjectPartialDataCount:  cluster.ObjectPartialDataCount,
+			ClusterDegradedCount:    cluster.ClusterDegradedCount,
+			ClusterFatalDataCount:   cluster.ClusterFatalDataCount,
+			QueryFailureCount:       cluster.QueryFailureCount,
+			ObjectQueryFailureCount: cluster.ObjectQueryFailureCount,
+			ClusterFatalQueryCount:  cluster.ClusterFatalQueryCount,
 		})
 	}
 	if len(rows) == 0 {

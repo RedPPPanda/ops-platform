@@ -86,6 +86,75 @@ func TestMergeJobArrayAliasGroups(t *testing.T) {
 	}
 }
 
+func TestDefinitionProjectionProvidesArrayAliasBeforeMerge(t *testing.T) {
+	groups := map[string]*jobAggregation{
+		"211291_29": {
+			item:           JobMonitoringItem{JobID: "211291_29"},
+			variableValues: models.JSONB{"job.id": "211291_29"},
+			nodes:          map[string]struct{}{},
+			touched:        true,
+		},
+		"211735": {
+			item:           JobMonitoringItem{JobID: "211735", User: "alice"},
+			variableValues: models.JSONB{"job.id": "211735"},
+			nodes:          map[string]struct{}{"node01": {}},
+			touched:        true,
+		},
+	}
+	projection := map[string]models.JSONB{
+		monitorDefinitionIdentityKey("hanhai25", "211735"): {
+			"job.array_job_id":  "211291",
+			"job.array_task_id": "29",
+		},
+	}
+
+	for _, group := range groups {
+		mergeJobMonitoringGroupCandidateProjections(group, "hanhai25", jobMonitoringGroupDefinitionCandidateIDs(group), projection)
+	}
+	mergeJobArrayAliasGroups(groups)
+
+	if groups["211735"] != nil {
+		t.Fatal("internal array job group was not merged")
+	}
+	merged := groups["211291_29"]
+	if merged == nil || merged.item.User != "alice" {
+		t.Fatalf("definition-backed alias merge lost source item: %#v", merged)
+	}
+	if merged.variableValues["job.internal_id"] != "211735" {
+		t.Fatalf("internal id = %#v, want 211735", merged.variableValues["job.internal_id"])
+	}
+}
+
+func TestDefinitionProjectionRenamesInternalGroupWhenDisplayGroupIsMissing(t *testing.T) {
+	group := &jobAggregation{
+		item:           JobMonitoringItem{JobID: "211735", User: "alice"},
+		variableValues: models.JSONB{"job.id": "211735"},
+		nodes:          map[string]struct{}{"node01": {}},
+		touched:        true,
+	}
+	groups := map[string]*jobAggregation{"211735": group}
+	projection := map[string]models.JSONB{
+		monitorDefinitionIdentityKey("hanhai25", "211735"): {
+			"job.array_job_id":  "211291",
+			"job.array_task_id": "29",
+		},
+	}
+
+	mergeJobMonitoringGroupCandidateProjections(group, "hanhai25", jobMonitoringGroupDefinitionCandidateIDs(group), projection)
+	mergeJobArrayAliasGroups(groups)
+
+	if groups["211735"] != nil {
+		t.Fatal("internal group key was not removed")
+	}
+	merged := groups["211291_29"]
+	if merged == nil || merged.item.JobID != "211291_29" {
+		t.Fatalf("group was not renamed to array display id: %#v", merged)
+	}
+	if merged.variableValues["job.internal_id"] != "211735" || merged.variableValues["job.id"] != "211291_29" {
+		t.Fatalf("alias metadata = %#v", merged.variableValues)
+	}
+}
+
 func TestMergeJobArrayAliasGroupsDoesNotInferFromStdout(t *testing.T) {
 	groups := map[string]*jobAggregation{
 		"152900_32": {

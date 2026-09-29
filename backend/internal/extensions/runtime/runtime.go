@@ -1,22 +1,28 @@
 package runtime
 
 import (
+	"ops-platform/backend/internal/api"
 	"ops-platform/backend/internal/extensions"
 
 	"gorm.io/gorm"
 )
 
-// New assembles only public platform adapters. Optional data sources return
-// an empty/degraded result when their source has no usable data; they do not
-// make the rest of the platform depend on GPFS or Slurm.
-func New(db *gorm.DB) extensions.Runtime {
+// New assembles the platform-owned capability bundle for a built-in or
+// sidecar provider. The provider receives interfaces only; database and
+// notification implementation details stay in this adapter package.
+func New(db *gorm.DB, sender extensions.NotificationSender) extensions.Runtime {
 	return extensions.Runtime{
-		JobHealth:            NewPostgresJobHealthDataSource(db),
-		StorageQuota:         NewPostgresStorageQuotaDataSource(db),
-		SlurmOOMRisk:         NewPostgresSlurmOOMRiskDataSource(db),
-		State:                NewPostgresStateStore(db),
-		ShadowValidation:     NewPostgresShadowValidationStore(db),
-		NotificationOutcomes: NewPostgresNotificationOutcomeStore(db),
-		Logger:               LogEventLogger{},
+		JobHealth:                 NewPostgresJobHealthDataSource(db),
+		JobHealthObservations:     NewPostgresJobHealthDataSource(db),
+		JobHealthNotifications:    NewPostgresJobHealthNotificationFormatter(db),
+		StorageQuota:              api.NewStorageQuotaAlertDataSource(db),
+		StorageQuotaNotifications: api.NewStorageQuotaAlertNotificationFormatter(),
+		SlurmOOMRisk:              api.NewSlurmOOMRiskDataSource(db),
+		SlurmOOMRiskNotifications: api.NewSlurmOOMRiskNotificationFormatter(),
+		State:                     NewPostgresStateStore(db),
+		ShadowValidation:          NewPostgresShadowValidationStore(db),
+		NotificationOutcomes:      NewPostgresNotificationOutcomeStore(db),
+		Notifications:             sender,
+		Logger:                    LogEventLogger{},
 	}
 }

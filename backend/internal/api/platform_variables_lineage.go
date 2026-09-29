@@ -23,14 +23,23 @@ func platformVariableLineage(variable models.PlatformVariable) []PlatformVariabl
 			},
 		}
 	case "promql":
-		lineage := []PlatformVariableLineageItem{
-			{
+		lineage := []PlatformVariableLineageItem{}
+		if sourceKey := strings.TrimSpace(configString(variable.Config, "source_variable_key", "")); sourceKey != "" {
+			lineage = append(lineage, PlatformVariableLineageItem{
+				Stage:       "shared_promql_source",
+				Title:       "共享 PromQL 来源",
+				VariableKey: sourceKey,
+				Description: "查询和数据源取自该平台变量；当前变量继续使用自己的稳定键、提取规则和历史策略。",
+			})
+		}
+		lineage = append(lineage,
+			PlatformVariableLineageItem{
 				Stage:       "promql_query",
 				Title:       "直接 PromQL 查询",
 				Query:       configString(variable.Config, "query", ""),
 				Description: "平台直接执行该 PromQL，并按返回标签生成样本对象。",
 			},
-		}
+		)
 		if rule, ok := configMap(variable.Config, "extract_rule"); ok && len(rule) > 0 {
 			lineage = append(lineage, PlatformVariableLineageItem{
 				Stage:       "extract_rule",

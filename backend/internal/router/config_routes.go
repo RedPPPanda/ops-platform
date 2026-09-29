@@ -78,6 +78,60 @@ func registerMetricTemplateRoutes(apiV1 *gin.RouterGroup) {
 			middleware.Audit("metric_template.monitoring_panels", "metric_template"),
 			api.ListMonitoringPanelGroups,
 		)
+		metricTemplateRoutes.GET(
+			"/node-health-impact",
+			middleware.RequirePermission("metric_profile_read_list"),
+			middleware.Audit("metric_template.node_health_impact", "metric_template"),
+			api.GetNodeHealthImpact,
+		)
+		metricTemplateRoutes.GET(
+			"/node-health-impact/compare",
+			middleware.RequirePermission("metric_profile_read_list"),
+			middleware.Audit("metric_template.node_health_compare", "metric_template"),
+			api.CompareNodeHealthCandidates,
+		)
+		metricTemplateRoutes.GET(
+			"/node-health-impact/legacy-variables",
+			middleware.RequirePermission("metric_profile_read_list"),
+			middleware.Audit("metric_template.node_health_legacy_audit", "metric_template"),
+			api.AuditLegacyNodeHealthVariables,
+		)
+		metricTemplateRoutes.GET(
+			"/node-health-impact/legacy-variables/compare",
+			middleware.RequirePermission("metric_profile_read_list"),
+			middleware.Audit("metric_template.node_health_legacy_compare", "metric_template"),
+			api.CompareLegacyNodeHealthVariables,
+		)
+		metricTemplateRoutes.GET(
+			"/node-health-impact/legacy-variables/rate-semantics",
+			middleware.RequirePermission("metric_profile_read_list"),
+			middleware.Audit("metric_template.node_health_legacy_rate_semantics", "metric_template"),
+			api.AuditLegacyNodeHealthRateSemantics,
+		)
+		metricTemplateRoutes.GET(
+			"/node-health-impact/legacy-variables/memory-semantics",
+			middleware.RequirePermission("metric_profile_read_list"),
+			middleware.Audit("metric_template.node_health_legacy_memory_semantics", "metric_template"),
+			api.AuditLegacyNodeHealthMemorySemantics,
+		)
+		metricTemplateRoutes.GET(
+			"/node-health-impact/legacy-variables/gauge-semantics",
+			middleware.RequirePermission("metric_profile_read_list"),
+			middleware.Audit("metric_template.node_health_legacy_gauge_semantics", "metric_template"),
+			api.AuditLegacyNodeHealthGaugeSemantics,
+		)
+		metricTemplateRoutes.GET(
+			"/node-health-impact/legacy-variables/disk-semantics",
+			middleware.RequirePermission("metric_profile_read_list"),
+			middleware.Audit("metric_template.node_health_legacy_disk_semantics", "metric_template"),
+			api.AuditLegacyNodeHealthDiskSemantics,
+		)
+		metricTemplateRoutes.GET(
+			"/node-health-impact/legacy-variables/ipmi-semantics",
+			middleware.RequirePermission("metric_profile_read_list"),
+			middleware.Audit("metric_template.node_health_legacy_ipmi_semantics", "metric_template"),
+			api.AuditLegacyNodeHealthIPMISemantics,
+		)
 		metricTemplateRoutes.POST(
 			"/import-monitoring-panels",
 			middleware.RequirePermission("metric_profile_write_create"),
@@ -144,6 +198,12 @@ func registerAlertRuleRoutes(apiV1 *gin.RouterGroup) {
 			middleware.RequirePermission("alert_rule_read_list"),
 			middleware.Audit("alert_rule.read", "alert_rule"),
 			api.ListAlertRules,
+		)
+		alertRuleRoutes.GET(
+			"/impact",
+			middleware.RequirePermission("alert_rule_read_list"),
+			middleware.Audit("alert_rule.impact", "alert_rule"),
+			api.GetAlertRuleImpact,
 		)
 		alertRuleRoutes.POST(
 			"",
@@ -451,5 +511,34 @@ func registerPlatformVariableRoutes(apiV1 *gin.RouterGroup) {
 			middleware.Audit("platform_variable.samples", "platform_variable"),
 			api.ListPlatformVariableSamples,
 		)
+	}
+}
+
+func registerMonitorDefinitionRoutes(apiV1 *gin.RouterGroup) {
+	routes := apiV1.Group("/monitor-definitions")
+	routes.Use(middleware.AuthRequired())
+	{
+		routes.GET("", middleware.RequirePermission("platform_variable_read_list"), middleware.Audit("monitor_definition.read", "monitor_definition"), api.ListMonitorDefinitions)
+		routes.GET("/field-catalog", middleware.RequirePermission("platform_variable_read_list"), middleware.Audit("monitor_definition.field_catalog", "monitor_definition"), api.ListMonitorFieldCatalog)
+		routes.GET("/source-catalog", middleware.RequirePermission("platform_variable_read_list"), middleware.Audit("monitor_definition.source_catalog", "monitor_definition"), api.ListMonitorSourceCatalog)
+		routes.GET("/source-catalog/duplicate-impact", middleware.RequirePermission("platform_variable_read_reference"), middleware.Audit("monitor_definition.source_duplicate_impact", "monitor_definition"), api.AuditMonitorSourceDuplicates)
+		routes.GET("/migration-status", middleware.RequirePermission("platform_variable_read_reference"), middleware.Audit("monitor_definition.migration_status", "monitor_definition"), api.GetMonitorMigrationStatus)
+		routes.GET("/export", middleware.RequirePermission("platform_variable_read_reference"), middleware.Audit("monitor_definition.export", "monitor_definition"), api.ExportPublishedMonitorDefinitions)
+		routes.POST("/import/preview", middleware.RequirePermission("platform_variable_read_preview"), middleware.Audit("monitor_definition.import_preview", "monitor_definition"), api.PreviewMonitorDefinitionImport)
+		routes.POST("/import", middleware.RequirePermission("platform_variable_write_update"), middleware.Audit("monitor_definition.import", "monitor_definition"), api.ImportMonitorDefinitionsAsDrafts)
+		routes.POST("", middleware.RequirePermission("platform_variable_write_create"), middleware.Audit("monitor_definition.create", "monitor_definition"), api.CreateMonitorDefinition)
+		routes.PUT("/:id", middleware.RequirePermission("platform_variable_write_update"), middleware.Audit("monitor_definition.update", "monitor_definition"), api.UpdateMonitorDefinition)
+		routes.POST("/preview", middleware.RequirePermission("platform_variable_read_preview"), middleware.Audit("monitor_definition.preview", "monitor_definition"), api.PreviewMonitorDefinition)
+		routes.POST("/:id/validate", middleware.RequirePermission("platform_variable_read_preview"), middleware.Audit("monitor_definition.validate", "monitor_definition"), api.ValidateMonitorDefinition)
+		routes.POST("/:id/compare-current-jobs", middleware.RequirePermission("platform_variable_read_preview"), middleware.Audit("monitor_definition.compare_current_jobs", "monitor_definition"), api.CompareMonitorDefinitionCurrentJobs)
+		routes.POST("/:id/publish", middleware.RequirePermission("platform_variable_write_update"), middleware.Audit("monitor_definition.publish", "monitor_definition"), api.PublishMonitorDefinition)
+		routes.GET("/:id/dependencies", middleware.RequirePermission("platform_variable_read_reference"), middleware.Audit("monitor_definition.dependencies", "monitor_definition"), api.ListMonitorDefinitionDependencies)
+		routes.GET("/:id/runs", middleware.RequirePermission("platform_variable_read_reference"), middleware.Audit("monitor_definition.runs", "monitor_definition"), api.ListMonitorDefinitionRuns)
+		routes.GET("/:id/versions", middleware.RequirePermission("platform_variable_read_reference"), middleware.Audit("monitor_definition.versions", "monitor_definition"), api.ListMonitorDefinitionVersions)
+		routes.POST("/:id/versions/:version/rollback", middleware.RequirePermission("platform_variable_write_update"), middleware.Audit("monitor_definition.rollback", "monitor_definition"), api.RollbackMonitorDefinition)
+		routes.GET("/:id/dual-read-summary", middleware.RequirePermission("platform_variable_read_reference"), middleware.Audit("monitor_definition.dual_read_summary", "monitor_definition"), api.GetMonitorDefinitionDualReadSummary)
+		routes.POST("/:id/runtime-preview", middleware.RequirePermission("platform_variable_read_preview"), middleware.Audit("monitor_definition.runtime_preview", "monitor_definition"), api.PreviewMonitorDefinitionRuntimeRows)
+		routes.POST("/:id/materialize", middleware.RequirePermission("platform_variable_write_update"), middleware.Audit("monitor_definition.materialize", "monitor_definition"), api.MaterializeMonitorDefinition)
+		routes.GET("/:id/results/current", middleware.RequirePermission("platform_variable_read_list"), middleware.Audit("monitor_definition.results", "monitor_definition"), api.ListMonitorDefinitionCurrentRows)
 	}
 }

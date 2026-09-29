@@ -12,13 +12,14 @@ import (
 )
 
 type Config struct {
-	ServerAddr    string
-	PostgresDSN   string
-	RedisAddr     string
-	RedisPassword string
-	RedisDB       int
-	JWTSecret     string
-	ConfigRoot    string
+	ServerAddr     string
+	TrustedProxies []string
+	PostgresDSN    string
+	RedisAddr      string
+	RedisPassword  string
+	RedisDB        int
+	JWTSecret      string
+	ConfigRoot     string
 }
 
 func Load() *Config {
@@ -30,14 +31,31 @@ func Load() *Config {
 	}
 
 	return &Config{
-		ServerAddr:    getEnv("SERVER_ADDR", ":8080"),
-		PostgresDSN:   getEnv("POSTGRES_DSN", ""),
-		RedisAddr:     getEnv("REDIS_ADDR", "127.0.0.1:6379"),
-		RedisPassword: getEnv("REDIS_PASSWORD", ""),
-		RedisDB:       getEnvInt("REDIS_DB", 0),
-		JWTSecret:     getEnv("JWT_SECRET", ""),
-		ConfigRoot:    configRoot,
+		ServerAddr:     getEnv("SERVER_ADDR", ":8080"),
+		TrustedProxies: getEnvList("TRUSTED_PROXIES"),
+		PostgresDSN:    getEnv("POSTGRES_DSN", ""),
+		RedisAddr:      getEnv("REDIS_ADDR", "127.0.0.1:6379"),
+		RedisPassword:  getEnv("REDIS_PASSWORD", ""),
+		RedisDB:        getEnvInt("REDIS_DB", 0),
+		JWTSecret:      getEnv("JWT_SECRET", ""),
+		ConfigRoot:     configRoot,
 	}
+}
+
+func getEnvList(key string) []string {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return nil
+	}
+
+	items := strings.Split(raw, ",")
+	result := make([]string, 0, len(items))
+	for _, item := range items {
+		if value := strings.TrimSpace(item); value != "" {
+			result = append(result, value)
+		}
+	}
+	return result
 }
 
 func (config *Config) Validate() error {

@@ -17,20 +17,30 @@ import (
 )
 
 type extensionShadowValidationAggregate struct {
-	ExtensionKey          string           `json:"extension_key"`
-	ComparisonPhase       string           `json:"comparison_phase"`
-	ClusterID             uint             `json:"cluster_id"`
-	EvaluationCount       int64            `json:"evaluation_count"`
-	ObjectCount           int64            `json:"object_count"`
-	RuleMatchCount        int64            `json:"rule_match_count"`
-	MismatchCounts        map[string]int64 `json:"mismatch_counts"`
-	HardMismatchCounts    map[string]int64 `json:"hard_mismatch_counts"`
-	QualityMismatchCounts map[string]int64 `json:"quality_mismatch_counts"`
-	OtherMismatchCounts   map[string]int64 `json:"other_mismatch_counts"`
-	ShadowErrorCount      int64            `json:"shadow_error_count"`
-	LegacyErrorCount      int64            `json:"legacy_error_count"`
-	PartialDataCount      int64            `json:"partial_data_count"`
-	QueryFailureCount     int64            `json:"query_failure_count"`
+	ExtensionKey            string           `json:"extension_key"`
+	ComparisonPhase         string           `json:"comparison_phase"`
+	ClusterID               uint             `json:"cluster_id"`
+	EvaluationCount         int64            `json:"evaluation_count"`
+	ObjectCount             int64            `json:"object_count"`
+	CandidateObjectCount    int64            `json:"candidate_object_count"`
+	EvaluatedObjectCount    int64            `json:"evaluated_object_count"`
+	NotEvaluableObjectCount int64            `json:"not_evaluable_object_count"`
+	MatchedObjectCount      int64            `json:"matched_object_count"`
+	FiringObjectCount       int64            `json:"firing_object_count"`
+	RuleMatchCount          int64            `json:"rule_match_count"`
+	MismatchCounts          map[string]int64 `json:"mismatch_counts"`
+	HardMismatchCounts      map[string]int64 `json:"hard_mismatch_counts"`
+	QualityMismatchCounts   map[string]int64 `json:"quality_mismatch_counts"`
+	OtherMismatchCounts     map[string]int64 `json:"other_mismatch_counts"`
+	ShadowErrorCount        int64            `json:"shadow_error_count"`
+	LegacyErrorCount        int64            `json:"legacy_error_count"`
+	PartialDataCount        int64            `json:"partial_data_count"`
+	ObjectPartialDataCount  int64            `json:"object_partial_data_count"`
+	ClusterDegradedCount    int64            `json:"cluster_degraded_count"`
+	ClusterFatalDataCount   int64            `json:"cluster_fatal_data_count"`
+	QueryFailureCount       int64            `json:"query_failure_count"`
+	ObjectQueryFailureCount int64            `json:"object_query_failure_count"`
+	ClusterFatalQueryCount  int64            `json:"cluster_fatal_query_count"`
 }
 
 type extensionShadowValidationMismatch struct {
@@ -56,7 +66,13 @@ type extensionShadowValidationGate struct {
 	CurrentShadowErrorCount         int64                                  `json:"current_shadow_error_count"`
 	CurrentLegacyErrorCount         int64                                  `json:"current_legacy_error_count"`
 	CurrentPartialDataCount         int64                                  `json:"current_partial_data_count"`
+	CurrentObjectPartialDataCount   int64                                  `json:"current_object_partial_data_count"`
+	CurrentClusterDegradedCount     int64                                  `json:"current_cluster_degraded_count"`
+	CurrentClusterFatalDataCount    int64                                  `json:"current_cluster_fatal_data_count"`
 	CurrentQueryFailureCount        int64                                  `json:"current_query_failure_count"`
+	CurrentObjectQueryFailureCount  int64                                  `json:"current_object_query_failure_count"`
+	CurrentClusterFatalQueryCount   int64                                  `json:"current_cluster_fatal_query_count"`
+	QualityWarnings                 []string                               `json:"quality_warnings,omitempty"`
 	NotificationPreparationFailures int64                                  `json:"notification_preparation_failures"`
 	NotificationSenderFailures      int64                                  `json:"notification_sender_failures"`
 	DuplicateNotificationCount      int64                                  `json:"duplicate_notification_count"`
@@ -117,10 +133,6 @@ type shadowGateSelection struct {
 	CycleTimes map[extensionShadowValidationGroupKey]map[int64]struct{}
 }
 
-func timePointer(value time.Time) *time.Time {
-	return &value
-}
-
 type extensionNotificationOutcomeAggregate struct {
 	ExtensionKey            string `json:"extension_key"`
 	ComparisonPhase         string `json:"comparison_phase"`
@@ -167,7 +179,7 @@ func ListExtensionShadowValidation(c *gin.Context) {
 	query := database.DB.WithContext(c.Request.Context()).Model(&models.ExtensionShadowValidation{}).
 		Where("compared_at >= ? AND compared_at <= ?", since.UTC(), until.UTC())
 	if extensionKey := strings.TrimSpace(c.Query("extension_key")); extensionKey != "" {
-		if _, ok := builtin.PublicManagementRegistry().Get(extensionKey); !ok {
+		if _, ok := builtin.NewManagementRegistry().Get(extensionKey); !ok {
 			c.JSON(http.StatusNotFound, gin.H{"error": "extension not found"})
 			return
 		}
@@ -231,11 +243,21 @@ func ListExtensionShadowValidation(c *gin.Context) {
 		}
 		item.EvaluationCount += row.EvaluationCount
 		item.ObjectCount += row.ObjectCount
+		item.CandidateObjectCount += row.CandidateObjectCount
+		item.EvaluatedObjectCount += row.EvaluatedObjectCount
+		item.NotEvaluableObjectCount += row.NotEvaluableObjectCount
+		item.MatchedObjectCount += row.MatchedObjectCount
+		item.FiringObjectCount += row.FiringObjectCount
 		item.RuleMatchCount += row.RuleMatchCount
 		item.ShadowErrorCount += row.ShadowErrorCount
 		item.LegacyErrorCount += row.LegacyErrorCount
 		item.PartialDataCount += row.PartialDataCount
+		item.ObjectPartialDataCount += row.ObjectPartialDataCount
+		item.ClusterDegradedCount += row.ClusterDegradedCount
+		item.ClusterFatalDataCount += row.ClusterFatalDataCount
 		item.QueryFailureCount += row.QueryFailureCount
+		item.ObjectQueryFailureCount += row.ObjectQueryFailureCount
+		item.ClusterFatalQueryCount += row.ClusterFatalQueryCount
 		for mismatchType, rawCount := range row.MismatchCounts {
 			item.MismatchCounts[mismatchType] += shadowValidationCount(rawCount)
 		}
@@ -452,6 +474,11 @@ func addShadowValidationRow(item *extensionShadowValidationAggregate, row models
 	}
 	item.EvaluationCount += row.EvaluationCount
 	item.ObjectCount += row.ObjectCount
+	item.CandidateObjectCount += row.CandidateObjectCount
+	item.EvaluatedObjectCount += row.EvaluatedObjectCount
+	item.NotEvaluableObjectCount += row.NotEvaluableObjectCount
+	item.MatchedObjectCount += row.MatchedObjectCount
+	item.FiringObjectCount += row.FiringObjectCount
 	item.RuleMatchCount += row.RuleMatchCount
 	item.ShadowErrorCount += row.ShadowErrorCount
 	item.LegacyErrorCount += row.LegacyErrorCount
@@ -483,11 +510,21 @@ func mergeShadowValidationAggregate(dst *extensionShadowValidationAggregate, src
 	}
 	dst.EvaluationCount += src.EvaluationCount
 	dst.ObjectCount += src.ObjectCount
+	dst.CandidateObjectCount += src.CandidateObjectCount
+	dst.EvaluatedObjectCount += src.EvaluatedObjectCount
+	dst.NotEvaluableObjectCount += src.NotEvaluableObjectCount
+	dst.MatchedObjectCount += src.MatchedObjectCount
+	dst.FiringObjectCount += src.FiringObjectCount
 	dst.RuleMatchCount += src.RuleMatchCount
 	dst.ShadowErrorCount += src.ShadowErrorCount
 	dst.LegacyErrorCount += src.LegacyErrorCount
 	dst.PartialDataCount += src.PartialDataCount
+	dst.ObjectPartialDataCount += src.ObjectPartialDataCount
+	dst.ClusterDegradedCount += src.ClusterDegradedCount
+	dst.ClusterFatalDataCount += src.ClusterFatalDataCount
 	dst.QueryFailureCount += src.QueryFailureCount
+	dst.ObjectQueryFailureCount += src.ObjectQueryFailureCount
+	dst.ClusterFatalQueryCount += src.ClusterFatalQueryCount
 	mergeShadowCountMap(dst.MismatchCounts, src.MismatchCounts)
 	mergeShadowCountMap(dst.HardMismatchCounts, src.HardMismatchCounts)
 	mergeShadowCountMap(dst.QualityMismatchCounts, src.QualityMismatchCounts)
@@ -506,7 +543,22 @@ func shadowValidationCycleHealthy(item extensionShadowValidationAggregate) bool 
 			return false
 		}
 	}
-	return item.ShadowErrorCount == 0 && item.LegacyErrorCount == 0 && item.PartialDataCount == 0 && item.QueryFailureCount == 0
+	return item.ShadowErrorCount == 0 && item.LegacyErrorCount == 0 && !shadowValidationQualityFatal(item)
+}
+
+func shadowValidationQualityFatal(item extensionShadowValidationAggregate) bool {
+	if item.ClusterFatalDataCount > 0 || item.ClusterFatalQueryCount > 0 {
+		return true
+	}
+	// Older rows do not have scoped-quality columns. Keep them fail-closed
+	// until a newer row proves whether the partial/query result was local.
+	if item.PartialDataCount > 0 && item.ObjectPartialDataCount == 0 && item.ClusterDegradedCount == 0 {
+		return true
+	}
+	if item.QueryFailureCount > 0 && item.ObjectQueryFailureCount == 0 {
+		return true
+	}
+	return false
 }
 
 func shadowGateMaxAge(cycles []*extensionShadowValidationCycle) time.Duration {
@@ -790,10 +842,17 @@ func evaluateExtensionShadowValidationGateWithHealthWindow(items []extensionShad
 		if item.LegacyErrorCount > 0 {
 			gate.OperationalReviewReasons = appendUniqueShadowString(gate.OperationalReviewReasons, "LEGACY_ERROR")
 		}
-		if item.PartialDataCount > 0 {
+		if item.ObjectPartialDataCount > 0 {
+			gate.QualityWarnings = appendUniqueShadowString(gate.QualityWarnings, "OBJECT_PARTIAL_DATA")
+			gate.QualityWarnings = appendUniqueShadowString(gate.QualityWarnings, "CLUSTER_DEGRADED")
+		}
+		if shadowValidationQualityFatal(item) {
 			gate.OperationalReviewReasons = appendUniqueShadowString(gate.OperationalReviewReasons, "PARTIAL_DATA")
 		}
-		if item.QueryFailureCount > 0 {
+		if item.ObjectQueryFailureCount > 0 {
+			gate.QualityWarnings = appendUniqueShadowString(gate.QualityWarnings, "OBJECT_QUERY_FAILURE")
+		}
+		if item.ClusterFatalQueryCount > 0 || (item.QueryFailureCount > 0 && item.ObjectQueryFailureCount == 0) {
 			gate.OperationalReviewReasons = appendUniqueShadowString(gate.OperationalReviewReasons, "QUERY_FAILURE")
 		}
 	}
@@ -803,12 +862,18 @@ func evaluateExtensionShadowValidationGateWithHealthWindow(items []extensionShad
 		gate.CurrentShadowErrorCount += item.ShadowErrorCount
 		gate.CurrentLegacyErrorCount += item.LegacyErrorCount
 		gate.CurrentPartialDataCount += item.PartialDataCount
+		gate.CurrentObjectPartialDataCount += item.ObjectPartialDataCount
+		gate.CurrentClusterDegradedCount += item.ClusterDegradedCount
+		gate.CurrentClusterFatalDataCount += item.ClusterFatalDataCount
 		gate.CurrentQueryFailureCount += item.QueryFailureCount
+		gate.CurrentObjectQueryFailureCount += item.ObjectQueryFailureCount
+		gate.CurrentClusterFatalQueryCount += item.ClusterFatalQueryCount
 	}
 	applyNotificationOutcomeGate(&gate, outcomes)
 	sort.Strings(gate.BlockingMismatchTypes)
 	sort.Strings(gate.DataReviewRequired)
 	sort.Strings(gate.OperationalReviewReasons)
+	sort.Strings(gate.QualityWarnings)
 	gate.HardGatePassed = hardPassed
 	gate.Eligible = hardPassed && len(gate.BlockingMismatchTypes) == 0 && len(gate.DataReviewRequired) == 0 && len(gate.OperationalReviewReasons) == 0
 	return gate

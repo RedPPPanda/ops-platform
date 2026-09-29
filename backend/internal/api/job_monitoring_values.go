@@ -148,17 +148,27 @@ func jobMonitoringValue(item JobMonitoringItem, config jobMetricConfig, key stri
 	if key == "" {
 		return nil, false
 	}
+	foundNull := false
 	for _, candidate := range jobMonitoringValueCandidates(config, key) {
 		if item.Values != nil {
 			if value, ok := item.Values[candidate]; ok {
-				return value, true
+				if value != nil {
+					return value, true
+				}
+				foundNull = true
 			}
 		}
 	}
 	for _, candidate := range jobMonitoringValueCandidates(config, key) {
 		if value, ok := jobMonitoringStructValue(item, candidate); ok {
-			return value, true
+			if value != nil {
+				return value, true
+			}
+			foundNull = true
 		}
+	}
+	if foundNull {
+		return nil, true
 	}
 	return nil, false
 }

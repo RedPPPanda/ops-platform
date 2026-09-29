@@ -36,10 +36,15 @@ type AlertEvaluationResult struct {
 type AlertEvaluationOptions struct {
 	EvaluatePromQL   bool
 	EvaluateVariable bool
-	ClusterCodes     map[string]struct{}
-	DataSourceKeys   map[string]struct{}
-	RuleKeys         map[string]struct{}
-	VariableKeys     map[string]struct{}
+	// SkipJobHealthRules is set by the scheduler while the Job Health
+	// Extension owns the durable State namespace. The legacy evaluator still
+	// runs for all other alert rules, but must not mutate Job Health
+	// AlertEvent/AlertRuleState rows during the handover.
+	SkipJobHealthRules bool
+	ClusterCodes       map[string]struct{}
+	DataSourceKeys     map[string]struct{}
+	RuleKeys           map[string]struct{}
+	VariableKeys       map[string]struct{}
 }
 
 func DefaultAlertEvaluationOptions() AlertEvaluationOptions {

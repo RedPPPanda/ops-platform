@@ -3,15 +3,18 @@
   "name": "作业持续疑似超额",
   "rule_type": "variable",
   "variable_key": "job.health",
-  "scope_type": "cluster",
-  "cluster_code": "hanhai22",
+  "scope_type": "global",
   "operator": "==",
   "value_string": "overloaded",
   "for_seconds": 1800,
   "severity": "critical",
   "unit": "",
+  "selector": {
+    "notification_owner": "extension",
+    "extension_key": "job-health-alert"
+  },
   "limit": 100,
   "priority": 90,
   "enabled": true,
-  "description": "作业健康状态持续为 overloaded 超过 30 分钟时触发。"
+  "description": "作业 CPU 使用量持续高于申请量至少 30 分钟时触发；偶发的短时超额不会产生告警。"
 }

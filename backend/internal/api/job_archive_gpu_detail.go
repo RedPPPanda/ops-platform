@@ -22,6 +22,7 @@ type JobArchiveGPUDetailResponse struct {
 	Rows      []JobArchiveGPUDetailRow          `json:"rows"`
 	Queries   []JobArchiveGPUDetailQuerySummary `json:"queries"`
 	Message   string                            `json:"message,omitempty"`
+	Truncated bool                              `json:"truncated"`
 }
 
 type JobArchiveGPUDetailQuerySummary struct {
@@ -57,13 +58,9 @@ func GetJobArchiveGPUDetail(c *gin.Context) {
 		return
 	}
 
-	cluster, dataSource, dataSourceConfig, ok, err := jobArchiveMonitoringDataSource(uint(clusterID))
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster data source failed"})
-		return
-	}
-	if !ok || dataSource.Type != "prometheus" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "cluster prometheus data source not found"})
+	var cluster models.Cluster
+	if err := databaseFirstCluster(uint(clusterID), &cluster); err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "cluster not found"})
 		return
 	}
 
@@ -80,90 +77,71 @@ func GetJobArchiveGPUDetail(c *gin.Context) {
 		step = archiveNodeUtilizationStep(from, to)
 	}
 
-	templateConfig, _ := jobMonitoringTemplateConfig(cluster)
-	config := parseJobMetricConfigForCluster(cluster, dataSourceConfig, templateConfig)
-	gpuConfig := config.View.GPUDetail
 	response := JobArchiveGPUDetailResponse{
 		ClusterID: uint(clusterID),
 		JobID:     jobID,
 		From:      from.Format(time.RFC3339),
 		To:        to.Format(time.RFC3339),
 		Step:      step,
-		Columns:   gpuConfig.Columns,
-		Rows:      []JobArchiveGPUDetailRow{},
-		Queries:   []JobArchiveGPUDetailQuerySummary{},
+		Columns: []JobMonitoringNodeDetailColumn{
+			{Key: "node", Title: "节点", Type: "label", Width: 140},
+			{Key: "gres", Title: "GRES", Type: "label", MinWidth: 150},
+			{Key: "allocated_gpu", Title: "分配 GPU", Type: "value", Unit: "count", Width: 110},
+			{Key: "gpu_memory_used", Title: "作业显存", Type: "value", Unit: "B", Width: 120},
+			{Key: "gpu_processes", Title: "GPU 进程", Type: "value", Unit: "count", Width: 105},
+		},
+		Rows:    []JobArchiveGPUDetailRow{},
+		Queries: []JobArchiveGPUDetailQuerySummary{},
 	}
-	if !gpuConfig.Enabled {
-		response.Message = "job gpu detail is disabled"
-		c.JSON(http.StatusOK, response)
+	samples, truncated, err := loadJobArchiveNodeSamplesForJob(uint(clusterID), jobID, from, to, 20000)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load archived GPU detail failed"})
 		return
 	}
-
-	nodes := jobArchiveNodesInRange(uint(clusterID), jobID, from, to)
-	nodes = uniqueJobNodeStringsByRelation(nodes, defaultJobMonitoringNodeRelationConfig())
-	nodeRows := make([]JobNodeDetailRow, 0, len(nodes))
+	response.Truncated = truncated
+	if truncated {
+		response.Message = "所选范围数据量超过上限，当前仅展示最近部分"
+	}
+	latest := map[string]models.JobNodeHistorySample{}
+	for _, sample := range samples {
+		previous, exists := latest[sample.Node]
+		if !exists || sample.ObservedAt.After(previous.ObservedAt) {
+			latest[sample.Node] = sample
+		}
+	}
+	nodes := make([]string, 0, len(latest))
+	for node := range latest {
+		nodes = append(nodes, node)
+	}
+	sort.Strings(nodes)
 	for _, node := range nodes {
-		nodeRows = append(nodeRows, JobNodeDetailRow{Name: node, Node: models.Node{Hostname: node}})
+		sample := latest[node]
+		if sample.AllocatedGPU == nil && sample.GPUMemory <= 0 && sample.GPUProcesses <= 0 && !strings.Contains(strings.ToLower(sample.GRES), "gpu") {
+			continue
+		}
+		observedAt := sample.ObservedAt
+		row := JobArchiveGPUDetailRow{Key: node, Node: node, Labels: map[string]string{"node": node, "gres": sample.GRES}, Values: map[string]JobNodeDetailValue{}, ObservedAt: &observedAt}
+		if sample.AllocatedGPU != nil {
+			value := *sample.AllocatedGPU
+			row.Values["allocated_gpu"] = JobNodeDetailValue{Value: &value, Status: "normal", ObservedAt: &observedAt}
+		}
+		memory := sample.GPUMemory
+		processes := sample.GPUProcesses
+		row.Values["gpu_memory_used"] = JobNodeDetailValue{Value: &memory, Status: "normal", ObservedAt: &observedAt}
+		row.Values["gpu_processes"] = JobNodeDetailValue{Value: &processes, Status: "normal", ObservedAt: &observedAt}
+		response.Rows = append(response.Rows, row)
 	}
-
-	rowMap := map[string]*JobArchiveGPUDetailRow{}
-	for _, query := range gpuConfig.Queries {
-		rendered := renderJobNodeDetailQuery(query.Query, cluster.Code, config, jobID, nodeRows)
-		summary := JobArchiveGPUDetailQuerySummary{
-			Key:           query.Key,
-			Title:         defaultString(query.Title, query.Key),
-			RenderedQuery: rendered,
-			Status:        "normal",
-		}
-		if strings.TrimSpace(rendered) == "" {
-			summary.Status = "error"
-			summary.Message = "query is empty"
-			response.Queries = append(response.Queries, summary)
-			continue
-		}
-
-		rangeResponse := MonitoringRangeResponse{Series: []MonitoringRangeSeries{}, Status: "normal"}
-		if err := fillMonitoringRangeResponse(c.Request.Context(), dataSource, rendered, from.Format(time.RFC3339), to.Format(time.RFC3339), step, query.Unit, &rangeResponse); err != nil {
-			summary.Status = "error"
-			summary.Message = safeMetricErrorMessage(err.Error())
-			response.Queries = append(response.Queries, summary)
-			continue
-		}
-		if len(rangeResponse.Series) == 0 {
-			summary.Status = "no_data"
-			summary.Message = "暂无 GPU 占用数据"
-			response.Queries = append(response.Queries, summary)
-			continue
-		}
-		for _, series := range rangeResponse.Series {
-			point, ok := latestRangePoint(series.Points)
-			if !ok {
-				continue
-			}
-			row, ok := gpuDetailRow(rowMap, series.Metric, strings.TrimSpace(query.Type) == "lookup")
-			if !ok {
-				continue
-			}
-			mergeGPUDetailLabels(row, series.Metric)
-			value := JobNodeDetailValue{Status: "normal", ObservedAt: &point.Timestamp}
-			if label := strings.TrimSpace(query.ValueLabel); label != "" {
-				value.Text = strings.TrimSpace(series.Metric[label])
-			} else {
-				number := normalizeMetricValue(query.Unit, point.Value)
-				value.Value = &number
-			}
-			row.Values[query.Key] = value
-			if row.ObservedAt == nil || point.Timestamp.After(*row.ObservedAt) {
-				observedAt := point.Timestamp
-				row.ObservedAt = &observedAt
-			}
-		}
-		response.Queries = append(response.Queries, summary)
+	status := "normal"
+	message := "数据库作业节点采样"
+	if len(response.Rows) == 0 {
+		status = "no_data"
+		message = "数据库中暂无该作业 GPU 占用数据"
 	}
-
-	response.Rows = sortedGPUDetailRows(rowMap)
+	response.Queries = append(response.Queries, JobArchiveGPUDetailQuerySummary{Key: "job_node_gpu_archive", Title: "作业 GPU 节点汇总", RenderedQuery: "database:job_node_history_samples", Status: status, Message: message})
 	if len(response.Rows) == 0 && response.Message == "" {
-		response.Message = "no gpu allocation data found in current range"
+		response.Message = message
+	} else if len(response.Rows) > 0 {
+		response.Message = "按节点展示数据库中保存的 GPU 汇总；不臆造未采集的 UUID、PID 或进程绑定信息"
 	}
 	c.JSON(http.StatusOK, response)
 }

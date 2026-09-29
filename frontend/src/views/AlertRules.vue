@@ -11,6 +11,8 @@
       </el-space>
     </div>
 
+    <AlertRuleImpactPanel :error="impactError" :impact="impact" :loading="impactLoading" />
+
     <AlertRuleList
       v-model:keyword="keyword"
       v-model:scope-type="scopeType"
@@ -56,6 +58,7 @@
 import { onMounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import AlertRuleEditorDialog from '../components/alertRules/AlertRuleEditorDialog.vue'
+import AlertRuleImpactPanel from '../components/alertRules/AlertRuleImpactPanel.vue'
 import AlertRuleList from '../components/alertRules/AlertRuleList.vue'
 import {
   alertRuleScopeOptions,
@@ -73,6 +76,9 @@ import { useAlertRuleEditor } from '../modules/alertRules/useAlertRuleEditor'
 const {
   clusters,
   dataSources,
+  impact,
+  impactError,
+  impactLoading,
   items,
   keyword,
   loadData,

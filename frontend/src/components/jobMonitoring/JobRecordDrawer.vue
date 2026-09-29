@@ -10,17 +10,6 @@
         </div>
 
         <div v-if="record" class="job-drawer-actions">
-          <el-button
-            :icon="DataAnalysis"
-            size="small"
-            type="primary"
-            plain
-            :disabled="!historyDetailEnabled"
-            @click="openHistoryDetail"
-          >
-            查看历史详情
-          </el-button>
-
           <div class="job-status-pills">
             <span
               class="job-status-pill job-status-pill--health"
@@ -117,6 +106,20 @@
       <el-tabs v-model="activeTab" class="detail-tabs">
         <el-tab-pane label="资源趋势" name="trends">
           <div v-loading="trendLoading" class="job-detail-trends">
+            <div class="job-detail-trend-toolbar">
+              <el-segmented v-model="trendRangeModeModel" :options="trendRangeOptions" @change="emit('trendRangeChange')" />
+              <el-date-picker
+                v-model="trendTimeRangeModel"
+                type="datetimerange"
+                start-placeholder="开始时间"
+                end-placeholder="结束时间"
+                value-format="YYYY-MM-DDTHH:mm:ssZ"
+                unlink-panels
+                class="job-detail-trend-picker"
+                @change="emit('trendTimeRangeChange')"
+              />
+              <el-button :icon="Refresh" :loading="trendLoading" @click="emit('trendRefresh')">刷新</el-button>
+            </div>
             <el-empty
               v-if="!trendLoading && trendSamples.length === 0"
               :description="trendMessage || '暂无历史采样数据'"
@@ -171,8 +174,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useRouter } from 'vue-router'
-import { DataAnalysis } from '@element-plus/icons-vue'
+import { Refresh } from '@element-plus/icons-vue'
 import type { JobArchiveSample } from '../../api/jobArchive'
 import type { JobMonitoringConfig, JobMonitoringRecord } from '../../api/jobs'
 import JobArchiveTrendChart from '../jobArchive/JobArchiveTrendChart.vue'
@@ -196,25 +198,38 @@ import {
   stateText,
 } from '../../modules/jobMonitoring/display'
 
+interface OptionItem {
+  label: string
+  value: string
+}
+
 const props = withDefaults(defineProps<{
   modelValue: boolean
   record: JobMonitoringRecord | null
   clusterId?: number
   config?: JobMonitoringConfig
   activeTab: string
+  trendRangeMode: string
+  trendTimeRange: [string, string] | null
+  trendRangeOptions: OptionItem[]
   trendLoading: boolean
   trendMessage: string
   trendSamples: JobArchiveSample[]
 }>(), {
   config: () => defaultJobMonitoringConfig,
+  trendRangeOptions: () => [],
 })
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   'update:activeTab': [value: string]
+  'update:trendRangeMode': [value: string]
+  'update:trendTimeRange': [value: [string, string] | null]
+  trendRangeChange: []
+  trendTimeRangeChange: []
+  trendRefresh: []
 }>()
 
-const router = useRouter()
 
 const visibleModel = computed({
   get: () => props.modelValue,
@@ -226,6 +241,16 @@ const activeTab = computed({
   set: (value: string) => emit('update:activeTab', value),
 })
 
+const trendRangeModeModel = computed({
+  get: () => props.trendRangeMode,
+  set: (value: string) => emit('update:trendRangeMode', value),
+})
+
+const trendTimeRangeModel = computed({
+  get: () => props.trendTimeRange,
+  set: (value: [string, string] | null) => emit('update:trendTimeRange', value),
+})
+
 const detailVariableRows = computed(() => detailRows(props.record?.values, (key) => key.startsWith('job.')))
 const detailFieldRows = computed(() => detailRows(props.record?.values, (key) => !key.startsWith('job.')))
 const detailLabelRows = computed(() => detailRows(props.record?.labels))
@@ -233,24 +258,6 @@ const selectedRecordJSON = computed(() => JSON.stringify(props.record, null, 2))
 const executionInfoRows = computed(() => buildExecutionInfoRows(props.record))
 const jobDetailGroups = computed(() => buildJobDetailGroups(props.record, props.config))
 const trendPoints = computed(() => props.trendSamples.map((item) => ({ ...item } as Record<string, unknown>)))
-const historyJobID = computed(() => {
-  if (!props.record) return ''
-  return String(recordString(props.record, 'job_id') || props.record.id || '').trim()
-})
-const historyDetailEnabled = computed(() => Boolean(props.clusterId && historyJobID.value))
-
-function openHistoryDetail() {
-  if (!props.clusterId || !historyJobID.value) return
-  router.push({
-    path: '/jobs/history',
-    query: {
-      tab: 'current',
-      cluster_id: String(props.clusterId),
-      job_id: historyJobID.value,
-      open_detail: '1',
-    },
-  })
-}
 </script>
 
 <style scoped>
@@ -614,6 +621,24 @@ function openHistoryDetail() {
 
 .job-detail-trends {
   min-height: 300px;
+}
+
+.job-detail-trend-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.job-detail-trend-toolbar :deep(.el-segmented) {
+  --el-segmented-item-selected-bg-color: #e8f1ff;
+  --el-segmented-item-selected-color: #1d4ed8;
+  font-size: 12px;
+}
+
+.job-detail-trend-picker {
+  width: min(420px, 100%);
 }
 
 .job-detail-trend-grid {

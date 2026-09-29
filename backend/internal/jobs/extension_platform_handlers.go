@@ -17,33 +17,52 @@ import (
 	"ops-platform/backend/internal/database"
 	"ops-platform/backend/internal/extensions"
 	"ops-platform/backend/internal/extensions/builtin"
+	"ops-platform/backend/internal/middleware"
 	"ops-platform/backend/internal/models"
 
 	"github.com/gin-gonic/gin"
 )
 
 type extensionPlatformItem struct {
-	Key                      string                         `json:"key"`
-	Name                     string                         `json:"name"`
-	Version                  string                         `json:"version"`
-	Capabilities             []string                       `json:"capabilities,omitempty"`
-	Dependencies             []string                       `json:"dependencies,omitempty"`
-	EditorMode               string                         `json:"editor_mode"`
-	ConfigEditor             string                         `json:"config_editor,omitempty"`
-	ExecutionBinding         *extensions.ExecutionBinding   `json:"execution_binding,omitempty"`
-	TaskID                   uint                           `json:"task_id"`
-	TaskType                 string                         `json:"task_type"`
-	Provider                 string                         `json:"provider"`
-	RuntimeType              string                         `json:"runtime_type"`
-	Enabled                  bool                           `json:"enabled"`
-	Cluster                  string                         `json:"cluster"`
-	IntervalSeconds          int                            `json:"interval_seconds"`
-	CurrentMode              string                         `json:"current_mode"`
-	ShadowEnabled            bool                           `json:"shadow_enabled"`
-	NotificationFailureCount int64                          `json:"notification_failure_count"`
-	UpdatedAt                *time.Time                     `json:"updated_at,omitempty"`
-	Config                   extensionPlatformConfigView    `json:"config"`
-	RuntimeStatus            extensionPlatformRuntimeStatus `json:"runtime"`
+	Key                      string                             `json:"key"`
+	Name                     string                             `json:"name"`
+	Version                  string                             `json:"version"`
+	Capabilities             []string                           `json:"capabilities,omitempty"`
+	Dependencies             []string                           `json:"dependencies,omitempty"`
+	EditorMode               string                             `json:"editor_mode"`
+	ConfigEditor             string                             `json:"config_editor,omitempty"`
+	UICapabilities           extensions.ExtensionUICapabilities `json:"ui"`
+	ExecutionBinding         *extensions.ExecutionBinding       `json:"execution_binding,omitempty"`
+	TaskID                   uint                               `json:"task_id"`
+	TaskType                 string                             `json:"task_type"`
+	Provider                 string                             `json:"provider"`
+	RuntimeType              string                             `json:"runtime_type"`
+	Enabled                  bool                               `json:"enabled"`
+	Cluster                  string                             `json:"cluster"`
+	IntervalSeconds          int                                `json:"interval_seconds"`
+	CurrentMode              string                             `json:"current_mode"`
+	ShadowEnabled            bool                               `json:"shadow_enabled"`
+	NotificationFailureCount int64                              `json:"notification_failure_count"`
+	UpdatedAt                *time.Time                         `json:"updated_at,omitempty"`
+	RulePreview              *extensionRulePreview              `json:"rule_preview,omitempty"`
+	Config                   extensionPlatformConfigView        `json:"config"`
+	RuntimeStatus            extensionPlatformRuntimeStatus     `json:"runtime"`
+}
+
+type extensionRulePreview struct {
+	ContractVersion string                          `json:"contract_version"`
+	Key             string                          `json:"key"`
+	Name            string                          `json:"name"`
+	ExtensionKey    string                          `json:"extension_key"`
+	ObjectType      string                          `json:"object_type"`
+	Enabled         bool                            `json:"enabled"`
+	Conditions      []extensionRuleConditionPreview `json:"conditions"`
+}
+
+type extensionRuleConditionPreview struct {
+	MetricKey string `json:"metric_key"`
+	Operator  string `json:"operator"`
+	Value     any    `json:"value"`
 }
 
 type extensionPlatformConfigView struct {
@@ -53,24 +72,27 @@ type extensionPlatformConfigView struct {
 }
 
 type extensionPlatformRuntimeStatus struct {
-	Enabled           bool         `json:"enabled"`
-	Cluster           string       `json:"cluster"`
-	Status            string       `json:"status"`
-	LastStartedAt     *time.Time   `json:"last_started_at,omitempty"`
-	LastFinishedAt    *time.Time   `json:"last_finished_at,omitempty"`
-	NextExpectedAt    *time.Time   `json:"next_expected_at,omitempty"`
-	LastDurationMS    int64        `json:"last_duration_ms"`
-	LastMessage       string       `json:"last_message"`
-	LastError         string       `json:"last_error"`
-	RunCount          int64        `json:"run_count"`
-	FailCount         int64        `json:"fail_count"`
-	ObservationCount  *int64       `json:"observation_count,omitempty"`
-	ActiveStateCount  int64        `json:"active_state_count"`
-	FiringStateCount  int64        `json:"firing_state_count"`
-	PartialDataCount  int64        `json:"partial_data_count"`
-	QueryFailureCount int64        `json:"query_failure_count"`
-	SuppressedCount   *int64       `json:"suppressed_count,omitempty"`
-	LastDetails       models.JSONB `json:"last_details,omitempty"`
+	Enabled              bool         `json:"enabled"`
+	Cluster              string       `json:"cluster"`
+	Status               string       `json:"status"`
+	LastStartedAt        *time.Time   `json:"last_started_at,omitempty"`
+	LastFinishedAt       *time.Time   `json:"last_finished_at,omitempty"`
+	NextExpectedAt       *time.Time   `json:"next_expected_at,omitempty"`
+	LastDurationMS       int64        `json:"last_duration_ms"`
+	LastMessage          string       `json:"last_message"`
+	LastError            string       `json:"last_error"`
+	RunCount             int64        `json:"run_count"`
+	FailCount            int64        `json:"fail_count"`
+	ObservationCount     *int64       `json:"observation_count,omitempty"`
+	ActiveStateCount     int64        `json:"active_state_count"`
+	FiringStateCount     int64        `json:"firing_state_count"`
+	PartialDataCount     int64        `json:"partial_data_count"`
+	QueryFailureCount    int64        `json:"query_failure_count"`
+	CurrentUserCount     *int64       `json:"current_user_count,omitempty"`
+	CurrentRunningJobCnt *int64       `json:"current_running_job_count,omitempty"`
+	RiskJobCount         *int64       `json:"risk_job_count,omitempty"`
+	SuppressedCount      *int64       `json:"suppressed_count,omitempty"`
+	LastDetails          models.JSONB `json:"last_details,omitempty"`
 }
 
 type extensionConfigUpdateRequest struct {
@@ -115,7 +137,7 @@ func ListExtensions(c *gin.Context) {
 
 func GetExtension(c *gin.Context) {
 	key := strings.TrimSpace(c.Param("key"))
-	registry := builtin.PublicManagementRegistry()
+	registry := builtin.NewManagementRegistry()
 	if _, ok := registry.Get(key); !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "extension not found"})
 		return
@@ -136,7 +158,7 @@ func GetExtension(c *gin.Context) {
 
 func UpdateExtensionConfig(c *gin.Context) {
 	key := strings.TrimSpace(c.Param("key"))
-	registry := builtin.PublicManagementRegistry()
+	registry := builtin.NewManagementRegistry()
 	registration, ok := registry.Get(key)
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "extension not found"})
@@ -224,7 +246,7 @@ func UpdateExtensionConfig(c *gin.Context) {
 // current delivery lifecycle is quiescent.
 func UpdateExtensionMode(c *gin.Context) {
 	key := strings.TrimSpace(c.Param("key"))
-	registration, ok := builtin.PublicManagementRegistry().Get(key)
+	registration, ok := builtin.NewManagementRegistry().Get(key)
 	if !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "extension not found"})
 		return
@@ -283,7 +305,17 @@ func UpdateExtensionMode(c *gin.Context) {
 	}
 	if currentMode == requestedMode {
 		scheduledTaskConfigMu.Unlock()
+		middleware.SetAuditMessage(c, fmt.Sprintf("extension=%s mode=%s unchanged", key, requestedMode))
 		c.JSON(http.StatusOK, gin.H{"mode": requestedMode.String(), "previous_mode": currentMode.String(), "unchanged": true})
+		return
+	}
+	if reason, guardErr := jobHealthModeTransitionBlockReason(c.Request.Context(), key, requestedMode); guardErr != nil {
+		scheduledTaskConfigMu.Unlock()
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "check cutover ownership failed"})
+		return
+	} else if reason != "" {
+		scheduledTaskConfigMu.Unlock()
+		c.JSON(http.StatusConflict, gin.H{"error": reason})
 		return
 	}
 	if reason, guardErr := extensionModeChangeBlockReason(c.Request.Context(), task); guardErr != nil {
@@ -302,7 +334,7 @@ func UpdateExtensionMode(c *gin.Context) {
 		if items[index].Key != task.Key {
 			continue
 		}
-		config := cloneExtensionTaskConfig(items[index].Config)
+		config := cloneTaskConfig(items[index].Config)
 		config["execution_mode"] = requestedMode.String()
 		req := items[index]
 		req.Config = config
@@ -337,6 +369,7 @@ func UpdateExtensionMode(c *gin.Context) {
 	}
 	scheduledTaskConfigMu.Unlock()
 
+	middleware.SetAuditMessage(c, fmt.Sprintf("extension=%s mode=%s->%s", key, currentMode, requestedMode))
 	loaded, loadErr := loadExtensionPlatformItems(c)
 	if loadErr != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load updated extension failed"})
@@ -396,7 +429,7 @@ func extensionModeRuntimeBlockReason(task ScheduledTaskView, schedulerRunning bo
 
 func ListExtensionNotificationOutcomes(c *gin.Context) {
 	key := strings.TrimSpace(c.Param("key"))
-	if _, ok := builtin.PublicManagementRegistry().Get(key); !ok {
+	if _, ok := builtin.NewManagementRegistry().Get(key); !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "extension not found"})
 		return
 	}
@@ -475,7 +508,7 @@ func ListExtensionNotificationOutcomes(c *gin.Context) {
 // the detail page.
 func ListExtensionShadowState(c *gin.Context) {
 	key := strings.TrimSpace(c.Param("key"))
-	if _, ok := builtin.PublicManagementRegistry().Get(key); !ok {
+	if _, ok := builtin.NewManagementRegistry().Get(key); !ok {
 		c.JSON(http.StatusNotFound, gin.H{"error": "extension not found"})
 		return
 	}
@@ -495,8 +528,11 @@ func ListExtensionShadowState(c *gin.Context) {
 			"transition_reason": row.Data["transition_reason"],
 		})
 	}
-	// Provider shadow supplements use the same durable extension_states table
-	// but a separate shadow extension namespace.
+	// Provider Shadow supplements (for example the Slurm node-risk Incident
+	// projection) use the same durable extension_states table but a separate
+	// shadow extension namespace. Expose them as a generic collection so the
+	// platform detail page can inspect provider diagnostics without adding an
+	// OOM-specific endpoint or changing the active State API.
 	var supplementRows []models.ExtensionState
 	if err := database.DB.WithContext(c.Request.Context()).Where("extension_key = ?", extensions.ShadowExtensionKey(key)).Order("updated_at DESC, id DESC").Limit(500).Find(&supplementRows).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load shadow supplements failed"})
@@ -525,8 +561,9 @@ func loadExtensionPlatformItems(c *gin.Context) ([]extensionPlatformItem, error)
 	if err != nil {
 		return nil, err
 	}
-	registry := builtin.PublicManagementRegistry()
+	registry := builtin.NewManagementRegistry()
 	registrations := registry.List()
+	providerRegistry := builtin.NewProviderRegistry()
 	items := make([]extensionPlatformItem, 0, len(registrations))
 	for _, registration := range registrations {
 		manifest := registration.Manifest
@@ -557,14 +594,25 @@ func loadExtensionPlatformItems(c *gin.Context) ([]extensionPlatformItem, error)
 			Key: manifest.Key, Name: manifest.Name, Version: manifest.Version,
 			Capabilities: append([]string{}, manifest.Capabilities...), Dependencies: append([]string{}, manifest.Dependencies...),
 			EditorMode: registration.EditorMode, ConfigEditor: registration.ConfigEditor, ExecutionBinding: registration.Binding,
-			Provider: manifest.Provider, RuntimeType: manifest.Runtime, Enabled: false,
+			UICapabilities: registration.UICapabilities,
+			Provider:       manifest.Provider, RuntimeType: manifest.Runtime, Enabled: false,
 			CurrentMode: "not_configured", NotificationFailureCount: failureCount,
 			Config: extensionPlatformConfigView{Current: current, Default: registration.Management.Defaults(), Schema: registration.Management.ConfigSchema()},
 		}
 		if item.EditorMode == "" {
 			item.EditorMode = extensions.ConfigEditorModeGeneric
 		}
+		if item.UICapabilities.Configuration == "" {
+			// Keep registrations created before UI capabilities fail-closed for
+			// runtime/shadow/notification surfaces while preserving their config
+			// editor mode for the management response.
+			item.UICapabilities.Configuration = item.EditorMode
+			if item.UICapabilities.Configuration == "" {
+				item.UICapabilities.Configuration = extensions.ConfigEditorModeGeneric
+			}
+		}
 		if task != nil {
+			item.RulePreview = buildExtensionRulePreview(providerRegistry, manifest.Key, task.Config, task.Enabled)
 			item.TaskID = task.ID
 			item.TaskType = task.Type
 			item.Enabled = task.Enabled
@@ -578,19 +626,6 @@ func loadExtensionPlatformItems(c *gin.Context) ([]extensionPlatformItem, error)
 			item.ShadowEnabled = taskSectionBool(taskSection(task.Config, "shadow"), "enabled", false)
 			item.UpdatedAt = timePointerOrNil(task.UpdatedAt)
 			item.RuntimeStatus = extensionRuntimeStatus(c, registration, *task, current)
-			if item.Enabled && manifest.Key == builtin.StorageQuotaExtensionKey {
-				ready, readyErr := gpfsQuotaExtensionReady(c)
-				if readyErr != nil {
-					return nil, fmt.Errorf("load extension %s readiness failed: %w", manifest.Key, readyErr)
-				}
-				if !ready {
-					item.Enabled = false
-					item.CurrentMode = "not_configured"
-					item.RuntimeStatus.Enabled = false
-					item.RuntimeStatus.Status = "not_configured"
-					item.RuntimeStatus.LastMessage = "GPFS quota provider has no recent user quota samples"
-				}
-			}
 		} else {
 			item.RuntimeStatus.Status = "not_configured"
 		}
@@ -599,35 +634,60 @@ func loadExtensionPlatformItems(c *gin.Context) ([]extensionPlatformItem, error)
 	return items, nil
 }
 
-func gpfsQuotaExtensionReady(c *gin.Context) (bool, error) {
-	if database.DB == nil {
-		return false, nil
+func buildExtensionRulePreview(registry *extensions.ProviderRegistry, extensionKey string, config models.JSONB, taskEnabled bool) *extensionRulePreview {
+	if registry == nil {
+		return nil
 	}
-	var count int64
-	err := database.DB.WithContext(c.Request.Context()).Model(&models.StorageQuotaSample{}).
-		Where("object_type = ? AND last_collected_at >= ?", "user", time.Now().UTC().Add(-15*time.Minute)).
-		Count(&count).Error
-	return count > 0, err
+	provider, ok := registry.Get(extensionKey)
+	if !ok {
+		return nil
+	}
+	ruleProvider, ok := provider.(extensions.RuleDefinitionProvider)
+	if !ok {
+		return nil
+	}
+	rule, err := ruleProvider.BuildRuleDefinition(config)
+	if err != nil || rule.Validate() != nil {
+		return nil
+	}
+	conditions := rule.EvaluationConditions()
+	preview := &extensionRulePreview{
+		ContractVersion: rule.ContractVersion,
+		Key:             rule.Key,
+		Name:            rule.Name,
+		ExtensionKey:    rule.ExtensionKey,
+		ObjectType:      rule.ObjectType,
+		Enabled:         rule.Enabled && taskEnabled,
+		Conditions:      make([]extensionRuleConditionPreview, 0, len(conditions)),
+	}
+	for _, condition := range conditions {
+		preview.Conditions = append(preview.Conditions, extensionRuleConditionPreview{
+			MetricKey: condition.MetricKey,
+			Operator:  condition.Operator,
+			Value:     condition.Value,
+		})
+	}
+	return preview
 }
 
 func extensionRuntimeStatus(c *gin.Context, registration extensions.ExtensionRegistration, task ScheduledTaskView, current models.JSONB) extensionPlatformRuntimeStatus {
-	lastDetails := task.LastDetails
 	status := extensionPlatformRuntimeStatus{
 		Enabled: task.Enabled, Cluster: configString(current, "cluster", ""), Status: task.Status,
 		LastStartedAt: task.LastStartedAt, LastFinishedAt: task.LastFinishedAt, LastDurationMS: task.LastDurationMS,
 		LastMessage: task.LastMessage, LastError: task.LastError, RunCount: task.RunCount, FailCount: task.FailCount,
-		LastDetails: lastDetails,
+		LastDetails: task.LastDetails,
 	}
 	if task.Enabled && task.LastStartedAt != nil && task.IntervalSeconds > 0 {
 		next := task.LastStartedAt.Add(time.Duration(task.IntervalSeconds) * time.Second)
 		status.NextExpectedAt = &next
 	}
-	if len(lastDetails) > 0 {
-		shadow := jsonObject(lastDetails["shadow"])
+	if task.LastDetails != nil {
+		shadow := jsonObject(task.LastDetails["shadow"])
 		stats := jsonObject(shadow["stats"])
 		status.ObservationCount = int64PointerFromJSON(stats["observations"])
-		cooldownSkipped := int64PointerFromJSON(lastDetails["cooldown_skipped"])
-		retrySkipped := int64PointerFromJSON(lastDetails["retry_skipped"])
+		status.RiskJobCount = int64PointerFromJSON(stats["risk_jobs"])
+		cooldownSkipped := int64PointerFromJSON(task.LastDetails["cooldown_skipped"])
+		retrySkipped := int64PointerFromJSON(task.LastDetails["retry_skipped"])
 		if cooldownSkipped != nil || retrySkipped != nil {
 			value := int64(0)
 			if cooldownSkipped != nil {
@@ -653,15 +713,14 @@ func extensionRuntimeStatus(c *gin.Context, registration extensions.ExtensionReg
 		status.PartialDataCount = latest.PartialDataCount
 		status.QueryFailureCount = latest.QueryFailureCount
 	}
-	return status
-}
-
-func cloneExtensionTaskConfig(value models.JSONB) models.JSONB {
-	cloned := models.JSONB{}
-	for key, item := range value {
-		cloned[key] = item
+	if registration.Management != nil {
+		extra, _ := registration.Management.RuntimeStatus(c.Request.Context(), extensions.ManagementRuntimeRequest{
+			Config: task.Config, Now: time.Now().UTC(), LastDetails: task.LastDetails,
+		})
+		status.CurrentUserCount = int64PointerFromJSON(extra["current_user_count"])
+		status.CurrentRunningJobCnt = int64PointerFromJSON(extra["current_running_job_count"])
 	}
-	return cloned
+	return status
 }
 
 func notificationOutcomeObjectKeys(value models.JSONB) []string {

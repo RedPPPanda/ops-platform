@@ -49,29 +49,31 @@ type StateShadowProjectedPostSendState struct {
 }
 
 type StateShadowObjectComparison struct {
-	ObjectType             string                            `json:"object_type"`
-	ObjectIdentity         ObjectIdentity                    `json:"object_identity"`
-	ComparisonPhase        string                            `json:"comparison_phase"`
-	PreSendState           StateShadowPreSendState           `json:"pre_send_state"`
-	ProjectedPostSendState StateShadowProjectedPostSendState `json:"projected_post_send_state"`
-	PreviousState          string                            `json:"previous_state"`
-	ShadowPreviousState    string                            `json:"shadow_previous_state"`
-	LegacyNextState        string                            `json:"legacy_next_state"`
-	ShadowNextState        string                            `json:"shadow_next_state"`
-	LegacyShouldNotify     bool                              `json:"legacy_should_notify"`
-	ShadowShouldNotify     bool                              `json:"shadow_should_notify"`
-	LegacyCooldownUntil    *time.Time                        `json:"legacy_cooldown_until,omitempty"`
-	ShadowCooldownUntil    *time.Time                        `json:"shadow_cooldown_until,omitempty"`
-	LegacyDedupKey         string                            `json:"legacy_dedup_key,omitempty"`
-	ShadowDedupKey         string                            `json:"shadow_dedup_key,omitempty"`
-	TransitionReason       string                            `json:"transition_reason"`
-	Mismatch               bool                              `json:"mismatch"`
-	MismatchCategories     []string                          `json:"mismatch_categories,omitempty"`
-	MismatchReasons        []string                          `json:"mismatch_reasons,omitempty"`
-	ComparedAt             time.Time                         `json:"compared_at"`
-	shadowLastNotifyAt     *time.Time
-	shadowArmed            bool
-	LegacyStateKey         StateKey `json:"-"`
+	RuleKey                         string                            `json:"rule_key"`
+	ObjectType                      string                            `json:"object_type"`
+	ObjectIdentity                  ObjectIdentity                    `json:"object_identity"`
+	ComparisonPhase                 string                            `json:"comparison_phase"`
+	PreSendState                    StateShadowPreSendState           `json:"pre_send_state"`
+	ProjectedPostSendState          StateShadowProjectedPostSendState `json:"projected_post_send_state"`
+	PreviousState                   string                            `json:"previous_state"`
+	ShadowPreviousState             string                            `json:"shadow_previous_state"`
+	LegacyNextState                 string                            `json:"legacy_next_state"`
+	ShadowNextState                 string                            `json:"shadow_next_state"`
+	LegacyShouldNotify              bool                              `json:"legacy_should_notify"`
+	ShadowShouldNotify              bool                              `json:"shadow_should_notify"`
+	LegacyCooldownUntil             *time.Time                        `json:"legacy_cooldown_until,omitempty"`
+	ShadowCooldownUntil             *time.Time                        `json:"shadow_cooldown_until,omitempty"`
+	LegacyDedupKey                  string                            `json:"legacy_dedup_key,omitempty"`
+	ShadowDedupKey                  string                            `json:"shadow_dedup_key,omitempty"`
+	TransitionReason                string                            `json:"transition_reason"`
+	Mismatch                        bool                              `json:"mismatch"`
+	MismatchCategories              []string                          `json:"mismatch_categories,omitempty"`
+	MismatchReasons                 []string                          `json:"mismatch_reasons,omitempty"`
+	NotificationEligibilityMismatch bool                              `json:"notification_eligibility_mismatch,omitempty"`
+	ComparedAt                      time.Time                         `json:"compared_at"`
+	shadowLastNotifyAt              *time.Time
+	shadowArmed                     bool
+	LegacyStateKey                  StateKey `json:"-"`
 }
 
 type StateShadowEvaluationResult struct {
@@ -79,8 +81,12 @@ type StateShadowEvaluationResult struct {
 	RuleKey         string                        `json:"rule_key"`
 	ComparisonPhase string                        `json:"comparison_phase"`
 	ComparedAt      time.Time                     `json:"compared_at"`
+	EvaluationID    string                        `json:"evaluation_id,omitempty"`
+	EvaluatedAt     time.Time                     `json:"evaluated_at,omitempty"`
+	SnapshotCutoff  time.Time                     `json:"snapshot_cutoff,omitempty"`
 	Objects         []StateShadowObjectComparison `json:"objects,omitempty"`
 	Stats           models.JSONB                  `json:"stats,omitempty"`
+	Rules           []RuleDefinition              `json:"rules,omitempty"`
 }
 
 func (result StateShadowEvaluationResult) Validate() error {
@@ -101,10 +107,14 @@ func (result StateShadowEvaluationResult) Validate() error {
 		if comparison.ObjectType == "" || comparison.ComparedAt.IsZero() {
 			return fmt.Errorf("state shadow object identity and compared_at are required")
 		}
-		if _, exists := seen[comparison.ObjectIdentity.Key]; exists {
-			return fmt.Errorf("duplicate state shadow object identity: %s", comparison.ObjectIdentity.Key)
+		if strings.TrimSpace(comparison.RuleKey) == "" && len(result.Rules) > 1 {
+			return fmt.Errorf("state shadow rule key is required for %s", comparison.ObjectIdentity.Key)
 		}
-		seen[comparison.ObjectIdentity.Key] = struct{}{}
+		comparisonKey := shadowRuleObjectKey(comparison.RuleKey, comparison.ObjectIdentity.Key)
+		if _, exists := seen[comparisonKey]; exists {
+			return fmt.Errorf("duplicate state shadow object identity: %s", comparisonKey)
+		}
+		seen[comparisonKey] = struct{}{}
 		if strings.TrimSpace(comparison.PreviousState) == "" || strings.TrimSpace(comparison.LegacyNextState) == "" || strings.TrimSpace(comparison.ShadowNextState) == "" {
 			return fmt.Errorf("state shadow states are required for %s", comparison.ObjectIdentity.Key)
 		}
@@ -146,9 +156,16 @@ func (engine *StateShadowEngine) Evaluate(ctx context.Context, request Evaluatio
 	if err := condition.Rule.Validate(); err != nil {
 		return StateShadowEvaluationResult{}, err
 	}
-	cooldown := time.Duration(condition.Rule.CooldownSeconds) * time.Second
-	if cooldown <= 0 {
-		cooldown = NotificationPolicyFromConfig(request.Config).Cooldown
+	ruleDefinitions := append([]RuleDefinition(nil), condition.Rules...)
+	if len(ruleDefinitions) == 0 {
+		ruleDefinitions = []RuleDefinition{condition.Rule}
+	}
+	rulesByKey := make(map[string]RuleDefinition, len(ruleDefinitions))
+	for _, rule := range ruleDefinitions {
+		if err := rule.Validate(); err != nil {
+			return StateShadowEvaluationResult{}, err
+		}
+		rulesByKey[rule.Key] = rule
 	}
 
 	result := StateShadowEvaluationResult{
@@ -156,10 +173,14 @@ func (engine *StateShadowEngine) Evaluate(ctx context.Context, request Evaluatio
 		RuleKey:         condition.RuleKey,
 		ComparisonPhase: normalizedShadowResultPhase(condition.ComparisonPhase),
 		ComparedAt:      request.Now.UTC(),
+		EvaluationID:    request.Snapshot.ID,
+		EvaluatedAt:     request.Snapshot.EvaluatedAt.UTC(),
+		SnapshotCutoff:  request.Snapshot.SnapshotCutoff.UTC(),
 		Stats: models.JSONB{
 			"objects":    0,
 			"mismatches": 0,
 		},
+		Rules: ruleDefinitions,
 	}
 	objects, scanStats, err := stateShadowObjects(ctx, request, condition)
 	if err != nil {
@@ -173,11 +194,23 @@ func (engine *StateShadowEngine) Evaluate(ctx context.Context, request Evaluatio
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
+		ruleKey := object.RuleKey
+		if strings.TrimSpace(ruleKey) == "" {
+			ruleKey = condition.RuleKey
+		}
+		rule, exists := rulesByKey[ruleKey]
+		if !exists {
+			rule = condition.Rule
+		}
+		cooldown := time.Duration(rule.CooldownSeconds) * time.Second
+		if cooldown <= 0 {
+			cooldown = NotificationPolicyFromConfig(request.Config).Cooldown
+		}
 		activeState, activeFound, err := activeStateForFinding(ctx, request.Runtime.State, object.LegacyFinding)
 		if err != nil {
 			return result, err
 		}
-		shadowKey, err := shadowStateKey(object, condition.RuleKey, request.ExtensionKey)
+		shadowKey, err := shadowStateKey(object, rule.Key, request.ExtensionKey)
 		if err != nil {
 			return result, err
 		}
@@ -189,7 +222,7 @@ func (engine *StateShadowEngine) Evaluate(ctx context.Context, request Evaluatio
 		previousState := stateName(activeState, activeFound, "inactive")
 		legacyNextState := strings.TrimSpace(object.LegacyState)
 		if legacyNextState == "" {
-			legacyNextState = stateNameForCondition(object.LegacyResult, condition.Rule)
+			legacyNextState = stateNameForCondition(object.LegacyResult, rule)
 		}
 		legacyCooldownUntil := cooldownUntil(activeState.LastNotificationAt, cooldown)
 		legacyShouldNotify := legacyNotificationAllowed(object, activeState, activeFound, request.Now, cooldown)
@@ -198,9 +231,9 @@ func (engine *StateShadowEngine) Evaluate(ctx context.Context, request Evaluatio
 		// common state boundary. The persisted shadow state may contain a
 		// projected-success timestamp from an earlier cycle; using that value for
 		// this comparison would compare legacy pre-send with shadow post-send.
-		preSendLastNotifyAt, preSendArmed := shadowLifecycleSeed(StateRecord{}, false, activeState, activeFound, condition.Rule)
+		preSendLastNotifyAt, preSendArmed := shadowLifecycleSeed(StateRecord{}, false, activeState, activeFound, rule)
 		preSendNextState, preSendShouldNotify, preSendTransitionReason := evaluateShadowPreSendLifecycle(
-			object.RuleResult, condition.Rule, request.Now, cooldown, preSendLastNotifyAt, preSendArmed,
+			object.RuleResult, rule, request.Now, cooldown, preSendLastNotifyAt, preSendArmed,
 		)
 		if preSendShouldNotify && activeFound {
 			if object.LegacyFinding != nil && object.LegacyFinding.Notify != nil && !*object.LegacyFinding.Notify {
@@ -218,9 +251,9 @@ func (engine *StateShadowEngine) Evaluate(ctx context.Context, request Evaluatio
 
 		// Keep the independent virtual lifecycle projection for diagnostics. It
 		// is never used to create this cycle's equivalence mismatch.
-		projectedLastNotifyAt, projectedArmed := shadowLifecycleSeed(shadowState, shadowFound, activeState, activeFound, condition.Rule)
+		projectedLastNotifyAt, projectedArmed := shadowLifecycleSeed(shadowState, shadowFound, activeState, activeFound, rule)
 		projectedNextState, projectedShouldNotify, projectedArmed, projectedLastNotifyAt, projectedTransitionReason := evaluateShadowLifecycle(
-			object.RuleResult, condition.Rule, request.Now, cooldown, projectedLastNotifyAt, projectedArmed,
+			object.RuleResult, rule, request.Now, cooldown, projectedLastNotifyAt, projectedArmed,
 		)
 		projectedCooldownUntil := cooldownUntil(projectedLastNotifyAt, cooldown)
 
@@ -238,11 +271,12 @@ func (engine *StateShadowEngine) Evaluate(ctx context.Context, request Evaluatio
 				}
 			}
 		}
-		shadowDedupKey, dedupErr := shadowDedupDimensionKey(object.ObjectIdentity, condition.Rule.DedupBy)
+		shadowDedupKey, dedupErr := shadowDedupDimensionKey(object.ObjectIdentity, rule.DedupBy)
 		if dedupErr != nil {
 			return result, dedupErr
 		}
 		comparison := StateShadowObjectComparison{
+			RuleKey:             ruleKey,
 			ObjectType:          object.ObjectType,
 			ObjectIdentity:      object.ObjectIdentity,
 			ComparisonPhase:     normalizedShadowResultPhase(condition.ComparisonPhase),
@@ -282,16 +316,24 @@ func (engine *StateShadowEngine) Evaluate(ctx context.Context, request Evaluatio
 			shadowLastNotifyAt: projectedLastNotifyAt,
 			shadowArmed:        projectedArmed,
 		}
-		if (!stateTransitionEquivalent(legacyNextState, preSendNextState, condition.Rule, legacyShouldNotify, preSendShouldNotify, legacyCooldownUntil, preSendCooldownUntil)) || legacyShouldNotify != preSendShouldNotify {
+		if !stateTransitionEquivalent(legacyNextState, preSendNextState, rule, legacyShouldNotify, preSendShouldNotify, legacyCooldownUntil, preSendCooldownUntil) {
 			addShadowMismatchCategory(&comparison.MismatchCategories, ShadowMismatchStateTransition)
-			comparison.MismatchReasons = append(comparison.MismatchReasons, fmt.Sprintf("pre_send_state_or_notify_diff:legacy=%s/%t shadow=%s/%t", legacyNextState, legacyShouldNotify, preSendNextState, preSendShouldNotify))
+			comparison.MismatchReasons = append(comparison.MismatchReasons, fmt.Sprintf("pre_send_state_diff:legacy=%s shadow=%s", legacyNextState, preSendNextState))
+		}
+		if legacyShouldNotify != preSendShouldNotify {
+			// Notification eligibility is intentionally not a State mismatch. The
+			// Notification Shadow compares this same pre-send decision against the
+			// legacy plan; cutover safety must not alter the State lifecycle merely
+			// because historical delivery provenance is uncertain.
+			comparison.NotificationEligibilityMismatch = true
+			comparison.MismatchReasons = append(comparison.MismatchReasons, fmt.Sprintf("pre_send_notification_eligibility_diff:legacy=%t shadow=%t", legacyShouldNotify, preSendShouldNotify))
 		}
 		if !sameTime(legacyCooldownUntil, preSendCooldownUntil) {
 			addShadowMismatchCategory(&comparison.MismatchCategories, ShadowMismatchCooldown)
 			comparison.MismatchReasons = append(comparison.MismatchReasons, "pre_send_cooldown_until_diff")
 		}
 		if object.LegacyObjectIdentity.Key != "" && object.RuleResult && object.LegacyResult {
-			legacyDimensionKey, legacyErr := shadowDedupDimensionKey(object.LegacyObjectIdentity, condition.Rule.DedupBy)
+			legacyDimensionKey, legacyErr := shadowDedupDimensionKey(object.LegacyObjectIdentity, rule.DedupBy)
 			if legacyErr != nil {
 				return result, legacyErr
 			}
@@ -319,15 +361,19 @@ func (engine *StateShadowEngine) Evaluate(ctx context.Context, request Evaluatio
 	return result, nil
 }
 
-// stateShadowObjects adds previously observed objects that are absent from
-// this complete result. Providers with a Recovery condition already emit a
-// recovery observation, so disappearance recovery is only inferred for rules
-// without Recovery. When the Provider reports a
+// stateShadowObjects adds previously observed OOM objects that are absent from
+// this complete risk result. Providers with a Recovery condition already emit
+// a below-threshold observation, so disappearance recovery is only inferred
+// for rules without Recovery (currently OOM). When the Provider reports a
 // partial/stale/incomplete result, absence is deliberately not interpreted as
 // recovery.
 func stateShadowObjects(ctx context.Context, request EvaluationRequest, condition ShadowEvaluationResult) ([]ShadowObjectComparison, models.JSONB, error) {
 	objects := append([]ShadowObjectComparison(nil), condition.Objects...)
 	stats := models.JSONB{}
+	if len(condition.Rules) > 1 {
+		stats["missing_object_scan"] = "disabled_for_multiple_rule_set"
+		return objects, stats, nil
+	}
 	scanner, ok := request.Runtime.State.(StateScanner)
 	if !ok {
 		stats["missing_object_scan"] = "unavailable"
@@ -542,15 +588,24 @@ func findingFromPersistedState(record StateRecord, key StateKey, identity Object
 	}
 }
 
-// The common state model represents the active notification interval
-// explicitly as a cooldown.
+// The current OOM implementation exposes a firing Finding on every risk
+// sample and lets the active notification claim enforce its 12-hour cooldown.
+// The common state model represents the same interval explicitly as cooldown.
 // Treat that pair as equivalent when the notification decision and cooldown
 // boundary are equal; the concrete states remain persisted for diagnostics.
-func stateTransitionEquivalent(legacyNext, shadowNext string, rule RuleDefinition, legacyNotify, shadowNotify bool, legacyCooldown, shadowCooldown *time.Time) bool {
+func stateTransitionEquivalent(legacyNext, shadowNext string, rule RuleDefinition, _ bool, _ bool, legacyCooldown, shadowCooldown *time.Time) bool {
 	if legacyNext == shadowNext {
 		return true
 	}
-	if rule.Recovery == nil && legacyNext == "firing" && shadowNext == "cooldown" && !legacyNotify && !shadowNotify && sameTime(legacyCooldown, shadowCooldown) {
+	if legacyNext == "firing" && shadowNext == "cooldown" && sameTime(legacyCooldown, shadowCooldown) {
+		return true
+	}
+	// Legacy AlertEvent remains in firing while the common recovery-aware
+	// projection represents the same continuously matched, already-notified
+	// interval as active. Notification eligibility is compared separately from
+	// the State lifecycle and must not turn a firing/active identity match into
+	// a STATE_TRANSITION_MISMATCH.
+	if rule.Recovery != nil && ((legacyNext == "firing" && shadowNext == "active") || (legacyNext == "active" && shadowNext == "firing")) && sameTime(legacyCooldown, shadowCooldown) {
 		return true
 	}
 	return false
@@ -660,7 +715,16 @@ func shadowLifecycleSeed(shadow StateRecord, shadowFound bool, active StateRecor
 			armed = true
 		}
 		if raw, exists := active.Data["armed"]; exists {
-			armed = shadowBool(raw, armed)
+			candidateArmed := shadowBool(raw, armed)
+			// A bootstrap row may have been created before notification
+			// provenance was separated from State. An active object with no
+			// confirmed notification timestamp must remain eligible; armed=false
+			// cannot be used as evidence that a notification was delivered.
+			if last == nil && !candidateArmed {
+				armed = true
+			} else {
+				armed = candidateArmed
+			}
 		}
 	}
 	return last, armed
@@ -816,7 +880,8 @@ func PersistStateShadowResult(ctx context.Context, state StateStore, result Stat
 			"shadow":                      true,
 			"state_shadow":                true,
 			"extension_key":               result.ExtensionKey,
-			"rule_key":                    result.RuleKey,
+			"rule_key":                    firstNonEmptyShadowRuleKey(comparison.RuleKey, result.RuleKey),
+			"result_rule_key":             result.RuleKey,
 			"comparison_phase":            normalizedShadowResultPhase(result.ComparisonPhase),
 			"object_identity":             comparison.ObjectIdentity,
 			"pre_send_state":              comparison.PreSendState,
@@ -837,13 +902,16 @@ func PersistStateShadowResult(ctx context.Context, state StateStore, result Stat
 			"mismatch_categories":         comparison.MismatchCategories,
 			"mismatch_reasons":            comparison.MismatchReasons,
 			"compared_at":                 comparison.ComparedAt.UTC(),
+			"evaluation_id":               result.EvaluationID,
+			"evaluated_at":                result.EvaluatedAt.UTC(),
+			"snapshot_cutoff":             result.SnapshotCutoff.UTC(),
 			"shadow_armed":                comparison.shadowArmed,
 			"shadow_last_notification_at": comparison.shadowLastNotifyAt,
 			"state":                       comparison.ShadowNextState,
 		}
 		key := StateKey{
 			ExtensionKey: StateShadowExtensionKey(result.ExtensionKey),
-			RuleKey:      result.RuleKey,
+			RuleKey:      firstNonEmptyShadowRuleKey(comparison.RuleKey, result.RuleKey),
 			ClusterID:    clusterID,
 			ObjectType:   comparison.ObjectType,
 			ObjectKey:    comparison.ObjectIdentity.Key,

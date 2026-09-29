@@ -2,8 +2,10 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -68,10 +70,16 @@ func samplePlatformVariables(ctx context.Context, config models.JSONB) (taskRunR
 	now := time.Now()
 	var sampledVariables int
 	var insertedSamples int
+	var updatedLatest int
+	var updatedNodes int64
 	var skippedVariables int
 	var errorsCount int
 
 	latestObservedAt, err := latestPlatformVariableObservedAt(variables, now)
+	if err != nil {
+		return taskRunResult{}, err
+	}
+	latestHistoryStoredAt, err := latestPlatformVariableHistoryStoredAt(variables, now)
 	if err != nil {
 		return taskRunResult{}, err
 	}
@@ -109,17 +117,35 @@ func samplePlatformVariables(ctx context.Context, config models.JSONB) (taskRunR
 			if len(samples) == 0 {
 				continue
 			}
-			if err := database.DB.CreateInBatches(samples, 500).Error; err != nil {
+			historySamples, latestOnlySamples := partitionPlatformVariableSamples(samples, batch, now, latestHistoryStoredAt)
+			if len(historySamples) > 0 {
+				newHistorySamples, err := filterUnstoredPlatformVariableHistorySamples(historySamples)
+				if err != nil {
+					errorsCount++
+					continue
+				}
+				if len(newHistorySamples) > 0 {
+					if err := database.DB.CreateInBatches(newHistorySamples, 500).Error; err != nil {
+						errorsCount++
+						continue
+					}
+				}
+				insertedSamples += len(newHistorySamples)
+			}
+			latestSamples := make([]models.PlatformVariableSample, 0, len(historySamples)+len(latestOnlySamples))
+			latestSamples = append(latestSamples, historySamples...)
+			latestSamples = append(latestSamples, latestOnlySamples...)
+			if err := upsertPlatformVariableLatestSamples(latestSamples); err != nil {
 				errorsCount++
 				continue
 			}
-			if err := upsertPlatformVariableLatestSamples(samples); err != nil {
-				errorsCount++
-				continue
-			}
-			insertedSamples += len(samples)
+			updatedLatest += countLatestPlatformVariableIdentities(samples)
 			sampledVariables += countUniqueSampledVariables(samples)
 		}
+	}
+	updatedNodes, err = refreshNodeLastObservedAtFromPlatformLatest()
+	if err != nil {
+		return taskRunResult{}, err
 	}
 
 	var deleted int64
@@ -136,11 +162,135 @@ func samplePlatformVariables(ctx context.Context, config models.JSONB) (taskRunR
 		}
 	}
 
-	message := fmt.Sprintf("sampled variables=%d, samples=%d, skipped=%d, errors=%d, cleaned=%d", sampledVariables, insertedSamples, skippedVariables, errorsCount, deleted)
+	message := fmt.Sprintf("sampled variables=%d, history_samples=%d, latest=%d, nodes_observed=%d, skipped=%d, errors=%d, cleaned=%d", sampledVariables, insertedSamples, updatedLatest, updatedNodes, skippedVariables, errorsCount, deleted)
 	if errorsCount > 0 && insertedSamples == 0 {
 		return taskRunResult{Message: message}, errors.New(message)
 	}
 	return taskRunResult{Message: message}, nil
+}
+
+func refreshNodeLastObservedAtFromPlatformLatest() (int64, error) {
+	result := database.DB.Exec(`
+		WITH latest AS (
+			SELECT node_id, MAX(observed_at) AS observed_at
+			FROM platform_variable_latest_samples
+			WHERE node_id IS NOT NULL
+			GROUP BY node_id
+		)
+		UPDATE nodes
+		SET last_observed_at = latest.observed_at,
+			updated_at = CASE WHEN nodes.last_observed_at IS DISTINCT FROM latest.observed_at THEN NOW() ELSE nodes.updated_at END
+		FROM latest
+		WHERE nodes.id = latest.node_id
+			AND (nodes.last_observed_at IS NULL OR nodes.last_observed_at < latest.observed_at)`)
+	return result.RowsAffected, result.Error
+}
+
+// filterUnstoredPlatformVariableHistorySamples makes append-only history
+// idempotent without changing the Prometheus observation timestamp. A source
+// is allowed to expose an unchanged sample for several collection cycles, but
+// that must not create several database rows for the same observation.
+func filterUnstoredPlatformVariableHistorySamples(samples []models.PlatformVariableSample) ([]models.PlatformVariableSample, error) {
+	if len(samples) == 0 {
+		return []models.PlatformVariableSample{}, nil
+	}
+	timesByVariable := map[uint]map[time.Time]struct{}{}
+	for _, sample := range samples {
+		if timesByVariable[sample.VariableID] == nil {
+			timesByVariable[sample.VariableID] = map[time.Time]struct{}{}
+		}
+		timesByVariable[sample.VariableID][platformVariableStorageTimestamp(sample.ObservedAt)] = struct{}{}
+	}
+	existingFingerprints := map[string]struct{}{}
+	for variableID, timeSet := range timesByVariable {
+		times := make([]time.Time, 0, len(timeSet))
+		for observedAt := range timeSet {
+			times = append(times, observedAt)
+		}
+		var existing []models.PlatformVariableSample
+		if err := database.DB.Select("variable_id", "cluster_id", "node_id", "subject_type", "subject_key", "labels", "value_number", "value_string", "value_bool", "status", "observed_at").
+			Where("variable_id = ? AND observed_at IN ?", variableID, times).
+			Find(&existing).Error; err != nil {
+			return nil, err
+		}
+		for _, sample := range existing {
+			existingFingerprints[platformVariableHistorySampleFingerprint(sample)] = struct{}{}
+		}
+	}
+	result := make([]models.PlatformVariableSample, 0, len(samples))
+	for _, sample := range samples {
+		fingerprint := platformVariableHistorySampleFingerprint(sample)
+		if _, exists := existingFingerprints[fingerprint]; exists {
+			continue
+		}
+		existingFingerprints[fingerprint] = struct{}{}
+		result = append(result, sample)
+	}
+	return result, nil
+}
+
+func platformVariableHistorySampleFingerprint(sample models.PlatformVariableSample) string {
+	labels, _ := json.Marshal(sample.Labels)
+	return strings.Join([]string{
+		strconv.FormatUint(uint64(sample.VariableID), 10),
+		platformVariableSampleUintIdentity(sample.ClusterID),
+		platformVariableSampleUintIdentity(sample.NodeID),
+		strings.TrimSpace(sample.SubjectType), strings.TrimSpace(sample.SubjectKey),
+		string(labels), platformVariableNumberIdentity(sample.ValueNumber), sample.ValueString,
+		platformVariableBoolIdentity(sample.ValueBool), strings.TrimSpace(sample.Status),
+		platformVariableStorageTimestamp(sample.ObservedAt).Format(time.RFC3339Nano),
+	}, "\x1f")
+}
+
+// PostgreSQL stores timestamptz values with microsecond precision. Prometheus
+// timestamps are decoded through floating point seconds and can retain a few
+// sub-microsecond nanoseconds in Go. Normalize before both the existence query
+// and fingerprinting, otherwise the same upstream observation can be inserted
+// again on the next collection cycle.
+func platformVariableStorageTimestamp(value time.Time) time.Time {
+	return value.UTC().Round(time.Microsecond)
+}
+
+func platformVariableNumberIdentity(value *float64) string {
+	if value == nil {
+		return "null"
+	}
+	return strconv.FormatFloat(*value, 'g', -1, 64)
+}
+
+func platformVariableBoolIdentity(value *bool) string {
+	if value == nil {
+		return "null"
+	}
+	return strconv.FormatBool(*value)
+}
+
+func partitionPlatformVariableSamples(samples []models.PlatformVariableSample, variables []models.PlatformVariable, now time.Time, latestHistoryStoredAt map[uint]time.Time) ([]models.PlatformVariableSample, []models.PlatformVariableSample) {
+	historyVariables := make(map[uint]struct{}, len(variables))
+	for _, variable := range variables {
+		if platformVariableHistoryDue(variable, now, latestHistoryStoredAt) {
+			historyVariables[variable.ID] = struct{}{}
+		}
+	}
+	history := make([]models.PlatformVariableSample, 0, len(samples))
+	latestOnly := make([]models.PlatformVariableSample, 0, len(samples))
+	for _, sample := range samples {
+		if _, ok := historyVariables[sample.VariableID]; ok {
+			history = append(history, sample)
+		} else {
+			latestOnly = append(latestOnly, sample)
+		}
+	}
+	return history, latestOnly
+}
+
+func countLatestPlatformVariableIdentities(samples []models.PlatformVariableSample) int {
+	identities := make(map[string]struct{}, len(samples))
+	for _, sample := range samples {
+		item := platformVariableLatestSampleFromSample(sample)
+		identities[fmt.Sprintf("%d:%s", item.VariableID, item.IdentityKey)] = struct{}{}
+	}
+	return len(identities)
 }
 
 func upsertPlatformVariableLatestSamples(samples []models.PlatformVariableSample) error {

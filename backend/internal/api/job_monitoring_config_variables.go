@@ -226,6 +226,63 @@ func jobMonitoringQueryVariables() []jobMonitoringQueryVariable {
 	return items
 }
 
+func jobMonitoringAggregationRuleVariables() []JobMonitoringAggregationRule {
+	variables := jobMonitoringVariablesBySchema(platformVariableSelector{
+		ParameterKind: "aggregation_rule",
+		ParameterRole: "rule",
+		RuntimeType:   "job_monitoring",
+		SourceKind:    "variable",
+		SubjectType:   "job",
+	})
+	rules := make([]JobMonitoringAggregationRule, 0, len(variables))
+	for _, variable := range variables {
+		kind := configString(variable.Config, "kind", "")
+		actions := parseJobMonitoringAggregationActions(variable.Config["actions"])
+		if kind == "" || len(actions) == 0 {
+			continue
+		}
+		rules = append(rules, JobMonitoringAggregationRule{
+			Kind:        kind,
+			VariableKey: variable.Key,
+			Title:       defaultString(variable.Name, configString(variable.Config, "title", "")),
+			Description: defaultString(variable.Description, configString(variable.Config, "description", "")),
+			Actions:     actions,
+		})
+	}
+	return rules
+}
+
+// resolveJobMonitoringAggregationRules keeps the template responsible for
+// wiring query variables to metric kinds, while sourcing the business actions
+// from published platform variables. A template action remains the compatible
+// fallback when its corresponding platform variable is absent or disabled.
+func resolveJobMonitoringAggregationRules(templateRules, variableRules []JobMonitoringAggregationRule) []JobMonitoringAggregationRule {
+	variablesByKind := make(map[string]JobMonitoringAggregationRule, len(variableRules))
+	for _, rule := range variableRules {
+		if kind := strings.TrimSpace(rule.Kind); kind != "" && len(rule.Actions) > 0 {
+			variablesByKind[kind] = rule
+		}
+	}
+	resolved := make([]JobMonitoringAggregationRule, 0, len(templateRules))
+	for _, templateRule := range templateRules {
+		variableRule, ok := variablesByKind[strings.TrimSpace(templateRule.Kind)]
+		if !ok {
+			resolved = append(resolved, templateRule)
+			continue
+		}
+		templateRule.VariableKey = variableRule.VariableKey
+		templateRule.Actions = variableRule.Actions
+		if variableRule.Title != "" {
+			templateRule.Title = variableRule.Title
+		}
+		if variableRule.Description != "" {
+			templateRule.Description = variableRule.Description
+		}
+		resolved = append(resolved, templateRule)
+	}
+	return resolved
+}
+
 type platformVariableSelector struct {
 	ParameterKind string
 	ParameterRole string

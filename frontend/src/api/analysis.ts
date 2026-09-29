@@ -4,6 +4,7 @@ export interface AnalysisPanelConfig {
   key: string
   title: string
   description: string
+  section?: 'overview' | 'operations' | 'users' | string
   visualization: 'bar' | 'pie' | 'line' | string
   dataset: string
   group_by: string
@@ -35,7 +36,7 @@ export interface AnalysisTemplate {
 
 export interface AnalysisDataRow {
   label: string
-  value: number
+  value: number | null
   fields?: Record<string, unknown>
 }
 
@@ -83,6 +84,8 @@ export async function getAnalysisDashboard(key: string, params: { cluster_id: nu
 export async function getAlertEffectDetails(kind: string, params: {
   cluster_id: number
   range?: string
+  from?: string
+  to?: string
   page: number
   page_size: number
   user?: string

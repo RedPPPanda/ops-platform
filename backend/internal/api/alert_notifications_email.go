@@ -1,12 +1,16 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"mime/multipart"
 	"net"
 	"net/smtp"
+	"net/textproto"
 	"strings"
 	"time"
 
@@ -33,6 +37,9 @@ func executeEmailAlertNotification(ctx context.Context, channel models.AlertNoti
 	body := emailNotificationBody(payload)
 	contentType := defaultString(configString(config, "content_type", ""), "text/plain; charset=UTF-8")
 	message := buildEmailMessage(from, to, cc, subject, contentType, body)
+	if images := emailInlineImages(config["inline_images"]); len(images) > 0 {
+		message = buildEmailMessageWithInlineImages(from, to, cc, subject, contentType, body, images)
+	}
 
 	timeout := time.Duration(configInt(config, "timeout_seconds", 10)) * time.Second
 	sendCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -50,6 +57,53 @@ func executeEmailAlertNotification(ctx context.Context, channel models.AlertNoti
 		}
 		return 250, "email sent", nil
 	}
+}
+
+type emailInlineImage struct{ ContentID, Filename, MimeType, Data string }
+
+func emailInlineImages(raw any) []emailInlineImage {
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return nil
+	}
+	var images []emailInlineImage
+	_ = json.Unmarshal(encoded, &images)
+	return images
+}
+
+func buildEmailMessageWithInlineImages(from string, to, cc []string, subject, contentType, body string, images []emailInlineImage) []byte {
+	var buffer bytes.Buffer
+	writer := multipart.NewWriter(&buffer)
+	headers := []string{"From: " + from, "To: " + strings.Join(to, ", "), "Subject: " + subject, "MIME-Version: 1.0", "Content-Type: multipart/related; boundary=" + writer.Boundary()}
+	if len(cc) > 0 {
+		headers = append(headers, "Cc: "+strings.Join(cc, ", "))
+	}
+	buffer.WriteString(strings.Join(headers, "\r\n") + "\r\n\r\n")
+	textHeader := textproto.MIMEHeader{}
+	textHeader.Set("Content-Type", contentType)
+	textHeader.Set("Content-Transfer-Encoding", "8bit")
+	part, _ := writer.CreatePart(textHeader)
+	_, _ = part.Write([]byte(body))
+	for _, item := range images {
+		data, err := base64.StdEncoding.DecodeString(item.Data)
+		if err != nil {
+			continue
+		}
+		header := textproto.MIMEHeader{}
+		header.Set("Content-Type", defaultString(item.MimeType, "image/png"))
+		header.Set("Content-Transfer-Encoding", "base64")
+		header.Set("Content-ID", "<"+strings.Trim(item.ContentID, "<>")+">")
+		header.Set("Content-Disposition", `inline; filename="`+defaultString(item.Filename, "resource.png")+`"`)
+		part, _ = writer.CreatePart(header)
+		encoded := base64.StdEncoding.EncodeToString(data)
+		for len(encoded) > 76 {
+			_, _ = part.Write([]byte(encoded[:76] + "\r\n"))
+			encoded = encoded[76:]
+		}
+		_, _ = part.Write([]byte(encoded + "\r\n"))
+	}
+	_ = writer.Close()
+	return buffer.Bytes()
 }
 
 func sendSMTPMail(config models.JSONB, host string, port int, from string, recipients []string, message []byte) error {

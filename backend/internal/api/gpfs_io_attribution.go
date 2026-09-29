@@ -1138,9 +1138,6 @@ func gpfsIOCandidateNodesText(nodes []GPFSIOPeakNode, unit string) string {
 		} else if node.IBValue > 0 {
 			text += " " + formatGPFSIOTooltipValue(node.IBValue, "B/s")
 		}
-		if node.ParallelRisk && len(node.ParallelJobIDs) > 0 {
-			text += " (" + strings.Join(node.ParallelJobIDs, "/") + ")"
-		}
 		parts = append(parts, text)
 	}
 	return strings.Join(parts, "；")

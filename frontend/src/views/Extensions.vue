@@ -65,7 +65,8 @@
           </el-table-column>
           <el-table-column label="Shadow Gate" width="130">
             <template #default="{ row }">
-              <el-tag :type="gateType(row.key)">{{ gateText(row.key) }}</el-tag>
+              <el-tag v-if="supportsShadow(row)" :type="gateType(row.key)">{{ gateText(row.key) }}</el-tag>
+              <span v-else class="muted">不适用</span>
             </template>
           </el-table-column>
           <el-table-column label="通知失败（7天）" width="140">
@@ -109,6 +110,7 @@ const shadows = ref<Record<string, ExtensionShadowValidationResponse | undefined
 const enabledCount = computed(() => items.value.filter((item) => item.enabled).length)
 const runtimeFailureCount = computed(() => items.value.filter((item) => ['failed', 'error'].includes(item.runtime.status)).length)
 const shadowBlockedCount = computed(() => items.value.filter((item) => {
+  if (!supportsShadow(item)) return false
   const gate = shadows.value[item.key]?.gate
   return Boolean(gate && !gate.no_data && !gate.eligible)
 }).length)
@@ -119,7 +121,8 @@ async function loadData() {
   try {
     const response = await getExtensions()
     items.value = response.items || []
-    const entries = await Promise.all(items.value.map(async (item) => {
+    shadows.value = {}
+    const entries = await Promise.all(items.value.filter(supportsShadow).map(async (item) => {
       try {
         return [item.key, await getExtensionShadowValidation(item.key)] as const
       } catch {
@@ -136,6 +139,10 @@ async function loadData() {
 
 function openDetail(key: string) {
   router.push(`/extensions/${encodeURIComponent(key)}`)
+}
+
+function supportsShadow(item: ExtensionPlatformItem) {
+  return Boolean(item.ui?.shadow)
 }
 
 function formatTime(value?: string) {
@@ -200,4 +207,3 @@ onMounted(loadData)
 @media (max-width: 900px) { .extension-list-page { min-width: 0; } .overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .overview-grid { grid-template-columns: 1fr; } }
 </style>
-

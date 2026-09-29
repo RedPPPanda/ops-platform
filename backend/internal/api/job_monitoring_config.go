@@ -1,31 +1,94 @@
 package api
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
 	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
 
 	"github.com/gin-gonic/gin"
 )
 
-func jobMonitoringDataSource(c *gin.Context) (models.Cluster, models.DataSource, models.JSONB, bool, error) {
+type jobMonitoringContext struct {
+	Cluster          models.Cluster
+	DataSource       models.DataSource
+	DataSourceConfig models.JSONB
+	TemplateConfig   models.JSONB
+	TemplateStatus   configStatusResponse
+	DataSourceFound  bool
+}
+
+func parseJobMonitoringClusterID(c *gin.Context) (uint, error) {
 	rawClusterID := strings.TrimSpace(c.Query("cluster_id"))
 	if rawClusterID == "" {
-		return models.Cluster{}, models.DataSource{}, models.JSONB{}, false, errInvalidQuery("cluster_id is required")
+		return 0, errInvalidQuery("cluster_id is required")
 	}
 	id, err := strconv.ParseUint(rawClusterID, 10, 64)
 	if err != nil || id == 0 {
-		return models.Cluster{}, models.DataSource{}, models.JSONB{}, false, errInvalidQuery("invalid cluster_id")
+		return 0, errInvalidQuery("invalid cluster_id")
 	}
-	var cluster models.Cluster
-	if err := database.DB.Where("id = ?", uint(id)).First(&cluster).Error; err != nil {
-		return models.Cluster{}, models.DataSource{}, models.JSONB{}, false, errInvalidQuery("cluster not found")
+	return uint(id), nil
+}
+
+func loadJobMonitoringContext(clusterID uint, includeTemplate bool) (jobMonitoringContext, error) {
+	return loadJobMonitoringContextWithRepository(jobmonitoring.NewRepository(database.DB), clusterID, includeTemplate)
+}
+
+func loadJobMonitoringContextWithRepository(repository *jobmonitoring.Repository, clusterID uint, includeTemplate bool) (jobMonitoringContext, error) {
+	result := jobMonitoringContext{}
+	if err := syncDataSourceConfigProjection(); err != nil {
+		return result, err
 	}
-	dataSource, config, ok, err := clusterMonitoringDataSource(cluster)
-	return cluster, dataSource, config, ok, err
+	cluster, err := repository.FindCluster(clusterID)
+	if err != nil {
+		return result, err
+	}
+	if cluster == nil {
+		return result, fmt.Errorf("cluster not found")
+	}
+	result.Cluster = *cluster
+	dataSource, err := repository.FindPrometheusDataSource(clusterID)
+	if err != nil {
+		return result, err
+	}
+	if dataSource == nil {
+		return result, nil
+	}
+	result.DataSource = *dataSource
+	result.DataSourceConfig = ensureJSONB(dataSource.Config)
+	result.DataSourceFound = true
+	if includeTemplate {
+		result.TemplateConfig, result.TemplateStatus = jobMonitoringTemplateConfigWithRepository(repository, *cluster)
+	}
+	return result, nil
+}
+
+func jobMonitoringContextFromRequest(c *gin.Context, includeTemplate bool) (jobMonitoringContext, error) {
+	return jobMonitoringContextFromRequestWithRepository(c, jobmonitoring.NewRepository(database.DB), includeTemplate)
+}
+
+func jobMonitoringContextFromRequestWithRepository(c *gin.Context, repository *jobmonitoring.Repository, includeTemplate bool) (jobMonitoringContext, error) {
+	clusterID, err := parseJobMonitoringClusterID(c)
+	if err != nil {
+		return jobMonitoringContext{}, err
+	}
+	context, err := loadJobMonitoringContextWithRepository(repository, clusterID, includeTemplate)
+	if err != nil && err.Error() == "cluster not found" {
+		return jobMonitoringContext{}, errInvalidQuery("cluster not found")
+	}
+	return context, err
+}
+
+func jobMonitoringDataSource(c *gin.Context) (models.Cluster, models.DataSource, models.JSONB, bool, error) {
+	context, err := jobMonitoringContextFromRequest(c, false)
+	if err != nil {
+		return models.Cluster{}, models.DataSource{}, models.JSONB{}, false, err
+	}
+	return context.Cluster, context.DataSource, context.DataSourceConfig, context.DataSourceFound, nil
 }
 
 func parseJobMetricConfig(config models.JSONB, templateConfig models.JSONB) jobMetricConfig {
@@ -44,7 +107,10 @@ func parseJobMetricConfig(config models.JSONB, templateConfig models.JSONB) jobM
 	identityRules := parseJobMonitoringIdentityRules(templateJobConfig["identity_rules"])
 	queries := parseJobMonitoringExecutionQueries(executionPlan.Queries, identityRules)
 	derivedFields := parseJobMonitoringDerivedFields(templateJobConfig["derived_fields"])
-	aggregationRules := parseJobMonitoringAggregationRules(templateJobConfig["aggregation_rules"])
+	aggregationRules := resolveJobMonitoringAggregationRules(
+		parseJobMonitoringAggregationRules(templateJobConfig["aggregation_rules"]),
+		jobMonitoringAggregationRuleVariables(),
+	)
 	finalizeRules := parseJobMonitoringFinalizeRules(templateJobConfig["finalize_rules"])
 	deviceMappings := parseJobMonitoringDeviceMappings(templateJobConfig["device_mappings"])
 	supportQueries := parseJobMonitoringSupportQueries(templateJobConfig["support_queries"])
@@ -87,12 +153,6 @@ func parseJobMetricConfig(config models.JSONB, templateConfig models.JSONB) jobM
 		FieldCandidates:  jobMonitoringFieldCandidateMap(fieldMap),
 		ValidJobStates:   jobMonitoringValidStateSet(view.ValidJobStates),
 	}
-}
-
-func parseJobMetricConfigForCluster(cluster models.Cluster, config models.JSONB, templateConfig models.JSONB) jobMetricConfig {
-	result := parseJobMetricConfig(config, templateConfig)
-	result.JobSuffix = clusterJobSuffix(cluster)
-	return result
 }
 
 func parseJobMonitoringViewConfig(config models.JSONB) JobMonitoringViewConfig {

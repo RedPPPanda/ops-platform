@@ -61,12 +61,6 @@ func registerSystemRoutes(apiV1 *gin.RouterGroup) {
 			jobs.ListExtensions,
 		)
 		systemRoutes.GET(
-			"/extensions/:key",
-			middleware.RequirePermission("system_task_read"),
-			middleware.Audit("system.extension.read", "system"),
-			jobs.GetExtension,
-		)
-		systemRoutes.GET(
 			"/extensions/:key/shadow-state",
 			middleware.RequirePermission("system_task_read"),
 			middleware.Audit("system.extension.shadow_state.read", "system"),
@@ -84,6 +78,48 @@ func registerSystemRoutes(apiV1 *gin.RouterGroup) {
 			middleware.Audit("system.extension.notification_outcomes.read", "system"),
 			jobs.ListExtensionNotificationOutcomes,
 		)
+		systemRoutes.GET(
+			"/extensions/:key/cutover",
+			middleware.RequirePermission("system_task_read"),
+			middleware.Audit("system.extension.cutover.read", "system"),
+			jobs.GetExtensionCutover,
+		)
+		systemRoutes.POST(
+			"/extensions/:key/cutover/bootstrap",
+			middleware.RequirePermission("system_task_write_update"),
+			middleware.Audit("system.extension.cutover.bootstrap", "system"),
+			jobs.BootstrapExtensionState,
+		)
+		systemRoutes.POST(
+			"/extensions/:key/cutover/rebase",
+			middleware.RequirePermission("system_task_write_update"),
+			middleware.Audit("system.extension.cutover.rebase", "system"),
+			jobs.RebaseExtensionState,
+		)
+		systemRoutes.POST(
+			"/extensions/:key/cutover/state",
+			middleware.RequirePermission("system_task_write_update"),
+			middleware.Audit("system.extension.cutover.state", "system"),
+			jobs.ClaimExtensionState,
+		)
+		systemRoutes.POST(
+			"/extensions/:key/cutover/notification",
+			middleware.RequirePermission("system_task_write_update"),
+			middleware.Audit("system.extension.cutover.notification", "system"),
+			jobs.EnableExtensionNotification,
+		)
+		systemRoutes.GET(
+			"/extensions/:key/cutover/notification/validate",
+			middleware.RequirePermission("system_task_read"),
+			middleware.Audit("system.extension.cutover.notification.validate", "system"),
+			jobs.ValidateExtensionNotificationCutover,
+		)
+		systemRoutes.POST(
+			"/extensions/:key/cutover/rollback",
+			middleware.RequirePermission("system_task_write_update"),
+			middleware.Audit("system.extension.cutover.rollback", "system"),
+			jobs.RollbackExtensionCutover,
+		)
 		systemRoutes.PUT(
 			"/extensions/:key/config",
 			middleware.RequirePermission("system_task_write_update"),
@@ -95,6 +131,15 @@ func registerSystemRoutes(apiV1 *gin.RouterGroup) {
 			middleware.RequirePermission("system_task_write_update"),
 			middleware.Audit("system.extension.mode.update", "system"),
 			jobs.UpdateExtensionMode,
+		)
+		// Keep the one-segment definition route after the more specific
+		// extension management routes. Gin otherwise lets /extensions/:key
+		// capture paths such as /extensions/:key/cutover/notification/validate.
+		systemRoutes.GET(
+			"/extensions/:key",
+			middleware.RequirePermission("system_task_read"),
+			middleware.Audit("system.extension.read", "system"),
+			jobs.GetExtension,
 		)
 		systemRoutes.GET(
 			"/config/diagnostics",
@@ -285,6 +330,12 @@ func registerMonitoringRoutes(apiV1 *gin.RouterGroup) {
 			middleware.RequirePermission("monitoring_read_query"),
 			middleware.Audit("monitoring.query", "monitoring"),
 			api.QueryMonitoringInstant,
+		)
+		monitoringRoutes.GET(
+			"/storage-quotas",
+			middleware.RequirePermission("monitoring_read_query"),
+			middleware.Audit("monitoring.storage_quotas", "monitoring"),
+			api.ListStorageQuotas,
 		)
 		monitoringRoutes.GET(
 			"/capabilities",

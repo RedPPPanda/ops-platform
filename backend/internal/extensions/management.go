@@ -21,9 +21,31 @@ const ExecutionBindingScheduledTask = "scheduled_task"
 // configuration surface. Generic is the default and consumes ConfigSchema;
 // custom is reserved for extensions that need a purpose-built editor.
 const (
-	ConfigEditorModeGeneric = "generic"
-	ConfigEditorModeCustom  = "custom"
+	ConfigEditorModeGeneric  = "generic"
+	ConfigEditorModeCustom   = "custom"
+	ConfigEditorModeReadOnly = "readonly"
+	ConfigEditorModeDisabled = "disabled"
 )
+
+// ExtensionUICapabilities describes the management UI surface exposed by an
+// extension. It is deliberately separate from Manifest.Capabilities, which
+// describes runtime/provider capabilities rather than frontend sections.
+type ExtensionUICapabilities struct {
+	Configuration        string `json:"configuration"`
+	Runtime              bool   `json:"runtime"`
+	Shadow               bool   `json:"shadow"`
+	Diagnostics          bool   `json:"diagnostics"`
+	NotificationOutcomes bool   `json:"notification_outcomes"`
+}
+
+func (capabilities ExtensionUICapabilities) Validate() error {
+	switch capabilities.Configuration {
+	case ConfigEditorModeGeneric, ConfigEditorModeCustom, ConfigEditorModeReadOnly, ConfigEditorModeDisabled:
+	default:
+		return fmt.Errorf("unsupported UI configuration mode %q", capabilities.Configuration)
+	}
+	return nil
+}
 
 // ConfigFieldType is deliberately small. It describes presentation and
 // validation for configuration that an extension already implements; it does
@@ -314,11 +336,12 @@ type ManagementAdapter interface {
 // extension. A registration may omit Binding when it is not currently
 // scheduled, while still being discoverable by the platform.
 type ExtensionRegistration struct {
-	Manifest     Manifest
-	Binding      *ExecutionBinding
-	EditorMode   string
-	ConfigEditor string
-	Management   ManagementAdapter
+	Manifest       Manifest
+	Binding        *ExecutionBinding
+	EditorMode     string
+	ConfigEditor   string
+	UICapabilities ExtensionUICapabilities
+	Management     ManagementAdapter
 }
 
 func (registration ExtensionRegistration) Validate() error {
@@ -335,6 +358,11 @@ func (registration ExtensionRegistration) Validate() error {
 	}
 	if registration.Management == nil {
 		return fmt.Errorf("extension %s management adapter is required", registration.Manifest.Key)
+	}
+	if registration.UICapabilities.Configuration != "" {
+		if err := registration.UICapabilities.Validate(); err != nil {
+			return fmt.Errorf("extension %s: %w", registration.Manifest.Key, err)
+		}
 	}
 	if err := registration.Management.ConfigSchema().Validate(); err != nil {
 		return fmt.Errorf("extension %s config schema is invalid: %w", registration.Manifest.Key, err)

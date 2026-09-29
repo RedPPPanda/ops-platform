@@ -18,19 +18,26 @@
       <section class="summary-strip">
         <div class="summary-item"><span>当前模式</span><strong>{{ detail.current_mode }}</strong><small>{{ modeDescription(detail.current_mode) }}</small></div>
         <div class="summary-item"><span>执行周期</span><strong>{{ formatDuration(detail.interval_seconds) }}</strong><small>{{ detail.cluster || '全部集群' }}</small></div>
-        <div class="summary-item"><span>Shadow Gate</span><strong :class="gateClass(overallGateStatus)">{{ overallGateStatus }}</strong><small>比较阶段：pre_send</small></div>
-        <div class="summary-item"><span>通知失败（7天）</span><strong :class="{ 'danger-text': detail.notification_failure_count > 0 }">{{ detail.notification_failure_count }}</strong><small>仅观察，不提供强制重试</small></div>
+        <div v-if="supportsShadow" class="summary-item"><span>Shadow Gate</span><strong :class="gateClass(overallGateStatus)">{{ overallGateStatus }}</strong><small>比较阶段：pre_send</small></div>
+        <div v-if="supportsNotificationOutcomes" class="summary-item"><span>通知失败（7天）</span><strong :class="{ 'danger-text': detail.notification_failure_count > 0 }">{{ detail.notification_failure_count }}</strong><small>仅观察，不提供强制重试</small></div>
       </section>
 
       <el-tabs v-model="activeTab" class="extension-tabs">
-        <el-tab-pane label="配置" name="config">
+        <el-tab-pane v-if="supportsConfiguration" label="配置" name="config">
           <section class="panel"><div class="panel-body">
             <div class="section-heading"><div><h2>扩展配置</h2><p>平台提供统一配置入口；具体字段、校验和说明由当前扩展贡献，PromQL、状态机、去重和收件人逻辑不在页面中编辑。</p></div></div>
             <component :is="contribution.config" :extension="detail" :current="detail.config.current" :defaults="detail.config.default" :schema="detail.config.schema" :can-edit="canEdit" :saving="saving" @save="saveConfig" />
+            <RulePreview
+              v-if="detail.rule_preview"
+              :rule="detail.rule_preview"
+              :capabilities="monitoringCapabilities"
+              :capabilities-loading="capabilitiesLoading"
+              :capabilities-error="capabilitiesError"
+            />
           </div></section>
         </el-tab-pane>
 
-        <el-tab-pane label="运行状态" name="runtime">
+        <el-tab-pane v-if="supportsRuntime" label="运行状态" name="runtime">
           <section class="panel"><div class="panel-body">
             <div class="stat-grid runtime-stat-grid">
               <div class="stat-card"><div class="stat-label">状态</div><div class="stat-value small-value">{{ runtimeStatusText(runtime.status) }}</div></div>
@@ -56,7 +63,7 @@
           </div></section>
         </el-tab-pane>
 
-        <el-tab-pane label="Shadow Validation" name="shadow">
+        <el-tab-pane v-if="supportsShadow" label="Shadow Validation" name="shadow">
           <section class="panel"><div class="panel-body">
             <div class="section-heading"><div><h2>Shadow Validation</h2><p>当前 Gate 使用 <code>comparison_phase = pre_send</code> 最近连续 3 个执行周期；历史数据仍完整展示，但不因历史 partial/query failure 永久阻塞当前 Gate。</p></div><el-tag type="warning">不参与活动链路切换</el-tag></div>
             <el-alert v-if="shadowError" :title="shadowError" type="warning" :closable="false" show-icon />
@@ -82,11 +89,11 @@
                 <el-table-column prop="transition_reason" label="原因" min-width="180" show-overflow-tooltip /><el-table-column prop="compared_at" label="时间" min-width="175"><template #default="{ row }">{{ formatTime(row.compared_at) }}</template></el-table-column>
               </el-table>
             </div>
-            <component v-if="contribution.shadow" :is="contribution.shadow" :extension="detail" />
+            <component v-if="supportsDiagnostics && contribution.shadow" :is="contribution.shadow" :extension="detail" />
           </div></section>
         </el-tab-pane>
 
-        <el-tab-pane label="Notification Outcome" name="outcome">
+        <el-tab-pane v-if="supportsNotificationOutcomes" label="Notification Outcome" name="outcome">
           <section class="panel">
             <div class="table-toolbar outcome-toolbar">
               <el-select v-model="outcomeFilters.status" placeholder="结果状态" clearable @change="loadOutcomes"><el-option label="成功" value="success" /><el-option label="失败" value="failed" /><el-option label="待重试" value="pending" /><el-option label="HTTP 429" value="429" /><el-option label="HTTP 400" value="400" /></el-select>
@@ -115,15 +122,23 @@ import { Refresh } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { getExtension, getExtensionNotificationOutcomes, getExtensionShadowState, getExtensionShadowValidation, updateExtensionConfig, type ExtensionConfig, type ExtensionNotificationOutcome, type ExtensionPlatformItem, type ExtensionRuntimeStatus, type ExtensionShadowGate, type ExtensionShadowStateItem, type ExtensionShadowValidationResponse } from '../api/extensions'
+import { getMonitoringCapabilities, type MonitoringCapabilityCatalog } from '../api/monitoringCapabilities'
 import { formatDurationSeconds } from '../utils/format'
 import { extensionContribution } from '../extensions/registry'
+import RulePreview from '../extensions/RulePreview.vue'
 
 type OutcomeStatus = 'success' | 'failed' | 'pending' | '429' | '400'
 interface GateRow { label: string; status: 'PASS' | 'BLOCKED' | 'NO DATA'; detail: string }
 const route = useRoute(); const router = useRouter(); const authStore = useAuthStore()
 const extensionKey = computed(() => String(route.params.extensionKey || '')); const canEdit = computed(() => authStore.hasPermission('system_task_write_update'))
-const loading = ref(false); const saving = ref(false); const outcomesLoading = ref(false); const detail = ref<ExtensionPlatformItem | null>(null); const shadow = ref<ExtensionShadowValidationResponse | null>(null); const shadowStateItems = ref<ExtensionShadowStateItem[]>([]); const outcomes = ref<ExtensionNotificationOutcome[]>([]); const loadError = ref(''); const shadowError = ref(''); const outcomesError = ref(''); const activeTab = ref('config')
+const loading = ref(false); const saving = ref(false); const outcomesLoading = ref(false); const detail = ref<ExtensionPlatformItem | null>(null); const shadow = ref<ExtensionShadowValidationResponse | null>(null); const shadowStateItems = ref<ExtensionShadowStateItem[]>([]); const outcomes = ref<ExtensionNotificationOutcome[]>([]); const monitoringCapabilities = ref<MonitoringCapabilityCatalog[]>([]); const capabilitiesLoading = ref(false); const capabilitiesError = ref(''); const loadError = ref(''); const shadowError = ref(''); const outcomesError = ref(''); const activeTab = ref('config')
 const outcomeFilters = reactive<{ status?: OutcomeStatus; cluster_id?: number; user: string }>({ user: '' })
+const uiCapabilities = computed(() => detail.value?.ui)
+const supportsConfiguration = computed(() => ['generic', 'custom', 'readonly'].includes(uiCapabilities.value?.configuration || ''))
+const supportsRuntime = computed(() => Boolean(uiCapabilities.value?.runtime))
+const supportsShadow = computed(() => Boolean(uiCapabilities.value?.shadow))
+const supportsDiagnostics = computed(() => Boolean(uiCapabilities.value?.diagnostics))
+const supportsNotificationOutcomes = computed(() => Boolean(uiCapabilities.value?.notification_outcomes))
 const contribution = computed(() => extensionContribution(detail.value)); const runtime = computed<ExtensionRuntimeStatus>(() => detail.value?.runtime || emptyRuntime()); const gate = computed<ExtensionShadowGate | undefined>(() => shadow.value?.gate); const shadowItems = computed(() => shadow.value?.items || []); const preSendItems = computed(() => shadowItems.value.filter((item) => item.comparison_phase === 'pre_send'))
 
 const gateRows = computed<GateRow[]>(() => {
@@ -135,11 +150,60 @@ const gateRows = computed<GateRow[]>(() => {
 const overallGateStatus = computed<'PASS' | 'BLOCKED' | 'NO DATA'>(() => { if (!shadow.value || !preSendItems.value.length || gate.value?.no_data) return 'NO DATA'; return gate.value?.eligible ? 'PASS' : 'BLOCKED' })
 const healthWindowText = computed(() => { const window = gate.value?.health_window; if (!window) return '健康窗口信息不可用'; const observed = window.groups.reduce((total, group) => total + group.observed_cycles, 0); const required = window.groups.reduce((total, group) => total + group.required_cycles, 0); if (window.complete) return `健康窗口 ${observed}/${required} 周期`; if (window.insufficient_cycles) return `健康窗口不足（${observed}/${required} 周期）`; if (window.stale_data) return '最近执行周期过旧'; return '健康窗口未通过' })
 
-async function loadAll() { if (!extensionKey.value) return; loading.value = true; loadError.value = ''; try { const response = await getExtension(extensionKey.value); detail.value = response.item; await Promise.all([loadShadow(), loadShadowState(), loadOutcomes()]) } catch (error) { loadError.value = errorMessage(error, '扩展详情加载失败') } finally { loading.value = false } }
+async function loadAll() {
+  if (!extensionKey.value) return
+  loading.value = true
+  loadError.value = ''
+  try {
+    const response = await getExtension(extensionKey.value)
+    detail.value = response.item
+    shadow.value = null
+    shadowStateItems.value = []
+    outcomes.value = []
+    monitoringCapabilities.value = []
+    capabilitiesLoading.value = false
+    capabilitiesError.value = ''
+    normalizeActiveTab()
+    const requests: Promise<unknown>[] = []
+    if (supportsShadow.value) requests.push(loadShadow(), loadShadowState())
+    if (supportsNotificationOutcomes.value) requests.push(loadOutcomes())
+    if (detail.value.rule_preview) requests.push(loadMonitoringCapabilities())
+    await Promise.all(requests)
+  } catch (error) {
+    loadError.value = errorMessage(error, '扩展详情加载失败')
+  } finally {
+    loading.value = false
+  }
+}
 async function saveConfig(config: ExtensionConfig) { if (!canEdit.value) return; saving.value = true; try { const response = await updateExtensionConfig(extensionKey.value, config); detail.value = response.item; ElMessage.success('扩展配置已保存，将在下一轮任务开始时生效') } catch (error) { ElMessage.error(errorMessage(error, '扩展配置保存失败')) } finally { saving.value = false } }
-async function loadShadow() { shadowError.value = ''; try { shadow.value = await getExtensionShadowValidation(extensionKey.value) } catch (error) { shadow.value = null; shadowError.value = errorMessage(error, 'Shadow Validation 加载失败') } }
-async function loadShadowState() { try { const response = await getExtensionShadowState(extensionKey.value); shadowStateItems.value = response.items || [] } catch { shadowStateItems.value = [] } }
-async function loadOutcomes() { if (!extensionKey.value) return; outcomesLoading.value = true; outcomesError.value = ''; try { const response = await getExtensionNotificationOutcomes(extensionKey.value, { status: outcomeFilters.status, cluster_id: outcomeFilters.cluster_id, user: outcomeFilters.user.trim() || undefined, limit: 200 }); outcomes.value = response.items || [] } catch (error) { outcomes.value = []; outcomesError.value = errorMessage(error, 'Notification Outcome 加载失败') } finally { outcomesLoading.value = false } }
+async function loadShadow() { if (!extensionKey.value || !supportsShadow.value) return; shadowError.value = ''; try { shadow.value = await getExtensionShadowValidation(extensionKey.value) } catch (error) { shadow.value = null; shadowError.value = errorMessage(error, 'Shadow Validation 加载失败') } }
+async function loadShadowState() { if (!extensionKey.value || !supportsShadow.value) return; try { const response = await getExtensionShadowState(extensionKey.value); shadowStateItems.value = response.items || [] } catch { shadowStateItems.value = [] } }
+async function loadOutcomes() { if (!extensionKey.value || !supportsNotificationOutcomes.value) return; outcomesLoading.value = true; outcomesError.value = ''; try { const response = await getExtensionNotificationOutcomes(extensionKey.value, { status: outcomeFilters.status, cluster_id: outcomeFilters.cluster_id, user: outcomeFilters.user.trim() || undefined, limit: 200 }); outcomes.value = response.items || [] } catch (error) { outcomes.value = []; outcomesError.value = errorMessage(error, 'Notification Outcome 加载失败') } finally { outcomesLoading.value = false } }
+async function loadMonitoringCapabilities() {
+  capabilitiesLoading.value = true
+  capabilitiesError.value = ''
+  try {
+    const response = await getMonitoringCapabilities()
+    monitoringCapabilities.value = response.items || []
+  } catch (error) {
+    monitoringCapabilities.value = []
+    capabilitiesError.value = errorMessage(error, '能力元数据加载失败')
+  } finally {
+    capabilitiesLoading.value = false
+  }
+}
+
+function normalizeActiveTab() {
+  const tabs: Array<[string, boolean]> = [
+    ['config', supportsConfiguration.value],
+    ['runtime', supportsRuntime.value],
+    ['shadow', supportsShadow.value],
+    ['outcome', supportsNotificationOutcomes.value],
+  ]
+  if (!tabs.some(([name, supported]) => name === activeTab.value && supported)) {
+    activeTab.value = tabs.find(([, supported]) => supported)?.[0] || ''
+  }
+}
 
 function sumMismatch(key: string) { return preSendItems.value.reduce((total, item) => total + Number(item.mismatch_counts?.[key] || 0), 0) }
 function modeDescription(mode: string) {
@@ -184,4 +248,3 @@ watch(extensionKey, loadAll, { immediate: true })
 @media (max-width: 1100px) { .summary-strip, .gate-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }.runtime-stat-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 720px) { .summary-strip, .gate-grid, .runtime-stat-grid { grid-template-columns: 1fr; }.section-heading { flex-direction: column; }.gate-overall { align-items: flex-start; flex-direction: column; gap: 6px; }.outcome-toolbar .el-input, .outcome-toolbar .el-input-number { width: 100%; } }
 </style>
-

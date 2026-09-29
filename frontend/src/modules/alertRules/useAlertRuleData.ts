@@ -3,7 +3,8 @@ import { ElMessage } from 'element-plus'
 import { getClusters, getNodes, type ClusterItem, type ConfigStatus, type NodeItem } from '../../api/assets'
 import { getDataSources, type DataSourceItem } from '../../api/datasources'
 import { getPlatformVariables, type PlatformVariableItem } from '../../api/platformVariables'
-import { getAlertRules, type AlertRuleItem } from '../../api/alertRules'
+import { getAlertRuleImpact, getAlertRules, type AlertRuleImpactResponse, type AlertRuleItem } from '../../api/alertRules'
+import { useDebouncedCallback } from '../../composables/useDebouncedCallback'
 
 export function useAlertRuleData() {
   const pageSize = 50
@@ -13,6 +14,9 @@ export function useAlertRuleData() {
   const scopeType = ref('')
   const items = ref<AlertRuleItem[]>([])
   const ruleConfigStatus = ref<ConfigStatus | null>(null)
+  const impact = ref<AlertRuleImpactResponse | null>(null)
+  const impactError = ref(false)
+  const impactLoading = ref(true)
   const dataSources = ref<DataSourceItem[]>([])
   const clusters = ref<ClusterItem[]>([])
   const nodes = ref<NodeItem[]>([])
@@ -20,6 +24,19 @@ export function useAlertRuleData() {
 
   async function loadData() {
     loading.value = true
+    impactLoading.value = true
+    impactError.value = false
+    void getAlertRuleImpact()
+      .then((result) => {
+        impact.value = result
+      })
+      .catch(() => {
+        impact.value = null
+        impactError.value = true
+      })
+      .finally(() => {
+        impactLoading.value = false
+      })
     try {
       const [rulesRes, sourcesRes, clustersRes, nodesRes, variablesRes] = await Promise.all([
         getAlertRules({ page: 1, page_size: pageSize, keyword: keyword.value, scope_type: scopeType.value }),
@@ -41,7 +58,7 @@ export function useAlertRuleData() {
     }
   }
 
-  async function searchNodes(query: string) {
+  async function searchNodesNow(query: string) {
     nodesLoading.value = true
     try {
       const res = await getNodes({ page: 1, page_size: 200, keyword: query, sort_by: 'hostname', sort_order: 'asc' })
@@ -53,7 +70,16 @@ export function useAlertRuleData() {
     }
   }
 
-  watch([keyword, scopeType], () => {
+  const searchNodes = useDebouncedCallback((query: string) => {
+    void searchNodesNow(query)
+  })
+
+  const reloadForKeyword = useDebouncedCallback(() => {
+    loadData()
+  })
+
+  watch(keyword, reloadForKeyword)
+  watch(scopeType, () => {
     loadData()
   })
 
@@ -61,6 +87,9 @@ export function useAlertRuleData() {
     clusters,
     dataSources,
     items,
+    impact,
+    impactError,
+    impactLoading,
     keyword,
     loadData,
     loading,

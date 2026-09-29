@@ -35,18 +35,26 @@ type MetricsQueryResponse struct {
 	Warnings []string
 }
 
+// MetricsQuerier is deliberately transport-neutral. The platform owns data
+// source lookup, credentials, timeout limits, and the Prometheus protocol.
 type MetricsQuerier interface {
 	Query(context.Context, MetricsQueryRequest) (MetricsQueryResponse, error)
 }
 
-// JobHealthQuery is the public read contract for the built-in Job Health
-// extension. The adapter owns the current-job and alert-event stores; the
-// provider only receives correlated, freshness-checked records.
+// JobHealthQuery is the platform-owned input for the built-in job-health
+// adapter. Provider code receives already-correlated records instead of a
+// GORM handle or raw table access.
 type JobHealthQuery struct {
-	RuleKeys     []string
-	ClusterCodes []string
-	Now          time.Time
-	MaxAge       time.Duration
+	RuleKeys       []string
+	ClusterCodes   []string
+	Now            time.Time
+	EvaluationID   string
+	SnapshotCutoff time.Time
+	// CurrentStateCutoff is the safe visibility boundary for mutable
+	// JobCurrent rows. It may be later than SnapshotCutoff when the legacy
+	// evaluator refreshed current state during the same run.
+	CurrentStateCutoff time.Time
+	MaxAge             time.Duration
 }
 
 type JobHealthAlertRecord struct {
@@ -55,6 +63,7 @@ type JobHealthAlertRecord struct {
 	Job        models.JobCurrent
 	JobID      string
 	ObservedAt time.Time
+	Quality    DataQuality
 }
 
 type JobHealthQueryResult struct {
@@ -63,24 +72,93 @@ type JobHealthQueryResult struct {
 	Quality []DataQuality
 }
 
+// JobHealthObservationQuery is the source-side request for the standard
+// Observation path. The adapter calculates window evidence and durations,
+// but does not decide whether a rule fires.
+type JobHealthObservationQuery struct {
+	ClusterCodes   []string
+	Now            time.Time
+	EvaluationID   string
+	SnapshotCutoff time.Time
+	// CurrentStateCutoff is intentionally separate from historical sample
+	// visibility. See JobHealthQuery.CurrentStateCutoff.
+	CurrentStateCutoff time.Time
+	MaxAge             time.Duration
+	IdleWindow         time.Duration
+	IdleMinSamples     int
+	IdleCoverageRatio  float64
+	OverloadedDuration time.Duration
+}
+
+type JobHealthObservationRecord struct {
+	Job                   models.JobCurrent
+	ClusterCode           string
+	DisplayJobID          string
+	InternalJobID         string
+	ArrayDisplayID        string
+	ArrayJobID            string
+	ArrayTaskID           string
+	JobState              string
+	CPUUsageCores         float64
+	MemoryBytes           float64
+	ProcessCount          float64
+	IdleRatio             *float64
+	IdleSampleCount       int
+	IdleCoverageSeconds   float64
+	IdleFirstObservedAt   time.Time
+	IdleLastObservedAt    time.Time
+	IdleQuality           DataQuality
+	HealthStatus          string
+	OverloadedDurationSec *float64
+	HealthQuality         DataQuality
+	SourceTimestamp       time.Time
+	// ResourceQuality describes the current CPU/memory/process facts. It is
+	// intentionally separate from StateQuality: a missing resource sample must
+	// not make a reliable RUNNING-state observation look like a zero sample, and
+	// a missing history window must not make the public state condition guess.
+	ResourceQuality DataQuality
+	StateQuality    DataQuality
+	Quality         DataQuality
+}
+
+type JobHealthObservationResult struct {
+	Records []JobHealthObservationRecord
+	Stats   models.JSONB
+	Quality []DataQuality
+}
+
+// JobHealthObservationSource exposes factual job metrics and derived window
+// evidence to the provider. Derived values are still observations; the
+// public Rule Engine owns threshold and duration decisions.
+type JobHealthObservationSource interface {
+	ObserveJobs(context.Context, JobHealthObservationQuery) (JobHealthObservationResult, error)
+}
+
+// JobHealthDataSource is a read capability. Its implementation owns the
+// current-job/event tables, freshness checks, and missing-identity handling.
 type JobHealthDataSource interface {
 	Query(context.Context, JobHealthQuery) (JobHealthQueryResult, error)
 }
 
+// JobHealthNotificationFormatter keeps the existing platform mail/template
+// behavior behind a capability. A Provider does not need to know how job
+// samples, charts, channels, or recipients are persisted/rendered.
 type JobHealthNotificationFormatter interface {
 	Format(context.Context, EvaluationRequest, []Finding) ([]NotificationRequest, error)
 }
 
-// StorageQuotaAlertQuery is the public read contract for the optional GPFS
-// extension. It consumes the existing archived sample model and does not make
-// GPFS a required datasource or configuration dependency.
+// StorageQuotaAlertQuery is the platform-owned input for the built-in GPFS
+// quota adapter. The adapter owns the archived sample read model and freshness
+// checks; the provider owns threshold/hysteresis interpretation.
 type StorageQuotaAlertQuery struct {
 	ClusterCodes []string
-	Filesystem   string
-	Fileset      string
-	QuotaScope   string
-	Now          time.Time
-	MaxAge       time.Duration
+	// Optional object-scope filters are empty for the historical all-scope
+	// behavior. They are deliberately source filters, not a new alert rule.
+	Filesystem string
+	Fileset    string
+	QuotaScope string
+	Now        time.Time
+	MaxAge     time.Duration
 }
 
 type StorageQuotaAlertRecord struct {
@@ -133,10 +211,87 @@ type SlurmOOMRiskRecord struct {
 	RunningStateObservedAt time.Time
 }
 
+// SlurmOOMNodeRiskJob is the reliable, currently RUNNING job snapshot used by
+// the node-level OOM shadow model. It deliberately keeps the displayed JobID
+// separate from the exporter/internal JobID so array identity follows the
+// existing platform semantics.
+type SlurmOOMNodeRiskJob struct {
+	ClusterID            uint
+	ClusterCode          string
+	Node                 string
+	Instance             string
+	JobID                string
+	InternalJobID        string
+	User                 string
+	CgroupUser           string
+	CgroupUserMismatch   bool
+	JobName              string
+	Partition            string
+	CurrentMemoryBytes   float64
+	Growth5mBytes        float64
+	Growth10mBytes       float64
+	Growth10mPerSecond   float64
+	PredictedGrowthBytes *float64
+	ObservedAt           time.Time
+}
+
+// SlurmOOMNodeRiskQuality keeps data quality scoped to one node-risk
+// observation. It deliberately separates node telemetry from the Job
+// audience and contributor views: a node can be evaluated for shared-memory
+// risk even when Job association data is incomplete.
+type SlurmOOMNodeRiskQuality struct {
+	NodeQualityUsable           bool
+	AudienceQualityUsable       bool
+	ContributorQualityUsable    bool
+	NodeMappingMissing          bool
+	RunningJobMissingCgroup     bool
+	CgroupMissingRunningState   bool
+	CgroupUserMismatch          bool
+	CgroupStateTemporalMismatch bool
+	AudienceIncomplete          bool
+	ContributorIncomplete       bool
+	NodeQueryFailure            bool
+	AudienceQueryFailure        bool
+	ContributorQueryFailure     bool
+	NodeQualityReasons          []string
+	AudienceQualityReasons      []string
+	ContributorQualityReasons   []string
+}
+
+// SlurmOOMNodeRiskRecord contains node facts and the complete reliable RUNNING
+// job audience for one node. Predictive is derived from the existing complete
+// OOM-risk result; Critical is evaluated by the Provider from the two factual
+// node usage samples. The data source may return a record with Reliable=false
+// when it cannot safely establish the 10-minute comparison window.
+type SlurmOOMNodeRiskRecord struct {
+	ClusterID                  uint
+	ClusterCode                string
+	Node                       string
+	Instance                   string
+	CurrentUsageRatio          *float64
+	UsageRatio10mAgo           *float64
+	NodeOOMKillCount           *float64
+	NodeOOMKillObservedAt      time.Time
+	CurrentUsageObservedAt     time.Time
+	UsageRatio10mAgoObservedAt time.Time
+	Predictive                 bool
+	Reliable                   bool
+	QualityCode                string
+	// Quality is nil for observations created before the layered-quality
+	// contract (including older tests). Consumers should use compatibility
+	// defaults in that case: Reliable for node telemetry, complete audience
+	// and contributor views.
+	Quality *SlurmOOMNodeRiskQuality
+	Jobs    []SlurmOOMNodeRiskJob
+}
+
 type SlurmOOMRiskQueryResult struct {
-	Records []SlurmOOMRiskRecord
-	Stats   models.JSONB
-	Quality []DataQuality
+	Records         []SlurmOOMRiskRecord
+	NodeRisks       []SlurmOOMNodeRiskRecord
+	Stats           models.JSONB
+	Quality         []DataQuality
+	NodeRiskStats   models.JSONB
+	NodeRiskQuality []DataQuality
 }
 
 type SlurmOOMRiskDataSource interface {

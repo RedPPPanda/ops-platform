@@ -3,7 +3,7 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">作业历史</h1>
-        <p class="page-subtitle">归档作业当前态、终态记录和生命周期事件</p>
+        <p class="page-subtitle">已结束作业的终态记录和生命周期事件</p>
       </div>
       <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
     </div>
@@ -18,7 +18,6 @@
       v-model:state="state"
       v-model:user="user"
       :clusters="clusters"
-      :current-items="currentItems"
       :default-table-sort="defaultTableSort"
       :event-change-text="eventChangeText"
       :event-items="eventItems"
@@ -65,6 +64,7 @@
       :samples="samples"
       :selected-job="selectedJob"
       :trend-samples="trendSamples"
+      :uses-hourly-rollup="usesHourlyRollup"
     />
   </div>
 </template>
@@ -96,7 +96,6 @@ const {
   activeTab,
   clusterID,
   clusters,
-  currentItems,
   defaultTableSort,
   eventItems,
   eventType,
@@ -139,6 +138,7 @@ const {
   samples,
   selectedJob,
   trendSamples,
+  usesHourlyRollup,
 } = useJobArchiveAnalysis()
 
 const route = useRoute()
@@ -161,7 +161,7 @@ function routeJobRow() {
     return !Number.isFinite(targetClusterID) || targetClusterID <= 0 || row.cluster_id === targetClusterID
   }
   if (activeTab.value === 'history') return historyItems.value.find(matches) || null
-  return currentItems.value.find(matches) || historyItems.value.find(matches) || null
+  return historyItems.value.find(matches) || null
 }
 
 async function openRouteJobDetail() {
@@ -173,7 +173,7 @@ async function openRouteJobDetail() {
   openJobAnalysis(row)
 }
 
-watch([currentItems, historyItems, loading, routeDetailKey], openRouteJobDetail, { flush: 'post' })
+watch([historyItems, loading, routeDetailKey], openRouteJobDetail, { flush: 'post' })
 
 onMounted(async () => {
   await initialize()

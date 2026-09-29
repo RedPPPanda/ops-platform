@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
 )
 
@@ -42,16 +43,34 @@ func variableClusterMonitoringContext(clusterID *uint) (models.Cluster, models.D
 	if clusterID == nil || *clusterID == 0 {
 		return models.Cluster{}, models.DataSource{}, nil, fmt.Errorf("cluster_id is required: 作业监控、节点健康和监控表格变量需要先选择集群，平台才能知道使用哪一个 Prometheus 数据源和模板绑定")
 	}
-	var cluster models.Cluster
-	if err := database.DB.Where("id = ?", *clusterID).First(&cluster).Error; err != nil {
+	repository := jobmonitoring.NewRepository(database.DB)
+	cluster, err := repository.FindCluster(*clusterID)
+	if err != nil || cluster == nil {
 		return models.Cluster{}, models.DataSource{}, nil, fmt.Errorf("cluster not found")
 	}
-	dataSource, config, ok, err := clusterMonitoringDataSource(cluster)
+	if err := syncDataSourceConfigProjection(); err != nil {
+		return models.Cluster{}, models.DataSource{}, nil, err
+	}
+	dataSource, err := repository.FindPrometheusDataSource(cluster.ID)
 	if err != nil {
 		return models.Cluster{}, models.DataSource{}, nil, err
 	}
-	if !ok {
+	if dataSource == nil {
 		return models.Cluster{}, models.DataSource{}, nil, fmt.Errorf("cluster monitoring data source not found")
 	}
-	return cluster, dataSource, config, nil
+	return *cluster, *dataSource, ensureJSONB(dataSource.Config), nil
+}
+
+func variableJobMonitoringContext(clusterID *uint) (jobMonitoringContext, error) {
+	if clusterID == nil || *clusterID == 0 {
+		return jobMonitoringContext{}, fmt.Errorf("cluster_id is required: 作业监控变量需要先选择集群，平台才能知道使用哪一个 Prometheus 数据源和模板绑定")
+	}
+	context, err := loadJobMonitoringContext(*clusterID, true)
+	if err != nil {
+		return jobMonitoringContext{}, err
+	}
+	if !context.DataSourceFound {
+		return jobMonitoringContext{}, fmt.Errorf("cluster monitoring data source not found")
+	}
+	return context, nil
 }

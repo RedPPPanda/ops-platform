@@ -1,6 +1,10 @@
 package jobs
 
-import "ops-platform/backend/internal/models"
+import (
+	"sort"
+
+	"ops-platform/backend/internal/models"
+)
 
 func taskSection(config models.JSONB, key string) models.JSONB {
 	section, ok := configMap(config, key)
@@ -28,4 +32,14 @@ func taskSectionUintSet(section models.JSONB, key string) map[uint]struct{} {
 
 func taskSectionStringSet(section models.JSONB, key string) map[string]struct{} {
 	return configStringSet(section, key)
+}
+
+func taskSectionStringList(section models.JSONB, key string) []string {
+	values := taskSectionStringSet(section, key)
+	result := make([]string, 0, len(values))
+	for value := range values {
+		result = append(result, value)
+	}
+	sort.Strings(result)
+	return result
 }

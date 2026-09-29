@@ -14,7 +14,7 @@ import (
 // can discover objects and metrics without having to understand or select a
 // provider-specific configuration form.
 func ListExtensionCapabilities(c *gin.Context) {
-	items, err := builtin.PublicProviderRegistry().Capabilities()
+	items, err := builtin.NewProviderRegistry().Capabilities()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

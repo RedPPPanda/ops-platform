@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"ops-platform/backend/internal/database"
+	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
 
 	"github.com/gin-gonic/gin"
@@ -33,18 +34,19 @@ type JobNodeResolveItem struct {
 }
 
 func ResolveJobNodes(c *gin.Context) {
-	cluster, _, dataSourceConfig, ok, err := jobMonitoringDataSource(c)
+	repository := jobmonitoring.NewRepository(database.DB)
+	monitoringContext, err := jobMonitoringContextFromRequestWithRepository(c, repository, true)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if !ok {
+	if !monitoringContext.DataSourceFound {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "cluster monitoring data source not found"})
 		return
 	}
 
-	templateConfig, _ := jobMonitoringTemplateConfig(cluster)
-	config := parseJobMetricConfigForCluster(cluster, dataSourceConfig, templateConfig)
+	cluster := monitoringContext.Cluster
+	config := parseJobMetricConfig(monitoringContext.DataSourceConfig, monitoringContext.TemplateConfig)
 	relation := config.View.NodeRelation
 	if relation.SourceField == "" && relation.SourceVariable == "" {
 		relation = defaultJobMonitoringNodeRelationConfig()
@@ -65,12 +67,12 @@ func ResolveJobNodes(c *gin.Context) {
 		nodeNames = nil
 	}
 	if len(nodeNames) == 0 && jobID != "" {
-		nodeNames = uniqueJobNodeStrings(jobNodeNamesFromCurrent(cluster.ID, jobID, relation))
+		nodeNames = uniqueJobNodeStrings(jobNodeNamesFromStore(repository, cluster.ID, jobID, relation))
 	}
 	nodeNames = uniqueJobNodeStringsByRelation(nodeNames, relation)
 
-	var assetNodes []models.Node
-	if err := database.DB.Where("cluster_id = ?", cluster.ID).Order("hostname ASC").Find(&assetNodes).Error; err != nil {
+	assetNodes, err := repository.FindClusterNodes(cluster.ID)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load cluster nodes failed"})
 		return
 	}
@@ -90,22 +92,24 @@ func ResolveJobNodes(c *gin.Context) {
 	})
 }
 
-func jobNodeNamesFromCurrent(clusterID uint, jobID string, relation JobMonitoringNodeRelationConfig) []string {
-	var current models.JobCurrent
-	query := database.DB.Where("cluster_id = ? AND job_id = ?", clusterID, jobID).Limit(1).Find(&current)
-	if query.Error == nil && query.RowsAffected > 0 {
+func jobNodeNamesFromStore(store jobmonitoring.JobNodeSourceStore, clusterID uint, jobID string, relation JobMonitoringNodeRelationConfig) []string {
+	current, _ := store.FindJobCurrent(clusterID, jobID)
+	if current != nil {
 		if values := jobNodeNamesFromArchiveValues(current.Values, current.Labels, current.State, current.Reason, relation); len(values) > 0 {
 			return values
 		}
 	}
-	var history models.JobHistory
-	query = database.DB.Where("cluster_id = ? AND job_id = ?", clusterID, jobID).Limit(1).Find(&history)
-	if query.Error == nil && query.RowsAffected > 0 {
+	history, _ := store.FindJobHistory(clusterID, jobID)
+	if history != nil {
 		if values := jobNodeNamesFromArchiveValues(history.Values, history.Labels, history.FinalState, history.Reason, relation); len(values) > 0 {
 			return values
 		}
 	}
-	return jobNodeNamesFromHistorySamples(clusterID, jobID)
+	nodes, err := store.FindRecentJobNodeNames(clusterID, jobID, 500)
+	if err != nil || len(nodes) == 0 {
+		return nil
+	}
+	return uniqueJobNodeStrings(nodes)
 }
 
 func jobNodeNamesFromArchiveValues(values models.JSONB, labels models.JSONB, state string, reason string, relation JobMonitoringNodeRelationConfig) []string {
@@ -131,22 +135,6 @@ func jobNodeNamesFromArchiveValues(values models.JSONB, labels models.JSONB, sta
 		}
 	}
 	return nil
-}
-
-func jobNodeNamesFromHistorySamples(clusterID uint, jobID string) []string {
-	var rows []models.JobNodeHistorySample
-	if err := database.DB.
-		Where("cluster_id = ? AND job_id = ?", clusterID, jobID).
-		Order("observed_at DESC, id DESC").
-		Limit(500).
-		Find(&rows).Error; err != nil || len(rows) == 0 {
-		return nil
-	}
-	nodes := make([]string, 0, len(rows))
-	for _, row := range rows {
-		nodes = append(nodes, row.Node)
-	}
-	return uniqueJobNodeStrings(nodes)
 }
 
 func clearJobReasonIfItIsNodeList(item *JobMonitoringItem, config jobMetricConfig) {
@@ -406,7 +394,20 @@ func normalizeJobNodeCandidates(value string, normalizers []string) []string {
 	for _, candidate := range append([]string{}, candidates...) {
 		candidates = append(candidates, strings.ToLower(strings.TrimSpace(candidate)))
 	}
-	return uniqueJobNodeStrings(candidates)
+	seen := map[string]struct{}{}
+	result := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
+		candidate = strings.TrimSpace(candidate)
+		if candidate == "" {
+			continue
+		}
+		if _, exists := seen[candidate]; exists {
+			continue
+		}
+		seen[candidate] = struct{}{}
+		result = append(result, candidate)
+	}
+	return result
 }
 
 func splitNodeNames(raw string) []string {
@@ -572,7 +573,11 @@ func toJobNodeString(value any) string {
 	if value == nil {
 		return ""
 	}
-	return fmt.Sprint(value)
+	text := strings.TrimSpace(fmt.Sprint(value))
+	if isBlankJobNodeName(text) {
+		return ""
+	}
+	return text
 }
 
 func uniqueJobNodeStrings(values []string) []string {
@@ -580,7 +585,7 @@ func uniqueJobNodeStrings(values []string) []string {
 	result := make([]string, 0, len(values))
 	for _, value := range values {
 		value = strings.TrimSpace(value)
-		if value == "" {
+		if isBlankJobNodeName(value) {
 			continue
 		}
 		key := strings.ToLower(value)
@@ -598,7 +603,7 @@ func uniqueJobNodeStringsByRelation(values []string, relation JobMonitoringNodeR
 	result := make([]string, 0, len(values))
 	for _, value := range values {
 		value = strings.TrimSpace(value)
-		if value == "" {
+		if isBlankJobNodeName(value) {
 			continue
 		}
 		key := ""
@@ -617,4 +622,13 @@ func uniqueJobNodeStringsByRelation(values []string, relation JobMonitoringNodeR
 		result = append(result, value)
 	}
 	return result
+}
+
+func isBlankJobNodeName(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "nil", "<nil>", "null", "<null>", "none", "<none>", "nan":
+		return true
+	default:
+		return false
+	}
 }

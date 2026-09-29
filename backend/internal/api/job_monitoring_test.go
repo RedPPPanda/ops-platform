@@ -54,10 +54,34 @@ func TestParseJobMonitoringRequestNormalizesPagingAndSortOrder(t *testing.T) {
 	}
 }
 
+func TestParseJobMonitoringClusterIDRejectsMissingAndInvalidValues(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, target := range []string{"/api/v1/jobs/metrics", "/api/v1/jobs/metrics?cluster_id=0", "/api/v1/jobs/metrics?cluster_id=invalid"} {
+		context, _ := gin.CreateTestContext(httptest.NewRecorder())
+		context.Request = httptest.NewRequest("GET", target, nil)
+		if _, err := parseJobMonitoringClusterID(context); err == nil {
+			t.Fatalf("parseJobMonitoringClusterID(%q) expected error", target)
+		}
+	}
+}
+
 func TestEscapePrometheusRegexValueQuotesRegexInput(t *testing.T) {
 	value := escapePrometheusRegexValue(`node-01.*"`)
 	if value != `node-01\\.\\*\"` {
 		t.Fatalf("unexpected escaped regex value: %q", value)
+	}
+}
+
+func TestTerminalJobState(t *testing.T) {
+	for _, state := range []string{"COMPLETED", "FAILED", "CANCELLED", "TIMEOUT", "OUT_OF_MEMORY", "NODE_FAIL", "ENDED"} {
+		if !terminalJobState(state) {
+			t.Fatalf("expected %q to be terminal", state)
+		}
+	}
+	for _, state := range []string{"PENDING", "CONFIGURING", "RUNNING", "COMPLETING", "SUSPENDED", ""} {
+		if terminalJobState(state) {
+			t.Fatalf("expected %q to be non-terminal", state)
+		}
 	}
 }
 
@@ -613,87 +637,6 @@ func TestApplyJobDerivedFieldsTreatsNilGPUAllocationAsMissing(t *testing.T) {
 	}
 }
 
-func TestDeduplicateJobMonitoringItemsUsesLatestObservation(t *testing.T) {
-	firstObservedAt := time.Date(2026, 9, 29, 8, 0, 0, 0, time.UTC)
-	latestObservedAt := firstObservedAt.Add(time.Minute)
-	items := deduplicateJobMonitoringItems([]JobMonitoringItem{
-		{JobID: " 12345_1 ", State: "running", ObservedAt: &firstObservedAt},
-		{JobID: "12345_1", State: "completed", ObservedAt: &latestObservedAt},
-		{JobID: "12346", State: "running"},
-		{JobID: ""},
-	})
-	if len(items) != 2 {
-		t.Fatalf("expected one item per job plus one distinct job, got %d", len(items))
-	}
-	if items[0].JobID != "12345_1" || items[0].State != "completed" {
-		t.Fatalf("expected latest normalized item for 12345_1, got %#v", items[0])
-	}
-}
-
-func TestApplyJobDerivedFieldsDoesNotClassifyMissingCPUAllocationAsOverloaded(t *testing.T) {
-	allocatedCPU := 0.0
-	cpuUsagePercent := 250.0
-	item := JobMonitoringItem{
-		JobID:           "12345",
-		State:           "running",
-		CPUUsagePercent: &cpuUsagePercent,
-		AllocatedCPU:    &allocatedCPU,
-		AllocatedGPU:    nil,
-	}
-	config := jobMetricConfig{
-		View: JobMonitoringViewConfig{
-			OverloadedCPUUsagePercent: 120,
-			DerivedFields: []JobMonitoringDerivedField{{
-				Key:          "health",
-				Type:         "condition",
-				DefaultValue: "normal",
-				Rules: []JobMonitoringDerivedRule{
-					{Field: "allocated_cpu", Operator: "missing", Result: "unknown", Conditions: []JobMonitoringDerivedCondition{{Field: "allocated_gpu", Operator: "missing"}}},
-					{Field: "allocated_cpu", Operator: "missing", Result: "unknown", Conditions: []JobMonitoringDerivedCondition{{Field: "allocated_gpu", Operator: "lte", Value: "0"}}},
-					{Field: "allocated_cpu", Operator: "lte", Value: "0", Result: "unknown", Conditions: []JobMonitoringDerivedCondition{{Field: "allocated_gpu", Operator: "missing"}}},
-					{Field: "cpu_usage_percent", Operator: "gt", Value: "$overloaded_cpu_usage_percent", Result: "overloaded", Conditions: []JobMonitoringDerivedCondition{{Field: "allocated_gpu", Operator: "missing"}}},
-				},
-			}},
-		},
-		Fields: map[string]JobMonitoringFieldDefinition{
-			"allocated_cpu":     {Key: "allocated_cpu", VariableKey: "job.allocated_cpu_cores", Field: "allocated_cpu"},
-			"allocated_gpu":     {Key: "allocated_gpu", VariableKey: "job.allocated_gpu_count", Field: "allocated_gpu"},
-			"cpu_usage_percent": {Key: "cpu_usage_percent", VariableKey: "job.cpu_usage_percent", Field: "cpu_usage_percent"},
-			"health":            {Key: "health", VariableKey: "job.health", Field: "health"},
-		},
-	}
-	config.FieldCandidates = jobMonitoringFieldCandidateMap(config.Fields)
-
-	applyJobDerivedFields(&item, config)
-	if item.Health != "unknown" {
-		t.Fatalf("expected missing allocation to be unknown, got %q", item.Health)
-	}
-
-	allocatedGPU := 0.0
-	item = JobMonitoringItem{
-		JobID:           "12346",
-		State:           "running",
-		CPUUsagePercent: &cpuUsagePercent,
-		AllocatedGPU:    &allocatedGPU,
-	}
-	applyJobDerivedFields(&item, config)
-	if item.Health != "unknown" {
-		t.Fatalf("expected missing CPU allocation with zero GPU allocation to be unknown, got %q", item.Health)
-	}
-
-	allocatedCPU = 10
-	item = JobMonitoringItem{
-		JobID:           "12347",
-		State:           "running",
-		CPUUsagePercent: &cpuUsagePercent,
-		AllocatedCPU:    &allocatedCPU,
-	}
-	applyJobDerivedFields(&item, config)
-	if item.Health != "overloaded" {
-		t.Fatalf("expected valid allocation above threshold to remain overloaded, got %q", item.Health)
-	}
-}
-
 func TestJobIdleWindowJobIDsFiltersNonRunningAndOverloadedJobs(t *testing.T) {
 	items := []JobMonitoringItem{
 		{JobID: "1001", State: "running", Health: "normal"},
@@ -710,27 +653,17 @@ func TestJobIdleWindowJobIDsFiltersNonRunningAndOverloadedJobs(t *testing.T) {
 	}
 }
 
-func TestJobIdleWindowMinimumElapsedSecondsUsesConfiguredRuntimeGate(t *testing.T) {
-	if got := jobIdleWindowMinimumElapsedSeconds(models.JSONB{"min_elapsed_seconds": 21600}, 10800); got != 21600 {
-		t.Fatalf("minimum elapsed seconds = %d, want configured 21600", got)
+func TestJobIdleWindowStateIsRunning(t *testing.T) {
+	if !jobIdleWindowStateIsRunning("running") {
+		t.Fatal("expected RUNNING to be accepted")
 	}
-	if got := jobIdleWindowMinimumElapsedSeconds(models.JSONB{}, 10800); got != 10800 {
-		t.Fatalf("minimum elapsed seconds = %d, want window fallback 10800", got)
+	if !jobIdleWindowStateIsRunning(" COMPLETING ") {
+		t.Fatal("expected COMPLETING to be accepted")
 	}
-	if got := jobIdleWindowMinimumElapsedSeconds(models.JSONB{"min_elapsed_seconds": -1}, 10800); got != 0 {
-		t.Fatalf("negative minimum elapsed seconds = %d, want 0", got)
-	}
-}
-
-func TestJobCurrentFromItemFallsBackToPersistedStateLabel(t *testing.T) {
-	current := jobCurrentFromItem(7, JobMonitoringItem{JobID: "1001"}, JobMonitoringRecord{
-		Labels: models.JSONB{"state": "running"},
-	}, time.Now(), time.Now())
-	if current.State != "RUNNING" {
-		t.Fatalf("state = %q, want RUNNING", current.State)
-	}
-	if current.Terminal {
-		t.Fatal("running fallback state must not be terminal")
+	for _, state := range []string{"pending", "completed", "failed", "", "unknown"} {
+		if jobIdleWindowStateIsRunning(state) {
+			t.Fatalf("expected %q to be rejected", state)
+		}
 	}
 }
 
@@ -763,6 +696,9 @@ func TestApplyJobIdleWindowHealthRowUpdatesHealthAndValues(t *testing.T) {
 	}
 	if !strings.Contains(item.HealthMessage, "60.0%") {
 		t.Fatalf("expected health message to include idle ratio, got %q", item.HealthMessage)
+	}
+	if !strings.Contains(item.HealthMessage, "运行态") || !strings.Contains(item.HealthMessage, "采样范围") {
+		t.Fatalf("expected health message to explain running-state sample window, got %q", item.HealthMessage)
 	}
 }
 
@@ -935,6 +871,22 @@ func TestValidateJobMonitoringTemplateConfigAcceptsNewShape(t *testing.T) {
 	err := validateJobMonitoringTemplateConfig(minimalJobMonitoringTemplateConfig(nil))
 	if err != nil {
 		t.Fatalf("unexpected validation error: %v", err)
+	}
+}
+
+func TestValidateJobMonitoringTemplateConfigAllowsDisabledReferencedQuery(t *testing.T) {
+	err := validateJobMonitoringTemplateConfig(minimalJobMonitoringTemplateConfig(map[string]any{
+		"execution_plan": map[string]any{
+			"subject_type":      "job",
+			"identity_variable": "job.id",
+			"merge":             map[string]any{"strategy": "merge_by_identity"},
+			"queries": []any{
+				map[string]any{"variable_key": "job.query.cpu", "required": false, "enabled": false, "order": 10},
+			},
+		},
+	}))
+	if err != nil {
+		t.Fatalf("disabled query should retain reversible identity and aggregation rules: %v", err)
 	}
 }
 

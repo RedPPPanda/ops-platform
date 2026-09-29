@@ -15,6 +15,7 @@ export const adminPathPrefixes = [
   '/datasources',
   '/metric-templates',
   '/platform-variables',
+  '/monitor-definitions',
   '/alert-rules',
   '/alert-events',
   '/alert-notifications',
@@ -113,6 +114,11 @@ export const routes: RouteRecordRaw[] = [
         meta: { permissions: ['platform_variable_read_list'] },
       },
       {
+        path: '/monitor-definitions',
+        component: () => import('../views/MonitorDefinitions.vue'),
+        meta: { permissions: ['platform_variable_read_list'] },
+      },
+      {
         path: '/alert-rules',
         component: () => import('../views/AlertRules.vue'),
         meta: { permissions: ['alert_rule_read_list'] },
@@ -206,6 +212,7 @@ export const adminRoutePermissions: AdminRoutePermission[] = [
   { path: '/datasources', permissions: ['datasource_read_list'] },
   { path: '/metric-templates', permissions: ['metric_profile_read_list'] },
   { path: '/platform-variables', permissions: ['platform_variable_read_list'] },
+  { path: '/monitor-definitions', permissions: ['platform_variable_read_list'] },
   { path: '/scheduled-tasks', permissions: ['system_task_read'] },
   { path: '/data-storage', permissions: ['system_read_cache'] },
   { path: '/extensions', permissions: ['system_task_read'] },

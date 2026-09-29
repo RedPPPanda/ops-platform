@@ -96,7 +96,7 @@ func runningJobsByNodeID(ctx context.Context, cluster models.Cluster, nodes []mo
 
 func nodeTableJobRelation(cluster models.Cluster, dataSourceConfig models.JSONB) JobMonitoringNodeRelationConfig {
 	templateConfig, _ := jobMonitoringTemplateConfig(cluster)
-	config := parseJobMetricConfigForCluster(cluster, dataSourceConfig, templateConfig)
+	config := parseJobMetricConfig(dataSourceConfig, templateConfig)
 	relation := config.View.NodeRelation
 	if relation.SourceField == "" && relation.SourceVariable == "" {
 		return defaultJobMonitoringNodeRelationConfig()

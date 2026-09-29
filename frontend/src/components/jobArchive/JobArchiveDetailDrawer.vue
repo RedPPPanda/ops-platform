@@ -100,6 +100,14 @@
       </section>
 
       <section v-show="analysisTab === 'trends'" class="analysis-tab-panel">
+        <el-alert
+          v-if="usesHourlyRollup && trendSamples.length"
+          class="rollup-note"
+          type="info"
+          :closable="false"
+          show-icon
+          title="较早时间段按小时汇总展示；平均值按原始采样数加权，峰值仍按小时内实际峰值统计。"
+        />
         <el-empty v-if="!trendSamples.length" description="暂无作业历史采样" />
         <div v-else-if="analysisTab === 'trends'" class="trend-grid">
           <JobArchiveTrendChart title="CPU" unit="cores" :points="trendSamples" :fields="[{ key: 'cpu', label: '实际 CPU' }, { key: 'allocated_cpu', label: '申请 CPU', nullIfZero: true, connectNulls: true }]" />
@@ -285,6 +293,7 @@ defineProps<{
   samples: JobArchiveSample[]
   selectedJob: ArchiveJob | null
   trendSamples: Array<Record<string, unknown>>
+  usesHourlyRollup: boolean
 }>()
 </script>
 
@@ -320,6 +329,10 @@ defineProps<{
 
 .analysis-time-picker {
   width: min(390px, 100%);
+}
+
+.rollup-note {
+  margin-bottom: 12px;
 }
 
 .job-detail-overview {

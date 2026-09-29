@@ -4,7 +4,7 @@
       <el-alert
         v-if="response?.message"
         :title="response.message"
-        type="info"
+        :type="response.data_status === 'stale' || response.data_status === 'unavailable' ? 'warning' : 'info'"
         show-icon
         :closable="false"
         class="message-alert"

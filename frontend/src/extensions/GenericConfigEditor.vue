@@ -340,4 +340,3 @@ function jsonText(value: unknown) {
 .muted { color: var(--ops-text-muted); }
 @media (max-width: 720px) { .form-grid, .generic-config-grid { grid-template-columns: 1fr; } .editor-actions { justify-content: flex-start; flex-wrap: wrap; } }
 </style>
-

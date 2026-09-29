@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	alertnotification "ops-platform/backend/internal/alert/notification"
 	"ops-platform/backend/internal/database"
 	"ops-platform/backend/internal/models"
 )
@@ -156,33 +157,7 @@ func userEmailNotificationUsernames(delivery models.AlertNotificationDelivery, c
 }
 
 func userEmailUsernamesFromPayload(payload string) []string {
-	var parsed map[string]any
-	if err := json.Unmarshal([]byte(payload), &parsed); err != nil {
-		return nil
-	}
-	result := []string{}
-	for _, key := range []string{"user", "username", "job_user", "owner"} {
-		if value := strings.TrimSpace(fmt.Sprint(parsed[key])); value != "" && value != "<nil>" && value != "-" {
-			result = append(result, value)
-		}
-	}
-	if rawDigest, ok := parsed["digest"].(map[string]any); ok {
-		if value := strings.TrimSpace(fmt.Sprint(rawDigest["user"])); value != "" && value != "<nil>" && value != "-" {
-			result = append(result, value)
-		}
-		if rawEvents, ok := rawDigest["events"].([]any); ok {
-			for _, rawEvent := range rawEvents {
-				event, ok := rawEvent.(map[string]any)
-				if !ok {
-					continue
-				}
-				if value := strings.TrimSpace(fmt.Sprint(event["user"])); value != "" && value != "<nil>" && value != "-" {
-					result = append(result, value)
-				}
-			}
-		}
-	}
-	return result
+	return alertnotification.UsernamesFromPayload(payload)
 }
 
 func userEmailUsernamesFromEvent(event models.AlertEvent, config models.JSONB) []string {
@@ -269,19 +244,5 @@ func executeUserEmailFallback(ctx context.Context, channel models.AlertNotificat
 }
 
 func uniqueNonEmptyStrings(values []string) []string {
-	seen := map[string]struct{}{}
-	result := make([]string, 0, len(values))
-	for _, value := range values {
-		value = strings.TrimSpace(value)
-		if value == "" {
-			continue
-		}
-		key := strings.ToLower(value)
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-		result = append(result, value)
-	}
-	return result
+	return alertnotification.UniqueNonEmptyStrings(values)
 }

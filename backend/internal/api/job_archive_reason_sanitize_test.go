@@ -39,3 +39,12 @@ func TestSanitizeJobArchiveCurrentReasons(t *testing.T) {
 		t.Fatal("expected response values.reason removed")
 	}
 }
+
+func TestNormalizedJobArchiveReasonTreatsSerializedNilAsEmpty(t *testing.T) {
+	if normalizedJobArchiveReason("<nil>") != "" || normalizedJobArchiveReason(" null ") != "" {
+		t.Fatal("serialized nil reasons must be normalized to empty")
+	}
+	if normalizedJobArchiveReason("(Priority)") != "(Priority)" {
+		t.Fatal("real scheduler reason must be preserved")
+	}
+}

@@ -21,4 +21,3 @@ export interface ExtensionContribution {
   runtime?: Component
   shadow?: Component
 }
-

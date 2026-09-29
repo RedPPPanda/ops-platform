@@ -1,5 +1,24 @@
 # Changelog
 
+## v1.1.0 - 2026-09-29
+
+### Added
+
+- Reconstructed the public Job Monitoring baseline from the complete development implementation: normalized job and array-task identity, node context, allocation/resource aggregation, process data, data-quality/coverage semantics, archive/history pipeline, and Job Health integration.
+- Restored public Alert Analysis capabilities for alert effects, node/user/job analysis, runtime coverage, abnormal duration, recovery rate, rule/state/event association, Shadow diagnostics, notification outcomes, and analysis KPIs.
+- Restored the public Extension Platform runtime contract and OOM, Job Health, and optional GPFS instances, including configuration, runtime, Shadow, diagnostics, and notification-outcome surfaces.
+- Added public monitoring definitions and field/source catalog UI/API, plus the related scheduled collection and dual-read task types.
+- Added a public feature manifest and release-build check covering routes, navigation, frontend components, backend registrations, and required configuration assets.
+
+### Changed
+
+- Public notifications, platform variables, metric templates, scheduled tasks, and storage quota APIs now use the complete public-compatible implementations from the development baseline.
+- Login rate limiting and public runtime version/build metadata remain part of the common release infrastructure.
+
+### Excluded
+
+- Lustre storage provider/UI and login-node governance remain excluded as company-specific capabilities; no company domain, private provider, registry, branding, or notification configuration was imported.
+
 ## v1.0.11 - 2026-09-29
 
 ### Added

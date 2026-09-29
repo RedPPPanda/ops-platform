@@ -23,6 +23,7 @@ type AnalysisPanelConfig struct {
 	Key                 string            `json:"key"`
 	Title               string            `json:"title"`
 	Description         string            `json:"description"`
+	Section             string            `json:"section"`
 	Visualization       string            `json:"visualization"`
 	Dataset             string            `json:"dataset"`
 	GroupBy             string            `json:"group_by"`
@@ -66,7 +67,7 @@ type AnalysisPanelResult struct {
 
 type AnalysisDataRow struct {
 	Label  string         `json:"label"`
-	Value  float64        `json:"value"`
+	Value  *float64       `json:"value"`
 	Fields map[string]any `json:"fields,omitempty"`
 }
 

@@ -74,14 +74,20 @@ func GetClusterNodeTableMetrics(c *gin.Context) {
 }
 
 func buildNodeTableMetricsResponse(ctx context.Context, cluster models.Cluster, nodes []models.Node, dataSource models.DataSource, config models.JSONB, columns []metricPanelConfig, templateSource string, cacheKey string) (NodeTableMetricsResponse, time.Duration) {
+	return buildNodeTableMetricsResponseWithLatest(ctx, cluster, nodes, dataSource, config, columns, templateSource, cacheKey, true)
+}
+
+func buildNodeTableMetricsResponseWithLatest(ctx context.Context, cluster models.Cluster, nodes []models.Node, dataSource models.DataSource, config models.JSONB, columns []metricPanelConfig, templateSource string, cacheKey string, useDatabaseLatest bool) (NodeTableMetricsResponse, time.Duration) {
 	now := time.Now()
 	response := NodeTableMetricsResponse{
-		ClusterID:  cluster.ID,
-		Source:     defaultString(templateSource, "prometheus"),
-		ObservedAt: &now,
-		CacheKey:   cacheKey,
-		Columns:    make([]NodeTableMetricColumn, 0, len(columns)),
-		Rows:       nodeTableRows(nodes),
+		ClusterID: cluster.ID,
+		Source:    defaultString(templateSource, "prometheus"),
+		CacheKey:  cacheKey,
+		Columns:   make([]NodeTableMetricColumn, 0, len(columns)),
+		Rows:      nodeTableRows(nodes),
+	}
+	if useDatabaseLatest {
+		response.Source = "database"
 	}
 	ttl := monitoringConfigCacheTTL(config, 60)
 
@@ -92,6 +98,11 @@ func buildNodeTableMetricsResponse(ctx context.Context, cluster models.Cluster, 
 	nodeByHostname := make(map[string]models.Node, len(nodes))
 	for _, node := range nodes {
 		nodeByHostname[node.Hostname] = node
+	}
+	latestValues := map[string]map[uint]NodeTableMetricValue{}
+	var latestValuesErr error
+	if useDatabaseLatest {
+		latestValues, latestValuesErr = loadNodeTableLatestValues(cluster.ID, nodes, columns, now)
 	}
 	instanceLabel := metricLabelName(config, "instance", "instance")
 	nodeLabel := metricLabelName(config, "node", "node")
@@ -108,6 +119,27 @@ func buildNodeTableMetricsResponse(ctx context.Context, cluster models.Cluster, 
 
 		if column.Source == nodeTableRunningJobsColumnSource || column.Type == nodeTableRunningJobsColumnType {
 			fillNodeTableRunningJobs(ctx, cluster, nodes, config, response.Rows, column.Key, now)
+			continue
+		}
+		if latestValuesErr != nil {
+			fillTableColumnError(response.Rows, column.Key, "读取数据库采样失败")
+			continue
+		}
+
+		databaseValues := latestValues[column.VariableKey]
+		for nodeID, item := range databaseValues {
+			for index := range response.Rows {
+				if response.Rows[index].NodeID == nodeID {
+					response.Rows[index].Values[column.Key] = item
+					break
+				}
+			}
+		}
+		if len(databaseValues) == len(nodes) {
+			continue
+		}
+		if useDatabaseLatest {
+			fillTableColumnNoData(response.Rows, column.Key, "数据库中暂无新鲜采样")
 			continue
 		}
 
@@ -133,6 +165,9 @@ func buildNodeTableMetricsResponse(ctx context.Context, cluster models.Cluster, 
 			}
 			index, ok := rowIndex[hostname]
 			if !ok {
+				continue
+			}
+			if _, exists := response.Rows[index].Values[column.Key]; exists {
 				continue
 			}
 			value := normalizeMetricValue(column.Unit, prometheusSampleValue(result))
@@ -174,8 +209,100 @@ func buildNodeTableMetricsResponse(ctx context.Context, cluster models.Cluster, 
 			}
 		}
 	}
+	for _, row := range response.Rows {
+		for _, value := range row.Values {
+			if value.ObservedAt != nil && (response.ObservedAt == nil || value.ObservedAt.After(*response.ObservedAt)) {
+				response.ObservedAt = value.ObservedAt
+			}
+		}
+	}
 
 	return response, ttl
+}
+
+func fillTableColumnNoData(rows []NodeTableMetricRow, key string, message string) {
+	for index := range rows {
+		if _, exists := rows[index].Values[key]; exists {
+			continue
+		}
+		rows[index].Values[key] = NodeTableMetricValue{Status: "no_data", Message: message}
+	}
+}
+
+func loadNodeTableLatestValues(clusterID uint, nodes []models.Node, columns []metricPanelConfig, now time.Time) (map[string]map[uint]NodeTableMetricValue, error) {
+	result := map[string]map[uint]NodeTableMetricValue{}
+	variableKeys := make([]string, 0, len(columns))
+	seenKeys := map[string]struct{}{}
+	for _, column := range columns {
+		key := strings.TrimSpace(column.VariableKey)
+		if key == "" {
+			continue
+		}
+		if _, exists := seenKeys[key]; exists {
+			continue
+		}
+		seenKeys[key] = struct{}{}
+		variableKeys = append(variableKeys, key)
+	}
+	if len(variableKeys) == 0 || len(nodes) == 0 {
+		return result, nil
+	}
+	nodeIDs := make([]uint, 0, len(nodes))
+	nodeIDByHostname := make(map[string]uint, len(nodes))
+	for _, node := range nodes {
+		nodeIDs = append(nodeIDs, node.ID)
+		nodeIDByHostname[node.Hostname] = node.ID
+	}
+	var samples []models.PlatformVariableLatestSample
+	if err := database.DB.Preload("Variable").
+		Joins("JOIN platform_variables ON platform_variables.id = platform_variable_latest_samples.variable_id").
+		Where("platform_variables.key IN ? AND platform_variable_latest_samples.cluster_id = ?", variableKeys, clusterID).
+		Where("platform_variable_latest_samples.node_id IN ? OR platform_variable_latest_samples.subject_key IN ?", nodeIDs, mapStringKeysFromNodeMap(nodeIDByHostname)).
+		Find(&samples).Error; err != nil {
+		return result, err
+	}
+	for _, sample := range samples {
+		key := strings.TrimSpace(sample.Variable.Key)
+		if key == "" || !nodeTableLatestSampleFresh(sample, now) {
+			continue
+		}
+		nodeID := uint(0)
+		if sample.NodeID != nil {
+			nodeID = *sample.NodeID
+		}
+		if nodeID == 0 {
+			nodeID = nodeIDByHostname[strings.TrimSpace(sample.SubjectKey)]
+		}
+		if nodeID == 0 {
+			continue
+		}
+		value := NodeTableMetricValue{Status: defaultString(sample.Status, "normal"), ObservedAt: &sample.ObservedAt}
+		if sample.ValueNumber != nil {
+			normalized := normalizeMetricValue(sample.Variable.Unit, *sample.ValueNumber)
+			value.Value = &normalized
+		}
+		if sample.ValueString != "" {
+			value.Text = sample.ValueString
+		}
+		if result[key] == nil {
+			result[key] = map[uint]NodeTableMetricValue{}
+		}
+		result[key][nodeID] = value
+	}
+	return result, nil
+}
+
+func nodeTableLatestSampleFresh(sample models.PlatformVariableLatestSample, now time.Time) bool {
+	staleAfter := platformVariableFreshness(sample.Variable, "latest")
+	return !sample.ObservedAt.IsZero() && !sample.ObservedAt.Before(now.Add(-staleAfter))
+}
+
+func mapStringKeysFromNodeMap(values map[string]uint) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	return keys
 }
 
 func appendUniqueText(current string, next string) string {

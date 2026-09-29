@@ -1,13 +1,13 @@
 package api
 
 import (
+	"context"
 	"regexp"
 	"strconv"
 	"strings"
 
+	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
-
-	"github.com/gin-gonic/gin"
 )
 
 func unifiedExporterJobMetricSelector(clusterCode string, user string) string {
@@ -70,10 +70,10 @@ func renderJobMonitoringQuery(query string, clusterCode string, config jobMetric
 	return renderMetricQueryWithVariables(query, variables)
 }
 
-func queryDeviceSnapshots(c *gin.Context, dataSource models.DataSource, clusterCode string, node string, config jobMetricConfig) map[string]map[string]deviceSnapshot {
+func queryDeviceSnapshots(ctx context.Context, prometheus jobmonitoring.PrometheusClient, dataSource models.DataSource, clusterCode string, node string, config jobMetricConfig) map[string]map[string]deviceSnapshot {
 	snapshots := map[string]map[string]deviceSnapshot{}
 	for key, mapping := range config.DeviceMappings {
-		devices := queryDeviceMappingSnapshots(c, dataSource, clusterCode, node, config, mapping)
+		devices := queryDeviceMappingSnapshots(ctx, prometheus, dataSource, clusterCode, node, config, mapping)
 		if len(devices) > 0 {
 			snapshots[key] = devices
 		}
@@ -81,13 +81,13 @@ func queryDeviceSnapshots(c *gin.Context, dataSource models.DataSource, clusterC
 	return snapshots
 }
 
-func queryDeviceMappingSnapshots(c *gin.Context, dataSource models.DataSource, clusterCode string, node string, config jobMetricConfig, mapping JobMonitoringDeviceMapping) map[string]deviceSnapshot {
+func queryDeviceMappingSnapshots(ctx context.Context, prometheus jobmonitoring.PrometheusClient, dataSource models.DataSource, clusterCode string, node string, config jobMetricConfig, mapping JobMonitoringDeviceMapping) map[string]deviceSnapshot {
 	infoConfig, ok := config.SupportQueries[mapping.IndexSource.SupportQuery]
 	if !ok || strings.TrimSpace(infoConfig.Query) == "" {
 		return map[string]deviceSnapshot{}
 	}
 	infoQuery := renderJobMonitoringQuery(infoConfig.Query, clusterCode, config, "", node)
-	infoResult, err := queryPrometheus(c.Request.Context(), dataSource, infoQuery)
+	infoResult, err := prometheus.Query(ctx, dataSource, infoQuery)
 	if err != nil {
 		return map[string]deviceSnapshot{}
 	}
@@ -108,7 +108,7 @@ func queryDeviceMappingSnapshots(c *gin.Context, dataSource models.DataSource, c
 		return devices
 	}
 	utilQuery := renderJobMonitoringQuery(utilConfig.Query, clusterCode, config, "", node)
-	utilResult, err := queryPrometheus(c.Request.Context(), dataSource, utilQuery)
+	utilResult, err := prometheus.Query(ctx, dataSource, utilQuery)
 	if err != nil {
 		return devices
 	}
