@@ -26,6 +26,7 @@ export const adminPathPrefixes = [
   '/cache',
   '/config-projections',
   '/scheduled-tasks',
+  '/data-storage',
   '/extensions',
 ]
 
@@ -173,6 +174,11 @@ export const routes: RouteRecordRaw[] = [
         meta: { permissions: ['system_task_read'] },
       },
       {
+        path: '/data-storage',
+        component: () => import('../views/DataStorage.vue'),
+        meta: { permissions: ['system_read_cache'] },
+      },
+      {
         path: '/extensions',
         component: () => import('../views/Extensions.vue'),
         meta: { permissions: ['system_task_read'] },
@@ -201,6 +207,7 @@ export const adminRoutePermissions: AdminRoutePermission[] = [
   { path: '/metric-templates', permissions: ['metric_profile_read_list'] },
   { path: '/platform-variables', permissions: ['platform_variable_read_list'] },
   { path: '/scheduled-tasks', permissions: ['system_task_read'] },
+  { path: '/data-storage', permissions: ['system_read_cache'] },
   { path: '/extensions', permissions: ['system_task_read'] },
   { path: '/cache', permissions: ['system_read_cache'] },
   { path: '/config-projections', permissions: ['system_config_read_diagnostics'] },

@@ -5,6 +5,7 @@ import (
 	"log"
 
 	"ops-platform/backend/internal/config"
+	"ops-platform/backend/internal/dataarchive"
 	"ops-platform/backend/internal/database"
 	"ops-platform/backend/internal/jobs"
 	"ops-platform/backend/internal/router"
@@ -25,6 +26,7 @@ func main() {
 	}
 
 	go jobs.StartScheduler(context.Background())
+	go dataarchive.Start(context.Background())
 
 	r := router.SetupRouter()
 

@@ -109,3 +109,9 @@
 - 修正 unified exporter 导入生成的 job monitoring 模板 contract。
 - Prometheus datasource 绑定新 cluster 后自动初始化 unified exporter 通用监控。
 - 正式部署 CONFIG_ROOT 支持持久化写入和升级保留运行期配置。
+
+## v1.0.12 - 2026-09-29
+
+### Fixed
+
+- 恢复公开版原有的数据存储管理页面、API 和数据归档配置能力；该通用功能不再因公开版基线缺失而落到“不支持”页面。

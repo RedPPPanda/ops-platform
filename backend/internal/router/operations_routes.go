@@ -25,6 +25,24 @@ func registerSystemRoutes(apiV1 *gin.RouterGroup) {
 			api.ListCacheEntries,
 		)
 		systemRoutes.GET(
+			"/data-storage",
+			middleware.RequirePermission("system_read_cache"),
+			middleware.Audit("system.data_storage.read", "system"),
+			api.GetDataStorageOverview,
+		)
+		systemRoutes.PUT(
+			"/data-storage/archive",
+			middleware.RequirePermission("system_task_write_update"),
+			middleware.Audit("system.data_storage.archive.update", "system"),
+			api.UpdateDataArchiveConfig,
+		)
+		systemRoutes.POST(
+			"/data-storage/archive/run",
+			middleware.RequirePermission("system_task_write_run"),
+			middleware.Audit("system.data_storage.archive.run", "system"),
+			api.RunDataArchiveNow,
+		)
+		systemRoutes.GET(
 			"/tasks",
 			middleware.RequirePermission("system_task_read"),
 			middleware.Audit("system.tasks.read", "system"),
