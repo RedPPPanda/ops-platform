@@ -38,6 +38,16 @@ type ShadowProvider interface {
 	ShadowLegacyResult(Finding, RuleDefinition) (bool, models.JSONB, error)
 }
 
+// PureLegacyShadowProvider is an optional compatibility hook for providers
+// whose historical evaluator normally reads persisted findings/events.  A
+// shadow comparison must be able to calculate that side from the same current
+// observations without writing legacy state, events, cooldowns, or
+// notifications.  Providers that do not implement this interface retain the
+// existing read-only persisted-finding comparison.
+type PureLegacyShadowProvider interface {
+	EvaluateLegacyFromObservations(context.Context, EvaluationRequest, ObservationResult, []RuleDefinition, EvaluationResult) (EvaluationResult, error)
+}
+
 const (
 	// ShadowComparisonPhasePreSend is the only phase that can contribute to a
 	// Rule/State/Notification equivalence gate. It is captured before the live
@@ -495,6 +505,16 @@ func (engine *ShadowEngine) Evaluate(ctx context.Context, request EvaluationRequ
 			return ShadowEvaluationResult{}, &ShadowEvaluationError{Side: ShadowErrorShadow, Err: ruleErr}
 		}
 		ruleResults = append(ruleResults, ruleResult)
+	}
+	if pureProvider, supportsPureLegacy := provider.(PureLegacyShadowProvider); supportsPureLegacy {
+		pureLegacyResult, pureErr := pureProvider.EvaluateLegacyFromObservations(ctx, legacyRequest, observationResult, rules, legacyResult)
+		if pureErr != nil {
+			return ShadowEvaluationResult{}, &ShadowEvaluationError{Side: ShadowErrorLegacy, Err: pureErr}
+		}
+		if err := pureLegacyResult.ValidateFor(request.ExtensionKey); err != nil {
+			return ShadowEvaluationResult{}, &ShadowEvaluationError{Side: ShadowErrorLegacy, Err: err}
+		}
+		legacyResult = pureLegacyResult
 	}
 
 	var supplements []ShadowSupplementResult

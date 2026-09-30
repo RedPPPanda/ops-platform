@@ -75,6 +75,7 @@ func normalizeUINavigationItems(items []UINavItem) []UINavItem {
 		item.Key = strings.TrimSpace(item.Key)
 		item.Title = strings.TrimSpace(item.Title)
 		item.Path = strings.TrimSpace(item.Path)
+		item.Path = normalizeLegacyBusinessRoute(item.Path)
 		item.Icon = strings.TrimSpace(item.Icon)
 		item.ComponentKey = strings.TrimSpace(item.ComponentKey)
 		if item.Key == "" || item.Title == "" || !item.Enabled {
@@ -91,6 +92,24 @@ func normalizeUINavigationItems(items []UINavItem) []UINavItem {
 		return result[left].Order < result[right].Order
 	})
 	return result
+}
+
+// normalizeLegacyBusinessRoute keeps upgrades that preserve runtime config
+// files compatible with the public asset routes.  The old /assets paths are
+// unsafe under VITE_BASE=/ops/ because /ops/assets/* is the frontend static
+// asset namespace.  This normalization is limited to navigation path fields;
+// API paths and static asset URLs are intentionally untouched.
+func normalizeLegacyBusinessRoute(path string) string {
+	switch strings.TrimSpace(path) {
+	case "/assets":
+		return "/asset-management"
+	case "/assets/clusters/:id":
+		return "/asset-management/clusters/:id"
+	case "/assets/nodes/:id":
+		return "/asset-management/nodes/:id"
+	default:
+		return path
+	}
 }
 
 func filterUINavigationItems(c *gin.Context, items []UINavItem) []UINavItem {

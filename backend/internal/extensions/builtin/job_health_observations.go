@@ -262,3 +262,114 @@ func (provider *JobHealthProvider) ShadowLegacyResult(finding extensions.Finding
 	evidence["legacy_condition_result"] = result
 	return result, evidence, nil
 }
+
+// EvaluateLegacyFromObservations is the read-only legacy side of Job Health
+// shadow validation.  The normal legacy evaluator reads persisted alert
+// events, which is intentionally frozen after the extension takes ownership.
+// Comparing those rows with a fresh extension evaluation makes a resolved job
+// look like a current legacy firing.  Re-evaluate only the legacy objects that
+// were present in this snapshot from the same observations, without touching
+// legacy state, events, cooldowns, or notification delivery.
+func (provider *JobHealthProvider) EvaluateLegacyFromObservations(
+	ctx context.Context,
+	request extensions.EvaluationRequest,
+	observations extensions.ObservationResult,
+	rules []extensions.RuleDefinition,
+	legacy extensions.EvaluationResult,
+) (extensions.EvaluationResult, error) {
+	if provider == nil {
+		return extensions.EvaluationResult{}, fmt.Errorf("job health provider is required")
+	}
+	rulesByKey := make(map[string]extensions.RuleDefinition, len(rules))
+	for _, rule := range rules {
+		rulesByKey[rule.Key] = rule
+	}
+	observationsByObject := make(map[string][]extensions.Observation)
+	for _, observation := range observations.Observations {
+		observationsByObject[observation.ObjectIdentity.Key] = append(observationsByObject[observation.ObjectIdentity.Key], observation)
+	}
+	ruleEngine := extensions.NewRuleEngine()
+	result := extensions.EvaluationResult{
+		Quality: append([]extensions.DataQuality(nil), legacy.Quality...),
+		Stats:   cloneJSONB(legacy.Stats),
+	}
+	if result.Stats == nil {
+		result.Stats = models.JSONB{}
+	}
+	result.Stats["evaluation_mode"] = "pure_legacy_observations"
+	result.Stats["read_only"] = true
+
+	for _, legacyFinding := range legacy.Findings {
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
+		rule, exists := rulesByKey[legacyFinding.RuleKey]
+		if !exists {
+			// Keep an older rule visible to diagnostics, but do not attempt to
+			// reinterpret it with a different public rule definition.
+			result.Findings = append(result.Findings, legacyFinding)
+			continue
+		}
+		identity, err := provider.ShadowObjectIdentity(legacyFinding)
+		if err != nil {
+			return result, err
+		}
+		objectObservations := observationsByObject[identity.Key]
+		current := legacyFinding
+		current.Evidence = cloneJSONB(current.Evidence)
+		current.Evidence["shadow_evaluation_mode"] = "pure_legacy_read_only"
+		current.Evidence["legacy_reference_source"] = "current_observations"
+		current.Evidence["legacy_condition_result"] = false
+		if observedAt := latestObservationTime(objectObservations); !observedAt.IsZero() {
+			current.ObservedAt = observedAt
+			current.Evidence["observation_timestamp"] = observedAt.Format(time.RFC3339Nano)
+		}
+
+		matched := false
+		if len(objectObservations) > 0 {
+			pureResult, evalErr := ruleEngine.Evaluate(ctx, extensions.RuleEvaluationRequest{
+				Rule:         rule,
+				Observations: objectObservations,
+				Now:          request.Now,
+			})
+			if evalErr != nil {
+				return result, evalErr
+			}
+			for _, match := range pureResult.Matches {
+				if match.ObjectIdentity.Key == identity.Key {
+					matched = true
+					break
+				}
+			}
+		} else {
+			current.DataQuality = extensions.DataQuality{
+				Status:  extensions.DataQualityMissing,
+				Code:    "job_health_observation_missing",
+				Message: "current Job Health observation is unavailable",
+			}
+		}
+		if matched {
+			current.State = "firing"
+			current.Evidence["legacy_condition_result"] = true
+		} else {
+			// A recovery result is deliberately non-notifying.  This prevents
+			// shadow validation from treating a stale persisted firing as a new
+			// historical notification candidate.
+			current.State = "rearmed"
+			current.Notify = boolPointer(false)
+		}
+		result.Findings = append(result.Findings, current)
+	}
+	result.Stats["legacy_findings"] = len(result.Findings)
+	return result, nil
+}
+
+func latestObservationTime(observations []extensions.Observation) time.Time {
+	var latest time.Time
+	for _, observation := range observations {
+		if observation.ObservedAt.After(latest) {
+			latest = observation.ObservedAt
+		}
+	}
+	return latest.UTC()
+}

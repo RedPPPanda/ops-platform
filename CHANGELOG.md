@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.1.3 - 2026-09-30
+
+### Fixed
+
+- Job Health Shadow validation now re-evaluates the legacy side from the same current observations in read-only mode, so stale persisted firing rows do not block a resolved/rearmed extension state or replay notifications.
+- Runtime navigation upgrades normalize preserved legacy asset paths to `/asset-management` without changing API or static asset URLs; the public feature guard now rejects legacy business `/assets` routes.
+
 ## v1.1.2 - Unreleased
 
 ### Fixed

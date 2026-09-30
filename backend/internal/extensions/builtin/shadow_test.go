@@ -191,3 +191,39 @@ func TestJobHealthShadowUsesIndependentPublicRulesAndCanonicalArrayIdentity(t *t
 		t.Fatalf("legacy and observation queries did not share the evaluation snapshot: legacy=%#v observation=%#v", legacy.query, observations.query)
 	}
 }
+
+func TestJobHealthShadowReevaluatesStaleLegacyFiringFromCurrentObservations(t *testing.T) {
+	now := time.Date(2026, 9, 30, 12, 0, 0, 0, time.UTC)
+	duration := 0.0
+	legacy := &fakeJobHealthDataSource{result: extensions.JobHealthQueryResult{Records: []extensions.JobHealthAlertRecord{{
+		Rule: models.AlertRule{Key: jobHealthOverloadedRuleKey, DefinitionKey: jobHealthOverloadedRuleKey, Severity: "warning"},
+		Event: models.AlertEvent{ID: 2808, ClusterID: 3, Status: "firing", Severity: "warning", Labels: models.JSONB{
+			"job_id": "261729", "internal_job_id": "261729",
+		}, FirstFiredAt: now.Add(-time.Hour), LastFiredAt: now.Add(-time.Minute), UpdatedAt: now.Add(-time.Minute)},
+		Job:   models.JobCurrent{ClusterID: 3, JobID: "261729", User: "alice", JobName: "video_compress", Partition: "compute", State: "RUNNING", Cluster: models.Cluster{ID: 3, Code: "hanhai25"}},
+		JobID: "261729", ObservedAt: now.Add(-time.Minute),
+	}}}}
+	observations := &fakeJobHealthObservationSource{result: extensions.JobHealthObservationResult{Records: []extensions.JobHealthObservationRecord{{
+		Job:         models.JobCurrent{ClusterID: 3, JobID: "261729", User: "alice", JobName: "video_compress", Partition: "compute", State: "RUNNING", ElapsedSeconds: floatPointer(3600)},
+		ClusterCode: "hanhai25", DisplayJobID: "261729", InternalJobID: "261729", JobState: "RUNNING",
+		CPUUsageCores: 4, MemoryBytes: 1024, ProcessCount: 2, HealthStatus: "normal", OverloadedDurationSec: &duration, SourceTimestamp: now,
+		ResourceQuality: extensions.DataQuality{Status: extensions.DataQualityOK}, StateQuality: extensions.DataQuality{Status: extensions.DataQualityOK}, Quality: extensions.DataQuality{Status: extensions.DataQualityOK}, HealthQuality: extensions.DataQuality{Status: extensions.DataQualityOK},
+	}}}}
+	result, err := extensions.NewShadowEngine(NewProviderRegistry()).Evaluate(context.Background(), extensions.EvaluationRequest{
+		ExtensionKey: JobHealthExtensionKey, Now: now,
+		Runtime: extensions.Runtime{JobHealth: legacy, JobHealthObservations: observations, State: newProviderTestStateStore()},
+		Config:  models.JSONB{"query": models.JSONB{"rule_keys": []any{jobHealthOverloadedRuleKey}}, "policy": models.JSONB{"max_data_age_seconds": 300}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Stats["mismatches"] != 0 || len(result.Objects) != 1 {
+		t.Fatalf("stale legacy firing must be re-evaluated from current observations: %#v", result)
+	}
+	if result.Objects[0].LegacyResult || result.Objects[0].RuleResult || result.Objects[0].LegacyFinding == nil || result.Objects[0].LegacyFinding.State != "rearmed" {
+		t.Fatalf("expected a read-only rearmed legacy result: %#v", result.Objects[0])
+	}
+	if result.Objects[0].LegacyFinding.Notify == nil || *result.Objects[0].LegacyFinding.Notify {
+		t.Fatalf("pure legacy recovery must be non-notifying: %#v", result.Objects[0].LegacyFinding)
+	}
+}

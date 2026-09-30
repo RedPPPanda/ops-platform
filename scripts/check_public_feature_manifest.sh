@@ -14,6 +14,7 @@ esac
 python3 - "$mode" "$root" "$manifest" <<'PY'
 import json
 import pathlib
+import re
 import sys
 
 mode, root_arg, manifest_arg = sys.argv[1:]
@@ -41,6 +42,24 @@ if mode == "source":
     navigation = json.loads((root / "configs/ui-navigation/admin.json").read_text())
     navigation_paths = []
     walk_paths(navigation, navigation_paths)
+    legacy_navigation_paths = [
+        path for path in navigation_paths
+        if path == "/assets" or path.startswith("/assets/")
+    ]
+    if legacy_navigation_paths:
+        fail("Assets", "legacy business navigation path", legacy_navigation_paths)
+    if "/asset-management" not in routes_text:
+        fail("Assets", "frontend route", "/asset-management")
+    for relative in (
+        "frontend/src/router/routes.ts",
+        "frontend/src/views/Assets.vue",
+        "frontend/src/views/ClusterDetail.vue",
+        "frontend/src/views/NodeDetail.vue",
+        "frontend/src/components/jobMonitoring/JobNodeContext.vue",
+    ):
+        source_text = (root / relative).read_text(errors="replace")
+        if re.search(r"(?:['\"`])/assets(?:['\"`/])", source_text):
+            fail("Assets", "legacy business route reference", relative)
 else:
     if not (root / "frontend/index.html").exists():
         fail("release", "frontend production entry", "frontend/index.html")
