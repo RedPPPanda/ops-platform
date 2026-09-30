@@ -66,6 +66,7 @@ type jobAggregation struct {
 	// identityQuality is separate from metricStatus because a numeric sample
 	// can be present while its array-task identity is ambiguous.
 	identityQuality     string
+	arrayDisplayID      string
 	identityInternalIDs map[string]struct{}
 	variableSets        map[string]map[string]struct{}
 	users               map[string]struct{}

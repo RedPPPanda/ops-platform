@@ -63,6 +63,11 @@ func mergeJobAggregationGroup(target *jobAggregation, source *jobAggregation, in
 	if source.identityQuality != "" && target.identityQuality == "" {
 		target.identityQuality = source.identityQuality
 	}
+	if target.arrayDisplayID == "" {
+		target.arrayDisplayID = source.arrayDisplayID
+	} else if source.arrayDisplayID != "" && target.arrayDisplayID != source.arrayDisplayID {
+		target.identityQuality = "identity_mismatch"
+	}
 	if target.metricStatus == nil {
 		target.metricStatus = map[string]string{}
 	}

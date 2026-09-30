@@ -271,6 +271,31 @@ func TestJobMonitoringArrayResourceIdentityKeepsTasksSeparate(t *testing.T) {
 	}
 }
 
+func TestJobMonitoringArrayIdentityAcceptsInternalAliasesForOneTask(t *testing.T) {
+	config := jobMetricConfig{
+		QueryIdentities: map[string]JobMonitoringIdentityConfig{
+			"cluster_info": {Labels: []string{"array_display_id", "job_id"}},
+			"cpu":          {Labels: []string{"array_display_id", "job_id"}},
+		},
+		AggregationRules: map[string]JobMonitoringAggregationRule{
+			"cluster_info": {Actions: []JobMonitoringAggregationAction{{Op: "touch"}}},
+			"cpu":          {Actions: []JobMonitoringAggregationAction{{Op: "set_field", Target: "cpu", TargetVariable: "job.cpu_usage_cores"}, {Op: "touch"}}},
+		},
+	}
+	groups := map[string]*jobAggregation{}
+	applyJobMetricSample(groups, config, "cluster_info", PrometheusQueryResult{Metric: map[string]string{"job_id": "263168", "array_display_id": "263167_0"}, Value: []any{float64(1), "1"}}, nil, config.AggregationRules["cluster_info"])
+	applyJobMetricSample(groups, config, "cpu", PrometheusQueryResult{Metric: map[string]string{"job_id": "263167_0", "array_display_id": "263167_0"}, Value: []any{float64(1), "27.7"}}, nil, config.AggregationRules["cpu"])
+	if len(groups) != 1 || groups["263167_0"] == nil {
+		t.Fatalf("internal/display aliases split one array task: %#v", groups)
+	}
+	allocated := 32.0
+	groups["263167_0"].item.AllocatedCPU = &allocated
+	item := normalizeJobMonitoringGroup(groups["263167_0"], nil, config)
+	if item.CPU == 0 || item.Values["data_quality.identity"] != "resolved" {
+		t.Fatalf("internal/display aliases were marked unsafe: %#v", item.Values)
+	}
+}
+
 func TestJobMonitoringNodeSetUsesSchedulerAllocationAndFailsClosedOnPartialCoverage(t *testing.T) {
 	allocated := 512.0
 	group := &jobAggregation{

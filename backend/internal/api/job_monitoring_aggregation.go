@@ -181,12 +181,23 @@ func recordJobMonitoringSampleIdentity(group *jobAggregation, identity jobmonito
 	if internal := strings.TrimSpace(identity.InternalJobID); internal != "" {
 		group.identityInternalIDs[internal] = struct{}{}
 	}
+	// Different exporter paths may expose the same array task with its Slurm
+	// internal job number on one series and its display id on another. Those
+	// are aliases when the canonical array display id agrees; only a
+	// conflicting canonical array identity is unsafe to merge.
+	if display := strings.TrimSpace(identity.ArrayDisplayID); display != "" {
+		if group.arrayDisplayID == "" {
+			group.arrayDisplayID = display
+		} else if group.arrayDisplayID != display {
+			group.identityQuality = "identity_mismatch"
+		}
+	}
 	// A partial array identity cannot safely be merged into a task. Keep the
 	// row for diagnosis, but make its resource observation non-evaluable.
 	if (strings.TrimSpace(identity.ArrayJobID) == "") != (strings.TrimSpace(identity.ArrayTaskID) == "") {
 		group.identityQuality = "identity_mismatch"
 	}
-	if len(group.identityInternalIDs) > 1 && strings.TrimSpace(identity.ArrayDisplayID) != "" {
+	if len(group.identityInternalIDs) > 1 && group.arrayDisplayID == "" {
 		group.identityQuality = "identity_mismatch"
 	}
 }
