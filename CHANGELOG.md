@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.1.4 - 2026-09-30
+
+### Fixed
+
+- Job Health Shadow validation now projects current observation rule matches onto the read-only legacy side even when an old alert-event row is absent, avoiding false object-set mismatches without creating notifications.
+- Added regression coverage for missing legacy event history; the intentional `/asset-management` route remains the only public business route for asset management, while `/ops/assets/*` remains the static asset namespace.
+
 ## v1.1.3 - 2026-09-30
 
 ### Fixed

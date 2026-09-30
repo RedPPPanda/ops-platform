@@ -299,6 +299,26 @@ func (provider *JobHealthProvider) EvaluateLegacyFromObservations(
 	result.Stats["evaluation_mode"] = "pure_legacy_observations"
 	result.Stats["read_only"] = true
 
+	// Re-evaluate the complete legacy condition set from the current
+	// observation snapshot.  The persisted legacy evaluator only returns
+	// objects that already have an alert event; after extension ownership has
+	// taken over, that is not a complete condition baseline.  Comparing that
+	// partial set with the extension rule matches would incorrectly report
+	// every newly observed object as legacy_object_missing.
+	ruleResults := make(map[string]extensions.RuleEvaluationResult, len(rules))
+	for _, rule := range rules {
+		pureResult, evalErr := ruleEngine.Evaluate(ctx, extensions.RuleEvaluationRequest{
+			Rule:         rule,
+			Observations: observations.Observations,
+			Now:          request.Now,
+		})
+		if evalErr != nil {
+			return result, evalErr
+		}
+		ruleResults[rule.Key] = pureResult
+	}
+	seenObjects := make(map[string]struct{}, len(legacy.Findings))
+
 	for _, legacyFinding := range legacy.Findings {
 		if err := ctx.Err(); err != nil {
 			return result, err
@@ -314,6 +334,7 @@ func (provider *JobHealthProvider) EvaluateLegacyFromObservations(
 		if err != nil {
 			return result, err
 		}
+		seenObjects[jobHealthShadowObjectKey(rule.Key, identity.Key)] = struct{}{}
 		objectObservations := observationsByObject[identity.Key]
 		current := legacyFinding
 		current.Evidence = cloneJSONB(current.Evidence)
@@ -327,15 +348,7 @@ func (provider *JobHealthProvider) EvaluateLegacyFromObservations(
 
 		matched := false
 		if len(objectObservations) > 0 {
-			pureResult, evalErr := ruleEngine.Evaluate(ctx, extensions.RuleEvaluationRequest{
-				Rule:         rule,
-				Observations: objectObservations,
-				Now:          request.Now,
-			})
-			if evalErr != nil {
-				return result, evalErr
-			}
-			for _, match := range pureResult.Matches {
+			for _, match := range ruleResults[rule.Key].Matches {
 				if match.ObjectIdentity.Key == identity.Key {
 					matched = true
 					break
@@ -360,8 +373,91 @@ func (provider *JobHealthProvider) EvaluateLegacyFromObservations(
 		}
 		result.Findings = append(result.Findings, current)
 	}
+
+	// A current observation can satisfy a legacy-compatible rule even when
+	// the old alert-event table never contained a row for that object.  Add a
+	// non-notifying, synthetic legacy finding for those matches so the shadow
+	// comparison tests condition equivalence rather than event-history
+	// existence.  This is strictly an in-memory read-only projection.
+	for _, rule := range rules {
+		for _, match := range ruleResults[rule.Key].Matches {
+			comparisonKey := jobHealthShadowObjectKey(rule.Key, match.ObjectIdentity.Key)
+			if _, exists := seenObjects[comparisonKey]; exists {
+				continue
+			}
+			result.Findings = append(result.Findings, pureLegacyFindingFromRuleMatch(rule, match))
+			seenObjects[comparisonKey] = struct{}{}
+		}
+	}
 	result.Stats["legacy_findings"] = len(result.Findings)
 	return result, nil
+}
+
+func jobHealthShadowObjectKey(ruleKey, objectKey string) string {
+	return strings.TrimSpace(ruleKey) + "\x00" + objectKey
+}
+
+func pureLegacyFindingFromRuleMatch(rule extensions.RuleDefinition, match extensions.RuleMatch) extensions.Finding {
+	fields := cloneJSONB(match.ObjectIdentity.Fields)
+	displayJobID := firstNonEmpty(shadowString(fields["display_job_id"]), shadowString(fields["job_id"]))
+	if displayJobID == "" {
+		displayJobID = match.ObjectIdentity.Key
+	}
+	observedAt := match.ObservedAt
+	if observedAt.IsZero() {
+		observedAt = match.SourceTimestamp
+	}
+	fields["job_id"] = displayJobID
+	fields["display_job_id"] = displayJobID
+	fields["legacy_reference_source"] = "current_observations"
+	fields["shadow_evaluation_mode"] = "pure_legacy_read_only"
+	return extensions.Finding{
+		ExtensionKey: JobHealthExtensionKey,
+		RuleKey:      rule.Key,
+		Identity: extensions.FindingIdentity{
+			ClusterID:   jobHealthClusterID(fields["cluster_id"]),
+			ObjectType:  slurmJobObject,
+			ObjectKey:   displayJobID,
+			SubjectType: "user",
+			SubjectKey:  shadowString(fields["user"]),
+		},
+		DisplayID:  displayJobID,
+		State:      "firing",
+		Notify:     boolPointer(false),
+		Severity:   "warning",
+		DedupKey:   fmt.Sprintf("pure-legacy-shadow:%s:%s", rule.Key, match.ObjectIdentity.Key),
+		ObservedAt: observedAt,
+		Evidence:   fields,
+		DataQuality: extensions.DataQuality{Status: extensions.DataQualityOK},
+		Message:    rule.Name,
+	}
+}
+
+func jobHealthClusterID(raw any) uint {
+	switch value := raw.(type) {
+	case uint:
+		return value
+	case uint64:
+		return uint(value)
+	case int:
+		if value >= 0 {
+			return uint(value)
+		}
+	case int64:
+		if value >= 0 {
+			return uint(value)
+		}
+	case float64:
+		if value >= 0 {
+			return uint(value)
+		}
+	case string:
+		parsed, err := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
+		if err == nil {
+			return uint(parsed)
+		}
+	}
+	return 0
 }
 
 func latestObservationTime(observations []extensions.Observation) time.Time {

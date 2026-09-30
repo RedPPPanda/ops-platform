@@ -227,3 +227,33 @@ func TestJobHealthShadowReevaluatesStaleLegacyFiringFromCurrentObservations(t *t
 		t.Fatalf("pure legacy recovery must be non-notifying: %#v", result.Objects[0].LegacyFinding)
 	}
 }
+
+func TestJobHealthShadowProjectsCurrentMatchesWhenLegacyEventIsMissing(t *testing.T) {
+	now := time.Date(2026, 9, 30, 13, 0, 0, 0, time.UTC)
+	duration := 3600.0
+	legacy := &fakeJobHealthDataSource{result: extensions.JobHealthQueryResult{}}
+	observations := &fakeJobHealthObservationSource{result: extensions.JobHealthObservationResult{Records: []extensions.JobHealthObservationRecord{{
+		Job:                   models.JobCurrent{ClusterID: 2, JobID: "261725", User: "alice", JobName: "train", Partition: "compute", State: "RUNNING", ElapsedSeconds: floatPointer(7200)},
+		ClusterCode:           "cluster-2", DisplayJobID: "261725", InternalJobID: "261725", JobState: "RUNNING",
+		CPUUsageCores:         8, MemoryBytes: 1024, ProcessCount: 2, HealthStatus: "overloaded", OverloadedDurationSec: &duration, SourceTimestamp: now,
+		ResourceQuality:       extensions.DataQuality{Status: extensions.DataQualityOK}, StateQuality: extensions.DataQuality{Status: extensions.DataQualityOK}, Quality: extensions.DataQuality{Status: extensions.DataQualityOK}, HealthQuality: extensions.DataQuality{Status: extensions.DataQualityOK},
+	}}}}
+	result, err := extensions.NewShadowEngine(NewProviderRegistry()).Evaluate(context.Background(), extensions.EvaluationRequest{
+		ExtensionKey: JobHealthExtensionKey, Now: now,
+		Runtime:      extensions.Runtime{JobHealth: legacy, JobHealthObservations: observations, State: newProviderTestStateStore()},
+		Config:       models.JSONB{"query": models.JSONB{"rule_keys": []any{jobHealthOverloadedRuleKey}}, "policy": models.JSONB{"max_data_age_seconds": 300}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Stats["mismatches"] != 0 || len(result.Objects) != 1 {
+		t.Fatalf("missing legacy event must not create an object-set mismatch: %#v", result)
+	}
+	object := result.Objects[0]
+	if !object.LegacyResult || !object.RuleResult || object.LegacyFinding == nil {
+		t.Fatalf("current observation match was not projected to the read-only legacy side: %#v", object)
+	}
+	if object.LegacyFinding.Notify == nil || *object.LegacyFinding.Notify {
+		t.Fatalf("synthetic legacy projection must be non-notifying: %#v", object.LegacyFinding)
+	}
+}
