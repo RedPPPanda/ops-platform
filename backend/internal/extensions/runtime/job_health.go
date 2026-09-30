@@ -728,8 +728,57 @@ func (formatter *PostgresJobHealthNotificationFormatter) loadCurrentJobsForFindi
 				break
 			}
 		}
+		if _, exists := result[objectKey]; !exists {
+			if job, ok := pureLegacyJobCurrentFromFinding(finding); ok {
+				// A pure legacy shadow finding is projected from the same
+				// observation snapshot as the extension side. If the mutable
+				// job_current row was refreshed after that snapshot, use only
+				// the immutable identity/context carried by the finding for
+				// notification-plan formatting. This is read-only shadow data;
+				// it must not be used to dispatch a notification.
+				result[objectKey] = job
+			}
+		}
 	}
 	return result, nil
+}
+
+func pureLegacyJobCurrentFromFinding(finding extensions.Finding) (models.JobCurrent, bool) {
+	evidence := jsonObject(finding.Evidence)
+	if strings.TrimSpace(fmt.Sprint(evidence["legacy_reference_source"])) != "current_observations" {
+		return models.JobCurrent{}, false
+	}
+	jobID := firstNonEmpty(
+		strings.TrimSpace(fmt.Sprint(evidence["display_job_id"])),
+		strings.TrimSpace(fmt.Sprint(evidence["job_id"])),
+		finding.Identity.ObjectKey,
+	)
+	user := firstNonEmpty(
+		strings.TrimSpace(fmt.Sprint(evidence["user"])),
+		finding.Identity.SubjectKey,
+	)
+	if finding.Identity.ClusterID == 0 || jobID == "" || user == "" || user == "<nil>" {
+		return models.JobCurrent{}, false
+	}
+	job := models.JobCurrent{
+		ClusterID: finding.Identity.ClusterID,
+		JobID:     jobID,
+		User:      user,
+		JobName:   strings.TrimSpace(fmt.Sprint(evidence["job_name"])),
+		Partition: strings.TrimSpace(fmt.Sprint(evidence["partition"])),
+		State:     firstNonEmpty(strings.TrimSpace(fmt.Sprint(evidence["state"])), "RUNNING"),
+		Active:    true,
+		Terminal:  false,
+		Cluster: models.Cluster{
+			ID:   finding.Identity.ClusterID,
+			Code: strings.TrimSpace(fmt.Sprint(evidence["cluster_code"])),
+		},
+	}
+	if !finding.ObservedAt.IsZero() {
+		job.LastSeenAt = finding.ObservedAt
+		job.LastObservedAt = finding.ObservedAt
+	}
+	return job, true
 }
 
 func jobContextFromFinding(finding extensions.Finding) (models.JobCurrent, bool) {

@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.6 - 2026-09-30
+
+### Fixed
+
+- Job Health notification Shadow validation now retains a read-only job context for pure legacy projections when the mutable current-job row advances beyond the shared evaluation snapshot; this prevents intermittent shadow-phase failures without enabling notification delivery.
+
 ## v1.1.5 - 2026-09-30
 
 ### Fixed
