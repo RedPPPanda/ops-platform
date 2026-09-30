@@ -5134,7 +5134,7 @@
     "name": "实际 CPU 使用核数",
     "config": {
       "kind": "cpu",
-      "query": "sum by (job_id,array_display_id,array_job_id,array_task_id) (rate(node_ext_slurm_job_process_cpu_seconds_total{$unified_node_selector}[$rate_window]))",
+      "query": "sum by (job_id,array_display_id,array_job_id,array_task_id) (clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{$unified_node_selector}[$rate_window]), 0))",
       "display_order": 120,
       "preview_field": "cpu",
       "display_enabled": true,
@@ -13404,9 +13404,9 @@
     "name": "Job 实际 CPU",
     "unit": "cores",
     "config": {
-      "query": "sum by (site) (rate(node_ext_slurm_job_process_cpu_seconds_total{site=\"$cluster\"}[5m]))",
+      "query": "sum by (site) (clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\"}[5m]), 0))",
       "block_key": "job_cpu_rate",
-      "node_query": "sum (rate(node_ext_slurm_job_process_cpu_seconds_total{site=\"$cluster\",instance=~\"$hostname:.*\"}[5m]))",
+      "node_query": "sum (clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\",instance=~\"$hostname:.*\"}[5m]), 0))",
       "display_type": "line_chart",
       "extract_rule": {
         "value": "{{value}}",

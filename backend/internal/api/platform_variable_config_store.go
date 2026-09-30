@@ -19,6 +19,16 @@ import (
 
 const platformVariableDefinitionSource = "config_file"
 
+const (
+	legacyDefaultJobCPUQuery = "sum by (job_id,array_display_id,array_job_id,array_task_id) (rate(node_ext_slurm_job_process_cpu_seconds_total{$unified_node_selector}[$rate_window]))"
+	defaultJobCPUQuery       = "sum by (job_id,array_display_id,array_job_id,array_task_id) (clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{$unified_node_selector}[$rate_window]), 0))"
+
+	legacyDefaultClusterCPUQuery     = "sum by (site) (rate(node_ext_slurm_job_process_cpu_seconds_total{site=\"$cluster\"}[5m]))"
+	defaultClusterCPUQuery           = "sum by (site) (clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\"}[5m]), 0))"
+	legacyDefaultClusterNodeCPUQuery = "sum (rate(node_ext_slurm_job_process_cpu_seconds_total{site=\"$cluster\",instance=~\"$hostname:.*\"}[5m]))"
+	defaultClusterNodeCPUQuery       = "sum (clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\",instance=~\"$hostname:.*\"}[5m]), 0))"
+)
+
 var platformVariableConfigMu sync.Mutex
 var platformVariableConfigLastSyncedAt time.Time
 
@@ -54,12 +64,18 @@ func syncPlatformVariableConfigProjectionLocked() error {
 	if err != nil {
 		return err
 	}
-	items, reconciled := reconcileLegacyJobHealthConfig(items)
-	if reconciled {
+	items, jobHealthReconciled := reconcileLegacyJobHealthConfig(items)
+	items, cpuReconciled := reconcileLegacyJobMonitoringCPUQuery(items)
+	if jobHealthReconciled || cpuReconciled {
 		if err := savePlatformVariableConfigPackage(items); err != nil {
-			return fmt.Errorf("persist legacy job health config reconciliation: %w", err)
+			return fmt.Errorf("persist legacy config reconciliation: %w", err)
 		}
-		log.Printf("legacy config reconciliation: variable=job.health history_enabled=true cache_only=false")
+		if jobHealthReconciled {
+			log.Printf("legacy config reconciliation: variable=job.health history_enabled=true cache_only=false")
+		}
+		if cpuReconciled {
+			log.Printf("legacy config reconciliation: variables=job.query.cpu,job.cluster.cpu_usage_cores default CPU query migrated to node_ext_slurm_job_cpu_seconds_total")
+		}
 	}
 	desired := map[string]struct{}{}
 	for _, item := range items {
@@ -116,6 +132,35 @@ func syncPlatformVariableConfigProjectionLocked() error {
 	}
 	platformVariableConfigLastSyncedAt = time.Now()
 	return nil
+}
+
+// reconcileLegacyJobMonitoringCPUQuery upgrades only the known v1.1.9 default
+// CPU queries. A different query is treated as an explicit runtime override
+// and is preserved during projection.
+func reconcileLegacyJobMonitoringCPUQuery(items []PlatformVariableRequest) ([]PlatformVariableRequest, bool) {
+	reconciled := false
+	for index := range items {
+		if items[index].Config == nil {
+			continue
+		}
+		switch strings.TrimSpace(items[index].Key) {
+		case "job.query.cpu":
+			if configString(items[index].Config, "query", "") == legacyDefaultJobCPUQuery {
+				items[index].Config["query"] = defaultJobCPUQuery
+				reconciled = true
+			}
+		case "job.cluster.cpu_usage_cores":
+			if configString(items[index].Config, "query", "") == legacyDefaultClusterCPUQuery {
+				items[index].Config["query"] = defaultClusterCPUQuery
+				reconciled = true
+			}
+			if configString(items[index].Config, "node_query", "") == legacyDefaultClusterNodeCPUQuery {
+				items[index].Config["node_query"] = defaultClusterNodeCPUQuery
+				reconciled = true
+			}
+		}
+	}
+	return items, reconciled
 }
 
 // reconcileLegacyJobHealthConfig fixes only the old sampling flags that make

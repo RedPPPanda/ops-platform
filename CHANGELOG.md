@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.1.10 - 2026-09-30
+
+### Fixed
+
+- Replaced the obsolete default Job CPU metric with the supported `node_ext_slurm_job_cpu_seconds_total` deriv-based query.
+- Fresh installs and config projections now use the validated Job CPU query; known v1.1.9 defaults are reconciled idempotently while explicit runtime query overrides are preserved.
+
 ## v1.1.9 - 2026-09-30
 
 ### Fixed
