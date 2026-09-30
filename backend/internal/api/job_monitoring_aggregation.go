@@ -194,7 +194,7 @@ func recordJobMonitoringSampleIdentity(group *jobAggregation, identity jobmonito
 	}
 	// A partial array identity cannot safely be merged into a task. Keep the
 	// row for diagnosis, but make its resource observation non-evaluable.
-	if (strings.TrimSpace(identity.ArrayJobID) == "") != (strings.TrimSpace(identity.ArrayTaskID) == "") {
+	if strings.TrimSpace(identity.ArrayDisplayID) == "" && (strings.TrimSpace(identity.ArrayJobID) == "") != (strings.TrimSpace(identity.ArrayTaskID) == "") {
 		group.identityQuality = "identity_mismatch"
 	}
 	if len(group.identityInternalIDs) > 1 && group.arrayDisplayID == "" {
