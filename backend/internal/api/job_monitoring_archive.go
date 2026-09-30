@@ -383,6 +383,9 @@ func jobCurrentArchiveValues(values models.JSONB) models.JSONB {
 		"job.allocated_gpu_count",
 		"job.cpu_usage_cores",
 		"data_quality",
+		"data_quality.identity",
+		"data_quality.node_coverage",
+		"data_quality.allocation",
 		"data_quality.cpu",
 		"data_quality.memory",
 		"data_quality.processes",
@@ -547,6 +550,9 @@ func jobHistorySampleValues(values models.JSONB) models.JSONB {
 		"allocation_source",
 		"record_type",
 		"record_type_label",
+		"data_quality.identity",
+		"data_quality.node_coverage",
+		"data_quality.allocation",
 	} {
 		if value, ok := source[key]; ok {
 			next[key] = value
@@ -603,6 +609,19 @@ func jobHistoryResourceQuality(values models.JSONB) (string, map[string]string) 
 	if quality == "ok" {
 		if existing, ok := values["data_quality"].(string); ok && strings.TrimSpace(existing) != "" {
 			quality = strings.TrimSpace(existing)
+		}
+	}
+	for _, key := range []string{"identity", "node_coverage", "allocation"} {
+		if status := strings.TrimSpace(fmt.Sprint(values["data_quality."+key])); status != "" && status != "<nil>" && !strings.EqualFold(status, "null") {
+			if key == "identity" && status != "resolved" && status != "observed" {
+				quality = "partial"
+			}
+			if key == "node_coverage" && status != "complete" && status != "not_applicable" {
+				quality = "partial"
+			}
+			if key == "allocation" && status != "valid" && status != "observed" {
+				quality = "partial"
+			}
 		}
 	}
 	return quality, statuses

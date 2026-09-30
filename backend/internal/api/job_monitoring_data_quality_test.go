@@ -210,3 +210,112 @@ func TestJobMonitoringResourceAggregationPreservesObservedZeroAndMissing(t *test
 		t.Fatalf("missing resource quality = %#v", missing.Values)
 	}
 }
+
+func TestJobMonitoringArrayResourceIdentityKeepsTasksSeparate(t *testing.T) {
+	config := jobMetricConfig{
+		QueryIdentities: map[string]JobMonitoringIdentityConfig{
+			"cluster_info": {Labels: []string{"array_display_id", "job_id"}},
+			"cpu":          {Labels: []string{"array_display_id", "job_id"}},
+			"memory_rss":   {Labels: []string{"array_display_id", "job_id"}},
+			"processes":    {Labels: []string{"array_display_id", "job_id"}},
+		},
+		AggregationRules: map[string]JobMonitoringAggregationRule{
+			"cluster_info": {Actions: []JobMonitoringAggregationAction{{Op: "set_from_label", Target: "state", TargetVariable: "job.state", Label: "state"}, {Op: "touch"}}},
+			"cpu":          {Actions: []JobMonitoringAggregationAction{{Op: "set_field", Target: "cpu", TargetVariable: "job.cpu_usage_cores"}, {Op: "touch"}}},
+			"memory_rss":   {Actions: []JobMonitoringAggregationAction{{Op: "set_field", Target: "memory", TargetVariable: "job.memory_bytes"}, {Op: "touch"}}},
+			"processes":    {Actions: []JobMonitoringAggregationAction{{Op: "set_field", Target: "processes", TargetVariable: "job.processes"}, {Op: "touch"}}},
+		},
+		View: JobMonitoringViewConfig{NodeRelation: defaultJobMonitoringNodeRelationConfig()},
+	}
+	groups := map[string]*jobAggregation{}
+	add := func(kind, internal, display, value string) {
+		labels := map[string]string{"job_id": internal, "array_display_id": display, "state": "RUNNING"}
+		if kind == "cluster_info" {
+			delete(labels, "array_display_id")
+		}
+		var rule JobMonitoringAggregationRule
+		switch kind {
+		case "cluster_info":
+			rule = config.AggregationRules["cluster_info"]
+		case "cpu":
+			rule = config.AggregationRules["cpu"]
+		case "memory_rss":
+			rule = config.AggregationRules["memory_rss"]
+		case "processes":
+			rule = config.AggregationRules["processes"]
+		}
+		applyJobMetricSample(groups, config, kind, PrometheusQueryResult{Metric: labels, Value: []any{float64(1), value}}, nil, rule)
+	}
+	add("cluster_info", "263168", "263167_0", "1")
+	add("cpu", "263168", "263167_0", "27.7")
+	add("memory_rss", "263168", "263167_0", "28000000000")
+	add("processes", "263168", "263167_0", "41")
+	add("cluster_info", "263169", "263167_1", "1")
+	add("cpu", "263169", "263167_1", "30.8")
+	add("memory_rss", "263169", "263167_1", "28400000000")
+	add("processes", "263169", "263167_1", "41")
+
+	if len(groups) != 2 || groups["263167_0"] == nil || groups["263167_1"] == nil {
+		t.Fatalf("array tasks were not isolated: %#v", groups)
+	}
+	allocated := 32.0
+	groups["263167_0"].item.AllocatedCPU = &allocated
+	groups["263167_1"].item.AllocatedCPU = &allocated
+	first := normalizeJobMonitoringGroup(groups["263167_0"], nil, config)
+	second := normalizeJobMonitoringGroup(groups["263167_1"], nil, config)
+	if first.CPU == 0 || second.CPU == 0 || first.Values["internal_job_id"] == second.Values["internal_job_id"] {
+		t.Fatalf("array resources/identity were merged or zeroed: first=%#v second=%#v", first, second)
+	}
+	if first.Values["data_quality"] != "ok" || second.Values["data_quality"] != "ok" {
+		t.Fatalf("array resource quality = %v/%v, want ok", first.Values["data_quality"], second.Values["data_quality"])
+	}
+}
+
+func TestJobMonitoringNodeSetUsesSchedulerAllocationAndFailsClosedOnPartialCoverage(t *testing.T) {
+	allocated := 512.0
+	group := &jobAggregation{
+		item:           JobMonitoringItem{JobID: "1208869", State: "RUNNING", Reason: "cnode[59-66]", AllocatedCPU: &allocated},
+		variableValues: models.JSONB{},
+		metricStatus:   map[string]string{"cpu": "observed", "memory_rss": "observed", "processes": "observed"},
+		nodes:          map[string]struct{}{"cnode59": {}, "cnode63": {}, "cnode64": {}},
+		touched:        true,
+	}
+	item := normalizeJobMonitoringGroup(group, nil, jobMetricConfig{View: JobMonitoringViewConfig{NodeRelation: defaultJobMonitoringNodeRelationConfig()}})
+	if len(item.Nodes) != 8 || item.Nodes[0] != "cnode59" || item.Nodes[7] != "cnode66" {
+		t.Fatalf("scheduler node set = %#v, want cnode59..cnode66", item.Nodes)
+	}
+	if item.Values["data_quality.node_coverage"] != "partial" || item.Values["data_quality"] != "partial" {
+		t.Fatalf("partial node coverage was not fail-closed: %#v", item.Values)
+	}
+}
+
+func TestJobMonitoringInvalidAllocationIsUnknown(t *testing.T) {
+	allocated := 0.0
+	group := &jobAggregation{
+		item:           JobMonitoringItem{JobID: "invalid-allocation", State: "RUNNING", AllocatedCPU: &allocated},
+		variableValues: models.JSONB{},
+		metricStatus:   map[string]string{"cpu": "observed", "memory_rss": "observed", "processes": "observed"},
+		touched:        true,
+	}
+	item := normalizeJobMonitoringGroup(group, nil, jobMetricConfig{})
+	if item.Values["data_quality.allocation"] != "unknown" || item.Values["data_quality"] != "partial" {
+		t.Fatalf("invalid allocation quality = %#v", item.Values)
+	}
+}
+
+func TestJobHistorySamplePreservesIdentityAndCoverageQuality(t *testing.T) {
+	values := jobHistorySampleValues(models.JSONB{
+		"job.cpu_usage_cores":        7.0,
+		"job.memory_bytes":           10.0,
+		"job.processes":              3.0,
+		"data_quality.cpu":           "observed",
+		"data_quality.memory":        "observed",
+		"data_quality.processes":     "observed",
+		"data_quality.identity":      "resolved",
+		"data_quality.node_coverage": "partial",
+		"data_quality":               "partial",
+	})
+	if values["data_quality.identity"] != "resolved" || values["data_quality.node_coverage"] != "partial" || values["data_quality"] != "partial" {
+		t.Fatalf("history quality provenance was lost: %#v", values)
+	}
+}

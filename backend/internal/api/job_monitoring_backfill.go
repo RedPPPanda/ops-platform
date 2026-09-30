@@ -700,6 +700,12 @@ func buildBackfillSamplesForIdentity(history models.JobHistory, identity jobmoni
 			values["backfill.source"] = "prometheus_query_range"
 			applyBackfillResourceValues(values, point.values)
 			applyBackfillQuality(values, point.metricStatus, point.missingMetrics, point.failedMetrics, []string{"cpu", "memory", "processes"})
+			values["data_quality.identity"] = "resolved"
+			coverage := backfillNodeCoverageStatus(history, point)
+			values["data_quality.node_coverage"] = coverage
+			if coverage != "complete" && coverage != "not_applicable" {
+				values["data_quality"] = "partial"
+			}
 			sample := models.JobHistorySample{
 				ClusterID:      history.ClusterID,
 				JobID:          identity.DisplayJobID,
@@ -758,6 +764,27 @@ func buildBackfillSamplesForIdentity(history models.JobHistory, identity jobmoni
 		}
 	}
 	return samples, nodeSamples
+}
+
+func backfillNodeCoverageStatus(history models.JobHistory, point *jobBackfillPoint) string {
+	if point == nil {
+		return "not_applicable"
+	}
+	expected := uniqueJobNodeStringsByRelation(
+		append(splitNodeNamesFromAny(history.Values["job.nodes"]), expandSlurmNodeList(history.Reason)...),
+		defaultJobMonitoringNodeRelationConfig(),
+	)
+	if len(expected) == 0 {
+		return "not_applicable"
+	}
+	matched := make([]string, 0, len(point.nodes))
+	for node := range point.nodes {
+		matched = append(matched, node)
+	}
+	if sameJobNodeSet(expected, matched, defaultJobMonitoringNodeRelationConfig()) {
+		return "complete"
+	}
+	return "partial"
 }
 
 // applyBackfillResourceValues replaces any resource values inherited from the

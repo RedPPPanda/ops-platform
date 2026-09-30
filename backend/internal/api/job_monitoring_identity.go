@@ -5,6 +5,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"ops-platform/backend/internal/jobmonitoring"
+	"ops-platform/backend/internal/models"
 )
 
 func resolveJobAggregationLabel(label string, config jobMetricConfig) string {
@@ -31,20 +34,43 @@ func jobMonitoringQueryIdentityMap(queries []JobMonitoringQuery) map[string]JobM
 }
 
 func jobMonitoringSampleIdentity(config jobMetricConfig, kind string, sample PrometheusQueryResult) string {
-	identity, ok := config.QueryIdentities[strings.TrimSpace(kind)]
-	if !ok || len(identity.Labels) == 0 {
+	identity, ok := jobMonitoringSampleIdentityDetails(config, kind, sample)
+	if !ok {
 		return ""
 	}
-	switch strings.TrimSpace(identity.ValueFrom) {
-	case "", "labels":
-		for _, label := range identity.Labels {
-			value := strings.TrimSpace(sample.Metric[resolveJobAggregationLabel(label, config)])
-			if value != "" {
-				return value
-			}
+	return identity.DisplayJobID
+}
+
+// jobMonitoringSampleIdentityDetails is the identity boundary for every
+// Prometheus query used by the live collector.  The configured label order is
+// intentionally not the authority here: array_display_id must win over the
+// Slurm internal job number even when a legacy template lists job_id first.
+// Returning the normalized identity also lets the aggregation layer persist
+// the correlation fields needed by the archive/evaluator.
+func jobMonitoringSampleIdentityDetails(config jobMetricConfig, kind string, sample PrometheusQueryResult) (jobmonitoring.JobIdentity, bool) {
+	configured, ok := config.QueryIdentities[strings.TrimSpace(kind)]
+	if !ok || len(configured.Labels) == 0 || strings.TrimSpace(configured.ValueFrom) != "" && strings.TrimSpace(configured.ValueFrom) != "labels" {
+		return jobmonitoring.JobIdentity{}, false
+	}
+	values := models.JSONB{}
+	for key, value := range sample.Metric {
+		values[key] = value
+	}
+	// Use the configured candidates only to establish a raw fallback.  The
+	// canonical identity function then inspects all known exporter aliases and
+	// reconstructs array tasks without collapsing siblings.
+	raw := ""
+	for _, label := range configured.Labels {
+		if value := strings.TrimSpace(sample.Metric[resolveJobAggregationLabel(label, config)]); value != "" {
+			raw = value
+			break
 		}
 	}
-	return ""
+	if raw == "" {
+		return jobmonitoring.JobIdentity{}, false
+	}
+	identity := jobmonitoring.CanonicalJobIdentity(raw, values)
+	return identity, strings.TrimSpace(identity.DisplayJobID) != ""
 }
 
 func averageGPUUtilization(values map[string]float64) *float64 {
@@ -126,7 +152,7 @@ func isLikelyNodeRole(value string) bool {
 
 func jobMonitoringCacheKey(clusterID uint, user string, node string, sortBy string, sortOrder string, page int, pageSize int, rateWindow string, querySignature string) string {
 	parts := []string{
-		fmt.Sprintf("ops:jobs:monitoring:v7:%d", clusterID),
+		fmt.Sprintf("ops:jobs:monitoring:v8:%d", clusterID),
 		strings.ReplaceAll(user, ":", "_"),
 		strings.ReplaceAll(node, ":", "_"),
 		strings.ReplaceAll(sortBy, ":", "_"),

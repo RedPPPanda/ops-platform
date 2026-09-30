@@ -130,11 +130,18 @@ func collectJobMonitoringMetricQueryVariableSamples(ctx context.Context, variabl
 	for _, item := range result.Data.Result {
 		subjectKey := jobMonitoringSampleIdentity(jobConfig, configString(variable.Config, "kind", ""), item)
 		if subjectKey == "" {
+			labelValues := models.JSONB{}
+			for key, value := range item.Metric {
+				labelValues[key] = value
+			}
 			for _, label := range identity.Labels {
 				if value := strings.TrimSpace(item.Metric[resolveJobAggregationLabel(label, jobConfig)]); value != "" {
 					subjectKey = value
 					break
 				}
+			}
+			if subjectKey != "" {
+				subjectKey = jobmonitoring.CanonicalJobIdentity(subjectKey, labelValues).DisplayJobID
 			}
 		}
 		if subjectKey == "" {

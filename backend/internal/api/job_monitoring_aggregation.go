@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
 )
 
@@ -91,11 +92,29 @@ var jobAggregationActionRegistry = map[string]jobAggregationActionSpec{
 }
 
 func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricConfig, kind string, sample PrometheusQueryResult, deviceSnapshots map[string]map[string]deviceSnapshot, rule JobMonitoringAggregationRule) {
-	jobID := jobMonitoringSampleIdentity(config, kind, sample)
-	if jobID == "" {
+	identity, ok := jobMonitoringSampleIdentityDetails(config, kind, sample)
+	if !ok || strings.TrimSpace(identity.DisplayJobID) == "" {
 		return
 	}
+	jobID := identity.DisplayJobID
 	group := groups[jobID]
+	if group == nil && strings.TrimSpace(identity.InternalJobID) != "" {
+		for existingID, candidate := range groups {
+			if candidate == nil || candidate.identityInternalIDs == nil {
+				continue
+			}
+			if _, matched := candidate.identityInternalIDs[identity.InternalJobID]; !matched {
+				continue
+			}
+			group = candidate
+			if strings.TrimSpace(identity.ArrayDisplayID) != "" && existingID != jobID {
+				delete(groups, existingID)
+				groups[jobID] = candidate
+				candidate.item.JobID = jobID
+			}
+			break
+		}
+	}
 	if group == nil {
 		group = &jobAggregation{
 			item: JobMonitoringItem{
@@ -117,6 +136,26 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 		}
 		groups[jobID] = group
 	}
+	recordJobMonitoringSampleIdentity(group, identity)
+	if group.variableValues == nil {
+		group.variableValues = models.JSONB{}
+	}
+	if strings.TrimSpace(identity.InternalJobID) != "" {
+		group.variableValues["internal_job_id"] = identity.InternalJobID
+		group.variableValues["job.internal_id"] = identity.InternalJobID
+	}
+	if strings.TrimSpace(identity.ArrayDisplayID) != "" {
+		group.variableValues["array_display_id"] = identity.ArrayDisplayID
+		group.variableValues["job.array_display_id"] = identity.ArrayDisplayID
+	}
+	if strings.TrimSpace(identity.ArrayJobID) != "" {
+		group.variableValues["array_job_id"] = identity.ArrayJobID
+		group.variableValues["job.array_job_id"] = identity.ArrayJobID
+	}
+	if strings.TrimSpace(identity.ArrayTaskID) != "" {
+		group.variableValues["array_task_id"] = identity.ArrayTaskID
+		group.variableValues["job.array_task_id"] = identity.ArrayTaskID
+	}
 	if metric := jobMonitoringResourceMetricKind(kind); metric != "" {
 		if group.metricStatus == nil {
 			group.metricStatus = map[string]string{}
@@ -129,6 +168,26 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 	}
 	for _, action := range rule.Actions {
 		applyJobAggregationAction(group, config, kind, sample, prometheusSampleValue(sample), deviceSnapshots, action)
+	}
+}
+
+func recordJobMonitoringSampleIdentity(group *jobAggregation, identity jobmonitoring.JobIdentity) {
+	if group == nil {
+		return
+	}
+	if group.identityInternalIDs == nil {
+		group.identityInternalIDs = map[string]struct{}{}
+	}
+	if internal := strings.TrimSpace(identity.InternalJobID); internal != "" {
+		group.identityInternalIDs[internal] = struct{}{}
+	}
+	// A partial array identity cannot safely be merged into a task. Keep the
+	// row for diagnosis, but make its resource observation non-evaluable.
+	if (strings.TrimSpace(identity.ArrayJobID) == "") != (strings.TrimSpace(identity.ArrayTaskID) == "") {
+		group.identityQuality = "identity_mismatch"
+	}
+	if len(group.identityInternalIDs) > 1 && strings.TrimSpace(identity.ArrayDisplayID) != "" {
+		group.identityQuality = "identity_mismatch"
 	}
 }
 

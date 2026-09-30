@@ -54,14 +54,39 @@ func mergeJobAggregationGroup(target *jobAggregation, source *jobAggregation, in
 	mergeNestedStringSets(target.sets, source.sets)
 	mergeNestedStringSets(target.variableSets, source.variableSets)
 	target.variableValues = mergeJobAliasVariableValues(target.variableValues, source.variableValues, internalID, aliasID)
+	if target.identityInternalIDs == nil {
+		target.identityInternalIDs = map[string]struct{}{}
+	}
+	for internal := range source.identityInternalIDs {
+		target.identityInternalIDs[internal] = struct{}{}
+	}
+	if source.identityQuality != "" && target.identityQuality == "" {
+		target.identityQuality = source.identityQuality
+	}
 	if target.metricStatus == nil {
 		target.metricStatus = map[string]string{}
 	}
 	for key, value := range source.metricStatus {
-		if _, exists := target.metricStatus[key]; !exists || target.metricStatus[key] == "missing" {
+		if _, exists := target.metricStatus[key]; !exists || target.metricStatus[key] == "missing" || (target.metricStatus[key] == "observed_zero" && value == "observed") {
 			target.metricStatus[key] = value
 		}
 	}
+	preferObservedResourceValues(&target.item, &source.item, source.metricStatus)
+}
+
+func preferObservedResourceValues(target, source *JobMonitoringItem, sourceStatus map[string]string) {
+	if target == nil || source == nil {
+		return
+	}
+	prefer := func(key string, targetValue, sourceValue func() float64, set func(float64)) {
+		if sourceStatus[key] != "observed" || targetValue() != 0 {
+			return
+		}
+		set(sourceValue())
+	}
+	prefer("cpu", func() float64 { return target.CPU }, func() float64 { return source.CPU }, func(value float64) { target.CPU = value })
+	prefer("memory", func() float64 { return target.Memory }, func() float64 { return source.Memory }, func(value float64) { target.Memory = value })
+	prefer("processes", func() float64 { return target.Processes }, func() float64 { return source.Processes }, func(value float64) { target.Processes = value })
 }
 
 func mergeJobMonitoringItems(target JobMonitoringItem, source JobMonitoringItem) JobMonitoringItem {

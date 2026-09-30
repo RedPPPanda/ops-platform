@@ -35,13 +35,17 @@ func CanonicalJobIdentity(jobID string, values models.JSONB) JobIdentity {
 	}
 
 	rawJobID := strings.TrimSpace(jobID)
-	internal := read("internal_job_id", "job.internal_id", "job_id", "job.id")
+	// Exporters have used several names for the Slurm internal id over time.
+	// Keep all of them at this boundary so a resource sample cannot silently
+	// fall back to a different task identity just because one query used a
+	// legacy label spelling.
+	internal := read("internal_job_id", "job.internal_id", "job_id", "job.id", "jobid", "slurm_job_id", "JobId")
 	if internal == "" {
 		internal = rawJobID
 	}
-	arrayDisplay := read("array_display_id", "job.array_display_id", "array_task_job_id", "job.array_task_job_id")
-	arrayJob := read("array_job_id", "job.array_job_id", "ArrayJobId")
-	arrayTask := read("array_task_id", "job.array_task_id", "ArrayTaskId")
+	arrayDisplay := read("array_display_id", "job.array_display_id", "array_task_job_id", "job.array_task_job_id", "ArrayTaskIdDisplay")
+	arrayJob := read("array_job_id", "job.array_job_id", "ArrayJobId", "array_job")
+	arrayTask := read("array_task_id", "job.array_task_id", "ArrayTaskId", "array_task")
 	if arrayDisplay == "" && arrayJob != "" && arrayTask != "" {
 		arrayDisplay = arrayJob + "_" + arrayTask
 	}

@@ -63,18 +63,22 @@ type jobAggregation struct {
 	// JobMonitoringItem use Go zero values, so they cannot carry this meaning
 	// themselves.
 	metricStatus map[string]string
-	variableSets map[string]map[string]struct{}
-	users        map[string]struct{}
-	nodes        map[string]struct{}
-	roles        map[string]struct{}
-	programs     map[string]struct{}
-	sources      map[string]struct{}
-	gpuIdx       map[string]struct{}
-	gpus         map[string]struct{}
-	gpuProcs     map[string]struct{}
-	gpuUtil      map[string]float64
-	sets         map[string]map[string]struct{}
-	touched      bool
+	// identityQuality is separate from metricStatus because a numeric sample
+	// can be present while its array-task identity is ambiguous.
+	identityQuality     string
+	identityInternalIDs map[string]struct{}
+	variableSets        map[string]map[string]struct{}
+	users               map[string]struct{}
+	nodes               map[string]struct{}
+	roles               map[string]struct{}
+	programs            map[string]struct{}
+	sources             map[string]struct{}
+	gpuIdx              map[string]struct{}
+	gpus                map[string]struct{}
+	gpuProcs            map[string]struct{}
+	gpuUtil             map[string]float64
+	sets                map[string]map[string]struct{}
+	touched             bool
 }
 
 type deviceSnapshot struct {

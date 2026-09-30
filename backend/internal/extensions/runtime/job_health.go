@@ -282,6 +282,21 @@ func currentJobResourceQuality(job models.JobCurrent) extensions.DataQuality {
 			missing = append(missing, item.name)
 		}
 	}
+	for _, item := range []struct {
+		name  string
+		valid map[string]struct{}
+	}{
+		{name: "identity", valid: map[string]struct{}{"resolved": {}, "observed": {}}},
+		{name: "node_coverage", valid: map[string]struct{}{"complete": {}, "not_applicable": {}}},
+		{name: "allocation", valid: map[string]struct{}{"valid": {}, "observed": {}}},
+	} {
+		if raw, ok := job.Values["data_quality."+item.name]; ok {
+			status := strings.TrimSpace(fmt.Sprint(raw))
+			if _, valid := item.valid[status]; !valid {
+				missing = append(missing, item.name)
+			}
+		}
+	}
 	if len(missing) > 0 {
 		return extensions.DataQuality{Status: extensions.DataQualityPartial, Code: "current_resource_missing", Scope: models.JSONB{"missing": missing}}
 	}

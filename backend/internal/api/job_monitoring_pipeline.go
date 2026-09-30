@@ -64,6 +64,7 @@ func jobMonitoringGroupEligible(group *jobAggregation, hasSchedulerJobInfo bool)
 }
 
 func normalizeJobMonitoringGroup(group *jobAggregation, nodeRoles map[string]string, config jobMetricConfig) JobMonitoringItem {
+	normalizeJobMonitoringNodeSet(group, config.View.NodeRelation)
 	finalizeJobMonitoringResourceQuality(group, config)
 	populateJobMonitoringGroupCollections(group, nodeRoles)
 	setJobAggregationFinalVariableValues(group, config)
@@ -125,6 +126,26 @@ func finalizeJobMonitoringResourceQuality(group *jobAggregation, config jobMetri
 			quality = "partial"
 		}
 	}
+	identityQuality := strings.TrimSpace(group.identityQuality)
+	if identityQuality == "" {
+		identityQuality = "resolved"
+	}
+	group.variableValues["data_quality.identity"] = identityQuality
+	if identityQuality != "resolved" {
+		quality = "partial"
+	}
+	allocationQuality := "not_applicable"
+	if jobStateHasRuntimeUsage(group.item.State) {
+		allocationQuality = "valid"
+		if group.item.AllocatedCPU == nil || *group.item.AllocatedCPU <= 0 || !isFiniteFloat(*group.item.AllocatedCPU) {
+			allocationQuality = "unknown"
+			quality = "partial"
+		}
+	}
+	group.variableValues["data_quality.allocation"] = allocationQuality
+	if nodeCoverage := strings.TrimSpace(valueToString(group.variableValues["data_quality.node_coverage"])); nodeCoverage != "" && nodeCoverage != "<nil>" && !strings.EqualFold(nodeCoverage, "null") && nodeCoverage != "complete" && nodeCoverage != "not_applicable" {
+		quality = "partial"
+	}
 	group.variableValues["data_quality"] = quality
 	// Retain query-level provenance for diagnosis without making it part of
 	// the public business identity.
@@ -134,6 +155,66 @@ func finalizeJobMonitoringResourceQuality(group *jobAggregation, config jobMetri
 		}
 	}
 	_ = config
+}
+
+// normalizeJobMonitoringNodeSet makes the scheduler allocation node list the
+// canonical set.  Prometheus process/GPU queries may only return nodes that
+// currently expose a local sample; those observed nodes are useful evidence,
+// but they must not replace the allocation set or make an incomplete
+// aggregation look like a complete zero-valued observation.
+func normalizeJobMonitoringNodeSet(group *jobAggregation, relation JobMonitoringNodeRelationConfig) {
+	if group == nil {
+		return
+	}
+	observed := uniqueJobNodeStringsByRelation(sortedSet(group.nodes), relation)
+	expected := uniqueJobNodeStringsByRelation(expandSlurmNodeList(group.item.Reason), relation)
+	if len(expected) == 0 {
+		// A scheduler exporter may already have materialized the allocation set
+		// as job.nodes. Use it only when there is no explicit Slurm node-list
+		// reason; explicit scheduler data always wins.
+		expected = uniqueJobNodeStringsByRelation(splitNodeNamesFromAny(group.variableValues["job.nodes"]), relation)
+	}
+	if len(expected) == 0 {
+		return
+	}
+	coverage := "complete"
+	if len(observed) == 0 || !sameJobNodeSet(expected, observed, relation) {
+		coverage = "partial"
+	}
+	if group.variableValues == nil {
+		group.variableValues = models.JSONB{}
+	}
+	group.variableValues["data_quality.node_coverage"] = coverage
+	group.nodes = make(map[string]struct{}, len(expected))
+	for _, node := range expected {
+		group.nodes[node] = struct{}{}
+	}
+	group.variableValues["job.nodes"] = expected
+}
+
+func sameJobNodeSet(left, right []string, relation JobMonitoringNodeRelationConfig) bool {
+	normalized := func(values []string) map[string]struct{} {
+		set := map[string]struct{}{}
+		for _, value := range values {
+			for _, candidate := range normalizeJobNodeCandidates(value, relation.Normalizers) {
+				if candidate != "" {
+					set[strings.ToLower(candidate)] = struct{}{}
+				}
+			}
+		}
+		return set
+	}
+	leftSet := normalized(left)
+	rightSet := normalized(right)
+	if len(leftSet) != len(rightSet) {
+		return false
+	}
+	for value := range leftSet {
+		if _, ok := rightSet[value]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func syncJobGPUIdentityValues(item *JobMonitoringItem) {
