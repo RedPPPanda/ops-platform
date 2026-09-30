@@ -125,7 +125,7 @@ func (repository *Repository) UpsertCurrents(items []models.JobCurrent) error {
 			"user", "job_name", "state", "reason", "partition", "health", "health_message",
 			"cpu", "allocated_cpu", "memory", "allocated_memory", "read_bps", "write_bps", "processes",
 			"allocated_gpu", "gpu_memory", "gpu_processes", "gpu_usage_percent", "submit_time", "start_time",
-			"elapsed_seconds", "queue_seconds", "values", "first_observed_at", "last_observed_at", "last_seen_at",
+			"elapsed_seconds", "queue_seconds", "labels", "values", "first_observed_at", "last_observed_at", "last_seen_at",
 			"active", "terminal", "updated_at",
 		}),
 	}).CreateInBatches(&items, 500).Error
