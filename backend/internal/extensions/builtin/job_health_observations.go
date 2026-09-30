@@ -376,9 +376,12 @@ func (provider *JobHealthProvider) EvaluateLegacyFromObservations(
 
 	// A current observation can satisfy a legacy-compatible rule even when
 	// the old alert-event table never contained a row for that object.  Add a
-	// non-notifying, synthetic legacy finding for those matches so the shadow
-	// comparison tests condition equivalence rather than event-history
-	// existence.  This is strictly an in-memory read-only projection.
+	// synthetic legacy finding for those matches so the shadow comparison tests
+	// condition equivalence rather than event-history existence. This is
+	// strictly an in-memory read-only projection. The finding intentionally
+	// keeps the default notification eligibility: the Notification Shadow
+	// engine compares the two pre-send plans, while the task execution mode
+	// remains the guard that prevents a sender call.
 	for _, rule := range rules {
 		for _, match := range ruleResults[rule.Key].Matches {
 			comparisonKey := jobHealthShadowObjectKey(rule.Key, match.ObjectIdentity.Key)
@@ -423,7 +426,6 @@ func pureLegacyFindingFromRuleMatch(rule extensions.RuleDefinition, match extens
 		},
 		DisplayID:  displayJobID,
 		State:      "firing",
-		Notify:     boolPointer(false),
 		Severity:   "warning",
 		DedupKey:   fmt.Sprintf("pure-legacy-shadow:%s:%s", rule.Key, match.ObjectIdentity.Key),
 		ObservedAt: observedAt,

@@ -253,7 +253,7 @@ func TestJobHealthShadowProjectsCurrentMatchesWhenLegacyEventIsMissing(t *testin
 	if !object.LegacyResult || !object.RuleResult || object.LegacyFinding == nil {
 		t.Fatalf("current observation match was not projected to the read-only legacy side: %#v", object)
 	}
-	if object.LegacyFinding.Notify == nil || *object.LegacyFinding.Notify {
-		t.Fatalf("synthetic legacy projection must be non-notifying: %#v", object.LegacyFinding)
+	if object.LegacyFinding.Notify != nil && !*object.LegacyFinding.Notify {
+		t.Fatalf("synthetic legacy projection must retain the pre-send notification decision: %#v", object.LegacyFinding)
 	}
 }

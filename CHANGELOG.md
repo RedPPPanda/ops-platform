@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.5 - 2026-09-30
+
+### Fixed
+
+- Job Health notification Shadow validation now compares current-observation legacy projections with the same pre-send notification eligibility as the extension side; dry-run execution still prevents sender calls.
+
 ## v1.1.4 - 2026-09-30
 
 ### Fixed
