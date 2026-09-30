@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.1.9 - 2026-09-30
+
+### Fixed
+
+- Corrected array-job resource matching across internal JobID and `array_display_id` representations while preserving per-task resource isolation.
+- Unified canonical multi-node allocation node sets and refreshed persisted job labels during current-job upserts.
+- Marked unresolved identity and partial node coverage as unknown/partial instead of observed zero, preventing false low-utilization classification caused by resource matching failures.
+- Added regression coverage for historical false-zero array-job resource observations.
+
 ## v1.1.8 - 2026-09-30
 
 ### Fixed
