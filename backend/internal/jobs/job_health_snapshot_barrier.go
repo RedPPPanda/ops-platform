@@ -48,6 +48,10 @@ func readJobHealthLegacyEvaluationBoundary(ctx context.Context) (jobHealthLegacy
 	if err != nil {
 		return jobHealthLegacyEvaluationBoundary{}, false, "legacy_evaluator_state_query_failed", err
 	}
+	return jobHealthLegacyEvaluationBoundaryFromState(state)
+}
+
+func jobHealthLegacyEvaluationBoundaryFromState(state models.ScheduledTaskState) (jobHealthLegacyEvaluationBoundary, bool, string, error) {
 	if state.LastFinishedAt == nil {
 		return jobHealthLegacyEvaluationBoundary{}, false, "legacy_evaluator_has_no_completed_run", nil
 	}
@@ -73,33 +77,14 @@ func readJobHealthLegacyEvaluationBoundary(ctx context.Context) (jobHealthLegacy
 	return boundary, true, "", nil
 }
 
-func jobHealthLegacyEvaluationBoundaryStable(ctx context.Context, before jobHealthLegacyEvaluationBoundary) (bool, string, error) {
-	after, ready, reason, err := readJobHealthLegacyEvaluationBoundary(ctx)
-	if err != nil {
-		return false, reason, err
-	}
-	if !ready {
-		return false, reason, nil
-	}
-	return jobHealthLegacyEvaluationBoundaryStableValues(before, after)
-}
-
-func jobHealthLegacyEvaluationBoundaryStableValues(before, after jobHealthLegacyEvaluationBoundary) (bool, string, error) {
-	if before.Status != after.Status || !before.LastStartedAt.Equal(after.LastStartedAt) || !before.LastFinishedAt.Equal(after.LastFinishedAt) {
-		return false, "legacy_evaluator_boundary_changed_during_shadow", nil
-	}
-	return true, "", nil
-}
-
-// jobHealthShadowBarrier returns a stable legacy completion boundary.  A
-// false result is a deferred diagnostic cycle, not a failed rule evaluation:
-// no validation row or notification plan is written for an unstable input.
+// jobHealthShadowBarrier returns the latest completed legacy evaluation
+// boundary. A currently running legacy evaluator does not invalidate that
+// already-completed snapshot: all provider reads use its cutoff, so later
+// legacy writes cannot enter this shadow comparison.
 func jobHealthShadowBarrier(ctx context.Context) (jobHealthLegacyEvaluationBoundary, bool, string, error) {
-	// Both compatibility tasks normally become due on the same scheduler tick.
-	// Waiting briefly for the legacy evaluator to finish gives the comparison a
-	// completed boundary instead of making every cycle disappear merely because
-	// the tasks share an interval. A hung/overlong legacy run still fails closed
-	// as a deferred cycle after the bounded wait.
+	// If no completed run exists yet, wait briefly for the first one. Once a
+	// completed boundary exists, readJobHealthLegacyEvaluationBoundary returns
+	// it immediately even when the next legacy run is in progress.
 	const waitLimit = 90 * time.Second
 	deadline := time.Now().Add(waitLimit)
 	for {

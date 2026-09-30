@@ -96,15 +96,6 @@ func evaluateConfiguredExtension(ctx context.Context, config models.JSONB) (task
 			return taskRunResult{}, prepareErr
 		}
 		shadowResult, shadowErr := extensions.NewShadowEngine(registry).Evaluate(ctx, prepared)
-		if legacyBoundary != nil {
-			stable, reason, stabilityErr := jobHealthLegacyEvaluationBoundaryStable(ctx, *legacyBoundary)
-			if stabilityErr != nil {
-				return taskRunResult{}, fmt.Errorf("job health legacy snapshot stability check: %w", stabilityErr)
-			}
-			if !stable {
-				return deferredJobHealthShadowResult(extensionKey, reason, *legacyBoundary), nil
-			}
-		}
 		if shadowErr != nil {
 			shadowDetails["status"] = "failed"
 			shadowDetails["error"] = shadowErr.Error()

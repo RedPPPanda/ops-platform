@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.8 - 2026-09-30
+
+### Fixed
+
+- Job Health shadow validation now keeps the captured completed legacy snapshot when a later evaluator run starts or finishes during comparison, preventing safe cycles from being discarded by scheduler timing while preserving the fixed snapshot cutoff.
+
 ## v1.1.7 - 2026-09-30
 
 ### Fixed
