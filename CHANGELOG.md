@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.7 - 2026-09-30
+
+### Fixed
+
+- Job Health shadow validation now reuses the last completed legacy evaluation boundary while the next legacy evaluation is running, avoiding indefinite deferred cycles when both scheduled tasks share the same interval while retaining the boundary-change fail-closed check.
+
 ## v1.1.6 - 2026-09-30
 
 ### Fixed

@@ -51,12 +51,21 @@ func readJobHealthLegacyEvaluationBoundary(ctx context.Context) (jobHealthLegacy
 	if state.LastFinishedAt == nil {
 		return jobHealthLegacyEvaluationBoundary{}, false, "legacy_evaluator_has_no_completed_run", nil
 	}
-	if state.Status == "running" && (state.LastStartedAt == nil || !state.LastFinishedAt.After(*state.LastStartedAt)) {
-		return jobHealthLegacyEvaluationBoundary{}, false, "legacy_evaluator_running", nil
-	}
 	boundary := jobHealthLegacyEvaluationBoundary{
 		Status:         strings.TrimSpace(state.Status),
 		LastFinishedAt: state.LastFinishedAt.UTC(),
+	}
+	if state.Status == "running" && (state.LastStartedAt == nil || !state.LastFinishedAt.After(*state.LastStartedAt)) {
+		// A currently running legacy evaluation cannot be used as the
+		// comparison boundary, but its last completed run is a valid
+		// read-only snapshot. Do not wait for the next scheduler tick: the
+		// legacy task and Job Health normally start together every minute,
+		// which otherwise makes the shadow task miss the short stable window
+		// and defer indefinitely. The stability check below still rejects a
+		// boundary that completes while this comparison is in progress.
+		boundary.Status = "running"
+		boundary.LastStartedAt = boundary.LastFinishedAt
+		return boundary, true, "", nil
 	}
 	if state.LastStartedAt != nil {
 		boundary.LastStartedAt = state.LastStartedAt.UTC()
@@ -72,6 +81,10 @@ func jobHealthLegacyEvaluationBoundaryStable(ctx context.Context, before jobHeal
 	if !ready {
 		return false, reason, nil
 	}
+	return jobHealthLegacyEvaluationBoundaryStableValues(before, after)
+}
+
+func jobHealthLegacyEvaluationBoundaryStableValues(before, after jobHealthLegacyEvaluationBoundary) (bool, string, error) {
 	if before.Status != after.Status || !before.LastStartedAt.Equal(after.LastStartedAt) || !before.LastFinishedAt.Equal(after.LastFinishedAt) {
 		return false, "legacy_evaluator_boundary_changed_during_shadow", nil
 	}
