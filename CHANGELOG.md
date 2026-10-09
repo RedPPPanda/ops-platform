@@ -7,6 +7,7 @@
 - Replaced the obsolete default Job CPU metric with the supported `node_ext_slurm_job_cpu_seconds_total` deriv-based query.
 - Fresh installs and config projections now use the validated Job CPU query; known v1.1.9 defaults are reconciled idempotently while explicit runtime query overrides are preserved.
 - Removed metric and exporter implementation details from 26 ordinary monitoring descriptions while preserving administrator-facing technical configuration.
+- BUG-016: Existing installations retained old monitoring descriptions because preserved `CONFIG_ROOT` files were projected again. Added exact-value, description-only reconciliation for known platform defaults before metric-template projection; user-customized descriptions and all other template fields are preserved.
 - Removed Slurm parallel-communication attribution and its dedicated response fields from GPFS storage monitoring; retained GPFS/IB peak attribution and storage charts/tables.
 
 ## v1.1.9 - 2026-09-30
