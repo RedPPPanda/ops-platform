@@ -73,7 +73,7 @@
     {
       "key": "running_program_distribution",
       "title": "运行作业程序分布",
-      "description": "统计所选时间范围内处于运行态的作业，优先使用节点侧 node_ext_slurm_program_job_info 识别出的程序；每个作业只计一次。",
+      "description": "展示所选周期内运行作业的程序分布。",
       "visualization": "pie",
       "dataset": "job_running_program_window",
       "group_by": "program",
