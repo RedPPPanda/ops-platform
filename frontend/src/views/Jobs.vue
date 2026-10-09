@@ -3,7 +3,7 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">作业监控</h1>
-        <p class="page-subtitle">基于 Slurm 与节点侧 Job 指标展示当前作业资源占用</p>
+        <p class="page-subtitle">查看当前作业的资源占用和运行状态</p>
       </div>
       <el-space>
         <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>

@@ -29,52 +29,36 @@ type GPFSIOAttributionResponse struct {
 }
 
 type GPFSIOPeak struct {
-	ID           string              `json:"id"`
-	Kind         string              `json:"kind"`
-	Start        time.Time           `json:"start"`
-	End          time.Time           `json:"end"`
-	PeakTime     time.Time           `json:"peak_time"`
-	PeakValue    float64             `json:"peak_value"`
-	Average      float64             `json:"average"`
-	DurationSec  int64               `json:"duration_seconds"`
-	Baseline     float64             `json:"baseline"`
-	Nodes        []GPFSIOPeakNode    `json:"nodes"`
-	ParallelJobs []GPFSIOParallelJob `json:"parallel_jobs,omitempty"`
-	Confidence   string              `json:"confidence"`
-	Reason       string              `json:"reason"`
-	Annotations  []GPFSIOAnnotation  `json:"annotations,omitempty"`
+	ID          string             `json:"id"`
+	Kind        string             `json:"kind"`
+	Start       time.Time          `json:"start"`
+	End         time.Time          `json:"end"`
+	PeakTime    time.Time          `json:"peak_time"`
+	PeakValue   float64            `json:"peak_value"`
+	Average     float64            `json:"average"`
+	DurationSec int64              `json:"duration_seconds"`
+	Baseline    float64            `json:"baseline"`
+	Nodes       []GPFSIOPeakNode   `json:"nodes"`
+	Confidence  string             `json:"confidence"`
+	Reason      string             `json:"reason"`
+	Annotations []GPFSIOAnnotation `json:"annotations,omitempty"`
 }
 
 type GPFSIOPeakNode struct {
-	Node            string          `json:"node"`
-	Role            string          `json:"role"`
-	GPFSValue       float64         `json:"gpfs_value"`
-	GPFSShare       float64         `json:"gpfs_share"`
-	IBValue         float64         `json:"ib_value"`
-	IBDirection     string          `json:"ib_direction"`
-	IBMatched       bool            `json:"ib_matched"`
-	IBGPFSRatio     float64         `json:"ib_gpfs_ratio"`
-	ActiveJobs      int             `json:"active_jobs"`
-	ActiveProcesses int             `json:"active_processes"`
-	ParallelRisk    bool            `json:"parallel_risk"`
-	ParallelJobIDs  []string        `json:"parallel_job_ids,omitempty"`
-	Jobs            []GPFSIOPeakJob `json:"jobs"`
-	Confidence      string          `json:"confidence"`
-	Reason          string          `json:"reason"`
+	Node        string          `json:"node"`
+	Role        string          `json:"role"`
+	GPFSValue   float64         `json:"gpfs_value"`
+	GPFSShare   float64         `json:"gpfs_share"`
+	IBValue     float64         `json:"ib_value"`
+	IBDirection string          `json:"ib_direction"`
+	IBMatched   bool            `json:"ib_matched"`
+	IBGPFSRatio float64         `json:"ib_gpfs_ratio"`
+	Jobs        []GPFSIOPeakJob `json:"jobs"`
+	Confidence  string          `json:"confidence"`
+	Reason      string          `json:"reason"`
 }
 
 type GPFSIOPeakJob struct{}
-
-type GPFSIOParallelJob struct {
-	JobID      string   `json:"job_id"`
-	User       string   `json:"user"`
-	Nodes      []string `json:"nodes"`
-	NodeCount  int      `json:"node_count"`
-	Processes  int      `json:"processes"`
-	IBValue    float64  `json:"ib_value"`
-	Confidence string   `json:"confidence"`
-	Reason     string   `json:"reason"`
-}
 
 type GPFSIOAnnotation struct {
 	Type     string    `json:"type"`
@@ -138,9 +122,6 @@ func GetGPFSIOAttribution(c *gin.Context) {
 	clusterQuery := renderMetricQueryWithVariables(metricConfig.clusterQuery, variables)
 	nodeQuery := renderMetricQueryWithVariables(metricConfig.nodeQuery, variables)
 	ibQuery := renderMetricQueryWithVariables(metricConfig.ibQuery, variables)
-	workloadJobQuery := renderMetricQueryWithVariables(`count by (node) (label_replace(node_ext_slurm_job_processes{site="$cluster"} > 0, "node", "$1", "instance", "([^:]+).*"))`, variables)
-	workloadProcessQuery := renderMetricQueryWithVariables(`sum by (node) (label_replace(node_ext_slurm_job_processes{site="$cluster"}, "node", "$1", "instance", "([^:]+).*"))`, variables)
-	workloadDetailQuery := renderMetricQueryWithVariables(`sum by (node,job_id,user) (label_replace(node_ext_slurm_job_processes{site="$cluster"}, "node", "$1", "instance", "([^:]+).*"))`, variables)
 
 	clusterSeries, err := gpfsRangeSeries(c, dataSource, clusterQuery, start, end, step)
 	if err != nil {
@@ -149,21 +130,15 @@ func GetGPFSIOAttribution(c *gin.Context) {
 	}
 	nodeSeries, _ := gpfsRangeSeries(c, dataSource, nodeQuery, start, end, step)
 	ibSeries, _ := gpfsRangeSeries(c, dataSource, ibQuery, start, end, step)
-	workloadJobSeries, _ := gpfsRangeSeries(c, dataSource, workloadJobQuery, start, end, step)
-	workloadProcessSeries, _ := gpfsRangeSeries(c, dataSource, workloadProcessQuery, start, end, step)
-	workloadDetailSeries, _ := gpfsRangeSeries(c, dataSource, workloadDetailQuery, start, end, step)
 
 	allowedNodes := gpfsClusterNodeSet(cluster.ID)
 	nodeIndex := filterGPFSSeriesByAllowedNodes(gpfsSeriesByNode(nodeSeries), allowedNodes)
 	clusterPoints := sumGPFSPointSeries(clusterSeries)
 	peaks := detectGPFSIOPeaks(metric, clusterPoints, peakLimit, stepDuration)
 	ibIndex := filterGPFSSeriesByAllowedNodes(gpfsSeriesByNode(ibSeries), allowedNodes)
-	workloadJobIndex := gpfsSeriesByNode(workloadJobSeries)
-	workloadProcessIndex := gpfsSeriesByNode(workloadProcessSeries)
 
 	for i := range peaks {
-		peaks[i].ParallelJobs = buildGPFSIOParallelJobs(peaks[i], ibIndex, workloadDetailSeries, gpfsIOParallelScanNodeLimit(topNodes), stepDuration)
-		peaks[i].Nodes = buildGPFSIOPeakNodes(peaks[i], nodeIndex, ibIndex, workloadJobIndex, workloadProcessIndex, peaks[i].ParallelJobs, metricConfig, topNodes, stepDuration)
+		peaks[i].Nodes = buildGPFSIOPeakNodes(peaks[i], nodeIndex, ibIndex, metricConfig, topNodes, stepDuration)
 		peaks[i].Confidence, peaks[i].Reason = summarizeGPFSIOPeak(peaks[i])
 		peaks[i].Annotations = []GPFSIOAnnotation{gpfsIOAnnotation(peaks[i], metricConfig)}
 	}
@@ -758,10 +733,9 @@ func gpfsSeriesNode(metric map[string]string) string {
 	return ""
 }
 
-func buildGPFSIOPeakNodes(peak GPFSIOPeak, nodeSeries map[string][]gpfsIOPoint, ibSeries map[string][]gpfsIOPoint, workloadJobSeries map[string][]gpfsIOPoint, workloadProcessSeries map[string][]gpfsIOPoint, parallelJobs []GPFSIOParallelJob, metricConfig gpfsAttributionMetric, topNodes int, step time.Duration) []GPFSIOPeakNode {
+func buildGPFSIOPeakNodes(peak GPFSIOPeak, nodeSeries map[string][]gpfsIOPoint, ibSeries map[string][]gpfsIOPoint, metricConfig gpfsAttributionMetric, topNodes int, step time.Duration) []GPFSIOPeakNode {
 	nodes := []GPFSIOPeakNode{}
 	seen := map[string]struct{}{}
-	parallelJobIDsByNode := parallelJobsByNode(parallelJobs)
 	nodeSampleTotal := 0.0
 	windowStart, windowEnd := gpfsIOAttributionWindow(peak, step)
 	for node, points := range nodeSeries {
@@ -771,23 +745,16 @@ func buildGPFSIOPeakNodes(peak GPFSIOPeak, nodeSeries map[string][]gpfsIOPoint, 
 		}
 		nodeSampleTotal += value
 		ibValue, _ := maxGPFSPointValueInWindow(ibSeries[node], windowStart, windowEnd)
-		activeJobs, _ := maxGPFSPointValueInWindow(workloadJobSeries[node], windowStart, windowEnd)
-		activeProcesses, _ := maxGPFSPointValueInWindow(workloadProcessSeries[node], windowStart, windowEnd)
-		parallelJobIDs := parallelJobIDsByNode[node]
 		item := GPFSIOPeakNode{
-			Node:            node,
-			Role:            "compute_candidate",
-			GPFSValue:       value,
-			GPFSShare:       0,
-			IBValue:         ibValue,
-			IBDirection:     metricConfig.direction,
-			IBMatched:       ibValue > 0,
-			IBGPFSRatio:     plainRatio(ibValue, value),
-			ActiveJobs:      int(math.Round(activeJobs)),
-			ActiveProcesses: int(math.Round(activeProcesses)),
-			ParallelRisk:    len(parallelJobIDs) > 0,
-			ParallelJobIDs:  parallelJobIDs,
-			Jobs:            []GPFSIOPeakJob{},
+			Node:        node,
+			Role:        "compute_candidate",
+			GPFSValue:   value,
+			GPFSShare:   0,
+			IBValue:     ibValue,
+			IBDirection: metricConfig.direction,
+			IBMatched:   ibValue > 0,
+			IBGPFSRatio: plainRatio(ibValue, value),
+			Jobs:        []GPFSIOPeakJob{},
 		}
 		item.Confidence, item.Reason = summarizeGPFSIOComputeNode(item)
 		nodes = append(nodes, item)
@@ -801,14 +768,11 @@ func buildGPFSIOPeakNodes(peak GPFSIOPeak, nodeSeries map[string][]gpfsIOPoint, 
 	if len(nodes) > topNodes {
 		nodes = nodes[:topNodes]
 	}
-	nodes = append(nodes, buildGPFSIOIBCandidateNodes(peak, seen, ibSeries, workloadJobSeries, workloadProcessSeries, parallelJobIDsByNode, metricConfig, topNodes, step)...)
+	nodes = append(nodes, buildGPFSIOIBCandidateNodes(peak, seen, ibSeries, metricConfig, topNodes, step)...)
 	return nodes
 }
 
 func summarizeGPFSIOComputeNode(node GPFSIOPeakNode) (string, string) {
-	if node.ParallelRisk {
-		return "low", "该计算节点在峰值窗口内 GPFS 读写较高，但同时命中跨多个高 IB 节点的同一 Slurm 任务，需排除并行通信影响。"
-	}
 	if node.GPFSShare >= 0.3 {
 		return "medium", "该计算节点在 GPFS 峰值窗口内节点侧读写值较高，是主要候选来源。"
 	}
@@ -818,28 +782,20 @@ func summarizeGPFSIOComputeNode(node GPFSIOPeakNode) (string, string) {
 	return "low", "该计算节点缺少 GPFS 读写贡献。"
 }
 
-func buildGPFSIOIBCandidateNodes(peak GPFSIOPeak, seen map[string]struct{}, ibSeries map[string][]gpfsIOPoint, workloadJobSeries map[string][]gpfsIOPoint, workloadProcessSeries map[string][]gpfsIOPoint, parallelJobIDsByNode map[string][]string, metricConfig gpfsAttributionMetric, topNodes int, step time.Duration) []GPFSIOPeakNode {
+func buildGPFSIOIBCandidateNodes(peak GPFSIOPeak, seen map[string]struct{}, ibSeries map[string][]gpfsIOPoint, metricConfig gpfsAttributionMetric, topNodes int, step time.Duration) []GPFSIOPeakNode {
 	candidates := topGPFSIOIBNodes(peak, seen, ibSeries, topNodes, step)
-	windowStart, windowEnd := gpfsIOAttributionWindow(peak, step)
 	nodes := make([]GPFSIOPeakNode, 0, len(candidates))
 	for _, candidate := range candidates {
-		activeJobs, _ := maxGPFSPointValueInWindow(workloadJobSeries[candidate.node], windowStart, windowEnd)
-		activeProcesses, _ := maxGPFSPointValueInWindow(workloadProcessSeries[candidate.node], windowStart, windowEnd)
-		parallelJobIDs := parallelJobIDsByNode[candidate.node]
 		item := GPFSIOPeakNode{
-			Node:            candidate.node,
-			Role:            "compute_candidate",
-			GPFSValue:       0,
-			GPFSShare:       0,
-			IBValue:         candidate.value,
-			IBDirection:     metricConfig.direction,
-			IBMatched:       candidate.value > 0,
-			IBGPFSRatio:     plainRatio(candidate.value, peak.PeakValue),
-			ActiveJobs:      int(math.Round(activeJobs)),
-			ActiveProcesses: int(math.Round(activeProcesses)),
-			ParallelRisk:    len(parallelJobIDs) > 0,
-			ParallelJobIDs:  parallelJobIDs,
-			Jobs:            []GPFSIOPeakJob{},
+			Node:        candidate.node,
+			Role:        "compute_candidate",
+			GPFSValue:   0,
+			GPFSShare:   0,
+			IBValue:     candidate.value,
+			IBDirection: metricConfig.direction,
+			IBMatched:   candidate.value > 0,
+			IBGPFSRatio: plainRatio(candidate.value, peak.PeakValue),
+			Jobs:        []GPFSIOPeakJob{},
 		}
 		item.Confidence, item.Reason = summarizeGPFSIOIBCandidateNode(item)
 		nodes = append(nodes, item)
@@ -873,120 +829,6 @@ func topGPFSIOIBNodes(peak GPFSIOPeak, excluded map[string]struct{}, ibSeries ma
 		candidates = candidates[:limit]
 	}
 	return candidates
-}
-
-func gpfsIOParallelScanNodeLimit(topNodes int) int {
-	limit := topNodes * 4
-	if limit < 20 {
-		return 20
-	}
-	if limit > 50 {
-		return 50
-	}
-	return limit
-}
-
-func parallelJobsByNode(parallelJobs []GPFSIOParallelJob) map[string][]string {
-	result := map[string][]string{}
-	for _, job := range parallelJobs {
-		for _, node := range job.Nodes {
-			result[node] = append(result[node], job.JobID)
-		}
-	}
-	for node := range result {
-		sort.Strings(result[node])
-	}
-	return result
-}
-
-func buildGPFSIOParallelJobs(peak GPFSIOPeak, ibSeries map[string][]gpfsIOPoint, jobSeries []gpfsIOSeries, scanNodes int, step time.Duration) []GPFSIOParallelJob {
-	type jobAccumulator struct {
-		jobID     string
-		user      string
-		nodes     map[string]float64
-		processes float64
-		ibValue   float64
-	}
-	topNodes := topGPFSIOIBNodes(peak, nil, ibSeries, scanNodes, step)
-	if len(topNodes) == 0 {
-		return []GPFSIOParallelJob{}
-	}
-	windowStart, windowEnd := gpfsIOAttributionWindow(peak, step)
-	nodeIB := map[string]float64{}
-	for _, item := range topNodes {
-		nodeIB[item.node] = item.value
-	}
-	groups := map[string]*jobAccumulator{}
-	for _, series := range jobSeries {
-		node := gpfsSeriesNode(series.Metric)
-		if node == "" {
-			continue
-		}
-		if _, ok := nodeIB[node]; !ok {
-			continue
-		}
-		jobID := strings.TrimSpace(series.Metric["job_id"])
-		if jobID == "" {
-			continue
-		}
-		value, ok := maxGPFSPointValueInWindow(series.Points, windowStart, windowEnd)
-		if !ok || value <= 0 {
-			continue
-		}
-		user := strings.TrimSpace(series.Metric["user"])
-		key := jobID + "\x00" + user
-		group := groups[key]
-		if group == nil {
-			group = &jobAccumulator{jobID: jobID, user: user, nodes: map[string]float64{}}
-			groups[key] = group
-		}
-		if _, exists := group.nodes[node]; !exists {
-			group.ibValue += nodeIB[node]
-		}
-		group.nodes[node] += value
-		group.processes += value
-	}
-	parallelJobs := []GPFSIOParallelJob{}
-	for _, group := range groups {
-		if len(group.nodes) < 2 {
-			continue
-		}
-		nodes := make([]string, 0, len(group.nodes))
-		for node := range group.nodes {
-			nodes = append(nodes, node)
-		}
-		sort.Slice(nodes, func(i, j int) bool {
-			left := group.nodes[nodes[i]]
-			right := group.nodes[nodes[j]]
-			if left == right {
-				return nodes[i] < nodes[j]
-			}
-			return left > right
-		})
-		parallelJobs = append(parallelJobs, GPFSIOParallelJob{
-			JobID:      group.jobID,
-			User:       group.user,
-			Nodes:      nodes,
-			NodeCount:  len(nodes),
-			Processes:  int(math.Round(group.processes)),
-			IBValue:    group.ibValue,
-			Confidence: "low",
-			Reason:     "同一 Slurm 任务覆盖多个高 IB 节点，更可能是节点间并行通信或混合流量。",
-		})
-	}
-	sort.Slice(parallelJobs, func(i, j int) bool {
-		if parallelJobs[i].NodeCount == parallelJobs[j].NodeCount {
-			if parallelJobs[i].Processes == parallelJobs[j].Processes {
-				return parallelJobs[i].JobID < parallelJobs[j].JobID
-			}
-			return parallelJobs[i].Processes > parallelJobs[j].Processes
-		}
-		return parallelJobs[i].NodeCount > parallelJobs[j].NodeCount
-	})
-	if len(parallelJobs) > 5 {
-		parallelJobs = parallelJobs[:5]
-	}
-	return parallelJobs
 }
 
 func gpfsIOAttributionWindow(peak GPFSIOPeak, step time.Duration) (time.Time, time.Time) {
@@ -1033,9 +875,6 @@ func summarizeGPFSIOPeak(peak GPFSIOPeak) (string, string) {
 	if len(peak.Nodes) == 0 {
 		return "low", "GPFS 出现峰值，但未匹配到节点级流量。"
 	}
-	if len(peak.ParallelJobs) > 0 {
-		return "low", "GPFS 总吞吐出现峰值，但高 IB 节点中存在同一 Slurm 并行任务覆盖多个节点，需优先排除节点间通信。"
-	}
 	for _, node := range peak.Nodes {
 		if node.Role != "compute_candidate" {
 			continue
@@ -1056,15 +895,6 @@ func summarizeGPFSIOPeak(peak GPFSIOPeak) (string, string) {
 }
 
 func summarizeGPFSIOIBCandidateNode(node GPFSIOPeakNode) (string, string) {
-	if node.ParallelRisk {
-		return "low", "该节点命中跨多个高 IB 节点的同一 Slurm 任务，更可能包含节点间并行通信。"
-	}
-	if node.IBGPFSRatio >= 3 && (node.ActiveJobs > 0 || node.ActiveProcesses > 0) {
-		return "low", "该节点 IB 总流量明显高于 GPFS 峰值，且本地存在 Slurm 任务/进程，更可能包含计算节点间并行通信或混合流量。"
-	}
-	if node.ActiveJobs > 1 || node.ActiveProcesses > 64 {
-		return "low", "该节点同方向 IB 总流量较高，但本地存在多任务或大量进程，可能包含计算节点间并行通信。"
-	}
 	if node.IBValue > 0 {
 		return "medium", "峰值窗口内该节点存在同方向 IB 流量，仅作为计算侧候选。"
 	}
@@ -1108,9 +938,6 @@ func buildGPFSIOAnnotationTooltip(peak GPFSIOPeak, metricConfig gpfsAttributionM
 	}
 	if len(computeNodes) > 0 {
 		lines = append(lines, "疑似来源："+gpfsIOCandidateNodesText(computeNodes, metricConfig.unit))
-		if len(peak.ParallelJobs) > 0 {
-			lines = append(lines, "Slurm并行通信："+gpfsIOParallelJobsText(peak.ParallelJobs))
-		}
 	} else if len(referenceNodes) > 0 {
 		lines = append(lines, "存储侧参考："+referenceNodes[0].Node)
 	}
@@ -1118,20 +945,11 @@ func buildGPFSIOAnnotationTooltip(peak GPFSIOPeak, metricConfig gpfsAttributionM
 }
 
 func gpfsIOCandidateNodesText(nodes []GPFSIOPeakNode, unit string) string {
-	filtered := make([]GPFSIOPeakNode, 0, len(nodes))
+	if len(nodes) > 5 {
+		nodes = nodes[:5]
+	}
+	parts := make([]string, 0, len(nodes))
 	for _, node := range nodes {
-		if !node.ParallelRisk {
-			filtered = append(filtered, node)
-		}
-	}
-	if len(filtered) == 0 {
-		filtered = nodes
-	}
-	if len(filtered) > 5 {
-		filtered = filtered[:5]
-	}
-	parts := make([]string, 0, len(filtered))
-	for _, node := range filtered {
 		text := node.Node
 		if node.GPFSValue > 0 {
 			text += " " + formatGPFSIOTooltipValue(node.GPFSValue, unit)
@@ -1142,15 +960,6 @@ func gpfsIOCandidateNodesText(nodes []GPFSIOPeakNode, unit string) string {
 	}
 	return strings.Join(parts, "；")
 }
-
-func gpfsIOParallelJobsText(jobs []GPFSIOParallelJob) string {
-	parts := make([]string, 0, len(jobs))
-	for _, job := range jobs {
-		parts = append(parts, job.JobID+" "+defaultString(job.User, "-")+" ["+strings.Join(job.Nodes, ", ")+"]")
-	}
-	return strings.Join(parts, "；")
-}
-
 func formatGPFSIOTooltipValue(value float64, unit string) string {
 	if unit == "B/s" {
 		return formatBytesPerSecond(value)

@@ -304,11 +304,9 @@ function formatAnnotationTooltip(value: string) {
     const title = splitIndex > -1 ? row.slice(0, splitIndex) : '提示'
     const content = splitIndex > -1 ? row.slice(splitIndex + 1) : row
     if (title.includes('疑似来源')) {
-      sections.push(formatListSection('疑似来源节点', content, 'node'))
-    } else if (title.includes('Slurm')) {
-      sections.push(formatListSection('Slurm 并行通信', content, 'job'))
+      sections.push(formatListSection('疑似来源节点', content))
     } else if (title.includes('存储侧参考')) {
-      sections.push(formatListSection('存储侧参考', content, 'node'))
+      sections.push(formatListSection('存储侧参考', content))
     } else {
       sections.push(formatKeyValueSection('峰段', title, content))
     }
@@ -320,7 +318,7 @@ function formatKeyValueSection(sectionTitle: string, label: string, value: strin
   return `<div class="chart-tooltip__section"><div class="chart-tooltip__section-title">${escapeHtml(sectionTitle)}</div><div class="chart-tooltip__kv"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div></div>`
 }
 
-function formatListSection(title: string, value: string, kind: 'node' | 'job') {
+function formatListSection(title: string, value: string) {
   const items = value
     .split('；')
     .map((item) => item.trim())
@@ -329,7 +327,7 @@ function formatListSection(title: string, value: string, kind: 'node' | 'job') {
   const rows = items
     .map((item) => {
       if (item.startsWith('另有')) return `<div class="chart-tooltip__more">${escapeHtml(item)}</div>`
-      return kind === 'node' ? formatNodeCandidateRow(item) : formatParallelJobRow(item)
+      return formatNodeCandidateRow(item)
     })
     .join('')
   return `<div class="chart-tooltip__section"><div class="chart-tooltip__section-title">${escapeHtml(title)}</div><div class="chart-tooltip__list">${rows}</div></div>`
@@ -339,12 +337,6 @@ function formatNodeCandidateRow(item: string) {
   const match = item.match(/^(\S+)\s+(.+?)(?:\s+\((.+)\))?$/)
   if (!match) return `<div class="chart-tooltip__list-row"><span>${escapeHtml(item)}</span></div>`
   return `<div class="chart-tooltip__list-row"><span class="chart-tooltip__name">${escapeHtml(match[1])}</span><strong>${escapeHtml(match[2])}</strong>${match[3] ? `<em>${escapeHtml(match[3])}</em>` : ''}</div>`
-}
-
-function formatParallelJobRow(item: string) {
-  const match = item.match(/^(\S+)\s+(\S+)\s+\[(.+)\]$/)
-  if (!match) return `<div class="chart-tooltip__list-row"><span>${escapeHtml(item)}</span></div>`
-  return `<div class="chart-tooltip__list-row chart-tooltip__list-row--stacked"><div><span class="chart-tooltip__name">${escapeHtml(match[1])}</span><strong>${escapeHtml(match[2])}</strong></div><em>${escapeHtml(match[3])}</em></div>`
 }
 
 function tooltipTimestamp(item?: { axisValue?: number | string; value?: unknown }) {

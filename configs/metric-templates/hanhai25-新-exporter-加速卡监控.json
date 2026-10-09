@@ -45,5 +45,5 @@
     ],
     "title": "加速卡监控"
   },
-  "description": "基于 node_ext GPU 指标展示利用率、显存、温度和功率趋势"
+  "description": "展示 GPU 利用率、显存、温度和功率趋势"
 }

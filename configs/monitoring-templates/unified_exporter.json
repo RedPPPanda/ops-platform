@@ -6,7 +6,7 @@
     {
       "name": "{{prefix}} 新 Exporter 性能监控",
       "type": "cluster_panel",
-      "description": "基于 node_ext 指标展示集群整体平均 CPU、内存、负载和网络传输趋势",
+      "description": "展示集群整体平均 CPU、内存、负载和网络传输趋势",
       "priority": 100,
       "config": {
         "title": "性能监控",
@@ -53,7 +53,7 @@
     {
       "name": "{{prefix}} 新 Exporter 加速卡监控",
       "type": "gpu_panel",
-      "description": "基于 node_ext GPU 指标展示利用率、显存、温度和功率趋势",
+      "description": "展示 GPU 利用率、显存、温度和功率趋势",
       "priority": 120,
       "config": {
         "title": "加速卡监控",
@@ -100,7 +100,7 @@
     {
       "name": "{{prefix}} 新 Exporter 硬件监控",
       "type": "hardware_panel",
-      "description": "基于 node_ext IPMI 指标展示风扇、整机功耗和温度趋势",
+      "description": "展示风扇、整机功耗和温度趋势",
       "priority": 130,
       "config": {
         "title": "硬件监控",
@@ -147,7 +147,7 @@
     {
       "name": "{{prefix}} 新 Exporter GPFS 监控",
       "type": "storage_panel",
-      "description": "基于 cluster_ext_gpfs_api 指标展示 GPFS 集群吞吐、IOPS 和容量",
+      "description": "展示 GPFS 集群吞吐、IOPS 和容量",
       "priority": 140,
       "config": {
         "title": "存储和文件系统监控",
@@ -245,7 +245,7 @@
           {
             "key": "gpfs_storage_pools",
             "title": "GPFS Storage Pool 容量",
-            "description": "来自 cluster_ext_gpfs_api_storage_pool_*，按文件系统和 Pool 展示 Data/Meta 容量",
+            "description": "按文件系统和存储池展示数据及元数据容量",
             "type": "table",
             "display_type": "table",
             "cache_enabled": true,
@@ -508,7 +508,7 @@
           {
             "key": "gpfs_pdisk_status",
             "title": "GPFS 物理盘状态",
-            "description": "来自 cluster_ext_gpfs_api_pdisk_*，按 Recovery Group 和 Pdisk 展示磁盘状态",
+            "description": "按 Recovery Group 和物理盘展示磁盘状态",
             "type": "table",
             "display_type": "table",
             "cache_enabled": true,
@@ -634,7 +634,7 @@
     {
       "name": "{{prefix}} 新 Exporter 作业调度监控",
       "type": "job_panel",
-      "description": "基于 cluster_ext_slurm 和 node_ext_slurm 指标展示作业状态、申请量和实际资源消耗",
+      "description": "展示作业状态、资源申请量和实际资源消耗",
       "priority": 150,
       "config": {
         "title": "作业调度监控",
@@ -1009,7 +1009,7 @@
     {
       "name": "{{prefix}} 新 Exporter 节点监控列表",
       "type": "node_health_table",
-      "description": "基于 node_ext 指标展示节点级 CPU、内存、网络、GPU、IPMI 和本地 IO 列表",
+      "description": "展示节点级 CPU、内存、网络、GPU、IPMI 和本地 IO 列表",
       "priority": 160,
       "config": {
         "title": "节点监控列表",
@@ -1219,7 +1219,7 @@
     {
       "name": "{{prefix}} 新 Exporter 节点详情监控",
       "type": "node_panel",
-      "description": "基于 node_ext 指标展示单节点系统、网络、磁盘、IB、GPU、IPMI 和硬件错误细节",
+      "description": "展示单节点系统、网络、磁盘、IB、GPU、IPMI 和硬件错误细节",
       "priority": 170,
       "config": {
         "title": "节点详情监控",

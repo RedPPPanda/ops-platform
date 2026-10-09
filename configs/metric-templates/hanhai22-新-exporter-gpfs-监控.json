@@ -158,7 +158,7 @@
             "title": "Meta 可用"
           }
         ],
-        "description": "来自 cluster_ext_gpfs_api_storage_pool_*，按文件系统和 Pool 展示 Data/Meta 容量",
+        "description": "按文件系统和存储池展示数据及元数据容量",
         "display_type": "table",
         "key": "gpfs_storage_pools",
         "page_size": 20,
@@ -421,7 +421,7 @@
             "title": "说明"
           }
         ],
-        "description": "来自 cluster_ext_gpfs_api_pdisk_*，按 Recovery Group 和 Pdisk 展示磁盘状态",
+        "description": "按 Recovery Group 和物理盘展示磁盘状态",
         "display_type": "table",
         "key": "gpfs_pdisk_status",
         "page_size": 50,
@@ -454,5 +454,5 @@
     ],
     "title": "存储和文件系统监控"
   },
-  "description": "基于 cluster_ext_gpfs_api 指标展示 GPFS 集群吞吐、IOPS 和容量"
+  "description": "展示 GPFS 集群吞吐、IOPS 和容量"
 }

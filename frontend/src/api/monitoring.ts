@@ -114,22 +114,7 @@ export interface GPFSIOPeakNode {
   ib_direction: string
   ib_matched: boolean
   ib_gpfs_ratio?: number
-  active_jobs?: number
-  active_processes?: number
-  parallel_risk?: boolean
-  parallel_job_ids?: string[]
   jobs?: []
-  confidence: string
-  reason: string
-}
-
-export interface GPFSIOParallelJob {
-  job_id: string
-  user: string
-  nodes: string[]
-  node_count: number
-  processes: number
-  ib_value: number
   confidence: string
   reason: string
 }
@@ -145,7 +130,6 @@ export interface GPFSIOPeak {
   duration_seconds: number
   baseline: number
   nodes: GPFSIOPeakNode[]
-  parallel_jobs?: GPFSIOParallelJob[]
   confidence: string
   reason: string
   annotations?: GPFSIOAnnotation[]

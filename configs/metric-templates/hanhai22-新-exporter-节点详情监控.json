@@ -145,5 +145,5 @@
     ],
     "title": "节点详情监控"
   },
-  "description": "基于 node_ext 指标展示单节点系统、网络、磁盘、IB、GPU、IPMI 和硬件错误细节"
+  "description": "展示单节点系统、网络、磁盘、IB、GPU、IPMI 和硬件错误细节"
 }

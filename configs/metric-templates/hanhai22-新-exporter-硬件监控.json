@@ -45,5 +45,5 @@
     ],
     "title": "硬件监控"
   },
-  "description": "基于 node_ext IPMI 指标展示风扇、整机功耗和温度趋势"
+  "description": "展示风扇、整机功耗和温度趋势"
 }

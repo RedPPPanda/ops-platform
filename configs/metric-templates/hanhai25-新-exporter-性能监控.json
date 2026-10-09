@@ -45,5 +45,5 @@
     ],
     "title": "性能监控"
   },
-  "description": "基于 node_ext 指标展示集群整体平均 CPU、内存、负载和网络传输趋势"
+  "description": "展示集群整体平均 CPU、内存、负载和网络传输趋势"
 }

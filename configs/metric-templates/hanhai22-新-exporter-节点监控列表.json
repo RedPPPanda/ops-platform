@@ -208,5 +208,5 @@
     ],
     "title": "节点监控列表"
   },
-  "description": "基于 node_ext 指标展示节点级 CPU、内存、网络、GPU、IPMI 和本地 IO 列表"
+  "description": "展示节点级 CPU、内存、网络、GPU、IPMI 和本地 IO 列表"
 }
