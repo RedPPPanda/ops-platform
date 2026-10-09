@@ -166,12 +166,21 @@
     </template>
 
     <template v-else>
-      <section v-if="isJobAnalysisTemplate" class="job-summary-grid" v-loading="loading">
-        <article v-for="item in jobSummaryCards" :key="item.label" class="job-summary-card">
-          <span>{{ item.label }}</span>
-          <strong>{{ item.value }}</strong>
-          <small>{{ item.note }}</small>
-        </article>
+      <section v-if="isJobAnalysisTemplate" class="analysis-section" v-loading="loading">
+        <div class="analysis-section__heading">
+          <div>
+            <h2>当前作业状态</h2>
+            <p>以下数据为实时状态，不受上方统计周期影响。</p>
+          </div>
+          <el-tag effect="plain">实时</el-tag>
+        </div>
+        <div class="job-summary-grid">
+          <article v-for="item in jobSummaryCards" :key="item.label" class="job-summary-card">
+            <span>{{ item.label }}</span>
+            <strong>{{ item.value }}</strong>
+            <small>{{ item.note }}</small>
+          </article>
+        </div>
       </section>
 
       <section v-for="section in jobAnalysisSections" :key="section.key" class="analysis-section" v-loading="loading">
@@ -208,7 +217,7 @@
               background layout="prev, pager, next" :page-size="analysisTablePageSize" :total="panel.rows.length"
               class="analysis-pagination"
             />
-            <AnalysisChart v-else-if="panel.rows.length" :panel="panel" />
+            <AnalysisChart v-else-if="panel.rows.length" :panel="chartPanel(panel)" />
             <el-empty v-else :description="safeMetricMessage(panel.message) || '暂无数据'" :image-size="72" />
           </article>
         </div>
@@ -415,9 +424,10 @@ const jobAnalysisSections = computed(() => {
     return [{ key: 'general', title: dashboard.value?.title || '分析结果', description: dashboard.value?.description || '', panels: dashboardPanels.value }]
   }
   const definitions = [
-    { key: 'current', title: '实时资源概览', description: '从作业状态、用户规模和 CPU 使用三个角度查看当前负载。', panelKeys: ['current_state_distribution', 'current_user_jobs', 'current_user_cpu'] },
-    { key: 'scheduling', title: '调度与工作负载', description: '查看分区、运行程序以及排队原因和等待时长的分布。', panelKeys: ['current_partition_jobs', 'running_program_distribution', 'pending_reason_distribution', 'pending_reason_queue_seconds'] },
-    { key: 'efficiency', title: '需要关注的作业', description: '集中展示持续低利用率或持续超额使用的作业，可点击记录进入作业监控。', panelKeys: ['long_idle_cpu_jobs', 'long_overloaded_cpu_jobs'] },
+    { key: 'period', title: '所选周期作业统计', description: '按作业结束时间统计所选周期内的结束作业；上方卡片仍显示当前实时状态。', panelKeys: ['ended_job_state_distribution'] },
+    { key: 'current', title: '实时资源概览', description: '从作业状态、用户规模和 CPU 使用三个角度查看当前负载，不受统计周期影响。', panelKeys: ['current_state_distribution', 'current_user_jobs', 'current_user_cpu'] },
+    { key: 'scheduling', title: '调度与工作负载', description: '分区和排队原因展示当前状态；运行程序分布按所选周期统计。', panelKeys: ['current_partition_jobs', 'running_program_distribution', 'pending_reason_distribution', 'pending_reason_queue_seconds'] },
+    { key: 'efficiency', title: '需要关注的作业', description: '展示当前运行作业在所选周期内持续低利用率或持续超额使用的情况，可点击记录进入作业监控。', panelKeys: ['long_idle_cpu_jobs', 'long_overloaded_cpu_jobs'] },
   ]
   return definitions.map((section) => ({
     ...section,
@@ -559,6 +569,9 @@ async function clearDetailUserFilter() {
 
 function formatPanelSummary(panel: AnalysisPanelResult) {
   if (!panel.rows.length) return '-'
+  if (panel.key === 'ended_job_state_distribution') {
+    return `总结束作业 ${formatNumber(panel.summary.total, 0)}`
+  }
   if (panel.visualization === 'line') {
     const latest = panel.rows[panel.rows.length - 1]
     return `最新 ${formatAnalysisValue(latest?.value, panel.unit)} · ${panel.rows.length} 个时间点`
@@ -578,6 +591,31 @@ function formatPanelSummary(panel: AnalysisPanelResult) {
   const digits = panel.unit === 's' || panel.unit === 'count' || panel.op === 'count' ? 0 : 1
   const unit = panel.unit === 'count' ? '' : panel.unit || ''
   return `${panel.summary.count} 项 / ${formatNumber(panel.summary.total, digits)}${unit}`
+}
+
+function chartPanel(panel: AnalysisPanelResult): AnalysisPanelResult {
+  if (panel.key !== 'ended_job_state_distribution') return panel
+  const labels: Record<string, string> = {
+    COMPLETED: '已完成',
+    CD: '已完成',
+    FAILED: '失败',
+    F: '失败',
+    CANCELLED: '已取消',
+    CANCELED: '已取消',
+    CA: '已取消',
+    TIMEOUT: '超时',
+    TO: '超时',
+    NODE_FAIL: '节点故障',
+    OUT_OF_MEMORY: '内存超限',
+    PREEMPTED: '被抢占',
+  }
+  return {
+    ...panel,
+    rows: panel.rows.map((row) => ({
+      ...row,
+      label: labels[String(row.label || '').trim().toUpperCase()] || row.label,
+    })),
+  }
 }
 
 function statContext(panel: AnalysisPanelResult) {

@@ -1,10 +1,49 @@
 package api
 
 import (
+	"encoding/json"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
+
+func TestJobAnalysisIncludesPeriodEndedJobStates(t *testing.T) {
+	configPath := filepath.Join("..", "..", "..", "configs", "analysis-templates", "job-analysis-default.json")
+	content, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read job analysis template: %v", err)
+	}
+	var template AnalysisTemplate
+	if err := json.Unmarshal(content, &template); err != nil {
+		t.Fatalf("decode job analysis template: %v", err)
+	}
+	normalizeAnalysisTemplate(&template)
+
+	var panel *AnalysisPanelConfig
+	for i := range template.Panels {
+		if template.Panels[i].Key == "ended_job_state_distribution" {
+			panel = &template.Panels[i]
+			break
+		}
+	}
+	if panel == nil {
+		t.Fatal("ended job state panel is missing")
+	}
+	if panel.Dataset != "job_history" || panel.GroupBy != "final_state" || panel.Metric != "job_id" || panel.Op != "count" {
+		t.Fatalf("unexpected ended job panel query: %#v", panel)
+	}
+
+	dataset := analysisDatasets()[panel.Dataset]
+	if dataset.TimeField != "end_observed_at" || dataset.GroupBy[panel.GroupBy] != "final_state" || dataset.Metrics[panel.Metric] != "job_id" {
+		t.Fatalf("job history dataset is not period-filtered by final state: %#v", dataset)
+	}
+	expression, ok := analysisAggregateExpression(panel.Op, dataset.Metrics[panel.Metric])
+	if !ok || expression != "COUNT(DISTINCT job_id)" {
+		t.Fatalf("unexpected ended job count expression: %q (ok=%v)", expression, ok)
+	}
+}
 
 func TestAlertTrendBucket(t *testing.T) {
 	to := time.Date(2026, 9, 4, 10, 0, 0, 0, time.Local)

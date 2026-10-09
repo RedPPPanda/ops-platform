@@ -15,6 +15,18 @@
   },
   "panels": [
     {
+      "key": "ended_job_state_distribution",
+      "title": "所选周期结束作业统计",
+      "description": "按所选统计周期统计结束作业及其最终状态。",
+      "visualization": "horizontal_bar",
+      "dataset": "job_history",
+      "group_by": "final_state",
+      "metric": "job_id",
+      "op": "count",
+      "unit": "count",
+      "limit": 20
+    },
+    {
       "key": "current_state_distribution",
       "title": "当前作业状态分布",
       "description": "统计当前仍在平台视野内的活跃作业状态。",
