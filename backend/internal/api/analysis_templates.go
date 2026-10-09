@@ -12,6 +12,11 @@ import (
 	"ops-platform/backend/internal/config"
 )
 
+const (
+	legacyRunningProgramDistributionDescription = "统计所选时间范围内处于运行态的作业，优先使用节点侧 node_ext_slurm_program_job_info 识别出的程序；每个作业只计一次。"
+	runningProgramDistributionDescription       = "展示所选周期内运行作业的程序分布。"
+)
+
 func loadAnalysisTemplates() ([]AnalysisTemplate, error) {
 	dir, err := config.ResolveConfigDir("analysis-templates")
 	if err != nil {
@@ -34,6 +39,7 @@ func loadAnalysisTemplates() ([]AnalysisTemplate, error) {
 		if err := json.Unmarshal(content, &template); err != nil {
 			continue
 		}
+		reconcileLegacyAnalysisDescriptions(&template)
 		normalizeAnalysisTemplate(&template)
 		if template.Key == "" || len(template.Panels) == 0 {
 			continue
@@ -47,6 +53,24 @@ func loadAnalysisTemplates() ([]AnalysisTemplate, error) {
 		return templates[i].Key < templates[j].Key
 	})
 	return templates, nil
+}
+
+// reconcileLegacyAnalysisDescriptions hides one known platform-default
+// implementation detail from existing runtime templates without overwriting
+// user-authored descriptions or any other panel fields.
+func reconcileLegacyAnalysisDescriptions(template *AnalysisTemplate) bool {
+	if template == nil || strings.TrimSpace(template.Key) != "job-analysis-default" {
+		return false
+	}
+	for index := range template.Panels {
+		panel := &template.Panels[index]
+		if strings.TrimSpace(panel.Key) != "running_program_distribution" || strings.TrimSpace(panel.Description) != legacyRunningProgramDistributionDescription {
+			continue
+		}
+		panel.Description = runningProgramDistributionDescription
+		return true
+	}
+	return false
 }
 
 func findAnalysisTemplate(key string) (AnalysisTemplate, bool, error) {

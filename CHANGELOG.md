@@ -6,7 +6,7 @@
 
 - Enabled latest-only sampling for `scheduler.pending_jobs` while leaving history sampling disabled, and safely reconciled only the exact legacy cache-only default during upgrade.
 - Made data-file archive cursor initialization conflict-safe under concurrent workers and recovered legacy epoch cursors from their source row timestamp to avoid rescanning archived history; missing source rows fail safely.
-- Removed an internal Slurm metric name from the user-facing Job Analysis program-distribution description.
+- Removed an internal Slurm metric name from the user-facing Job Analysis program-distribution description, with exact legacy-default reconciliation that preserves user-authored descriptions.
 
 ## v1.1.11 - Unreleased
 
