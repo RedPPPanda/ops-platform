@@ -3,6 +3,7 @@ package dataarchive
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"ops-platform/backend/internal/database"
 	"ops-platform/backend/internal/models"
 
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -192,14 +194,22 @@ func discoverTables() ([]tableInfo, error) {
 }
 
 func exportTable(ctx context.Context, root string, table tableInfo, batchSize int, maxRows int) (int, error) {
+	return exportTableWithDB(ctx, database.DB, root, table, batchSize, maxRows)
+}
+
+func exportTableWithDB(ctx context.Context, db *gorm.DB, root string, table tableInfo, batchSize int, maxRows int) (int, error) {
 	if batchSize < 100 {
 		batchSize = 100
 	}
 	if batchSize > 10000 {
 		batchSize = 10000
 	}
-	var cursor models.DataFileArchiveCursor
-	if err := database.DB.Where("table_name = ?", table.Name).FirstOrCreate(&cursor, models.DataFileArchiveCursor{TableName: table.Name, CursorAt: time.Unix(0, 0)}).Error; err != nil {
+	cursor, err := ensureArchiveCursor(db, table.Name)
+	if err != nil {
+		return 0, err
+	}
+	cursor, err = normalizeLegacyArchiveCursor(ctx, db, table, cursor)
+	if err != nil {
 		return 0, err
 	}
 	path := filepath.Join(root, table.Name, time.Now().Format("2006-01")+".jsonl")
@@ -227,12 +237,12 @@ func exportTable(ctx context.Context, root string, table tableInfo, batchSize in
 		var query string
 		if table.TimeColumn != "" {
 			query = fmt.Sprintf(`SELECT id, COALESCE(%s, '1970-01-01'::timestamptz) AS changed_at, (%s)::text AS payload FROM %s t WHERE (COALESCE(%s, '1970-01-01'::timestamptz), id) > (?, ?) ORDER BY COALESCE(%s, '1970-01-01'::timestamptz), id LIMIT ?`, table.TimeColumn, archiveRowExpression(table.Name), table.Name, table.TimeColumn, table.TimeColumn)
-			if err := database.DB.WithContext(ctx).Raw(query, cursor.CursorAt, cursor.CursorID, limit).Scan(&rows).Error; err != nil {
+			if err := db.WithContext(ctx).Raw(query, cursor.CursorAt, cursor.CursorID, limit).Scan(&rows).Error; err != nil {
 				return total, err
 			}
 		} else {
 			query = fmt.Sprintf(`SELECT id, '1970-01-01'::timestamptz AS changed_at, (%s)::text AS payload FROM %s t WHERE id > ? ORDER BY id LIMIT ?`, archiveRowExpression(table.Name), table.Name)
-			if err := database.DB.WithContext(ctx).Raw(query, cursor.CursorID, limit).Scan(&rows).Error; err != nil {
+			if err := db.WithContext(ctx).Raw(query, cursor.CursorID, limit).Scan(&rows).Error; err != nil {
 				return total, err
 			}
 		}
@@ -255,7 +265,13 @@ func exportTable(ctx context.Context, root string, table tableInfo, batchSize in
 			return total, err
 		}
 		cursor.ExportedRows += uint64(len(rows))
-		if err := database.DB.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "table_name"}}, DoUpdates: clause.AssignmentColumns([]string{"cursor_at", "cursor_id", "exported_rows", "updated_at"})}).Create(&cursor).Error; err != nil {
+		cursor.UpdatedAt = time.Now()
+		if err := db.WithContext(ctx).Model(&models.DataFileArchiveCursor{}).Where("id = ?", cursor.ID).Updates(map[string]any{
+			"cursor_at":     cursor.CursorAt,
+			"cursor_id":     cursor.CursorID,
+			"exported_rows": cursor.ExportedRows,
+			"updated_at":    cursor.UpdatedAt,
+		}).Error; err != nil {
 			return total, err
 		}
 		if len(rows) < limit {
@@ -263,6 +279,75 @@ func exportTable(ctx context.Context, root string, table tableInfo, batchSize in
 		}
 	}
 	return total, nil
+}
+
+func ensureArchiveCursor(db *gorm.DB, tableName string) (models.DataFileArchiveCursor, error) {
+	if db == nil || !identifier.MatchString(tableName) {
+		return models.DataFileArchiveCursor{}, fmt.Errorf("invalid archive cursor table %q", tableName)
+	}
+	initial := models.DataFileArchiveCursor{TableName: tableName, CursorAt: time.Unix(0, 0).UTC()}
+	err := db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "table_name"}},
+		DoNothing: true,
+	}).Create(&initial).Error
+	if err != nil {
+		return models.DataFileArchiveCursor{}, err
+	}
+	var cursor models.DataFileArchiveCursor
+	if err := db.Where("table_name = ?", tableName).First(&cursor).Error; err != nil {
+		return models.DataFileArchiveCursor{}, err
+	}
+	return cursor, nil
+}
+
+func normalizeLegacyArchiveCursor(ctx context.Context, db *gorm.DB, table tableInfo, cursor models.DataFileArchiveCursor) (models.DataFileArchiveCursor, error) {
+	if table.TimeColumn == "" || cursor.CursorID == 0 || !cursor.CursorAt.Equal(time.Unix(0, 0)) {
+		return cursor, nil
+	}
+	recoveredAt, err := legacyArchiveCursorTimestamp(ctx, db, table, cursor)
+	if err != nil {
+		return cursor, err
+	}
+	legacyCursorAt := cursor.CursorAt
+	result := db.WithContext(ctx).Model(&models.DataFileArchiveCursor{}).
+		Where("table_name = ? AND cursor_at = ? AND cursor_id = ?", table.Name, legacyCursorAt, cursor.CursorID).
+		Updates(map[string]any{"cursor_at": recoveredAt, "updated_at": time.Now()})
+	if result.Error != nil {
+		return cursor, result.Error
+	}
+	if result.RowsAffected == 0 {
+		// Another worker may have repaired the same sentinel first. Reload and
+		// accept only a now-non-sentinel cursor; never overwrite a newer cursor.
+		var current models.DataFileArchiveCursor
+		if err := db.WithContext(ctx).Where("table_name = ?", table.Name).First(&current).Error; err != nil {
+			return cursor, err
+		}
+		if current.CursorID == cursor.CursorID && current.CursorAt.Equal(legacyCursorAt) {
+			return cursor, fmt.Errorf("legacy archive cursor for %s changed concurrently and remains unresolved", table.Name)
+		}
+		return current, nil
+	}
+	cursor.CursorAt = recoveredAt
+	cursor.UpdatedAt = time.Now()
+	return cursor, nil
+}
+
+func legacyArchiveCursorTimestamp(ctx context.Context, db *gorm.DB, table tableInfo, cursor models.DataFileArchiveCursor) (time.Time, error) {
+	if !identifier.MatchString(table.Name) || !identifier.MatchString(table.TimeColumn) {
+		return time.Time{}, fmt.Errorf("invalid archive table metadata for legacy cursor %q", table.Name)
+	}
+	var sourceTime sql.NullTime
+	row := db.WithContext(ctx).Raw(fmt.Sprintf("SELECT %s FROM %s WHERE id = ?", table.TimeColumn, table.Name), cursor.CursorID).Row()
+	if err := row.Scan(&sourceTime); err != nil {
+		if err == sql.ErrNoRows {
+			return time.Time{}, fmt.Errorf("legacy archive cursor for %s references missing source row id %d; refusing to rescan", table.Name, cursor.CursorID)
+		}
+		return time.Time{}, fmt.Errorf("read legacy archive cursor source row %s/%d: %w", table.Name, cursor.CursorID, err)
+	}
+	if !sourceTime.Valid || sourceTime.Time.IsZero() || sourceTime.Time.Equal(time.Unix(0, 0)) {
+		return time.Time{}, fmt.Errorf("legacy archive cursor source row %s/%d has no usable %s timestamp; refusing to rescan", table.Name, cursor.CursorID, table.TimeColumn)
+	}
+	return sourceTime.Time, nil
 }
 
 func archiveRowExpression(tableName string) string {

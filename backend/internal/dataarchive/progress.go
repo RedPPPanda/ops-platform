@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"gorm.io/gorm"
 	"ops-platform/backend/internal/database"
 	"ops-platform/backend/internal/models"
 )
@@ -106,8 +107,19 @@ func Progress(ctx context.Context, cfg models.DataFileArchiveConfig) (ProgressSu
 }
 
 func tableProgress(ctx context.Context, root string, table tableInfo, cursor models.DataFileArchiveCursor) (TableProgress, error) {
+	return tableProgressWithDB(ctx, database.DB, root, table, cursor)
+}
+
+func tableProgressWithDB(ctx context.Context, db *gorm.DB, root string, table tableInfo, cursor models.DataFileArchiveCursor) (TableProgress, error) {
 	item := TableProgress{Table: table.Name, SourceRows: table.EstimatedRows, ExportedRows: cursor.ExportedRows}
 	if cursor.ID != 0 {
+		if table.TimeColumn != "" && cursor.CursorID > 0 && cursor.CursorAt.Equal(time.Unix(0, 0)) {
+			cursorAt, err := legacyArchiveCursorTimestamp(ctx, db, table, cursor)
+			if err != nil {
+				return item, err
+			}
+			cursor.CursorAt = cursorAt
+		}
 		item.CursorID = cursor.CursorID
 		cursorAt, cursorUpdatedAt := cursor.CursorAt, cursor.UpdatedAt
 		item.CursorAt, item.CursorUpdatedAt = &cursorAt, &cursorUpdatedAt
@@ -121,7 +133,7 @@ func tableProgress(ctx context.Context, root string, table tableInfo, cursor mod
 			args = []any{cursor.CursorID}
 		}
 		var hasPending bool
-		if err := database.DB.WithContext(ctx).Raw(pendingSQL, args...).Scan(&hasPending).Error; err != nil {
+		if err := db.WithContext(ctx).Raw(pendingSQL, args...).Scan(&hasPending).Error; err != nil {
 			return item, err
 		}
 		if hasPending {

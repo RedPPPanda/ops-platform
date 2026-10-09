@@ -13015,7 +13015,8 @@
       "runtime_type": "promql",
       "sample_policy": {
         "history_enabled": false,
-        "cache_only": true
+        "cache_only": true,
+        "latest_enabled": true
       }
     },
     "priority": 501,

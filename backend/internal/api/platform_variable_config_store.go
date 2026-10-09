@@ -66,7 +66,8 @@ func syncPlatformVariableConfigProjectionLocked() error {
 	}
 	items, jobHealthReconciled := reconcileLegacyJobHealthConfig(items)
 	items, cpuReconciled := reconcileLegacyJobMonitoringCPUQuery(items)
-	if jobHealthReconciled || cpuReconciled {
+	items, pendingJobsReconciled := reconcileLegacySchedulerPendingJobsSampling(items)
+	if jobHealthReconciled || cpuReconciled || pendingJobsReconciled {
 		if err := savePlatformVariableConfigPackage(items); err != nil {
 			return fmt.Errorf("persist legacy config reconciliation: %w", err)
 		}
@@ -75,6 +76,9 @@ func syncPlatformVariableConfigProjectionLocked() error {
 		}
 		if cpuReconciled {
 			log.Printf("legacy config reconciliation: variables=job.query.cpu,job.cluster.cpu_usage_cores default CPU query migrated to node_ext_slurm_job_cpu_seconds_total")
+		}
+		if pendingJobsReconciled {
+			log.Printf("legacy config reconciliation: variable=scheduler.pending_jobs latest_enabled=true history_enabled=false")
 		}
 	}
 	desired := map[string]struct{}{}
@@ -132,6 +136,30 @@ func syncPlatformVariableConfigProjectionLocked() error {
 	}
 	platformVariableConfigLastSyncedAt = time.Now()
 	return nil
+}
+
+// reconcileLegacySchedulerPendingJobsSampling upgrades only the exact legacy
+// cache-only policy. Any additional or changed policy field is treated as a
+// runtime customization and left untouched.
+func reconcileLegacySchedulerPendingJobsSampling(items []PlatformVariableRequest) ([]PlatformVariableRequest, bool) {
+	for index := range items {
+		if strings.TrimSpace(items[index].Key) != "scheduler.pending_jobs" || items[index].Config == nil {
+			continue
+		}
+		policy, ok := configMap(items[index].Config, "sample_policy")
+		if !ok || len(policy) != 2 {
+			continue
+		}
+		cacheOnly, cacheOnlyIsBool := policy["cache_only"].(bool)
+		historyEnabled, historyEnabledIsBool := policy["history_enabled"].(bool)
+		if !cacheOnlyIsBool || !historyEnabledIsBool || !cacheOnly || historyEnabled {
+			continue
+		}
+		policy["latest_enabled"] = true
+		items[index].Config["sample_policy"] = policy
+		return items, true
+	}
+	return items, false
 }
 
 // reconcileLegacyJobMonitoringCPUQuery upgrades only the known v1.1.9 default
