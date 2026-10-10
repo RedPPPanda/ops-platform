@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 	"reflect"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -60,16 +59,17 @@ func SyncPlatformVariableConfigProjection() error {
 }
 
 func syncPlatformVariableConfigProjectionLocked() error {
-	items, err := loadPlatformVariableConfigFiles()
+	sources, err := loadPlatformVariableConfigSources()
 	if err != nil {
 		return err
 	}
-	items, jobHealthReconciled := reconcileLegacyJobHealthConfig(items)
-	items, cpuReconciled := reconcileLegacyJobMonitoringCPUQuery(items)
-	items, pendingJobsReconciled := reconcileLegacySchedulerPendingJobsSampling(items)
-	if jobHealthReconciled || cpuReconciled || pendingJobsReconciled {
-		if err := savePlatformVariableConfigPackage(items); err != nil {
-			return fmt.Errorf("persist legacy config reconciliation: %w", err)
+	sources, items, changed, jobHealthReconciled, cpuReconciled, pendingJobsReconciled, err := preparePlatformVariableConfigSources(sources)
+	if err != nil {
+		return err
+	}
+	if changed {
+		if err := persistChangedPlatformVariableConfigSources(sources); err != nil {
+			return fmt.Errorf("persist platform variable reconciliation: %w", err)
 		}
 		if jobHealthReconciled {
 			log.Printf("legacy config reconciliation: variable=job.health history_enabled=true cache_only=false")
@@ -226,16 +226,6 @@ func reconcileLegacyJobHealthConfig(items []PlatformVariableRequest) ([]Platform
 	return items, reconciled
 }
 
-func loadPlatformVariableConfigFiles() ([]PlatformVariableRequest, error) {
-	dir, err := platformVariableConfigDir()
-	if err != nil {
-		return nil, err
-	}
-	return loadConfigItemsFromDir(dir, parsePlatformVariableConfigFile, func(item PlatformVariableRequest) string {
-		return item.Key
-	}, nil)
-}
-
 func parsePlatformVariableConfigFile(data []byte) ([]PlatformVariableRequest, error) {
 	var single PlatformVariableRequest
 	if err := json.Unmarshal(data, &single); err == nil && strings.TrimSpace(single.Key) != "" {
@@ -318,29 +308,30 @@ func mutatePlatformVariableConfigPackage(mutator func([]PlatformVariableRequest)
 	platformVariableConfigMu.Lock()
 	defer platformVariableConfigMu.Unlock()
 
-	items, err := loadPlatformVariableConfigFiles()
+	sources, err := loadPlatformVariableConfigSources()
 	if err != nil {
 		return nil, err
 	}
+	sources, _ = reconcileLegacyMaterializedPlatformVariableDuplicates(sources)
+	if err := validateUniquePlatformVariableConfigSources(sources); err != nil {
+		return nil, err
+	}
+	items := flattenPlatformVariableConfigSources(sources)
 	next, err := mutator(items)
 	if err != nil {
 		return nil, err
 	}
-	if err := savePlatformVariableConfigPackage(next); err != nil {
+	sources, err = applyPlatformVariableConfigMutation(sources, next)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateUniquePlatformVariableConfigSources(sources); err != nil {
+		return nil, err
+	}
+	if err := persistChangedPlatformVariableConfigSources(sources); err != nil {
 		return nil, err
 	}
 	return next, syncPlatformVariableConfigProjectionLocked()
-}
-
-func savePlatformVariableConfigPackage(items []PlatformVariableRequest) error {
-	dir, err := platformVariableConfigDir()
-	if err != nil {
-		return err
-	}
-	sort.SliceStable(items, func(i, j int) bool {
-		return items[i].Key < items[j].Key
-	})
-	return writeConfigJSONFile(dir, "variable-patches.json", items)
 }
 
 func platformVariableRequestFromModel(variable models.PlatformVariable) PlatformVariableRequest {

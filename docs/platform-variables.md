@@ -68,11 +68,14 @@ cache:
 
 ## 当前实现状态
 
-当前代码仍处于模型收敛阶段，配置文件已经按新来源模型组织：
+平台参数定义由 `CONFIG_ROOT/platform-variables/*.json` 提供，数据库 `platform_variables` 是运行投影。每个 JSON 都是完整定义源；loader 按文件追加加载，不把同 key 文件当成覆盖层：
 
-- 主配置文件：`configs/platform-variables/variable-patches.json`
+- 批量默认定义：`configs/platform-variables/variable-patches.json`（文件名虽含 patches，但内容是完整定义数组，不是 key 覆盖层）
+- 独立默认定义：例如 `gpfs-pdisk-ok-alert.json`、`slurm-node-abnormal-alert.json`
 - 数据库表：`platform_variables`
 - 当前主要字段：`key`、`name`、`source_type`、`value_type`、`scope_type`、`unit`、`managed_by`、`category`、`visibility`、`editable`、`config`
+
+所有定义的 `key` 必须全局唯一。重复时投影会失败，并报告重复 key 和两个来源文件。升级 reconciliation 与管理页面写入只修改定义所属文件；不得把合并后的全量定义重新写入 `variable-patches.json`。
 
 `source_type` 只允许 `prometheus` 或 `variable`。对象域写入 `scope_type` / `config.subject_type`，用途写入 `config.usage`。
 
@@ -80,8 +83,8 @@ cache:
 
 当前流程：
 
-1. `configs/platform-variables/variable-patches.json` 显式声明平台参数配置包。
-2. 平台启动不会自动把这个配置包写入数据库；只有显式导入配置包或用户创建时，数据库里才会出现参数记录。
+1. `CONFIG_ROOT/platform-variables/*.json` 显式声明平台参数定义；`variable-patches.json` 是其中一个完整定义源。
+2. 配置投影同步会把这些定义 upsert 到数据库；启动和运行中的配置读取/采样路径会触发该同步。
 3. 页面、监控模板、作业监控、告警和后台任务通过参数 key/id 引用参数。
 4. 预览或后台采样根据 `source_type` 和 `config` 执行查询、提取、转换。
 5. 采样结果写入 `platform_variable_samples`，后续可供告警、报表、缓存和页面复用。

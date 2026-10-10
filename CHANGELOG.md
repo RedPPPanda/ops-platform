@@ -1,6 +1,15 @@
 # Changelog
 
-## v1.1.12 - Unreleased
+## v1.1.13 - Unreleased
+
+### Fixed
+
+- Prevent platform-variable reconciliation and edits from writing the entire effective variable set into `variable-patches.json`; preserve each definition's source file and only persist changed definitions.
+- Preserve the narrow `scheduler.pending_jobs` latest-sampling migration without changing unrelated variables; history remains disabled unless explicitly customized.
+- Report duplicate platform-variable keys with both source files, and remove only exact GPFS/Slurm copies materialized by the legacy whole-set write (including the v1.1.12 migration). Customized conflicting definitions fail closed for manual resolution.
+- Retain the v1.1.12 archive cursor concurrency/legacy-cursor fixes and Analysis description cleanup.
+
+## v1.1.12 - 2026-10-09
 
 ### Fixed
 
