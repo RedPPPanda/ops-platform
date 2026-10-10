@@ -127,33 +127,75 @@ scp -i /root/.ssh/id_ed25519_ops_tunnel \
   root@47.109.177.47:/tmp/ops-platform-server.deploy
 ```
 
-Then on the jump host, stop the running backend before overwriting the binary.
-Otherwise `scp` may fail with `Text file busy`.
+Upload to a staging name while the service is still running. Before sending
+SIGTERM, run the host launcher preflight against that staged binary. The
+launcher passes only a small validated base environment; the backend reads
+`backend/.env` itself from its working directory. Never copy the raw,
+NUL-separated `/proc/<pid>/environ` blob into a Python `env` mapping.
+Verify the Release checksum and embedded metadata before staging. Never use a
+temporary inline Python wrapper. Do not stop the old backend unless preflight
+passes.
 
 ```bash
-ssh -p 10022 root@114.214.240.90 '
-  cd /prometheus/ops-platform/ops-platform-main/backend
-  pid=$(ss -ltnp 2>/dev/null | sed -n "s/.*:8080 .*pid=\([0-9][0-9]*\).*/\1/p" | head -n1)
-  echo old_pid=$pid
-  if [ -n "$pid" ]; then kill "$pid"; sleep 3; fi
-'
-
 scp -P 10022 /tmp/ops-platform-server.deploy \
-  root@114.214.240.90:/prometheus/ops-platform/ops-platform-main/backend/ops-platform-server
+  root@114.214.240.90:/prometheus/ops-platform/ops-platform-main/backend/ops-platform-server.next
 
 ssh -p 10022 root@114.214.240.90 '
   set -e
-  cd /prometheus/ops-platform/ops-platform-main/backend
-  chmod +x ./ops-platform-server
-  nohup ./ops-platform-server > ops-platform-server.log 2>&1 &
-  echo $! > ops-platform-server.pid
-  sleep 3
-  echo new_pid=$(cat ops-platform-server.pid)
-  curl -sS http://127.0.0.1:8080/health
-  echo
-  ps -eo pid,cmd | grep ops-platform-server | grep -v grep
+  root=/prometheus/ops-platform/ops-platform-main
+  cd "$root/backend"
+  attempt="$root/deploy-attempts/$(date -u +%Y%m%d-%H%M%S)-vX.Y.Z"
+  install -d -m 0700 "$attempt"
+  release_dir="$root/release-staging/ops-platform-vX.Y.Z-linux-amd64"
+  # release_dir must be extracted from the SHA-verified official bundle.
+  cp "$release_dir/scripts/host_backend_launcher.py" "$attempt/"
+  chmod 0700 "$attempt/host_backend_launcher.py"
+  launcher="$attempt/host_backend_launcher.py"
+  expected_sha256="REPLACE_WITH_RELEASE_BACKEND_SHA256"
+  expected_version="vX.Y.Z"
+  expected_commit="REPLACE_WITH_40_HEX_RELEASE_COMMIT"
+  chmod 0755 ./ops-platform-server.next
+
+  # This must PASS before the old backend receives SIGTERM.
+  python3 "$launcher" preflight \
+    --binary "$PWD/ops-platform-server.next" --cwd "$PWD" \
+    --env-file "$PWD/.env" \
+    --log "$attempt/backend-<version>-<timestamp>.log" \
+    --health-url http://127.0.0.1:8080/health \
+    --expected-version "$expected_version" --expected-commit "$expected_commit" \
+    --expected-sha256 "$expected_sha256"
+
+  old_pid=REPLACE_WITH_VERIFIED_LISTENER_PID
+  kill -TERM "$old_pid"
+  for _ in $(seq 1 60); do
+    old_alive=0; kill -0 "$old_pid" 2>/dev/null && old_alive=1
+    listener=$(ss -lntp "sport = :8080" | sed -n "s/.*pid=\([0-9][0-9]*\).*/\1/p" | head -n1)
+    if [ "$old_alive" = 0 ] && [ -z "$listener" ]; then break; fi
+    sleep 1
+  done
+  ! kill -0 "$old_pid" 2>/dev/null
+  test -z "$(ss -lntp "sport = :8080" | sed -n "s/.*pid=\([0-9][0-9]*\).*/\1/p" | head -n1)"
+
+  # Same-filesystem atomic replacement, then exec in-place so $! is backend PID.
+  mv -f ./ops-platform-server.next ./ops-platform-server
+  nohup python3 "$launcher" exec \
+    --binary "$PWD/ops-platform-server" --cwd "$PWD" --env-file "$PWD/.env" \
+    --log "$attempt/backend-<version>-<timestamp>.log" \
+    --health-url http://127.0.0.1:8080/health \
+    --expected-version "$expected_version" --expected-commit "$expected_commit" \
+    --expected-sha256 "$expected_sha256" >/dev/null 2>&1 &
+  new_pid=$!
+  printf "%s\\n" "$new_pid" > ops-platform-server.pid
+  echo "new_pid=$new_pid"
 '
 ```
+
+After launch, poll until the process is alive, `/proc/$new_pid/exe` resolves to
+the installed binary, and the `:8080` listener PID equals `new_pid`. Then probe
+`http://127.0.0.1:8080/health` directly (not through Nginx/Caddy) until HTTP 200
+reports the expected version, commit, PostgreSQL, and Redis status. Preserve
+the per-attempt log and every probe result on failure before deciding whether
+to restore the previous binary.
 
 Expected health response:
 

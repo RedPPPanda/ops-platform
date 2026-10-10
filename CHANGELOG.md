@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.1.14 - Unreleased
+
+### Fixed
+
+- Added a validated host-backend launcher for binary deployments.
+- Prevented invalid NUL-containing environment reconstruction from blocking backend exec.
+- Added pre-stop preflight validation so deployment-environment errors are detected before production downtime.
+
 ## v1.1.13 - Unreleased
 
 ### Fixed

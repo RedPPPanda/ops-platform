@@ -17,6 +17,7 @@ bash "$repo_dir/scripts/check_public_feature_manifest.sh" source "$repo_dir"
 
 rm -rf "$release_dir"
 mkdir -p "$release_dir/bin" "$release_dir/frontend" "$release_dir/deploy" \
+  "$release_dir/scripts" \
   "$release_dir/runtime" "$release_dir/images"
 
 echo "[1/7] Running backend tests"
@@ -79,6 +80,8 @@ cp "$repo_dir/deploy/binary/docker-static-containerd.service" "$release_dir/depl
 cp "$repo_dir/deploy/binary/bundle.dockerignore" "$release_dir/.dockerignore"
 cp "$repo_dir/scripts/install_bundle.sh" "$release_dir/install.sh"
 chmod 0755 "$release_dir/install.sh"
+cp "$repo_dir/scripts/host_backend_launcher.py" "$release_dir/scripts/"
+chmod 0755 "$release_dir/scripts/host_backend_launcher.py"
 printf 'linux/%s\n' "$goarch" > "$release_dir/RELEASE_ARCH"
 cp /etc/ssl/certs/ca-certificates.crt "$release_dir/runtime/ca-certificates.crt"
 cp /usr/share/zoneinfo/Asia/Shanghai "$release_dir/runtime/Shanghai"
@@ -124,7 +127,7 @@ docker image save postgres:16 redis:7 nginx:1.29-alpine | gzip -1 > "$release_di
 echo "[6/7] Writing checksums"
 (
   cd "$release_dir"
-  find bin frontend configs deploy runtime images .dockerignore install.sh DEPLOYMENT.md RELEASE_ARCH PUBLIC_FEATURE_MANIFEST.json \
+  find bin frontend configs deploy scripts runtime images .dockerignore install.sh DEPLOYMENT.md RELEASE_ARCH PUBLIC_FEATURE_MANIFEST.json \
     -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
 )
 
