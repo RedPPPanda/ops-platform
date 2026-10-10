@@ -123,7 +123,7 @@ class HostBackendLauncherTests(unittest.TestCase):
             env_file.write_text("POSTGRES_DSN=dummy\nJWT_SECRET=dummy-secret-not-used\n", encoding="utf-8")
             binary = cwd / "smoke-executable"
             binary.write_text(
-                "#!/bin/sh\nprintf 'OUT cwd=%s path=%s arg=%s\\n' \"$PWD\" \"$PATH\" \"$1\"\n"
+                "#!/bin/sh\nprintf 'PID=%s OUT cwd=%s path=%s arg=%s\\n' \"$$\" \"$PWD\" \"$PATH\" \"$1\"\n"
                 "printf 'ERR smoke-stderr\\n' >&2\n",
                 encoding="utf-8",
             )
@@ -158,6 +158,7 @@ class HostBackendLauncherTests(unittest.TestCase):
             self.assertEqual(stderr, "")
             content = log.read_text(encoding="utf-8")
             self.assertIn("PRE-EXEC VALIDATION: PASS", content)
+            self.assertIn(f"PID={captured_pid} OUT cwd={cwd}", content)
             self.assertIn(f"OUT cwd={cwd}", content)
             self.assertIn("arg=offline-ok", content)
             self.assertIn("ERR smoke-stderr", content)
