@@ -1,6 +1,6 @@
 # Ops Platform 一体化部署指南
 
-> 文档状态：现行通用部署说明。已有部署机的差异化升级以 `deployment-ops.md` 为准。
+> 文档状态：现行通用部署说明。已有宿主机二进制部署的升级流程见发布包内 `HOST-BINARY-DEPLOYMENT.md`。
 
 发布包 `ops-platform-<版本>-linux-<架构>.tar.gz` 是可离线交付的一体化安装包，包含：
 

@@ -70,6 +70,7 @@ if rg -n '"cluster_code(s)?"[[:space:]]*:[[:space:]]*("hanhai|\[[^]]*hanhai)' "$
   exit 1
 fi
 cp "$repo_dir/docs/operations/binary-deployment.md" "$release_dir/DEPLOYMENT.md"
+cp "$repo_dir/docs/host-deployment.md" "$release_dir/HOST-BINARY-DEPLOYMENT.md"
 cp "$repo_dir/scripts/public-feature-manifest.json" "$release_dir/PUBLIC_FEATURE_MANIFEST.json"
 cp "$repo_dir/deploy/binary/bundle.env.example" "$release_dir/deploy/"
 cp "$repo_dir/deploy/binary/Dockerfile.backend" "$release_dir/deploy/"
@@ -127,7 +128,7 @@ docker image save postgres:16 redis:7 nginx:1.29-alpine | gzip -1 > "$release_di
 echo "[6/7] Writing checksums"
 (
   cd "$release_dir"
-  find bin frontend configs deploy scripts runtime images .dockerignore install.sh DEPLOYMENT.md RELEASE_ARCH PUBLIC_FEATURE_MANIFEST.json \
+  find bin frontend configs deploy scripts runtime images .dockerignore install.sh DEPLOYMENT.md HOST-BINARY-DEPLOYMENT.md RELEASE_ARCH PUBLIC_FEATURE_MANIFEST.json \
     -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
 )
 

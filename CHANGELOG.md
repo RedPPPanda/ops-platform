@@ -7,6 +7,7 @@
 - Added a validated host-backend launcher for binary deployments.
 - Prevented invalid NUL-containing environment reconstruction from blocking backend exec.
 - Added pre-stop preflight validation so deployment-environment errors are detected before production downtime.
+- Included a sanitized host-binary deployment guide in the release bundle and linked it from the bundled deployment guide.
 
 ## v1.1.13 - Unreleased
 
