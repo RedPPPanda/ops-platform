@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.20 - Unreleased
+
+### Fixed
+
+- Ignore aggregate Slurm array-summary identities when building task aliases, preventing valid concrete array tasks from conflicting with aggregate rows and blocking monitor-definition refresh and Job Monitoring archival.
+
 ## v1.1.19 - Unreleased
 
 ### Fixed

@@ -1230,6 +1230,14 @@ func buildMonitorDefinitionIdentityAliases(rows []map[string]string) (map[string
 		if clusterCode == "" || sourceJobID == "" {
 			continue
 		}
+		// Scheduler info can expose an aggregate array summary (for example,
+		// 1252544_[24]) alongside the concrete task (1252544_24). The summary
+		// is not a task identity and must not claim the task's display alias;
+		// otherwise it conflicts with the concrete row and blocks every
+		// array-display consumer that uses this identity reference.
+		if monitorDefinitionAggregateArrayJobID(sourceJobID) {
+			continue
+		}
 		arrayJobID := strings.TrimSpace(row["job.array_job_id"])
 		arrayTaskID := strings.TrimSpace(row["job.array_task_id"])
 		stableJobID := strings.TrimSpace(row["job.internal_id"])

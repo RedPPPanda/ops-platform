@@ -35,6 +35,22 @@ func TestBuildMonitorDefinitionIdentityAliasesRejectsConflict(t *testing.T) {
 	}
 }
 
+func TestBuildMonitorDefinitionIdentityAliasesIgnoresAggregateArraySummary(t *testing.T) {
+	aliases, err := buildMonitorDefinitionIdentityAliases([]map[string]string{
+		{"cluster.code": "hanhai22", "job.id": "1252544_[24]", "job.array_job_id": "1252544", "job.array_task_id": "24"},
+		{"cluster.code": "hanhai22", "job.id": "1252544_24", "job.array_job_id": "1252544", "job.array_task_id": "24"},
+	})
+	if err != nil {
+		t.Fatalf("aggregate summary must not conflict with concrete task: %v", err)
+	}
+	if got := aliases[monitorDefinitionIdentityKey("hanhai22", "1252544_24")]; got != "1252544_24" {
+		t.Fatalf("concrete task alias = %q, want 1252544_24", got)
+	}
+	if _, exists := aliases[monitorDefinitionIdentityKey("hanhai22", "1252544_[24]")]; exists {
+		t.Fatal("aggregate summary must not be registered as an identity alias")
+	}
+}
+
 func TestBuildMonitorDefinitionIdentityAliasesPrefersExplicitInternalID(t *testing.T) {
 	aliases, err := buildMonitorDefinitionIdentityAliases([]map[string]string{{
 		"cluster.code": "hanhai22", "job.id": "1133731_20", "job.internal_id": "1133671",
