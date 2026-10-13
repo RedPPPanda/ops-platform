@@ -326,6 +326,47 @@ func TestJobMonitoringArrayIdentityAcceptsInternalAliasesForOneTask(t *testing.T
 	}
 }
 
+func TestNodeAllocationInfoPopulatesArrayTaskNodesWithoutClaimingResourceCoverage(t *testing.T) {
+	config := jobMetricConfig{
+		LabelAliases: map[string]string{"$node_label": "node"},
+		QueryIdentities: map[string]JobMonitoringIdentityConfig{
+			"node_allocation_info": {Labels: []string{"job_id"}},
+		},
+		AggregationRules: map[string]JobMonitoringAggregationRule{
+			"node_allocation_info": {Actions: []JobMonitoringAggregationAction{
+				{Op: "collect_variable_from_label", TargetVariable: "job.nodes", Label: "node"},
+				{Op: "touch"},
+			}},
+		},
+		View: JobMonitoringViewConfig{NodeRelation: defaultJobMonitoringNodeRelationConfig()},
+	}
+	groups := map[string]*jobAggregation{}
+	for _, node := range []string{"anode005", "anode004"} {
+		sample := PrometheusQueryResult{
+			Metric: map[string]string{"job_id": "285734", "array_job_id": "285733", "array_task_id": "0", "node": node},
+			Value:  []any{float64(1), "1"},
+		}
+		applyJobMetricSample(groups, config, "node_allocation_info", sample, nil, config.AggregationRules["node_allocation_info"])
+	}
+	// A sibling task must never inherit the first task's allocated nodes.
+	sibling := PrometheusQueryResult{Metric: map[string]string{"job_id": "285735", "array_job_id": "285733", "array_task_id": "1", "node": "anode006"}, Value: []any{float64(1), "1"}}
+	applyJobMetricSample(groups, config, "node_allocation_info", sibling, nil, config.AggregationRules["node_allocation_info"])
+	if len(groups) != 2 || groups["285733_0"] == nil || groups["285733_1"] == nil {
+		t.Fatalf("array node-allocation identity was not isolated: %#v", groups)
+	}
+	first := normalizeJobMonitoringGroup(groups["285733_0"], nil, config)
+	second := normalizeJobMonitoringGroup(groups["285733_1"], nil, config)
+	if got := splitNodeNamesFromAny(first.Values["job.nodes"]); len(got) != 2 || got[0] != "anode004" || got[1] != "anode005" {
+		t.Fatalf("first task node set = %#v", first.Values["job.nodes"])
+	}
+	if got := splitNodeNamesFromAny(second.Values["job.nodes"]); len(got) != 1 || got[0] != "anode006" {
+		t.Fatalf("sibling task inherited nodes: %#v", second.Values["job.nodes"])
+	}
+	if first.Values["data_quality.node_coverage"] != "partial" {
+		t.Fatalf("allocation-only nodes must not be treated as observed resource coverage: %#v", first.Values)
+	}
+}
+
 func TestJobMonitoringNodeSetUsesSchedulerAllocationAndFailsClosedOnPartialCoverage(t *testing.T) {
 	allocated := 512.0
 	group := &jobAggregation{

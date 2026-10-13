@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.1.17 - Unreleased
+
+### Fixed
+
+- Restore canonical allocated-node lists for array and multi-node jobs from scheduler node-allocation samples without treating allocation metadata as observed per-node resource coverage.
+- Match per-node allocated CPU queries for array tasks using their canonical array job/task identity, and migrate only the exact known platform-default template fields in preserved runtime configuration.
+
 ## v1.1.16 - Unreleased
 
 ### Fixed

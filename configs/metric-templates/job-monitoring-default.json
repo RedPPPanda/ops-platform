@@ -52,7 +52,7 @@
             "type": "stat",
             "unit": "cores",
             "node_label": "node",
-            "query": "max by (node) (cluster_ext_slurm_job_node_cpus_allocated{site=\"$cluster\",job_id=\"$job_id\"} or cluster_ext_slurm_job_node_cpus_allocated{site=\"$cluster\",array_display_id=\"$job_id\"}) or label_replace(max by (job_id) (cluster_ext_slurm_job_cpus_requested{site=\"$cluster\",job_id=\"$job_id\"}), \"node\", \"$single_node\", \"job_id\", \".+\")"
+            "query": "max by (node) (cluster_ext_slurm_job_node_cpus_allocated{site=\"$cluster\",job_id=\"$job_id\"} or cluster_ext_slurm_job_node_cpus_allocated{site=\"$cluster\",array_display_id=\"$job_id\"} or cluster_ext_slurm_job_node_cpus_allocated{site=\"$cluster\",array_job_id=\"$array_job_id\",array_task_id=\"$array_task_id\"}) or label_replace(max by (job_id) (cluster_ext_slurm_job_cpus_requested{site=\"$cluster\",job_id=\"$job_id\"}), \"node\", \"$single_node\", \"job_id\", \".+\")"
           },
           {
             "key": "job_node_memory_allocated",
@@ -1374,6 +1374,11 @@
           "input_variable": "job.query.node_allocation_info",
           "target_kind": "node_allocation_info",
           "actions": [
+            {
+              "op": "collect_variable_from_label",
+              "target_variable": "job.nodes",
+              "label": "node"
+            },
             {
               "op": "add_source",
               "value": "cluster_ext_slurm_job_node_info",

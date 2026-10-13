@@ -59,6 +59,9 @@ func syncMetricTemplateConfigProjectionLocked() error {
 	if _, err := reconcileDefaultJobMonitoringCPUQuery(); err != nil {
 		return err
 	}
+	if _, err := reconcileDefaultJobNodeAllocation(); err != nil {
+		return err
+	}
 	items, err := loadMetricTemplateConfigFiles()
 	if err != nil {
 		return err

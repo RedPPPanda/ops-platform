@@ -14,10 +14,13 @@ func jobNodeDetailQueryCacheMode(query JobMonitoringNodeDetailQuery) string {
 }
 
 func renderJobNodeDetailQuery(query string, clusterCode string, config jobMetricConfig, jobID string, rows []JobNodeDetailRow) string {
+	arrayJobID, arrayTaskID := jobNodeDetailArrayIdentity(jobID)
 	variables := map[string]string{
 		"cluster":               clusterCode,
 		"rate_window":           config.RateWindow,
 		"job_id":                escapePrometheusLabelValue(jobID),
+		"array_job_id":          escapePrometheusLabelValue(arrayJobID),
+		"array_task_id":         escapePrometheusLabelValue(arrayTaskID),
 		"job_id_label":          resolveJobAggregationLabel("$job_id_label", config),
 		"node_label":            resolveJobAggregationLabel("$node_label", config),
 		"instance_label":        resolveJobAggregationLabel("$instance_label", config),
@@ -28,6 +31,16 @@ func renderJobNodeDetailQuery(query string, clusterCode string, config jobMetric
 	}
 	variables["job_id_matcher"] = variables["job_id_label"] + `="` + escapePrometheusLabelValue(jobID) + `"`
 	return renderMetricQueryWithVariables(query, variables)
+}
+
+func jobNodeDetailArrayIdentity(jobID string) (string, string) {
+	parent, task, ok := strings.Cut(strings.TrimSpace(jobID), "_")
+	if !ok || strings.Contains(task, "_") || !numericJobIDPattern.MatchString(parent) || !numericJobIDPattern.MatchString(task) {
+		// A non-array sentinel prevents matchers for missing array labels from
+		// accidentally selecting unrelated non-array series.
+		return "__not_array__", "__not_array__"
+	}
+	return parent, task
 }
 
 func jobNodeDetailSingleNode(rows []JobNodeDetailRow) string {

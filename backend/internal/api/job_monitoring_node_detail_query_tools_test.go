@@ -20,6 +20,20 @@ func TestRenderJobNodeDetailQueryExpandsNodeVariables(t *testing.T) {
 	}
 }
 
+func TestRenderJobNodeDetailQueryUsesArrayTaskAllocationIdentity(t *testing.T) {
+	config := jobMetricConfig{}
+	query := `cluster_ext_slurm_job_node_cpus_allocated{array_job_id="$array_job_id",array_task_id="$array_task_id"}`
+	got := renderJobNodeDetailQuery(query, "hanhai25", config, "285733_0", nil)
+	want := `cluster_ext_slurm_job_node_cpus_allocated{array_job_id="285733",array_task_id="0"}`
+	if got != want {
+		t.Fatalf("rendered array allocation selector = %q, want %q", got, want)
+	}
+	nonArray := renderJobNodeDetailQuery(query, "hanhai25", config, "285734", nil)
+	if strings.Contains(nonArray, `array_job_id=""`) || strings.Contains(nonArray, `array_task_id=""`) {
+		t.Fatalf("non-array selector may match series with absent labels: %q", nonArray)
+	}
+}
+
 func TestJobNodeDetailQueryToolsMatchNormalizedNodes(t *testing.T) {
 	relation := JobMonitoringNodeRelationConfig{Normalizers: []string{"trim_instance_port", "short_hostname", "lowercase"}}
 	rows := []JobNodeDetailRow{{Name: "NODE-1.EXAMPLE", Node: models.Node{Hostname: "NODE-1.EXAMPLE"}}}

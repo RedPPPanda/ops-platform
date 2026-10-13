@@ -56,6 +56,11 @@ var jobAggregationActionRegistry = map[string]jobAggregationActionSpec{
 		required: []string{"target", "target_variable", "label"},
 		optional: []string{"labels"},
 	},
+	"collect_variable_from_label": {
+		handler:  applyJobAggregationCollectVariableFromLabel,
+		required: []string{"target_variable", "label"},
+		optional: []string{"labels"},
+	},
 	"collect_instance_hostname": {
 		handler:  applyJobAggregationCollectInstanceHostname,
 		required: []string{"target", "target_variable"},
@@ -409,6 +414,17 @@ func applyJobAggregationCollectFromLabel(ctx jobAggregationActionContext) {
 	for _, label := range labels {
 		resolved := resolveJobAggregationLabel(label, ctx.config)
 		collectJobLabel(ctx.group, ctx.action.Target, resolved, ctx.sample)
+		collectJobVariableLabel(ctx.group, ctx.action.TargetVariable, resolved, ctx.sample)
+	}
+}
+
+func applyJobAggregationCollectVariableFromLabel(ctx jobAggregationActionContext) {
+	labels := ctx.action.Labels
+	if len(labels) == 0 {
+		labels = []string{ctx.action.Label}
+	}
+	for _, label := range labels {
+		resolved := resolveJobAggregationLabel(label, ctx.config)
 		collectJobVariableLabel(ctx.group, ctx.action.TargetVariable, resolved, ctx.sample)
 	}
 }
