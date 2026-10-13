@@ -9,6 +9,7 @@ export const adminPathPrefixes = [
   '/admin',
   '/asset-management',
   '/monitoring',
+  '/login-node-governance',
   '/storage-monitoring',
   '/analysis',
   '/jobs',
@@ -76,6 +77,10 @@ export const routes: RouteRecordRaw[] = [
         path: '/monitoring',
         component: () => import('../views/Monitoring.vue'),
         meta: { permissions: ['asset_read_cluster', 'monitoring_read_query'] },
+      },
+      {
+        path: '/login-node-governance',
+        redirect: { path: '/monitoring', query: { view: 'login-node-governance' } },
       },
       {
         path: '/storage-monitoring',

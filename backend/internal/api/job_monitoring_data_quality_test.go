@@ -8,6 +8,36 @@ import (
 	"ops-platform/backend/internal/models"
 )
 
+func TestJobMonitoringCollectsIndependentSchedulerStateEvidence(t *testing.T) {
+	config := jobMetricConfig{
+		QueryIdentities: map[string]JobMonitoringIdentityConfig{
+			"cluster_info":  {Labels: []string{"job_id"}},
+			"cluster_state": {Labels: []string{"job_id"}},
+		},
+		ValidJobStates: map[string]struct{}{"RUNNING": {}},
+	}
+	rule := JobMonitoringAggregationRule{Actions: []JobMonitoringAggregationAction{{Op: "touch"}}}
+	groups := map[string]*jobAggregation{}
+	observedAt := time.Now().Add(-time.Second)
+	for _, kind := range []string{"cluster_info", "cluster_state"} {
+		applyJobMetricSample(groups, config, kind, PrometheusQueryResult{
+			Metric: map[string]string{"job_id": "278702_1", "state": "RUNNING"},
+			Value:  []any{float64(observedAt.Unix()), "1"},
+		}, nil, rule)
+	}
+	group := groups["278702_1"]
+	if group == nil {
+		t.Fatal("scheduler query samples did not create the job aggregation")
+	}
+	evidence := jobMonitoringSourceStateEvidence(group)
+	for _, kind := range []string{"cluster_info", "cluster_state"} {
+		states := evidence[kind]
+		if len(states) != 1 || states[0].State != "RUNNING" || states[0].ObservedAt.Unix() != observedAt.Unix() {
+			t.Errorf("%s source state evidence = %#v, want [RUNNING]", kind, states)
+		}
+	}
+}
+
 func TestJobHistorySampleValuesDistinguishesObservedZeroFromMissing(t *testing.T) {
 	values := jobHistorySampleValues(models.JSONB{
 		"job.cpu_usage_cores": 0.0,

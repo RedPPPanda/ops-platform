@@ -76,9 +76,6 @@
             "title": "节点 CPU",
             "type": "stat",
             "unit": "%",
-            "cache_mode": "prefer_cache",
-            "cache_variable_key": "node_ext.cpu_usage_percent",
-            "cache_max_age_seconds": 180,
             "node_label": "instance",
             "query": "node_ext_node_cpu_usage_ratio{site=\"$cluster\",instance=~\"$node_regex:.*\"} * 100"
           },
@@ -1552,10 +1549,10 @@
       "top_configs": [
         {
           "key": "job.top.cpu",
-          "title": "CPU TOP",
+          "title": "CPU 核数 TOP",
           "sort_by": "cpu",
           "formatter": "cores",
-          "metric_title": "CPU 使用",
+          "metric_title": "实际 CPU 核数",
           "limit": 5,
           "positive_only": false,
           "enabled": true

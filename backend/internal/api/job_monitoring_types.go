@@ -68,6 +68,8 @@ type jobAggregation struct {
 	identityQuality     string
 	arrayDisplayID      string
 	identityInternalIDs map[string]struct{}
+	sourceStateEvidence map[string]map[string]time.Time
+	resourceSampleTimes map[string]time.Time
 	variableSets        map[string]map[string]struct{}
 	users               map[string]struct{}
 	nodes               map[string]struct{}

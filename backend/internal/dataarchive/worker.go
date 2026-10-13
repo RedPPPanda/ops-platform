@@ -51,6 +51,15 @@ func EnsureConfig() (models.DataFileArchiveConfig, error) {
 	return item, err
 }
 
+// LoadConfig reads the persisted archive configuration without creating or
+// changing anything. Read-only status endpoints should use this instead of
+// EnsureConfig so a GET cannot initialize runtime state as a side effect.
+func LoadConfig(ctx context.Context) (models.DataFileArchiveConfig, error) {
+	var item models.DataFileArchiveConfig
+	err := database.DB.WithContext(ctx).First(&item).Error
+	return item, err
+}
+
 func Start(ctx context.Context) {
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
@@ -95,7 +104,7 @@ func exportAll(ctx context.Context, cfg models.DataFileArchiveConfig) (string, e
 	if err != nil {
 		return "", err
 	}
-	tables, err := discoverTables()
+	tables, err := discoverTables(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -167,7 +176,7 @@ func ValidateArchivePath(value string) (string, error) {
 	return "", fmt.Errorf("archive path is outside DATA_ARCHIVE_ALLOWED_ROOTS")
 }
 
-func discoverTables() ([]tableInfo, error) {
+func discoverTables(ctx context.Context) ([]tableInfo, error) {
 	type row struct {
 		Name          string
 		TimeColumn    string
@@ -185,7 +194,7 @@ func discoverTables() ([]tableInfo, error) {
 		AND EXISTS (SELECT 1 FROM information_schema.columns c WHERE c.table_schema='public' AND c.table_name=t.tablename AND c.column_name='id')
 		AND t.tablename NOT IN ('data_file_archive_configs','data_file_archive_cursors')
 	ORDER BY t.tablename`
-	if err := database.DB.Raw(query).Scan(&rows).Error; err != nil {
+	if err := database.DB.WithContext(ctx).Raw(query).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	result := make([]tableInfo, 0, len(rows))
@@ -308,10 +317,11 @@ func normalizeLegacyArchiveCursor(ctx context.Context, db *gorm.DB, root string,
 	if table.TimeColumn == "" || cursor.CursorID == 0 || !isLegacyEpochCursor(cursor.CursorAt) {
 		return cursor, nil
 	}
-	if err := verifyLegacyArchiveBoundary(root, table.Name, cursor.CursorID); err != nil {
+	boundary, err := verifyLegacyArchiveBoundary(ctx, root, table.Name, cursor.CursorID)
+	if err != nil {
 		return cursor, err
 	}
-	recoveredAt, err := legacyArchiveCursorTimestamp(ctx, db, table, cursor)
+	recoveredAt, err := legacyArchiveCursorTimestamp(ctx, db, table, cursor, boundary)
 	if err != nil {
 		return cursor, err
 	}
@@ -353,21 +363,32 @@ func isLegacyEpochCursor(value time.Time) bool {
 // as a resume point. This is intentionally used only for one-time legacy
 // sentinel recovery; if the archive cannot prove the boundary, export fails
 // closed instead of replaying historical rows.
-func verifyLegacyArchiveBoundary(root, tableName string, cursorID uint64) error {
+type legacyArchiveBoundary struct {
+	exportedAt time.Time
+	id         uint64
+	row        json.RawMessage
+}
+
+func verifyLegacyArchiveBoundary(ctx context.Context, root, tableName string, cursorID uint64) (legacyArchiveBoundary, error) {
+	if err := ctx.Err(); err != nil {
+		return legacyArchiveBoundary{}, err
+	}
 	if !identifier.MatchString(tableName) || cursorID == 0 {
-		return fmt.Errorf("invalid legacy archive boundary %q/%d", tableName, cursorID)
+		return legacyArchiveBoundary{}, fmt.Errorf("invalid legacy archive boundary %q/%d", tableName, cursorID)
 	}
 	dir := filepath.Join(root, tableName)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return fmt.Errorf("read legacy archive boundary for %s: %w", tableName, err)
+		return legacyArchiveBoundary{}, fmt.Errorf("read legacy archive boundary for %s: %w", tableName, err)
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 
-	var latestAt time.Time
-	var latestID uint64
+	var latest legacyArchiveBoundary
 	found := false
 	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return legacyArchiveBoundary{}, err
+		}
 		if entry.IsDir() {
 			continue
 		}
@@ -379,7 +400,7 @@ func verifyLegacyArchiveBoundary(root, tableName string, cursorID uint64) error 
 		path := filepath.Join(dir, name)
 		file, err := os.Open(path)
 		if err != nil {
-			return fmt.Errorf("open legacy archive boundary %s: %w", path, err)
+			return legacyArchiveBoundary{}, fmt.Errorf("open legacy archive boundary %s: %w", path, err)
 		}
 		var reader io.Reader = file
 		var gz *gzip.Reader
@@ -387,38 +408,54 @@ func verifyLegacyArchiveBoundary(root, tableName string, cursorID uint64) error 
 			gz, err = gzip.NewReader(file)
 			if err != nil {
 				_ = file.Close()
-				return fmt.Errorf("open compressed legacy archive boundary %s: %w", path, err)
+				return legacyArchiveBoundary{}, fmt.Errorf("open compressed legacy archive boundary %s: %w", path, err)
 			}
 			reader = gz
 		}
 		buffered := bufio.NewReader(reader)
 		lineNumber := 0
 		for {
+			if err := ctx.Err(); err != nil {
+				if gz != nil {
+					_ = gz.Close()
+				}
+				_ = file.Close()
+				return legacyArchiveBoundary{}, err
+			}
 			line, readErr := buffered.ReadBytes('\n')
 			if len(line) > 0 {
 				lineNumber++
 				var record struct {
-					ExportedAt time.Time `json:"exported_at"`
-					Row        struct {
-						ID uint64 `json:"id"`
-					} `json:"row"`
+					ExportedAt time.Time       `json:"exported_at"`
+					Row        json.RawMessage `json:"row"`
 				}
 				if err := json.Unmarshal(line, &record); err != nil {
 					if gz != nil {
 						_ = gz.Close()
 					}
 					_ = file.Close()
-					return fmt.Errorf("decode legacy archive boundary %s line %d: %w", path, lineNumber, err)
+					return legacyArchiveBoundary{}, fmt.Errorf("decode legacy archive boundary %s line %d: %w", path, lineNumber, err)
 				}
-				if record.Row.ID == 0 || record.ExportedAt.IsZero() {
+				var row struct {
+					ID uint64 `json:"id"`
+				}
+				if err := json.Unmarshal(record.Row, &row); err != nil {
 					if gz != nil {
 						_ = gz.Close()
 					}
 					_ = file.Close()
-					return fmt.Errorf("legacy archive boundary %s line %d lacks exported_at or row.id", path, lineNumber)
+					return legacyArchiveBoundary{}, fmt.Errorf("decode legacy archive row %s line %d: %w", path, lineNumber, err)
 				}
-				if !found || !record.ExportedAt.Before(latestAt) {
-					latestAt, latestID, found = record.ExportedAt, record.Row.ID, true
+				if row.ID == 0 || record.ExportedAt.IsZero() {
+					if gz != nil {
+						_ = gz.Close()
+					}
+					_ = file.Close()
+					return legacyArchiveBoundary{}, fmt.Errorf("legacy archive boundary %s line %d lacks exported_at or row.id", path, lineNumber)
+				}
+				if !found || !record.ExportedAt.Before(latest.exportedAt) {
+					latest = legacyArchiveBoundary{exportedAt: record.ExportedAt, id: row.ID, row: append(json.RawMessage(nil), record.Row...)}
+					found = true
 				}
 			}
 			if readErr == io.EOF {
@@ -429,29 +466,29 @@ func verifyLegacyArchiveBoundary(root, tableName string, cursorID uint64) error 
 					_ = gz.Close()
 				}
 				_ = file.Close()
-				return fmt.Errorf("read legacy archive boundary %s line %d: %w", path, lineNumber+1, readErr)
+				return legacyArchiveBoundary{}, fmt.Errorf("read legacy archive boundary %s line %d: %w", path, lineNumber+1, readErr)
 			}
 		}
 		if gz != nil {
 			if err := gz.Close(); err != nil {
 				_ = file.Close()
-				return fmt.Errorf("close compressed legacy archive boundary %s: %w", path, err)
+				return legacyArchiveBoundary{}, fmt.Errorf("close compressed legacy archive boundary %s: %w", path, err)
 			}
 		}
 		if err := file.Close(); err != nil {
-			return fmt.Errorf("close legacy archive boundary %s: %w", path, err)
+			return legacyArchiveBoundary{}, fmt.Errorf("close legacy archive boundary %s: %w", path, err)
 		}
 	}
 	if !found {
-		return fmt.Errorf("legacy archive boundary for %s is empty; refusing to replay cursor id %d", tableName, cursorID)
+		return legacyArchiveBoundary{}, fmt.Errorf("legacy archive boundary for %s is empty; refusing to replay cursor id %d", tableName, cursorID)
 	}
-	if latestID != cursorID {
-		return fmt.Errorf("legacy archive boundary mismatch for %s: latest archived row id %d does not match cursor id %d", tableName, latestID, cursorID)
+	if latest.id != cursorID {
+		return legacyArchiveBoundary{}, fmt.Errorf("legacy archive boundary mismatch for %s: latest archived row id %d does not match cursor id %d", tableName, latest.id, cursorID)
 	}
-	return nil
+	return latest, nil
 }
 
-func legacyArchiveCursorTimestamp(ctx context.Context, db *gorm.DB, table tableInfo, cursor models.DataFileArchiveCursor) (time.Time, error) {
+func legacyArchiveCursorTimestamp(ctx context.Context, db *gorm.DB, table tableInfo, cursor models.DataFileArchiveCursor, boundary legacyArchiveBoundary) (time.Time, error) {
 	if !identifier.MatchString(table.Name) || !identifier.MatchString(table.TimeColumn) {
 		return time.Time{}, fmt.Errorf("invalid archive table metadata for legacy cursor %q", table.Name)
 	}
@@ -459,7 +496,7 @@ func legacyArchiveCursorTimestamp(ctx context.Context, db *gorm.DB, table tableI
 	row := db.WithContext(ctx).Raw(fmt.Sprintf("SELECT %s FROM %s WHERE id = ?", table.TimeColumn, table.Name), cursor.CursorID).Row()
 	if err := row.Scan(&sourceTime); err != nil {
 		if err == sql.ErrNoRows {
-			return time.Time{}, fmt.Errorf("legacy archive cursor for %s references missing source row id %d; refusing to rescan", table.Name, cursor.CursorID)
+			return legacyArchiveCursorTimestampFromBoundary(table, cursor, boundary)
 		}
 		return time.Time{}, fmt.Errorf("read legacy archive cursor source row %s/%d: %w", table.Name, cursor.CursorID, err)
 	}
@@ -467,6 +504,29 @@ func legacyArchiveCursorTimestamp(ctx context.Context, db *gorm.DB, table tableI
 		return time.Time{}, fmt.Errorf("legacy archive cursor source row %s/%d has no usable %s timestamp; refusing to rescan", table.Name, cursor.CursorID, table.TimeColumn)
 	}
 	return sourceTime.Time, nil
+}
+
+func legacyArchiveCursorTimestampFromBoundary(table tableInfo, cursor models.DataFileArchiveCursor, boundary legacyArchiveBoundary) (time.Time, error) {
+	var row map[string]json.RawMessage
+	if err := json.Unmarshal(boundary.row, &row); err != nil {
+		return time.Time{}, fmt.Errorf("decode archived legacy cursor row %s/%d: %w", table.Name, cursor.CursorID, err)
+	}
+	var archivedID uint64
+	if err := json.Unmarshal(row["id"], &archivedID); err != nil || archivedID != cursor.CursorID || boundary.id != cursor.CursorID {
+		return time.Time{}, fmt.Errorf("archived legacy cursor row identity mismatch for %s/%d", table.Name, cursor.CursorID)
+	}
+	rawTime, ok := row[table.TimeColumn]
+	if !ok || len(rawTime) == 0 || string(rawTime) == "null" {
+		return time.Time{}, fmt.Errorf("archived legacy cursor row %s/%d lacks usable %s timestamp; refusing to rescan", table.Name, cursor.CursorID, table.TimeColumn)
+	}
+	var archivedTime time.Time
+	if err := json.Unmarshal(rawTime, &archivedTime); err != nil {
+		return time.Time{}, fmt.Errorf("decode archived legacy cursor timestamp %s/%d: %w", table.Name, cursor.CursorID, err)
+	}
+	if archivedTime.IsZero() || archivedTime.Equal(time.Unix(0, 0)) {
+		return time.Time{}, fmt.Errorf("archived legacy cursor row %s/%d has no usable %s timestamp; refusing to rescan", table.Name, cursor.CursorID, table.TimeColumn)
+	}
+	return archivedTime, nil
 }
 
 func archiveRowExpression(tableName string) string {

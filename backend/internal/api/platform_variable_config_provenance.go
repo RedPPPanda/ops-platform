@@ -29,8 +29,9 @@ type platformVariableConfigSource struct {
 // the v1.1.12 sampling reconciliation). They are safe to remove only when the
 // patch-file copy is semantically identical to the platform-owned definition.
 var legacyMaterializedPlatformVariableFiles = map[string]string{
-	"gpfs.pdisk.ok.alert":       "gpfs-pdisk-ok-alert.json",
-	"slurm.node.abnormal.alert": "slurm-node-abnormal-alert.json",
+	"gpfs.pdisk.ok.alert":           "gpfs-pdisk-ok-alert.json",
+	"login_node.governance_metrics": "login-node-governance.json",
+	"slurm.node.abnormal.alert":     "slurm-node-abnormal-alert.json",
 }
 
 func loadPlatformVariableConfigSources() ([]platformVariableConfigSource, error) {

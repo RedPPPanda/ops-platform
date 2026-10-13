@@ -146,6 +146,16 @@
       "limit": 500
     },
     {
+      "key": "user_coverage_reasons",
+      "title": "用户影响覆盖缺口原因",
+      "description": "分别按当前周期和上一周期统计告警作业 ID 未匹配作业记录的可验证原因；无法由保留数据证明的情况明确标为未知。",
+      "section": "users",
+      "visualization": "table",
+      "dataset": "alert_user_coverage_reasons",
+      "unit": "count",
+      "limit": 20
+    },
+    {
       "key": "user_job_abnormal_rate",
       "title": "用户作业异常率",
       "description": "各用户异常作业数 / 同期归档作业数；仅展示所有异常作业均能在作业归档中核对的用户。",

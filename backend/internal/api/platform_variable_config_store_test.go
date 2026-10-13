@@ -346,11 +346,13 @@ func TestReconcilesOnlyExactV112MaterializedDuplicates(t *testing.T) {
 	dir := filepath.Join(root, "platform-variables")
 	gpfs := PlatformVariableRequest{Key: "gpfs.pdisk.ok.alert", SourceType: "prometheus", Config: models.JSONB{"query": "gpfs_metric"}}
 	slurm := PlatformVariableRequest{Key: "slurm.node.abnormal.alert", SourceType: "prometheus", Config: models.JSONB{"query": "slurm_metric"}}
+	loginGovernance := PlatformVariableRequest{Key: "login_node.governance_metrics", SourceType: "prometheus", Config: models.JSONB{"query": "login_metric"}}
 	scheduler := PlatformVariableRequest{Key: "scheduler.pending_jobs", Config: models.JSONB{"sample_policy": models.JSONB{"cache_only": true, "history_enabled": false}}}
 	writePlatformVariableFixtureFiles(t, dir, map[string][]PlatformVariableRequest{
 		"gpfs-pdisk-ok-alert.json":       {gpfs},
+		"login-node-governance.json":     {loginGovernance},
 		"slurm-node-abnormal-alert.json": {slurm},
-		"variable-patches.json":          {scheduler, gpfs, slurm},
+		"variable-patches.json":          {scheduler, gpfs, loginGovernance, slurm},
 	})
 
 	sources, err := loadPlatformVariableConfigSources()
@@ -380,6 +382,14 @@ func TestReconcilesOnlyExactV112MaterializedDuplicates(t *testing.T) {
 	}
 	if len(patchItems) != 1 || patchItems[0].Key != "scheduler.pending_jobs" {
 		t.Fatalf("only the patch-owned scheduler definition should remain: %#v", patchItems)
+	}
+	loginCanonical, err := os.ReadFile(filepath.Join(dir, "login-node-governance.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var loginItems []PlatformVariableRequest
+	if err := json.Unmarshal(loginCanonical, &loginItems); err != nil || len(loginItems) != 1 || loginItems[0].Key != loginGovernance.Key {
+		t.Fatalf("authoritative login-governance definition was not preserved: items=%#v err=%v", loginItems, err)
 	}
 	secondSources, err := loadPlatformVariableConfigSources()
 	if err != nil {

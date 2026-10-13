@@ -68,6 +68,7 @@ func archiveJobMonitoringItems(repository *jobmonitoring.Repository, cluster mod
 	}
 
 	existingByJobID := map[string]models.JobCurrent{}
+	historyByJobID := map[string]models.JobHistory{}
 	if len(seen) > 0 {
 		existingRows, err := repository.FindCurrents(cluster.ID, seen)
 		if err != nil {
@@ -76,9 +77,26 @@ func archiveJobMonitoringItems(repository *jobmonitoring.Repository, cluster mod
 		for _, row := range existingRows {
 			existingByJobID[row.JobID] = row
 		}
+		if archiveCurrent {
+			historyCandidates := make([]string, 0)
+			for _, jobID := range seen {
+				current, exists := existingByJobID[jobID]
+				if exists && current.Terminal && strings.EqualFold(strings.TrimSpace(current.State), "ENDED") {
+					historyCandidates = append(historyCandidates, jobID)
+				}
+			}
+			if len(historyCandidates) > 0 {
+				histories, err := repository.FindHistories(cluster.ID, historyCandidates)
+				if err != nil {
+					return result, err
+				}
+				historyByJobID = histories
+			}
+		}
 	}
 
 	currents := make([]models.JobCurrent, 0, len(items))
+	reopenedHistoryStates := map[string]string{}
 	events := []models.JobEvent{}
 	histories := []models.JobHistory{}
 	samples := []models.JobHistorySample{}
@@ -95,8 +113,17 @@ func archiveJobMonitoringItems(repository *jobmonitoring.Repository, cluster mod
 		current := jobCurrentFromItem(cluster.ID, item, record, observedAt, now)
 		existing, exists := existingByJobID[item.JobID]
 		isNew := !exists
-		if shouldSkipPostTerminalJobArchive(existing, isNew, item) {
+		existingHistory, historyExists := historyByJobID[item.JobID]
+		if shouldSkipPostTerminalJobArchive(existing, isNew, item, archiveCurrent, existingHistory, historyExists) {
 			continue
+		}
+		sourceReappeared := exists && archiveCurrent && shouldReopenMissingTerminalJob(existing, item, existingHistory, historyExists)
+		if sourceReappeared {
+			reopenedHistoryStates[item.JobID] = item.State
+			record.Values = ensureJSONB(record.Values)
+			record.Values["archive.source_reappeared"] = true
+			current.Values = ensureJSONB(current.Values)
+			current.Values["archive.source_reappeared"] = true
 		}
 		if exists {
 			preserveActiveJobDetails(&current, existing)
@@ -114,7 +141,7 @@ func archiveJobMonitoringItems(repository *jobmonitoring.Repository, cluster mod
 			result.Jobs++
 		}
 		if archiveEvents {
-			nextEvents := jobEventsForChange(cluster.ID, item, record, existing, isNew, observedAt)
+			nextEvents := jobEventsForChange(cluster.ID, item, record, existing, isNew, observedAt, sourceReappeared)
 			events = append(events, nextEvents...)
 			result.Events += len(nextEvents)
 		}
@@ -166,6 +193,11 @@ func archiveJobMonitoringItems(repository *jobmonitoring.Repository, cluster mod
 		Samples:        samples,
 		NodeSamples:    nodeSamples,
 	}, func(transaction *jobmonitoring.Repository) error {
+		for jobID, state := range reopenedHistoryStates {
+			if err := transaction.MarkHistoryReopenedAfterSourceRecovery(cluster.ID, jobID, state, now); err != nil {
+				return err
+			}
+		}
 		if archiveHistory {
 			missingHistories, err := archiveMissingJobHistoriesWithRepository(transaction, cluster.ID, seen, policyConfig, now)
 			if err != nil {
@@ -247,11 +279,78 @@ func canonicalizeJobMonitoringArchiveItem(item JobMonitoringItem) JobMonitoringI
 	return item
 }
 
-func shouldSkipPostTerminalJobArchive(existing models.JobCurrent, isNew bool, item JobMonitoringItem) bool {
+func shouldSkipPostTerminalJobArchive(existing models.JobCurrent, isNew bool, item JobMonitoringItem, archiveCurrent bool, history models.JobHistory, historyExists bool) bool {
 	if isNew || !existing.Terminal {
 		return false
 	}
+	if archiveCurrent && shouldReopenMissingTerminalJob(existing, item, history, historyExists) {
+		return false
+	}
 	return !terminalJobState(item.State)
+}
+
+func shouldReopenMissingTerminalJob(existing models.JobCurrent, item JobMonitoringItem, history models.JobHistory, historyExists bool) bool {
+	if !existing.Terminal || !jobmonitoring.IsSyntheticMissingTerminal(existing.State, existing.Values) || terminalJobState(item.State) {
+		return false
+	}
+	state := strings.ToUpper(strings.TrimSpace(item.State))
+	if item.JobID != existing.JobID || !jobMonitoringIdentityResolved(item) || !jobMonitoringSourceStatesAgree(item, state) {
+		return false
+	}
+	if historyExists && !jobmonitoring.IsSyntheticMissingTerminal(history.FinalState, history.Values) {
+		return false
+	}
+	if existing.SubmitTime == nil || item.SubmitTime == nil || !jobTimestampMatches(*existing.SubmitTime, *item.SubmitTime) {
+		return false
+	}
+	if existing.StartTime != nil || item.StartTime != nil {
+		if existing.StartTime == nil || item.StartTime == nil || !jobTimestampMatches(*existing.StartTime, *item.StartTime) {
+			return false
+		}
+	}
+	switch state {
+	case "PENDING":
+		return existing.StartTime == nil && item.StartTime == nil
+	case "RUNNING", "COMPLETING":
+		processObservedAt, processesObserved := item.ResourceSampleObservedAt["processes"]
+		return existing.StartTime != nil && item.StartTime != nil && item.AllocatedCPU != nil && *item.AllocatedCPU > 0 && len(item.Nodes) > 0 && item.Processes > 0 && processesObserved && jobMonitoringEvidenceFresh(*item.ObservedAt, processObservedAt)
+	default:
+		return false
+	}
+}
+
+func jobMonitoringIdentityResolved(item JobMonitoringItem) bool {
+	value, ok := item.Values["data_quality.identity"]
+	return ok && strings.EqualFold(strings.TrimSpace(fmt.Sprint(value)), "resolved")
+}
+
+func jobMonitoringSourceStatesAgree(item JobMonitoringItem, expected string) bool {
+	if expected == "" || item.ObservedAt == nil || item.ObservedAt.IsZero() {
+		return false
+	}
+	for _, kind := range []string{"cluster_info", "cluster_state"} {
+		states := item.SourceStateEvidence[kind]
+		if len(states) != 1 || !strings.EqualFold(strings.TrimSpace(states[0].State), expected) || !jobMonitoringEvidenceFresh(*item.ObservedAt, states[0].ObservedAt) {
+			return false
+		}
+	}
+	return true
+}
+
+func jobMonitoringEvidenceFresh(reference, observedAt time.Time) bool {
+	if observedAt.IsZero() {
+		return false
+	}
+	age := reference.Sub(observedAt)
+	return age >= -15*time.Second && age <= 3*time.Minute
+}
+
+func jobTimestampMatches(left, right time.Time) bool {
+	delta := left.Sub(right)
+	if delta < 0 {
+		delta = -delta
+	}
+	return delta <= time.Second
 }
 
 func shouldArchiveJobHistorySample(latest map[string]time.Time, jobID string, observedAt time.Time, intervalSeconds int) bool {
@@ -444,7 +543,7 @@ func jobArchiveDetailValueEmpty(value any) bool {
 	return text == "" || text == "<nil>" || strings.EqualFold(text, "null")
 }
 
-func jobEventsForChange(clusterID uint, item JobMonitoringItem, record JobMonitoringRecord, existing models.JobCurrent, isNew bool, observedAt time.Time) []models.JobEvent {
+func jobEventsForChange(clusterID uint, item JobMonitoringItem, record JobMonitoringRecord, existing models.JobCurrent, isNew bool, observedAt time.Time, sourceReappeared bool) []models.JobEvent {
 	state := strings.ToUpper(strings.TrimSpace(item.State))
 	events := []models.JobEvent{}
 	if isNew {
@@ -452,7 +551,11 @@ func jobEventsForChange(clusterID uint, item JobMonitoringItem, record JobMonito
 		return events
 	}
 	if strings.TrimSpace(existing.State) != state {
-		events = append(events, jobEvent(clusterID, item.JobID, "state_change", existing.State, state, item.Reason, item.Health, "作业状态变化", record, observedAt))
+		message := "作业状态变化"
+		if sourceReappeared {
+			message = "作业实时数据恢复，已按一致身份重新激活"
+		}
+		events = append(events, jobEvent(clusterID, item.JobID, "state_change", existing.State, state, item.Reason, item.Health, message, record, observedAt))
 	}
 	if normalizedJobArchiveReason(existing.Reason) != normalizedJobArchiveReason(item.Reason) {
 		events = append(events, jobEvent(clusterID, item.JobID, "reason_change", existing.State, state, item.Reason, item.Health, "作业原因变化", record, observedAt))
@@ -810,6 +913,10 @@ func archiveMissingJobHistoriesWithRepository(repository *jobmonitoring.Reposito
 		history := jobHistoryFromCurrent(row)
 		history.FinalState = missingJobFinalState(row, policyConfig)
 		history.Reason = missingJobReason(row)
+		history.Values = ensureJSONB(history.Values)
+		history.Values["archive.synthetic_terminal_source"] = "missing_current_snapshot"
+		history.Values["archive.synthetic_terminal_previous_state"] = row.State
+		history.Values["archive.synthetic_terminal_marked_at"] = now.UTC().Format(time.RFC3339Nano)
 		prepared, err := prepareJobHistory(history)
 		if err != nil {
 			return count, err
@@ -817,7 +924,7 @@ func archiveMissingJobHistoriesWithRepository(repository *jobmonitoring.Reposito
 		if err := repository.UpsertHistory(prepared); err != nil {
 			return count, err
 		}
-		if err := repository.MarkCurrentTerminal(row.ID, history.FinalState, history.Reason, now); err != nil {
+		if err := repository.MarkCurrentTerminal(row, history.FinalState, history.Reason, now); err != nil {
 			return count, err
 		}
 		count++

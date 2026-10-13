@@ -101,7 +101,7 @@
         <div class="analysis-section__heading">
           <div>
             <h2>用户影响</h2>
-            <p>同时观察异常作业比例与异常持续时间，避免仅按告警次数判断用户影响。</p>
+            <p>同时观察异常作业比例与异常持续时间；覆盖不足时会列出未能在当前作业或历史记录中匹配的告警作业 ID 数，不将缺失记录推断为正常。</p>
           </div>
         </div>
         <div v-if="alertUserChangePanel" class="user-change-panel analysis-panel">
@@ -118,6 +118,7 @@
             <div><span>异常减少</span><strong>{{ userChangeCounts.improved }}</strong></div>
             <div><span>新增异常</span><strong>{{ userChangeCounts.new }}</strong></div>
             <div><span>基线或覆盖不足</span><strong>{{ userChangeCounts.needsReview }}</strong></div>
+            <div><span>本期告警作业未匹配记录</span><strong>{{ formatNumber(userChangeCounts.currentMissingJobs, 0) }}</strong></div>
           </div>
           <div class="user-change-table-wrap">
             <el-table :data="paginatedUserChanges" size="small" stripe border class="user-change-table">
@@ -149,6 +150,26 @@
             class="analysis-pagination"
           />
         </div>
+        <article v-if="alertCoverageReasonPanel" class="analysis-panel coverage-reasons-panel">
+          <div class="analysis-panel__header">
+            <div>
+              <div class="analysis-panel__title">{{ alertCoverageReasonPanel.title }}</div>
+              <div class="analysis-panel__meta">{{ alertCoverageReasonPanel.description }} {{ clusterID ? `集群 ID ${clusterID} · ${range}` : '' }}</div>
+            </div>
+            <div class="analysis-panel__summary">未匹配 {{ formatNumber(alertCoverageReasonPanel.summary.total, 0) }} 个用户-作业组合</div>
+          </div>
+          <el-table v-if="alertCoverageReasonPanel.rows.length" :data="alertCoverageReasonPanel.rows" size="small" stripe border>
+            <el-table-column label="原因" min-width="230"><template #default="{ row }">{{ coverageReasonLabel(row.label) }}</template></el-table-column>
+            <el-table-column label="统计周期" width="110"><template #default="{ row }">{{ row.fields?.period_label || '-' }}</template></el-table-column>
+            <el-table-column label="用户-作业组合" width="135" align="right"><template #default="{ row }">{{ formatNumber(row.fields?.alert_job_user_pairs, 0) }}</template></el-table-column>
+            <el-table-column label="不同作业 ID" width="120" align="right"><template #default="{ row }">{{ formatNumber(row.fields?.distinct_job_ids, 0) }}</template></el-table-column>
+            <el-table-column label="占缺口" width="100" align="right"><template #default="{ row }">{{ formatNumber(row.fields?.percentage, 2) }}%</template></el-table-column>
+            <el-table-column label="已识别用户" width="100" align="right"><template #default="{ row }">{{ formatNumber(row.fields?.affected_users, 0) }}</template></el-table-column>
+            <el-table-column label="告警时间范围" min-width="310"><template #default="{ row }">{{ formatTime(row.fields?.first_alert_at) }} — {{ formatTime(row.fields?.last_alert_at) }}</template></el-table-column>
+          </el-table>
+          <el-empty v-else :description="safeMetricMessage(alertCoverageReasonPanel.message) || '当前周期没有未匹配的用户告警作业'" :image-size="64" />
+          <p class="coverage-reasons-note">“无保留记录，原因未知”只表示当前可查询表中没有关联记录；不能单独据此断言作业从未采集或已被清理。</p>
+        </article>
         <div class="analysis-grid analysis-grid--user-rankings">
           <article v-for="panel in alertUserPanels" :key="panel.key" class="analysis-panel">
             <div class="analysis-panel__header">
@@ -386,7 +407,8 @@ const rangeOptions = computed(() => isAlertEffectTemplate.value ? alertEffectRan
 const alertOverviewPanels = computed(() => dashboardPanels.value.filter((panel) => panel.section === 'overview'))
 const alertOperationsPanels = computed(() => dashboardPanels.value.filter((panel) => panel.section === 'operations'))
 const alertUserChangePanel = computed(() => dashboardPanels.value.find((panel) => panel.key === 'user_change'))
-const alertUserPanels = computed(() => dashboardPanels.value.filter((panel) => panel.section === 'users' && panel.key !== 'user_change'))
+const alertCoverageReasonPanel = computed(() => dashboardPanels.value.find((panel) => panel.key === 'user_coverage_reasons'))
+const alertUserPanels = computed(() => dashboardPanels.value.filter((panel) => panel.section === 'users' && !['user_change', 'user_coverage_reasons'].includes(panel.key)))
 const paginatedUserChanges = computed(() => {
   const rows = alertUserChangePanel.value?.rows || []
   const start = (userChangePage.value - 1) * userChangePageSize
@@ -401,6 +423,7 @@ const userChangeCounts = computed(() => {
     improved: rows.filter((row) => category(row) === 'improved').length,
     new: rows.filter((row) => category(row) === 'new').length,
     needsReview: rows.filter((row) => ['baseline_unavailable', 'coverage_incomplete'].includes(category(row))).length,
+    currentMissingJobs: rows.reduce((total, row) => total + Number(row.fields?.current_missing_jobs || 0), 0),
   }
 })
 const jobSummaryCards = computed(() => {
@@ -718,6 +741,21 @@ function userChangeLabel(row: { fields?: Record<string, unknown> }) {
   return labels[String(row.fields?.category || '')] || '待观察'
 }
 
+function coverageReasonLabel(reason: unknown) {
+  const labels: Record<string, string> = {
+    user_identity_missing: '告警作业缺少用户身份',
+    record_outside_selected_window: '作业记录存在，但时间未覆盖所选周期',
+    job_id_present_user_mismatch: '作业 ID 存在，但用户身份不一致',
+    job_sample_without_summary: '保留了作业采样，但缺少作业汇总记录',
+    node_sample_without_job_summary: '保留了节点采样，但缺少作业汇总记录',
+    job_event_without_summary: '保留了作业事件，但缺少作业汇总记录',
+    array_parent_identity_candidate: '疑似数组作业父子 ID 不一致（待核实）',
+    no_retained_record_unknown: '无保留记录，原因未知',
+  }
+  const value = String(reason || '')
+  return labels[value] || value || '未知原因'
+}
+
 function userChangeTagType(row: { fields?: Record<string, unknown> }): '' | 'success' | 'warning' | 'danger' | 'info' {
   const category = String(row.fields?.category || '')
   if (category === 'recovered' || category === 'improved') return 'success'
@@ -732,9 +770,15 @@ function userPeriodText(row: { fields?: Record<string, unknown> }, period: 'curr
   const total = Number(row.fields?.[`${period}_total_jobs`] || 0)
   const abnormal = Number(row.fields?.[`${period}_abnormal_jobs`] || 0)
   const rate = Number(row.fields?.[`${period}_rate`] || 0)
+  const missingJobs = Number(row.fields?.[`${period}_missing_jobs`] || 0)
   const coverageComplete = row.fields?.[`${period}_coverage_complete`] === true
   if (total <= 0) return abnormal > 0 ? `无作业基线 · ${formatNumber(abnormal, 0)} 个异常` : '无已知作业'
-  if (!coverageComplete) return `${formatNumber(abnormal, 0)} 个异常 / 至少 ${formatNumber(total, 0)} 个已记录作业 · 覆盖不足`
+  if (!coverageComplete) {
+    const reason = missingJobs > 0
+      ? `${formatNumber(missingJobs, 0)} 个告警作业 ID 未匹配记录`
+      : '归档覆盖待核实'
+    return `${formatNumber(abnormal, 0)} 个异常 / 至少 ${formatNumber(total, 0)} 个已记录作业 · ${reason}`
+  }
   return `${formatNumber(abnormal, 0)} / ${formatNumber(total, 0)} 个作业 · ${formatNumber(rate, 1)}%`
 }
 
@@ -1217,6 +1261,16 @@ onMounted(() => {
   color: var(--ops-text-muted);
   font-size: 12px;
   white-space: nowrap;
+}
+
+.coverage-reasons-panel {
+  margin-top: 16px;
+}
+
+.coverage-reasons-note {
+  margin: 10px 0 0;
+  color: var(--ops-text-muted);
+  font-size: 12px;
 }
 
 .analysis-table {

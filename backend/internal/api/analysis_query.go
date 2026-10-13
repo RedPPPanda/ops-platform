@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"strings"
@@ -172,7 +173,7 @@ func analysisNodeProgramSampleExpression(tableName string, boundedByJobWindow bo
 		)`, tableName, tableName, tableName, tableName, windowFilter)
 }
 
-func runAnalysisPanelQuery(panel AnalysisPanelConfig, clusterID uint, analysisRange string, from time.Time, to time.Time) AnalysisPanelResult {
+func runAnalysisPanelQuery(ctx context.Context, panel AnalysisPanelConfig, clusterID uint, analysisRange string, from time.Time, to time.Time) AnalysisPanelResult {
 	result := AnalysisPanelResult{
 		AnalysisPanelConfig: panel,
 		Status:              "normal",
@@ -213,6 +214,8 @@ func runAnalysisPanelQuery(panel AnalysisPanelConfig, clusterID uint, analysisRa
 		return runAlertUserJobAbnormalRateAnalysis(panel, clusterID, from, to)
 	case "alert_user_change":
 		return runAlertUserChangeAnalysis(panel, clusterID, from, to)
+	case "alert_user_coverage_reasons":
+		return runAlertUserCoverageReasonsAnalysis(ctx, panel, clusterID, from, to)
 	case "alert_user_job_abnormal_time_ratio":
 		return runAlertUserJobAbnormalTimeRatioAnalysis(panel, clusterID, from, to)
 	}
@@ -1603,9 +1606,11 @@ func runAlertUserChangeAnalysis(panel AnalysisPanelConfig, clusterID uint, from 
 		CurrentTotalJobs         float64
 		CurrentAbnormalJobs      float64
 		CurrentRate              float64
+		CurrentMissingJobs       float64
 		PreviousTotalJobs        float64
 		PreviousAbnormalJobs     float64
 		PreviousRate             float64
+		PreviousMissingJobs      float64
 		CurrentCoverageComplete  bool
 		PreviousCoverageComplete bool
 		Category                 string
@@ -1661,10 +1666,12 @@ WITH jobs AS (
 		COALESCE(j.current_total_jobs, 0) AS current_total_jobs,
 		COALESCE(a.current_abnormal_jobs, 0) AS current_abnormal_jobs,
 		CASE WHEN COALESCE(j.current_total_jobs, 0) > 0 THEN COALESCE(a.current_abnormal_jobs, 0) / j.current_total_jobs * 100 ELSE 0 END AS current_rate,
+		GREATEST(COALESCE(j.current_total_jobs, 0) - COALESCE(archived.current_total_jobs, 0), 0) AS current_missing_jobs,
 		COALESCE(j.current_total_jobs, 0) = COALESCE(archived.current_total_jobs, 0) AS current_coverage_complete,
 		COALESCE(j.previous_total_jobs, 0) AS previous_total_jobs,
 		COALESCE(a.previous_abnormal_jobs, 0) AS previous_abnormal_jobs,
 		CASE WHEN COALESCE(j.previous_total_jobs, 0) > 0 THEN COALESCE(a.previous_abnormal_jobs, 0) / j.previous_total_jobs * 100 ELSE 0 END AS previous_rate,
+		GREATEST(COALESCE(j.previous_total_jobs, 0) - COALESCE(archived.previous_total_jobs, 0), 0) AS previous_missing_jobs,
 		COALESCE(j.previous_total_jobs, 0) = COALESCE(archived.previous_total_jobs, 0) AS previous_coverage_complete
 	FROM users u
 	LEFT JOIN known_job_agg j USING (username)
@@ -1703,8 +1710,10 @@ LIMIT ?`
 		previousRateAvailable := analysisRateAvailable(item.PreviousAbnormalJobs, item.PreviousTotalJobs, item.PreviousCoverageComplete)
 		fields := map[string]any{
 			"current_total_jobs": item.CurrentTotalJobs, "current_abnormal_jobs": item.CurrentAbnormalJobs, "current_rate": analysisOptionalValue(item.CurrentRate, currentRateAvailable),
+			"current_missing_jobs":      item.CurrentMissingJobs,
 			"current_coverage_complete": item.CurrentCoverageComplete,
 			"previous_total_jobs":       item.PreviousTotalJobs, "previous_abnormal_jobs": item.PreviousAbnormalJobs, "previous_rate": analysisOptionalValue(item.PreviousRate, previousRateAvailable),
+			"previous_missing_jobs":      item.PreviousMissingJobs,
 			"previous_coverage_complete": item.PreviousCoverageComplete,
 			"abnormal_job_delta":         item.CurrentAbnormalJobs - item.PreviousAbnormalJobs,
 			"category":                   item.Category, "baseline_comparable": currentRateAvailable && previousRateAvailable,
@@ -1720,6 +1729,125 @@ LIMIT ?`
 	}
 	result.Summary.Count = len(result.Rows)
 	return finishAnalysisPanelNoData(result, "no affected users found in current or previous period")
+}
+
+func runAlertUserCoverageReasonsAnalysis(ctx context.Context, panel AnalysisPanelConfig, clusterID uint, from time.Time, to time.Time) AnalysisPanelResult {
+	result := newAnalysisPanelResult(panel)
+	type row struct {
+		Period       string
+		Reason       string
+		Pairs        float64
+		Jobs         float64
+		Users        float64
+		Percentage   float64
+		FirstAlertAt *time.Time
+		LastAlertAt  *time.Time
+	}
+	rows := []row{}
+	previousFrom, _ := previousAnalysisPeriod(from, to)
+	query := `
+WITH periods AS (
+	SELECT 'current'::text AS period, ?::timestamptz AS window_start, ?::timestamptz AS window_end
+	UNION ALL
+	SELECT 'previous'::text, ?::timestamptz, ?::timestamptz
+), jobs AS (
+	SELECT p.period, COALESCE(NULLIF(j."user", ''), NULLIF(j.labels->>'user', ''), NULLIF(j.values->>'job.user', ''), '-') AS username,
+		j.job_id
+	FROM periods p JOIN job_currents j ON j.cluster_id = ?
+	WHERE COALESCE(j.first_observed_at, j.created_at) < p.window_end AND j.last_seen_at >= p.window_start
+	UNION
+	SELECT p.period, COALESCE(NULLIF(h."user", ''), NULLIF(h.labels->>'user', ''), NULLIF(h.values->>'job.user', ''), '-') AS username,
+		h.job_id
+	FROM periods p JOIN job_histories h ON h.cluster_id = ?
+	WHERE COALESCE(h.first_observed_at, h.created_at) < p.window_end AND h.end_observed_at >= p.window_start
+), alerts AS (
+	SELECT p.period, COALESCE(NULLIF(e.labels->>'user', ''), NULLIF(e.labels->>'job_user', ''), NULLIF(e.labels->>'owner', ''), '-') AS username,
+		NULLIF(e.labels->>'job_id', '') AS job_id,
+		MIN(e.occurred_at) AS first_alert_at,
+		MAX(e.occurred_at) AS last_alert_at
+	FROM periods p JOIN alert_event_histories e ON e.cluster_id = ?
+	WHERE e.action IN ('firing', 'refiring') AND e.occurred_at >= p.window_start AND e.occurred_at < p.window_end
+		AND NULLIF(e.labels->>'job_id', '') IS NOT NULL
+	GROUP BY p.period, 2, 3
+), missing AS (
+	SELECT a.*
+	FROM alerts a
+	LEFT JOIN jobs j ON j.period = a.period AND j.username = a.username AND j.job_id = a.job_id
+	WHERE j.job_id IS NULL
+), classified AS (
+	SELECT m.*,
+		CASE
+		WHEN m.username = '-' THEN 'user_identity_missing'
+		WHEN EXISTS (
+			SELECT 1 FROM job_currents j WHERE j.cluster_id = ? AND j.job_id = m.job_id
+				AND COALESCE(NULLIF(j."user", ''), NULLIF(j.labels->>'user', ''), NULLIF(j.values->>'job.user', ''), '-') = m.username
+		) OR EXISTS (
+			SELECT 1 FROM job_histories j WHERE j.cluster_id = ? AND j.job_id = m.job_id
+				AND COALESCE(NULLIF(j."user", ''), NULLIF(j.labels->>'user', ''), NULLIF(j.values->>'job.user', ''), '-') = m.username
+		) THEN 'record_outside_selected_window'
+		WHEN EXISTS (SELECT 1 FROM job_currents j WHERE j.cluster_id = ? AND j.job_id = m.job_id)
+			OR EXISTS (SELECT 1 FROM job_histories j WHERE j.cluster_id = ? AND j.job_id = m.job_id)
+			THEN 'job_id_present_user_mismatch'
+		WHEN EXISTS (SELECT 1 FROM job_history_samples s WHERE s.cluster_id = ? AND s.job_id = m.job_id)
+			THEN 'job_sample_without_summary'
+		WHEN EXISTS (SELECT 1 FROM job_node_history_samples s WHERE s.cluster_id = ? AND s.job_id = m.job_id)
+			THEN 'node_sample_without_job_summary'
+		WHEN EXISTS (SELECT 1 FROM job_events e WHERE e.cluster_id = ? AND e.job_id = m.job_id)
+			THEN 'job_event_without_summary'
+		WHEN m.job_id ~ '^[0-9]+_[0-9]+$' AND (
+			EXISTS (SELECT 1 FROM job_currents j WHERE j.cluster_id = ? AND j.job_id = split_part(m.job_id, '_', 1))
+			OR EXISTS (SELECT 1 FROM job_histories j WHERE j.cluster_id = ? AND j.job_id = split_part(m.job_id, '_', 1))
+			OR EXISTS (SELECT 1 FROM job_history_samples s WHERE s.cluster_id = ? AND s.job_id = split_part(m.job_id, '_', 1))
+		) THEN 'array_parent_identity_candidate'
+		ELSE 'no_retained_record_unknown'
+		END AS reason
+	FROM missing m
+), counts AS (
+	SELECT period, reason, COUNT(*)::float AS pairs, COUNT(DISTINCT job_id)::float AS jobs,
+		COUNT(DISTINCT username) FILTER (WHERE username <> '-')::float AS users, MIN(first_alert_at) AS first_alert_at, MAX(last_alert_at) AS last_alert_at
+	FROM classified GROUP BY period, reason
+), total AS (
+	SELECT period, COALESCE(SUM(pairs), 0)::float AS pairs FROM counts GROUP BY period
+)
+SELECT c.period, c.reason, c.pairs, c.jobs, c.users,
+	CASE WHEN t.pairs > 0 THEN ROUND((c.pairs / t.pairs * 100)::numeric, 2)::float ELSE 0 END AS percentage,
+	c.first_alert_at, c.last_alert_at
+FROM counts c JOIN total t ON t.period = c.period
+ORDER BY c.period, c.pairs DESC, c.reason`
+	args := []any{
+		from, to, previousFrom, from,
+		clusterID, clusterID, clusterID,
+		clusterID, clusterID, clusterID, clusterID,
+		clusterID, clusterID, clusterID,
+		clusterID, clusterID, clusterID,
+	}
+	queryCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if err := database.DB.WithContext(queryCtx).Raw(query, args...).Scan(&rows).Error; err != nil {
+		return analysisPanelError(panel, err.Error())
+	}
+	for _, item := range rows {
+		periodLabel := "当前周期"
+		windowStart, windowEnd := from, to
+		if item.Period == "previous" {
+			periodLabel = "上一周期"
+			windowStart, windowEnd = previousAnalysisPeriod(from, to)
+		}
+		result.Rows = append(result.Rows, AnalysisDataRow{
+			Label: item.Reason,
+			Value: analysisValue(item.Pairs),
+			Fields: map[string]any{
+				"reason": item.Reason, "alert_job_user_pairs": item.Pairs, "distinct_job_ids": item.Jobs,
+				"affected_users": item.Users, "percentage": item.Percentage,
+				"first_alert_at": item.FirstAlertAt, "last_alert_at": item.LastAlertAt,
+				"period": item.Period, "period_label": periodLabel,
+				"cluster_id": clusterID, "range_start": windowStart, "range_end": windowEnd,
+			},
+		})
+		result.Summary.Total += item.Pairs
+	}
+	result.Summary.Count = len(result.Rows)
+	return finishAnalysisPanelNoData(result, "当前及上一周期内告警作业均能匹配作业记录，或暂无带用户身份的告警作业")
 }
 
 func runAlertUserJobAbnormalTimeRatioAnalysis(panel AnalysisPanelConfig, clusterID uint, from time.Time, to time.Time) AnalysisPanelResult {

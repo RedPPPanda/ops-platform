@@ -6,6 +6,7 @@
       :selected-cluster="selectedCluster"
       :clusters="clusters"
       :clusters-loading="clustersLoading"
+      :allow-all-clusters="monitorMode === 'governance'"
       @cluster-change="handleClusterChange"
     />
 
@@ -106,12 +107,20 @@
               />
             </div>
           </el-tab-pane>
+          <el-tab-pane v-if="loginNodeGovernanceEnabled" label="登录节点治理" name="governance">
+            <LoginNodeGovernance
+              :cluster-id="selectedClusterID"
+              :active="monitorMode === 'governance'"
+              :refresh-seconds="autoRefreshSeconds"
+            />
+          </el-tab-pane>
         </el-tabs>
     </section>
   </div>
 </template>
 
 <script setup lang="ts">
+import { computed, onMounted } from 'vue'
 import NodeHealthFilters from '../components/monitoring/NodeHealthFilters.vue'
 import NodeMonitorCard from '../components/monitoring/NodeMonitorCard.vue'
 import MonitoringHeader from '../components/monitoring/MonitoringHeader.vue'
@@ -119,7 +128,12 @@ import MonitoringIssuesTabs from '../components/monitoring/MonitoringIssuesTabs.
 import MonitoringSummaryCards from '../components/monitoring/MonitoringSummaryCards.vue'
 import MonitoringTrendToolbar from '../components/monitoring/MonitoringTrendToolbar.vue'
 import MonitoringTrendPanel from '../components/monitoring/MonitoringTrendPanel.vue'
+import LoginNodeGovernance from './LoginNodeGovernance.vue'
 import { useMonitoringPage } from '../modules/monitoring/useMonitoringPage'
+import { UI_FEATURES, useUiCapabilitiesStore } from '../stores/uiCapabilities'
+
+const capabilities = useUiCapabilitiesStore()
+const loginNodeGovernanceEnabled = computed(() => capabilities.isFeatureEnabled(UI_FEATURES.loginNodeGovernance))
 
 const {
   activeNodeRole,
@@ -188,6 +202,14 @@ const {
   trendRange,
   trendsLoading,
 } = useMonitoringPage()
+
+onMounted(async () => {
+  await capabilities.ensureLoaded()
+  if (!loginNodeGovernanceEnabled.value && monitorMode.value === 'governance') {
+    monitorMode.value = 'cluster'
+    handleMonitorModeChange()
+  }
+})
 </script>
 
 <style scoped>

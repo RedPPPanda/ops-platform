@@ -306,24 +306,104 @@ func TestIsLegacyEpochCursorRecognizesTimezoneAdjustedSentinels(t *testing.T) {
 	}
 }
 
-func TestArchiveMissingLegacyCursorSourceFailsClosed(t *testing.T) {
+func TestLegacyArchiveBoundaryRestoresTimestampWhenSourceRowWasPruned(t *testing.T) {
+	root := t.TempDir()
+	archivedAt := time.Date(2026, 9, 28, 22, 53, 43, 774638000, time.UTC)
+	path := filepath.Join(root, "archive_fixture_rows", "2026-09.jsonl.gz")
+	writeArchiveFixtureRows(t, path, "archive_fixture_rows", 47694, 47694, archivedAt)
+
+	cursor := models.DataFileArchiveCursor{TableName: "archive_fixture_rows", CursorAt: time.Unix(0, 0).UTC(), CursorID: 47694}
+	table := tableInfo{Name: cursor.TableName, TimeColumn: "created_at"}
+	boundary, err := verifyLegacyArchiveBoundary(context.Background(), root, table.Name, cursor.CursorID)
+	if err != nil {
+		t.Fatalf("verify exact archived cursor boundary: %v", err)
+	}
+	got, err := legacyArchiveCursorTimestampFromBoundary(table, cursor, boundary)
+	if err != nil {
+		t.Fatalf("recover timestamp from exact archived row: %v", err)
+	}
+	if !got.Equal(archivedAt) {
+		t.Fatalf("recovered timestamp=%s, want %s", got, archivedAt)
+	}
+}
+
+func TestLegacyArchiveBoundaryWithoutTimestampFailsClosed(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "archive_fixture_rows", "2026-09.jsonl.gz")
+	writeArchiveFixtureRowsWithoutTimestamp(t, path, "archive_fixture_rows", 88, 88, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC))
+
+	cursor := models.DataFileArchiveCursor{TableName: "archive_fixture_rows", CursorAt: time.Unix(0, 0).UTC(), CursorID: 88}
+	table := tableInfo{Name: cursor.TableName, TimeColumn: "created_at"}
+	boundary, err := verifyLegacyArchiveBoundary(context.Background(), root, table.Name, cursor.CursorID)
+	if err != nil {
+		t.Fatalf("verify exact archived cursor boundary: %v", err)
+	}
+	if _, err := legacyArchiveCursorTimestampFromBoundary(table, cursor, boundary); err == nil || !strings.Contains(err.Error(), "lacks usable created_at timestamp") {
+		t.Fatalf("expected fail-closed error for missing archived timestamp, got %v", err)
+	}
+}
+
+func TestArchiveMissingLegacyCursorSourceRecoversFromVerifiedArchiveBoundary(t *testing.T) {
 	db := openArchiveIntegrationDB(t)
 	root := t.TempDir()
 	cursor := models.DataFileArchiveCursor{TableName: "archive_fixture_rows", CursorAt: time.Unix(0, 0).UTC(), CursorID: 88, ExportedRows: 88}
 	if err := db.Create(&cursor).Error; err != nil {
 		t.Fatal(err)
 	}
+	archivedAt := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	newAt := archivedAt.Add(time.Minute)
+	if err := db.Exec("INSERT INTO archive_fixture_rows (id, created_at, value) VALUES (?, ?, ?)", 89, newAt, "row-89").Error; err != nil {
+		t.Fatal(err)
+	}
 	writeArchiveFixtureRows(t, filepath.Join(root, cursor.TableName, "2026-09.jsonl.gz"), cursor.TableName, 88, 88, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC))
-	_, err := exportTableWithDB(context.Background(), db, root, tableInfo{Name: cursor.TableName, TimeColumn: "created_at"}, 100, 100)
-	if err == nil || !strings.Contains(err.Error(), "missing source row id 88") {
-		t.Fatalf("expected diagnostic error for missing cursor source row, got %v", err)
+	info := tableInfo{Name: cursor.TableName, TimeColumn: "created_at", EstimatedRows: 2}
+	progress, err := tableProgressWithDB(context.Background(), db, root, info, cursor)
+	if err != nil {
+		t.Fatalf("read progress from verified archived cursor boundary: %v", err)
+	}
+	if progress.PendingRows != 1 || progress.CursorID != 88 || progress.CursorAt == nil || !progress.CursorAt.Equal(archivedAt) {
+		t.Fatalf("progress should resume after archived row 88 without mutating cursor: %#v", progress)
+	}
+	var unchanged models.DataFileArchiveCursor
+	if err := db.Where("table_name = ?", cursor.TableName).First(&unchanged).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !isLegacyEpochCursor(unchanged.CursorAt) || unchanged.CursorID != 88 {
+		t.Fatalf("read-only progress mutated legacy cursor: %#v", unchanged)
+	}
+
+	count, err := exportTableWithDB(context.Background(), db, root, info, 100, 100)
+	if err != nil || count != 1 {
+		t.Fatalf("worker should append only row 89 from verified archive boundary: count=%d err=%v", count, err)
 	}
 	var after models.DataFileArchiveCursor
 	if err := db.Where("table_name = ?", cursor.TableName).First(&after).Error; err != nil {
 		t.Fatal(err)
 	}
-	if after.CursorID != cursor.CursorID || !after.CursorAt.Equal(cursor.CursorAt) {
-		t.Fatalf("missing-source cursor was changed: %#v", after)
+	if after.CursorID != 89 || !after.CursorAt.Equal(newAt) || after.ExportedRows != 89 {
+		t.Fatalf("cursor did not advance from archived row 88 to source row 89: %#v", after)
+	}
+	assertArchiveTreeExactRange(t, filepath.Join(root, cursor.TableName), 88, 89)
+}
+
+func TestArchiveMissingLegacyCursorTimestampFailsClosed(t *testing.T) {
+	db := openArchiveIntegrationDB(t)
+	root := t.TempDir()
+	cursor := models.DataFileArchiveCursor{TableName: "archive_fixture_rows", CursorAt: time.Unix(0, 0).UTC(), CursorID: 88, ExportedRows: 88}
+	if err := db.Create(&cursor).Error; err != nil {
+		t.Fatal(err)
+	}
+	writeArchiveFixtureRowsWithoutTimestamp(t, filepath.Join(root, cursor.TableName, "2026-09.jsonl.gz"), cursor.TableName, 88, 88, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC))
+	_, err := exportTableWithDB(context.Background(), db, root, tableInfo{Name: cursor.TableName, TimeColumn: "created_at"}, 100, 100)
+	if err == nil || !strings.Contains(err.Error(), "lacks usable created_at timestamp") {
+		t.Fatalf("expected fail-closed diagnostic for missing archived timestamp, got %v", err)
+	}
+	var after models.DataFileArchiveCursor
+	if err := db.Where("table_name = ?", cursor.TableName).First(&after).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after.CursorID != cursor.CursorID || !isLegacyEpochCursor(after.CursorAt) {
+		t.Fatalf("unresolvable missing-source cursor was changed: %#v", after)
 	}
 }
 
@@ -416,7 +496,7 @@ func writeArchiveFixtureRows(t *testing.T, path, table string, first, last uint6
 			"table":       table,
 			"operation":   "upsert",
 			"exported_at": exportedAt,
-			"row":         map[string]any{"id": id},
+			"row":         map[string]any{"id": id, "created_at": exportedAt},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -435,6 +515,45 @@ func writeArchiveFixtureRows(t *testing.T, path, table string, first, last uint6
 		if err := compressed.Close(); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeArchiveFixtureRowsWithoutTimestamp(t *testing.T, path, table string, first, last uint64, exportedAt time.Time) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compressed := gzip.NewWriter(file)
+	buffered := bufio.NewWriter(compressed)
+	for id := first; id <= last; id++ {
+		line, err := json.Marshal(map[string]any{
+			"table":       table,
+			"operation":   "upsert",
+			"exported_at": exportedAt,
+			"row":         map[string]any{"id": id},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := buffered.Write(append(line, '\n')); err != nil {
+			t.Fatal(err)
+		}
+		if id == ^uint64(0) {
+			break
+		}
+	}
+	if err := buffered.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if err := compressed.Close(); err != nil {
+		t.Fatal(err)
 	}
 	if err := file.Close(); err != nil {
 		t.Fatal(err)

@@ -24,3 +24,12 @@ func TestNormalizeUINavigationItemsRepairsLegacyAssetPath(t *testing.T) {
 		t.Fatalf("legacy asset navigation was not normalized: %#v", items)
 	}
 }
+
+func TestNormalizeUINavigationFeaturesPreservesLegacyFeatureAndExplicitDisable(t *testing.T) {
+	if !normalizeUINavigationFeatures(nil)["monitoring.login_node_governance"] {
+		t.Fatal("existing navigation config should retain the historical governance tab by default")
+	}
+	if normalizeUINavigationFeatures(map[string]bool{"monitoring.login_node_governance": false})["monitoring.login_node_governance"] {
+		t.Fatal("explicit feature disable must be preserved")
+	}
+}

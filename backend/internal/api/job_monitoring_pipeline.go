@@ -82,6 +82,8 @@ func normalizeJobMonitoringGroup(group *jobAggregation, nodeRoles map[string]str
 
 	applyJobDerivedFields(&group.item, config)
 	group.item.Values = mergeJobMonitoringValues(jobMonitoringItemValues(group.item, config), group.variableValues)
+	group.item.SourceStateEvidence = jobMonitoringSourceStateEvidence(group)
+	group.item.ResourceSampleObservedAt = copyJobMonitoringSampleTimes(group.resourceSampleTimes)
 	syncJobGPUIdentityValues(&group.item)
 	normalizeJobItemNodes(&group.item, config.View.NodeRelation)
 	clearJobReasonIfItIsNodeList(&group.item, config)

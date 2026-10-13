@@ -1,0 +1,47 @@
+{
+  "key": "login_node.governance_metrics",
+  "name": "登录节点治理指标",
+  "unit": "",
+  "config": {
+    "query": "{__name__=~\"node_ext_login_node_audit_(info|last_run_timestamp_seconds|host_cpu_percent|host_memory_percent|host_cpu_threshold_percent|host_memory_threshold_percent|violating_users|user_violation|user_cpu_percent|user_memory_percent|user_processes|user_violation_seconds|process_info|process_cpu_cores_percent|process_cpu_host_percent|process_memory_percent|process_rss_bytes|actions_total|last_action_timestamp_seconds|last_action_success)\",job=~\"node-metrics-fast-.*\",site=\"$cluster\"}",
+    "display_enabled": false,
+    "source_kind": "prometheus",
+    "subject_type": "login_node_metric",
+    "extract_rule": {
+      "value": "{{value}}",
+      "subject_key": "{{labels.hostname}}/{{labels.__name__}}/{{labels.user}}/{{labels.uid}}/{{labels.pid}}/{{labels.starttime}}/{{labels.type}}/{{labels.action}}/{{labels.result}}/{{labels.reason}}",
+      "subject_type": "login_node_metric",
+      "node_key": "{{labels.hostname}}",
+      "include_raw_labels": true
+    },
+    "runtime_type": "promql",
+    "parameter_kind": "metric_query",
+    "parameter_role": "field",
+    "limit": 1000,
+    "availability": {
+      "scope": "subject",
+      "callable": true,
+      "contexts": ["login_node_governance"],
+      "visibility": "advanced"
+    },
+    "sample_policy": {
+      "history_enabled": true,
+      "history_interval_seconds": 60,
+      "latest_enabled": true,
+      "latest_interval_seconds": 60,
+      "cache_only": false
+    }
+  },
+  "priority": 249,
+  "scope_type": "login_node_metric",
+  "value_type": "number",
+  "description": "登录节点治理页面的数据库读模型来源；页面不直接查询 Prometheus。",
+  "source_type": "prometheus",
+  "refresh_seconds": 60,
+  "retention_seconds": 604800,
+  "managed_by": "config",
+  "category": "login_node",
+  "visibility": "advanced",
+  "editable": false,
+  "enabled": true
+}

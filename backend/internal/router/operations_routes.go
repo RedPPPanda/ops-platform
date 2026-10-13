@@ -332,6 +332,12 @@ func registerMonitoringRoutes(apiV1 *gin.RouterGroup) {
 			api.QueryMonitoringInstant,
 		)
 		monitoringRoutes.GET(
+			"/login-node-governance",
+			middleware.RequirePermission("monitoring_read_query"),
+			middleware.Audit("monitoring.login_node_governance", "monitoring"),
+			api.GetLoginNodeGovernance,
+		)
+		monitoringRoutes.GET(
 			"/storage-quotas",
 			middleware.RequirePermission("monitoring_read_query"),
 			middleware.Audit("monitoring.storage_quotas", "monitoring"),

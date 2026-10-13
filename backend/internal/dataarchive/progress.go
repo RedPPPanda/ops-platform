@@ -44,7 +44,7 @@ type ProgressSummary struct {
 }
 
 func Progress(ctx context.Context, cfg models.DataFileArchiveConfig) (ProgressSummary, error) {
-	tables, err := discoverTables()
+	tables, err := discoverTables(ctx)
 	if err != nil {
 		return ProgressSummary{}, err
 	}
@@ -114,10 +114,11 @@ func tableProgressWithDB(ctx context.Context, db *gorm.DB, root string, table ta
 	item := TableProgress{Table: table.Name, SourceRows: table.EstimatedRows, ExportedRows: cursor.ExportedRows}
 	if cursor.ID != 0 {
 		if table.TimeColumn != "" && cursor.CursorID > 0 && isLegacyEpochCursor(cursor.CursorAt) {
-			if err := verifyLegacyArchiveBoundary(root, table.Name, cursor.CursorID); err != nil {
+			boundary, err := verifyLegacyArchiveBoundary(ctx, root, table.Name, cursor.CursorID)
+			if err != nil {
 				return item, err
 			}
-			cursorAt, err := legacyArchiveCursorTimestamp(ctx, db, table, cursor)
+			cursorAt, err := legacyArchiveCursorTimestamp(ctx, db, table, cursor, boundary)
 			if err != nil {
 				return item, err
 			}
@@ -164,17 +165,33 @@ func tableProgressWithDB(ctx context.Context, db *gorm.DB, root string, table ta
 	} else {
 		item.ProgressPercent = math.Round(float64(item.SyncedRows)*10000/float64(item.SourceRows)) / 100
 	}
-	item.ArchiveBytes = directorySize(filepath.Join(root, table.Name))
+	archiveBytes, err := directorySize(ctx, filepath.Join(root, table.Name))
+	if err != nil {
+		return item, err
+	}
+	item.ArchiveBytes = archiveBytes
 	return item, nil
 }
 
-func directorySize(root string) int64 {
+func directorySize(ctx context.Context, root string) (int64, error) {
 	var total int64
-	_ = filepath.Walk(root, func(_ string, info os.FileInfo, err error) error {
+	err := filepath.Walk(root, func(_ string, info os.FileInfo, err error) error {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		if err != nil {
+			return err
+		}
 		if err == nil && info != nil && !info.IsDir() {
 			total += info.Size()
 		}
 		return nil
 	})
-	return total
+	if os.IsNotExist(err) {
+		return 0, nil
+	}
+	if err != nil {
+		return total, err
+	}
+	return total, nil
 }

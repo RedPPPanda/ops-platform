@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.1.16 - Unreleased
+
+### Fixed
+
+- Guard Job Monitoring archival against stale or incomplete Prometheus snapshots so missing jobs are not synthesized as completed; only reopen previously synthetic terminal records when fresh, identity-resolved scheduler and resource evidence agrees.
+- Clarify CPU semantics across node monitoring, Job Monitoring, and CPU TOP: node CPU is whole-node busy cores, job CPU percentage is relative to requested CPUs, and TOP values are actual CPU cores; retain the validated node CPU metric.
+- Bound Data Storage overview diagnostics and archive-progress work; preserve the authoritative archive-enabled setting when progress is unavailable, and show an explicit unknown state instead of a false disabled switch when configuration cannot load.
+- Add time-bounded alert/user coverage diagnostics that identify missing job/user records and other unlocalizable causes without treating missing history as zero impact.
+- Restore the public Login Node Governance monitoring tab, route, API, configuration, and user-facing status/history panels.
+- Reconcile only the exact legacy job-archive cleanup defaults while preserving customized scheduled-task configuration.
+
 ## v1.1.15 - 2026-10-13
 
 ### Fixed

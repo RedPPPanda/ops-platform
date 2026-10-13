@@ -75,7 +75,7 @@ func syncPlatformVariableConfigProjectionLocked() error {
 			log.Printf("legacy config reconciliation: variable=job.health history_enabled=true cache_only=false")
 		}
 		if cpuReconciled {
-			log.Printf("legacy config reconciliation: variables=job.query.cpu,job.cluster.cpu_usage_cores default CPU query migrated to node_ext_slurm_job_cpu_seconds_total")
+			log.Printf("legacy config reconciliation: variables=job.query.cpu,job.cluster.cpu_usage_cores migrated from obsolete process CPU metric to supported job CPU metric")
 		}
 		if pendingJobsReconciled {
 			log.Printf("legacy config reconciliation: variable=scheduler.pending_jobs latest_enabled=true history_enabled=false")
@@ -162,7 +162,7 @@ func reconcileLegacySchedulerPendingJobsSampling(items []PlatformVariableRequest
 	return items, false
 }
 
-// reconcileLegacyJobMonitoringCPUQuery upgrades only the known v1.1.9 default
+// reconcileLegacyJobMonitoringCPUQuery upgrades only shipped platform-default
 // CPU queries. A different query is treated as an explicit runtime override
 // and is preserved during projection.
 func reconcileLegacyJobMonitoringCPUQuery(items []PlatformVariableRequest) ([]PlatformVariableRequest, bool) {

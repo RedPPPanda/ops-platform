@@ -45,6 +45,36 @@ func TestJobAnalysisIncludesPeriodEndedJobStates(t *testing.T) {
 	}
 }
 
+func TestAlertEffectAnalysisIncludesCoverageReasonPanel(t *testing.T) {
+	configPath := filepath.Join("..", "..", "..", "configs", "analysis-templates", "alert-effect-analysis.json")
+	content, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read alert effect analysis template: %v", err)
+	}
+	var template AnalysisTemplate
+	if err := json.Unmarshal(content, &template); err != nil {
+		t.Fatalf("decode alert effect analysis template: %v", err)
+	}
+	normalizeAnalysisTemplate(&template)
+
+	var panel *AnalysisPanelConfig
+	for i := range template.Panels {
+		if template.Panels[i].Key == "user_coverage_reasons" {
+			panel = &template.Panels[i]
+			break
+		}
+	}
+	if panel == nil {
+		t.Fatal("user coverage reason panel is missing")
+	}
+	if panel.Dataset != "alert_user_coverage_reasons" || panel.Section != "users" {
+		t.Fatalf("unexpected coverage reason panel config: %#v", panel)
+	}
+	if _, ok := analysisDatasets()[panel.Dataset]; ok {
+		t.Fatal("custom coverage diagnostics must not be routed through generic dataset SQL")
+	}
+}
+
 func TestAlertTrendBucket(t *testing.T) {
 	to := time.Date(2026, 9, 4, 10, 0, 0, 0, time.Local)
 	tests := []struct {

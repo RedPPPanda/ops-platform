@@ -2,7 +2,9 @@ package api
 
 import (
 	"fmt"
+	"sort"
 	"strings"
+	"time"
 
 	"ops-platform/backend/internal/jobmonitoring"
 	"ops-platform/backend/internal/models"
@@ -120,23 +122,26 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 			item: JobMonitoringItem{
 				JobID: jobID,
 			},
-			variableValues: models.JSONB{"job.id": jobID},
-			metricStatus:   map[string]string{},
-			variableSets:   map[string]map[string]struct{}{},
-			users:          map[string]struct{}{},
-			nodes:          map[string]struct{}{},
-			roles:          map[string]struct{}{},
-			programs:       map[string]struct{}{},
-			sources:        map[string]struct{}{},
-			gpuIdx:         map[string]struct{}{},
-			gpus:           map[string]struct{}{},
-			gpuProcs:       map[string]struct{}{},
-			gpuUtil:        map[string]float64{},
-			sets:           map[string]map[string]struct{}{},
+			variableValues:      models.JSONB{"job.id": jobID},
+			metricStatus:        map[string]string{},
+			sourceStateEvidence: map[string]map[string]time.Time{},
+			resourceSampleTimes: map[string]time.Time{},
+			variableSets:        map[string]map[string]struct{}{},
+			users:               map[string]struct{}{},
+			nodes:               map[string]struct{}{},
+			roles:               map[string]struct{}{},
+			programs:            map[string]struct{}{},
+			sources:             map[string]struct{}{},
+			gpuIdx:              map[string]struct{}{},
+			gpus:                map[string]struct{}{},
+			gpuProcs:            map[string]struct{}{},
+			gpuUtil:             map[string]float64{},
+			sets:                map[string]map[string]struct{}{},
 		}
 		groups[jobID] = group
 	}
 	recordJobMonitoringSampleIdentity(group, identity)
+	recordJobMonitoringSourceState(group, config, kind, sample)
 	if group.variableValues == nil {
 		group.variableValues = models.JSONB{}
 	}
@@ -161,6 +166,12 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 			group.metricStatus = map[string]string{}
 		}
 		group.metricStatus[metric] = jobMonitoringSampleQuality(sample)
+		if observedAt := prometheusSampleTimestamp(sample); observedAt != nil && observedAt.After(group.resourceSampleTimes[metric]) {
+			if group.resourceSampleTimes == nil {
+				group.resourceSampleTimes = map[string]time.Time{}
+			}
+			group.resourceSampleTimes[metric] = *observedAt
+		}
 	}
 
 	if len(rule.Actions) == 0 {
@@ -169,6 +180,56 @@ func applyJobMetricSample(groups map[string]*jobAggregation, config jobMetricCon
 	for _, action := range rule.Actions {
 		applyJobAggregationAction(group, config, kind, sample, prometheusSampleValue(sample), deviceSnapshots, action)
 	}
+}
+
+func recordJobMonitoringSourceState(group *jobAggregation, config jobMetricConfig, kind string, sample PrometheusQueryResult) {
+	if group == nil || (kind != "cluster_info" && kind != "cluster_state") {
+		return
+	}
+	state := strings.ToUpper(strings.TrimSpace(sample.Metric["state"]))
+	if !validJobState(config, state) {
+		return
+	}
+	observedAt := prometheusSampleTimestamp(sample)
+	if observedAt == nil || observedAt.IsZero() {
+		return
+	}
+	if group.sourceStateEvidence == nil {
+		group.sourceStateEvidence = map[string]map[string]time.Time{}
+	}
+	if group.sourceStateEvidence[kind] == nil {
+		group.sourceStateEvidence[kind] = map[string]time.Time{}
+	}
+	if current, exists := group.sourceStateEvidence[kind][state]; !exists || observedAt.After(current) {
+		group.sourceStateEvidence[kind][state] = *observedAt
+	}
+}
+
+func jobMonitoringSourceStateEvidence(group *jobAggregation) map[string][]jobmonitoring.SourceStateObservation {
+	if group == nil || len(group.sourceStateEvidence) == 0 {
+		return nil
+	}
+	evidence := make(map[string][]jobmonitoring.SourceStateObservation, len(group.sourceStateEvidence))
+	for kind, states := range group.sourceStateEvidence {
+		values := make([]jobmonitoring.SourceStateObservation, 0, len(states))
+		for state, observedAt := range states {
+			values = append(values, jobmonitoring.SourceStateObservation{State: state, ObservedAt: observedAt})
+		}
+		sort.Slice(values, func(i, j int) bool { return values[i].State < values[j].State })
+		evidence[kind] = values
+	}
+	return evidence
+}
+
+func copyJobMonitoringSampleTimes(values map[string]time.Time) map[string]time.Time {
+	if len(values) == 0 {
+		return nil
+	}
+	result := make(map[string]time.Time, len(values))
+	for key, value := range values {
+		result[key] = value
+	}
+	return result
 }
 
 func recordJobMonitoringSampleIdentity(group *jobAggregation, identity jobmonitoring.JobIdentity) {

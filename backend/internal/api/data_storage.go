@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -18,35 +20,77 @@ type dataStorageTableStat struct {
 	SizeBytes     int64  `json:"size_bytes"`
 }
 
+const dataStorageProgressBudget = 1200 * time.Millisecond
+const dataStorageDiagnosticsBudget = 1500 * time.Millisecond
+const dataStorageConfigBudget = 2 * time.Second
+
 func GetDataStorageOverview(c *gin.Context) {
-	var databaseSize int64
-	if err := database.DB.Raw(`SELECT pg_database_size(current_database())`).Scan(&databaseSize).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	configCtx, cancelConfig := context.WithTimeout(c.Request.Context(), dataStorageConfigBudget)
+	cfg, err := dataarchive.LoadConfig(configCtx)
+	cancelConfig()
+	if err != nil {
+		writeDataStorageOverviewError(c, "archive configuration", err)
 		return
+	}
+
+	response := dataStorageOverviewResponse(cfg, time.Now())
+	var diagnosticsErr bool
+	diagnosticsCtx, cancelDiagnostics := context.WithTimeout(c.Request.Context(), dataStorageDiagnosticsBudget)
+	var databaseSize int64
+	if err := database.DB.WithContext(diagnosticsCtx).Raw(`SELECT pg_database_size(current_database())`).Scan(&databaseSize).Error; err != nil {
+		log.Printf("data storage overview database size failed: %v", err)
+		diagnosticsErr = true
+	} else {
+		response["database_size_bytes"] = databaseSize
 	}
 	rows := []dataStorageTableStat{}
 	query := `SELECT c.relname AS name, GREATEST(c.reltuples, 0)::bigint AS estimated_rows, pg_total_relation_size(c.oid) AS size_bytes
 		FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
 		WHERE n.nspname='public' AND c.relkind='r' ORDER BY size_bytes DESC`
-	if err := database.DB.Raw(query).Scan(&rows).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
+	if err := database.DB.WithContext(diagnosticsCtx).Raw(query).Scan(&rows).Error; err != nil {
+		log.Printf("data storage overview table statistics failed: %v", err)
+		diagnosticsErr = true
+	} else {
+		var totalRows int64
+		for _, row := range rows {
+			totalRows += row.EstimatedRows
+		}
+		response["tables"] = rows
+		response["estimated_rows"] = totalRows
 	}
-	var totalRows int64
-	for _, row := range rows {
-		totalRows += row.EstimatedRows
+	progressCtx, cancelProgress := context.WithTimeout(c.Request.Context(), dataStorageProgressBudget)
+	progress, progressErr := dataarchive.Progress(progressCtx, cfg)
+	cancelProgress()
+	cancelDiagnostics()
+	if diagnosticsErr {
+		response["diagnostics_error_code"] = "database_diagnostics_unavailable"
+		response["diagnostics_error"] = "部分数据库容量统计暂时不可用；归档配置仍可正常查看。"
 	}
-	cfg, err := dataarchive.EnsureConfig()
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	progress, progressErr := dataarchive.Progress(c.Request.Context(), cfg)
+	addDataStorageProgress(response, progress, progressErr)
+	c.JSON(http.StatusOK, response)
+}
+
+func writeDataStorageOverviewError(c *gin.Context, operation string, err error) {
+	log.Printf("data storage overview %s failed: %v", operation, err)
+	c.JSON(http.StatusInternalServerError, gin.H{"error": "数据存储状态暂时无法读取"})
+}
+
+func dataStorageOverviewResponse(cfg models.DataFileArchiveConfig, observedAt time.Time) gin.H {
+	return gin.H{"archive": cfg, "observed_at": observedAt}
+}
+
+func addDataStorageProgress(response gin.H, progress dataarchive.ProgressSummary, progressErr error) {
 	if progressErr != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": progressErr.Error()})
+		// Progress is diagnostic data. A cursor/archive boundary problem must not
+		// hide the authoritative archive configuration or make the UI display its
+		// default (disabled) switch state. Keep filesystem and database details
+		// in server logs rather than returning them to an authenticated client.
+		log.Printf("data storage archive progress unavailable: %v", progressErr)
+		response["archive_progress_error_code"] = "progress_unavailable"
+		response["archive_progress_error"] = "归档进度暂时无法计算；启用状态和配置仍然有效。"
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"database_size_bytes": databaseSize, "estimated_rows": totalRows, "tables": rows, "archive": cfg, "archive_progress": progress, "observed_at": time.Now()})
+	response["archive_progress"] = progress
 }
 
 type dataArchiveConfigRequest struct {

@@ -1,11 +1,39 @@
 package jobmonitoring
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
 	"ops-platform/backend/internal/models"
 )
+
+type SourceStateObservation struct {
+	State      string
+	ObservedAt time.Time
+}
+
+// IsSyntheticMissingTerminal identifies the platform's provisional ENDED
+// state. ENDED is not a Slurm accounting terminal state; legacy rows without
+// the explicit marker remain eligible only when they have no accounting
+// provenance to indicate an authoritative result.
+func IsSyntheticMissingTerminal(state string, values models.JSONB) bool {
+	if !strings.EqualFold(strings.TrimSpace(state), "ENDED") {
+		return false
+	}
+	if values != nil {
+		if marker := strings.TrimSpace(fmt.Sprint(values["archive.synthetic_terminal_source"])); marker != "" && marker != "<nil>" && marker != "missing_current_snapshot" {
+			return false
+		}
+		for _, key := range []string{"accounting.source", "accounting.final_state"} {
+			if value := strings.TrimSpace(fmt.Sprint(values[key])); value != "" && value != "<nil>" && !strings.EqualFold(value, "null") {
+				return false
+			}
+		}
+		return true
+	}
+	return true
+}
 
 type QueryRequest struct {
 	JobID     string
@@ -80,6 +108,11 @@ type Item struct {
 	HealthMessage      string       `json:"health_message"`
 	ObservedAt         *time.Time   `json:"observed_at"`
 	Values             models.JSONB `json:"values"`
+	// SourceStateEvidence is internal archive-safety evidence collected from
+	// independent scheduler query paths. It is intentionally not part of API
+	// responses or persisted user-facing values.
+	SourceStateEvidence      map[string][]SourceStateObservation `json:"-"`
+	ResourceSampleObservedAt map[string]time.Time                `json:"-"`
 }
 
 // Record is the generic labels-and-values projection consumed by configurable views.

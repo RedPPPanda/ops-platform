@@ -63,6 +63,27 @@ func TestNodeSampleKeySeparatesJobAndNode(t *testing.T) {
 	}
 }
 
+func TestIsSyntheticMissingTerminalRequiresMissingSourceProvenance(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		state  string
+		values models.JSONB
+		want   bool
+	}{
+		{name: "explicit marker", state: "ENDED", values: models.JSONB{"archive.synthetic_terminal_source": "missing_current_snapshot"}, want: true},
+		{name: "legacy unmarked ended", state: "ENDED", values: models.JSONB{}, want: true},
+		{name: "accounting final is authoritative", state: "ENDED", values: models.JSONB{"accounting.final_state": "COMPLETED"}},
+		{name: "different marker", state: "ENDED", values: models.JSONB{"archive.synthetic_terminal_source": "accounting"}},
+		{name: "real terminal state", state: "COMPLETED", values: models.JSONB{"archive.synthetic_terminal_source": "missing_current_snapshot"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := IsSyntheticMissingTerminal(test.state, test.values); got != test.want {
+				t.Fatalf("IsSyntheticMissingTerminal() = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
 func TestHistoriesEqualComparesPersistedBusinessFields(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	base := models.JobHistory{
@@ -80,5 +101,22 @@ func TestHistoriesEqualComparesPersistedBusinessFields(t *testing.T) {
 	changed.Values = models.JSONB{"cpu": 81.0}
 	if historiesEqual(base, changed) {
 		t.Fatal("changed archived values must force a history update")
+	}
+}
+
+func TestPreserveSyntheticTerminalAuditValuesOnLaterRealHistory(t *testing.T) {
+	existing := models.JobHistory{Values: models.JSONB{
+		"archive.synthetic_terminal_source":          "missing_current_snapshot",
+		"archive.synthetic_terminal_superseded":      true,
+		"archive.synthetic_terminal_recovered_state": "RUNNING",
+		"unrelated": "old",
+	}}
+	next := models.JobHistory{FinalState: "COMPLETED", Values: models.JSONB{"cpu": 12.0}}
+	preserveSyntheticTerminalAuditValues(&next, existing)
+	if next.Values["archive.synthetic_terminal_superseded"] != true || next.Values["archive.synthetic_terminal_recovered_state"] != "RUNNING" {
+		t.Fatalf("synthetic terminal audit was not retained: %#v", next.Values)
+	}
+	if _, copied := next.Values["unrelated"]; copied {
+		t.Fatalf("unrelated previous values should not be copied: %#v", next.Values)
 	}
 }

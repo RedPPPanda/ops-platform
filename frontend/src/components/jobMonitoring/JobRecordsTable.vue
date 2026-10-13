@@ -129,6 +129,7 @@
         <span>来源：{{ response?.source || '-' }}</span>
         <span>窗口：{{ response?.rate_window || '5m' }}</span>
         <span>{{ response?.cache_hit ? '缓存命中' : '数据库读取' }}</span>
+        <span>CPU 口径：作业百分比=实际核/申请核；节点百分比=同一窗口内整机忙核/总核数，包含非作业及系统负载</span>
         <span v-if="response?.data_status === 'stale'">数据延迟</span>
         <span>观测时间：{{ formatTime(response?.observed_at) }}</span>
       </div>
@@ -339,7 +340,7 @@ function resourceAllocationRows(row: JobMonitoringRecord) {
 
 function resourceUsageRows(row: JobMonitoringRecord) {
   return compactRows([
-    { label: 'CPU 使用率', value: formatConfiguredValue(recordValue(row, 'cpu_usage_percent'), 'percent') },
+    { label: '占申请 CPU', value: formatConfiguredValue(recordValue(row, 'cpu_usage_percent'), 'percent') },
     { label: 'GPU 进程', value: formatConfiguredValue(recordValue(row, 'gpu_processes'), 'integer_positive_optional') },
     { label: '读取速率', value: formatConfiguredValue(recordValue(row, 'read_bps'), 'rate') },
     { label: '写入速率', value: formatConfiguredValue(recordValue(row, 'write_bps'), 'rate') },

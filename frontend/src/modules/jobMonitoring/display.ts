@@ -299,7 +299,7 @@ export function buildJobDetailGroups(row: JobMonitoringRecord | null, config: Jo
       items: [
         detailGroupItem(row, 'allocated_cpu', '申请 CPU', 'cores_optional', config),
         detailGroupItem(row, 'cpu', 'CPU 使用', 'cores', config),
-        detailGroupItem(row, 'cpu_usage_percent', 'CPU 利用率', 'percent', config),
+        detailGroupItem(row, 'cpu_usage_percent', '占申请 CPU', 'percent', config),
         detailGroupItem(row, 'allocated_memory', '申请内存', 'bytes_optional', config),
         detailGroupItem(row, 'memory', '内存使用', 'bytes', config),
         detailGroupItem(row, 'allocated_gpu', '申请 GPU', 'gpu_optional', config),

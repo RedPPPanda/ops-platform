@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"ops-platform/backend/internal/models"
 )
@@ -59,6 +60,27 @@ func mergeJobAggregationGroup(target *jobAggregation, source *jobAggregation, in
 	}
 	for internal := range source.identityInternalIDs {
 		target.identityInternalIDs[internal] = struct{}{}
+	}
+	if target.sourceStateEvidence == nil {
+		target.sourceStateEvidence = map[string]map[string]time.Time{}
+	}
+	for kind, states := range source.sourceStateEvidence {
+		if target.sourceStateEvidence[kind] == nil {
+			target.sourceStateEvidence[kind] = map[string]time.Time{}
+		}
+		for state, observedAt := range states {
+			if existingAt, exists := target.sourceStateEvidence[kind][state]; !exists || observedAt.After(existingAt) {
+				target.sourceStateEvidence[kind][state] = observedAt
+			}
+		}
+	}
+	if target.resourceSampleTimes == nil {
+		target.resourceSampleTimes = map[string]time.Time{}
+	}
+	for metric, observedAt := range source.resourceSampleTimes {
+		if existingAt, exists := target.resourceSampleTimes[metric]; !exists || observedAt.After(existingAt) {
+			target.resourceSampleTimes[metric] = observedAt
+		}
 	}
 	if source.identityQuality != "" && target.identityQuality == "" {
 		target.identityQuality = source.identityQuality

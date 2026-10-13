@@ -15,9 +15,10 @@ import (
 )
 
 type UINavConfig struct {
-	Portal  string      `json:"portal"`
-	Version int         `json:"version"`
-	Items   []UINavItem `json:"items"`
+	Portal   string          `json:"portal"`
+	Version  int             `json:"version"`
+	Features map[string]bool `json:"features,omitempty"`
+	Items    []UINavItem     `json:"items"`
 }
 
 type UINavItem struct {
@@ -65,8 +66,22 @@ func loadUINavigation(portal string) (UINavConfig, error) {
 	if err := json.Unmarshal(raw, &nav); err != nil {
 		return UINavConfig{}, fmt.Errorf("parse ui navigation failed: %w", err)
 	}
+	nav.Features = normalizeUINavigationFeatures(nav.Features)
 	nav.Items = normalizeUINavigationItems(nav.Items)
 	return nav, nil
+}
+
+func normalizeUINavigationFeatures(features map[string]bool) map[string]bool {
+	result := make(map[string]bool, len(features)+1)
+	for key, enabled := range features {
+		result[key] = enabled
+	}
+	if _, configured := result["monitoring.login_node_governance"]; !configured {
+		// This tab existed in prior public builds. Preserve it for existing
+		// installations while allowing operators to explicitly disable it.
+		result["monitoring.login_node_governance"] = true
+	}
+	return result
 }
 
 func normalizeUINavigationItems(items []UINavItem) []UINavItem {

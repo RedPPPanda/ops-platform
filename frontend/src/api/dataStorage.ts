@@ -14,12 +14,22 @@ export interface DataArchiveConfig {
 }
 
 export interface DataStorageOverview {
-  database_size_bytes: number
-  estimated_rows: number
+  database_size_bytes?: number
+  estimated_rows?: number
   observed_at: string
   archive: DataArchiveConfig
-  archive_progress: DataArchiveProgress
-  tables: Array<{ name: string; estimated_rows: number; size_bytes: number }>
+  archive_progress?: DataArchiveProgress
+  archive_progress_error_code?: string
+  archive_progress_error?: string
+  diagnostics_error_code?: string
+  diagnostics_error?: string
+  tables?: Array<{ name: string; estimated_rows: number; size_bytes: number }>
+}
+
+export function isDataStorageOverview(value: unknown): value is DataStorageOverview {
+  if (!value || typeof value !== 'object') return false
+  const archive = (value as { archive?: unknown }).archive
+  return Boolean(archive && typeof archive === 'object' && typeof (archive as { enabled?: unknown }).enabled === 'boolean')
 }
 
 export interface DataArchiveTableProgress {

@@ -58,12 +58,15 @@ func (backend jobMonitoringBackend) ArchiveCluster(ctx context.Context, cluster 
 	startedAt := time.Now()
 	req := jobMonitoringRequest{SortBy: configuredJobMonitoringDefaultSort(jobConfig), SortOrder: "desc", Page: 1, PageSize: maxJobs}
 	queryClient := backend.prometheus
+	evaluationTime := time.Now()
 	if _, isDefaultClient := backend.prometheus.(jobMonitoringPrometheusClient); isDefaultClient {
-		evaluationTime := time.Now()
 		if taskTime, ok := jobmonitoring.EvaluationTime(ctx); ok {
 			evaluationTime = taskTime
 		}
 		queryClient = newFixedTimeJobMonitoringPrometheusClient(evaluationTime)
+	}
+	if err := validateJobMonitoringArchiveSource(ctx, queryClient, dataSource, cluster.Code, evaluationTime); err != nil {
+		return result, err
 	}
 	if err := fillJobMonitoringResponse(ctx, backend.repository, queryClient, dataSource, cluster, jobConfig, req, &response); err != nil {
 		return result, err

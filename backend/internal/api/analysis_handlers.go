@@ -85,7 +85,7 @@ func GetAnalysisDashboard(c *gin.Context) {
 		}
 	}
 
-	response := buildAnalysisDashboardResponse(template, cluster.ID, analysisRange, from, to, cacheKey)
+	response := buildAnalysisDashboardResponse(c.Request.Context(), template, cluster.ID, analysisRange, from, to, cacheKey)
 	if template.Cache.Enabled {
 		cachedAt := time.Now()
 		response.CachedAt = &cachedAt
@@ -98,7 +98,7 @@ func GetAnalysisDashboard(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
-func buildAnalysisDashboardResponse(template AnalysisTemplate, clusterID uint, analysisRange string, from time.Time, to time.Time, cacheKey string) AnalysisDashboardResponse {
+func buildAnalysisDashboardResponse(ctx context.Context, template AnalysisTemplate, clusterID uint, analysisRange string, from time.Time, to time.Time, cacheKey string) AnalysisDashboardResponse {
 	response := AnalysisDashboardResponse{
 		TemplateKey: template.Key,
 		Title:       template.Title,
@@ -126,7 +126,7 @@ func buildAnalysisDashboardResponse(template AnalysisTemplate, clusterID uint, a
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			response.Panels[index] = runAnalysisPanelQuery(panel, clusterID, analysisRange, from, to)
+			response.Panels[index] = runAnalysisPanelQuery(ctx, panel, clusterID, analysisRange, from, to)
 		}(index, panel)
 	}
 	wg.Wait()
@@ -194,7 +194,7 @@ func maybeRefreshAnalysisDashboardAhead(ctx context.Context, template AnalysisTe
 			to = time.Now()
 			from = to.Add(-analysisRangeDuration(analysisRange))
 		}
-		response := buildAnalysisDashboardResponse(template, clusterID, analysisRange, from, to, cacheKey)
+		response := buildAnalysisDashboardResponse(refreshCtx, template, clusterID, analysisRange, from, to, cacheKey)
 		cachedAt := time.Now()
 		response.CachedAt = &cachedAt
 		_ = cache.SetJSON(refreshCtx, cacheKey, response, analysisCacheTTL(template, analysisRange))

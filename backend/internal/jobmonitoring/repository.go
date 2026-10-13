@@ -1,7 +1,9 @@
 package jobmonitoring
 
 import (
+	"fmt"
 	"reflect"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -64,6 +66,21 @@ func (repository *Repository) FindCurrents(clusterID uint, jobIDs []string) ([]m
 	var rows []models.JobCurrent
 	err := repository.db.Where("cluster_id = ? AND job_id IN ?", clusterID, jobIDs).Find(&rows).Error
 	return rows, err
+}
+
+func (repository *Repository) FindHistories(clusterID uint, jobIDs []string) (map[string]models.JobHistory, error) {
+	result := make(map[string]models.JobHistory, len(jobIDs))
+	if len(jobIDs) == 0 {
+		return result, nil
+	}
+	var rows []models.JobHistory
+	if err := repository.db.Where("cluster_id = ? AND job_id IN ?", clusterID, jobIDs).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		result[row.JobID] = row
+	}
+	return result, nil
 }
 
 func (repository *Repository) SaveArchiveBatch(batch ArchiveBatch, finalize func(*Repository) error) error {
@@ -331,6 +348,7 @@ func (repository *Repository) UpsertHistory(history models.JobHistory) error {
 	}
 	history.ID = existing.ID
 	history.CreatedAt = existing.CreatedAt
+	preserveSyntheticTerminalAuditValues(&history, existing)
 	if existing.FirstObservedAt.Before(history.FirstObservedAt) {
 		history.FirstObservedAt = existing.FirstObservedAt
 	}
@@ -338,6 +356,23 @@ func (repository *Repository) UpsertHistory(history models.JobHistory) error {
 		return nil
 	}
 	return repository.db.Save(&history).Error
+}
+
+func preserveSyntheticTerminalAuditValues(history *models.JobHistory, existing models.JobHistory) {
+	if history == nil {
+		return
+	}
+	for key, value := range existing.Values {
+		if !strings.HasPrefix(key, "archive.synthetic_terminal_") {
+			continue
+		}
+		if history.Values == nil {
+			history.Values = models.JSONB{}
+		}
+		if _, present := history.Values[key]; !present {
+			history.Values[key] = value
+		}
+	}
 }
 
 func (repository *Repository) FindMissingCurrents(clusterID uint, seen []string, cutoff time.Time) ([]models.JobCurrent, error) {
@@ -351,9 +386,50 @@ func (repository *Repository) FindMissingCurrents(clusterID uint, seen []string,
 	return rows, err
 }
 
-func (repository *Repository) MarkCurrentTerminal(id uint, state, reason string, now time.Time) error {
-	return repository.db.Model(&models.JobCurrent{}).Where("id = ?", id).Updates(map[string]any{
+func (repository *Repository) MarkCurrentTerminal(row models.JobCurrent, state, reason string, now time.Time) error {
+	values := make(models.JSONB, len(row.Values)+3)
+	for key, value := range row.Values {
+		values[key] = value
+	}
+	values["archive.synthetic_terminal_source"] = "missing_current_snapshot"
+	values["archive.synthetic_terminal_previous_state"] = row.State
+	values["archive.synthetic_terminal_marked_at"] = now.UTC().Format(time.RFC3339Nano)
+	return repository.db.Model(&models.JobCurrent{}).Where("id = ?", row.ID).Updates(map[string]any{
 		"active": false, "terminal": true, "state": state, "reason": reason, "updated_at": now,
+		"values": values,
+	}).Error
+}
+
+func (repository *Repository) MarkHistoryReopenedAfterSourceRecovery(clusterID uint, jobID, state string, now time.Time) error {
+	var history models.JobHistory
+	query := repository.db.Clauses(clause.Locking{Strength: "UPDATE"}).Where("cluster_id = ? AND job_id = ?", clusterID, jobID).First(&history)
+	if query.Error == gorm.ErrRecordNotFound {
+		return nil
+	}
+	if query.Error != nil {
+		return query.Error
+	}
+	if !IsSyntheticMissingTerminal(history.FinalState, history.Values) {
+		return fmt.Errorf("refuse to supersede non-synthetic terminal history for recovered job %s (state %q)", jobID, history.FinalState)
+	}
+	values := make(models.JSONB, len(history.Values)+4)
+	for key, value := range history.Values {
+		values[key] = value
+	}
+	if values["archive.synthetic_terminal_superseded"] == true {
+		return nil
+	}
+	values["archive.synthetic_terminal_superseded"] = true
+	values["archive.synthetic_terminal_previous_state"] = history.FinalState
+	values["archive.synthetic_terminal_previous_end_observed_at"] = history.EndObservedAt.UTC().Format(time.RFC3339Nano)
+	values["archive.synthetic_terminal_recovered_at"] = now.UTC().Format(time.RFC3339Nano)
+	values["archive.synthetic_terminal_recovered_state"] = strings.ToUpper(strings.TrimSpace(state))
+	return repository.db.Model(&models.JobHistory{}).Where("id = ?", history.ID).Updates(map[string]any{
+		"final_state":     "SOURCE_RECOVERED",
+		"reason":          "实时作业数据恢复；此前因快照缺失生成的终态记录已作废",
+		"end_observed_at": time.Unix(0, 0).UTC(),
+		"values":          values,
+		"updated_at":      now,
 	}).Error
 }
 

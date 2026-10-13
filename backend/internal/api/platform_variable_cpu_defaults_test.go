@@ -54,7 +54,6 @@ func TestReconcileLegacyJobMonitoringCPUQuery(t *testing.T) {
 		}},
 		{Key: "custom.cpu", Config: models.JSONB{"query": "sum(custom_cpu)"}},
 	}
-
 	reconciled, changed := reconcileLegacyJobMonitoringCPUQuery(items)
 	if !changed {
 		t.Fatal("expected obsolete CPU defaults to be reconciled")
@@ -78,5 +77,11 @@ func TestReconcileLegacyJobMonitoringCPUQuery(t *testing.T) {
 	}
 	if got := configString(secondPass[2].Config, "query", ""); got != "sum(custom_cpu)" {
 		t.Fatalf("custom CPU override changed on second pass to %q", got)
+	}
+
+	oldMetric := []PlatformVariableRequest{{Key: "job.query.cpu", Config: models.JSONB{"query": legacyDefaultJobCPUQuery}}}
+	oldMetric, changed = reconcileLegacyJobMonitoringCPUQuery(oldMetric)
+	if !changed || configString(oldMetric[0].Config, "query", "") != defaultJobCPUQuery {
+		t.Fatalf("legacy metric query was not reconciled to the supported job metric: %#v", oldMetric)
 	}
 }
