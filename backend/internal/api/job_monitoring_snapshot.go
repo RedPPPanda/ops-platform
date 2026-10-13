@@ -65,9 +65,14 @@ func validateJobMonitoringArchiveSource(
 	for _, state := range jobMonitoringArchiveStates {
 		expected := aggregateCounts[state]
 		observed := jobInfoCounts[state]
+		// The aggregate metric counts scheduler tasks, while job_info can expose
+		// both concrete array tasks and a range-summary identity. Consequently,
+		// the detailed identity count may legitimately exceed the aggregate.
+		// Only a material undercount means the per-job source may be incomplete
+		// enough to make missing-job archival destructive.
 		difference := expected - observed
-		if difference < 0 {
-			difference = -difference
+		if difference <= 0 {
+			continue
 		}
 		denominator := expected
 		if denominator < 1 {

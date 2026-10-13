@@ -224,30 +224,36 @@ func assessLoginNodeGovernanceHistoryCoverage(rows []models.PlatformVariableSamp
 			points = append(points, at)
 		}
 		sort.Slice(points, func(i, j int) bool { return points[i].Before(points[j]) })
-		maxGap := time.Duration(0)
-		if len(points) > 0 {
-			maxGap = points[0].Sub(start)
-			for i := 1; i < len(points); i++ {
-				if gap := points[i].Sub(points[i-1]); gap > maxGap {
-					maxGap = gap
-				}
-			}
-			if gap := end.Sub(points[len(points)-1]); gap > maxGap {
-				maxGap = gap
+		if len(points) == 0 {
+			continue
+		}
+		parts := strings.SplitN(key, "\x00", 2)
+		node := key
+		if len(parts) == 2 {
+			node = parts[0] + "/" + parts[1]
+		}
+		markPartial := func() { result.Status = "partial" }
+		if leading := points[0].Sub(start); leading > tolerance {
+			markPartial()
+			result.Reasons = append(result.Reasons, fmt.Sprintf("%s 历史尚未覆盖所选窗口起点：首条采样为 %s，窗口起点为 %s，缺少 %s 的窗口历史", node, points[0].Format(time.RFC3339), start.Format(time.RFC3339), leading.Round(time.Second)))
+		}
+		if trailing := end.Sub(points[len(points)-1]); trailing > tolerance {
+			markPartial()
+			result.Reasons = append(result.Reasons, fmt.Sprintf("%s 历史尚未覆盖所选窗口末端：最近采样为 %s，窗口结束为 %s，末端缺少 %s 的窗口历史", node, points[len(points)-1].Format(time.RFC3339), end.Format(time.RFC3339), trailing.Round(time.Second)))
+		}
+		maxInternalGap := time.Duration(0)
+		for i := 1; i < len(points); i++ {
+			if gap := points[i].Sub(points[i-1]); gap > maxInternalGap {
+				maxInternalGap = gap
 			}
 		}
-		seconds := int64(maxGap.Seconds())
+		seconds := int64(maxInternalGap.Seconds())
 		if seconds > result.MaxGapSeconds {
 			result.MaxGapSeconds = seconds
 		}
-		if maxGap > tolerance {
-			result.Status = "partial"
-			parts := strings.SplitN(key, "\x00", 2)
-			node := key
-			if len(parts) == 2 {
-				node = parts[0] + "/" + parts[1]
-			}
-			result.Reasons = append(result.Reasons, fmt.Sprintf("%s 最大采样间隔 %s，超过容许 %s", node, maxGap.Round(time.Second), tolerance))
+		if maxInternalGap > tolerance {
+			markPartial()
+			result.Reasons = append(result.Reasons, fmt.Sprintf("%s 窗口内最大采样间隔 %s，超过容许 %s", node, maxInternalGap.Round(time.Second), tolerance))
 		}
 	}
 	sort.Strings(result.Reasons)

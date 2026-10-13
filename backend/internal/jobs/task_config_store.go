@@ -61,6 +61,18 @@ func loadScheduledTaskPackageFile() ([]TaskUpdateRequest, error) {
 				data = migrated
 			}
 		}
+		if entry.Name() == "job_history_backfill.json" {
+			migrated, changed, err := reconcileLegacyJobHistoryBackfillCPUQueries(data)
+			if err != nil {
+				return nil, fmt.Errorf("reconcile legacy job history backfill CPU queries: %w", err)
+			}
+			if changed {
+				if err := replaceScheduledTaskConfigFile(filepath.Join(dir, entry.Name()), migrated); err != nil {
+					log.Printf("persist legacy job history backfill CPU query failed; applying migrated defaults in memory: %v", err)
+				}
+				data = migrated
+			}
+		}
 		parsed, err := parseScheduledTaskPackage(data)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", entry.Name(), err)

@@ -103,11 +103,11 @@ func TestJobMonitoringNodeCPUReconciliationPreservesUnrelatedTemplates(t *testin
 	}
 }
 
-func TestJobMonitoringDetailCPUQueryIsNotRewritten(t *testing.T) {
+func TestJobMonitoringDetailCPUQueryMigratesExactDefaultToRate(t *testing.T) {
 	data, err := json.Marshal(map[string]any{
 		"key": defaultJobMonitoringTemplateKey, "type": "job_panel", "enabled": true,
 		"config": map[string]any{"job_monitoring": map[string]any{"node_detail": map[string]any{"queries": []any{
-			map[string]any{"key": "job_node_cpu_cores", "title": "作业 CPU", "query": `sum by (instance) (clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site="$cluster",job_id="$job_id"}[$rate_window]), 0))`},
+			map[string]any{"key": "job_node_cpu_cores", "title": "作业 CPU", "query": previousJobNodeCPUQuery},
 			map[string]any{"key": "unrelated", "query": "keep_me"},
 		}}}},
 	})
@@ -115,8 +115,40 @@ func TestJobMonitoringDetailCPUQueryIsNotRewritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	updated, changed, err := reconcileJobMonitoringCPUQueryJSON(data)
+	if err != nil || changed != 1 {
+		t.Fatalf("changed=%d err=%v, want one exact default migration", changed, err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(updated, &document); err != nil {
+		t.Fatal(err)
+	}
+	jobMonitoring := document["config"].(map[string]any)["job_monitoring"].(map[string]any)
+	queries := jobMonitoring["node_detail"].(map[string]any)["queries"].([]any)
+	if got := queries[0].(map[string]any)["query"]; got != defaultJobNodeCPUQuery {
+		t.Fatalf("job node CPU query = %v, want counter-rate query", got)
+	}
+	if got := queries[1].(map[string]any)["query"]; got != "keep_me" {
+		t.Fatalf("unrelated query changed: %v", got)
+	}
+	second, secondChanged, err := reconcileJobMonitoringCPUQueryJSON(updated)
+	if err != nil || secondChanged != 0 || !bytes.Equal(second, updated) {
+		t.Fatalf("second migration changed=%d err=%v; want idempotent", secondChanged, err)
+	}
+}
+
+func TestJobMonitoringDetailPreservesCustomCPUQuery(t *testing.T) {
+	data, err := json.Marshal(map[string]any{
+		"key": defaultJobMonitoringTemplateKey, "type": "job_panel",
+		"config": map[string]any{"job_monitoring": map[string]any{"node_detail": map[string]any{"queries": []any{
+			map[string]any{"key": "job_node_cpu_cores", "query": "user_custom_cpu_query"},
+		}}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, changed, err := reconcileJobMonitoringCPUQueryJSON(data)
 	if err != nil || changed != 0 || !bytes.Equal(updated, data) {
-		t.Fatalf("deriv query unexpectedly rewritten: changed=%d err=%v", changed, err)
+		t.Fatalf("custom CPU query was modified: changed=%d err=%v", changed, err)
 	}
 }
 

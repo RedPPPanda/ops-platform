@@ -55,6 +55,15 @@ func TestValidateJobMonitoringArchiveSourceRequiresFreshCompleteSnapshot(t *test
 			wantErr: true,
 		},
 		{
+			name: "array summary identities may make per-job count exceed task aggregate",
+			responses: []jobmonitoring.PrometheusResponse{
+				rows("success", map[string]string{"running": "271", "pending": "36"}),
+				rows("success", map[string]string{"running": "286", "pending": "46"}),
+				rows("success", map[string]string{"running": "90", "pending": "90"}),
+				rows("success", map[string]string{"running": "300", "pending": "300"}),
+			},
+		},
+		{
 			name:      "per-job source within observed five-minute refresh cadence",
 			responses: goodResponses(),
 		},

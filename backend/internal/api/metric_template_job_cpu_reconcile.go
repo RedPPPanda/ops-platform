@@ -13,6 +13,8 @@ const (
 	defaultJobMonitoringTemplateKey = "job-monitoring-default"
 	defaultNodeCPUUsageQuery        = `node_ext_node_cpu_usage_ratio{site="$cluster",instance=~"$node_regex:.*"} * 100`
 	legacyNodeCPUUsageQuery         = defaultNodeCPUUsageQuery
+	previousJobNodeCPUQuery         = `sum by (instance) (clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site="$cluster",job_id="$job_id"}[$rate_window]), 0) or clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site="$cluster",array_display_id="$job_id"}[$rate_window]), 0))`
+	defaultJobNodeCPUQuery          = `sum by (instance) (clamp_min(rate(node_ext_slurm_job_cpu_seconds_total{site="$cluster",job_id="$job_id"}[$rate_window]), 0) or clamp_min(rate(node_ext_slurm_job_cpu_seconds_total{site="$cluster",array_display_id="$job_id"}[$rate_window]), 0))`
 )
 
 // reconcileDefaultJobMonitoringCPUQuery migrates only the exact platform
@@ -61,6 +63,13 @@ func reconcileJobMonitoringCPUQueryJSON(data []byte) ([]byte, int, error) {
 			return nil, 0, fmt.Errorf("decode node_detail query %d: %w", index, err)
 		}
 		switch rawJSONString(query["key"]) {
+		case "job_node_cpu_cores":
+			if rawJSONString(query["query"]) != previousJobNodeCPUQuery {
+				continue
+			}
+			query["query"], _ = json.Marshal(defaultJobNodeCPUQuery)
+			queries[index], _ = marshalJSONMap(query)
+			changed++
 		case "node_cpu_usage":
 			if rawJSONString(query["query"]) != defaultNodeCPUUsageQuery || !hasLegacyNodeCPUCacheSettings(query) {
 				continue

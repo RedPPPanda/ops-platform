@@ -141,7 +141,7 @@
         <div><h3>违规历史</h3><p>近 7 天数据库采样；同一用户连续违规且持续时间未重置的多次采样合并为一条。</p></div>
         <el-tag :type="data?.history_coverage_status === 'complete' ? 'success' : data?.history_coverage_status === 'partial' ? 'warning' : 'info'">采样覆盖：{{ coverageText(data?.history_coverage_status) }}</el-tag>
       </div>
-      <p class="coverage-detail">期望间隔 {{ data?.history_expected_interval_seconds ?? '未知' }} 秒；最大间隔 {{ data ? duration(data.history_max_gap_seconds) : '未知' }}。覆盖仅根据有采样记录的节点评估。</p>
+      <p class="coverage-detail">期望采样间隔 {{ data?.history_expected_interval_seconds ?? '未知' }} 秒；窗口内最大采样间隔 {{ data ? duration(data.history_max_gap_seconds) : '未知' }}。所选窗口尚未被历史数据覆盖的首尾区间会单独说明。</p>
       <ul v-if="data?.history_coverage_reasons?.length" class="coverage-reasons"><li v-for="reason in data.history_coverage_reasons" :key="reason">{{ reason }}</li></ul>
       <div class="history-count"><el-tag type="info">{{ violationHistory.length }} 条合并记录</el-tag></div>
       <el-table :data="violationHistory" border max-height="520" empty-text="近 7 天暂无违规记录">

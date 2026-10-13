@@ -5,6 +5,9 @@
 ### Fixed
 
 - Ignore aggregate Slurm array-summary identities when building task aliases, preventing valid concrete array tasks from conflicting with aggregate rows and blocking monitor-definition refresh and Job Monitoring archival.
+- Treat only material per-job undercounts as an incomplete Job Monitoring archive source; Slurm array range-summary identities can legitimately make detailed identity counts exceed scheduler task aggregates.
+- Calculate Slurm CPU-seconds counter rates with Prometheus `rate()` rather than regression-based `deriv()`, and label job CPU percentage as a share of allocated CPU to distinguish it from whole-node CPU utilization.
+- Distinguish Login Node Governance history-window boundaries from gaps between recorded samples so a newly collected history window is not misreported as a prolonged internal outage.
 
 ## v1.1.19 - Unreleased
 

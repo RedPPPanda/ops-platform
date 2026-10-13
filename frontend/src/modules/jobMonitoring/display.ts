@@ -68,6 +68,7 @@ export function jobColumnProp(column: JobMonitoringColumn, showGPUUUID = false) 
 
 export function jobColumnLabel(column: JobMonitoringColumn, showGPUUUID = false) {
   if (column.key === 'gpu_identity') return showGPUUUID ? 'GPU UUID' : column.title
+  if (column.key === 'cpu_usage_percent') return '占申请 CPU (%)'
   return column.title || column.key
 }
 

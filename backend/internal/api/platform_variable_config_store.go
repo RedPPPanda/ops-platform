@@ -19,13 +19,16 @@ import (
 const platformVariableDefinitionSource = "config_file"
 
 const (
-	legacyDefaultJobCPUQuery = "sum by (job_id,array_display_id,array_job_id,array_task_id) (rate(node_ext_slurm_job_process_cpu_seconds_total{$unified_node_selector}[$rate_window]))"
-	defaultJobCPUQuery       = "sum by (job_id,array_display_id,array_job_id,array_task_id) (clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{$unified_node_selector}[$rate_window]), 0))"
+	legacyDefaultJobCPUQuery   = "sum by (job_id,array_display_id,array_job_id,array_task_id) (rate(node_ext_slurm_job_process_cpu_seconds_total{$unified_node_selector}[$rate_window]))"
+	previousDefaultJobCPUQuery = "sum by (job_id,array_display_id,array_job_id,array_task_id) (clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{$unified_node_selector}[$rate_window]), 0))"
+	defaultJobCPUQuery         = "sum by (job_id,array_display_id,array_job_id,array_task_id) (clamp_min(rate(node_ext_slurm_job_cpu_seconds_total{$unified_node_selector}[$rate_window]), 0))"
 
-	legacyDefaultClusterCPUQuery     = "sum by (site) (rate(node_ext_slurm_job_process_cpu_seconds_total{site=\"$cluster\"}[5m]))"
-	defaultClusterCPUQuery           = "sum by (site) (clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\"}[5m]), 0))"
-	legacyDefaultClusterNodeCPUQuery = "sum (rate(node_ext_slurm_job_process_cpu_seconds_total{site=\"$cluster\",instance=~\"$hostname:.*\"}[5m]))"
-	defaultClusterNodeCPUQuery       = "sum (clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\",instance=~\"$hostname:.*\"}[5m]), 0))"
+	legacyDefaultClusterCPUQuery       = "sum by (site) (rate(node_ext_slurm_job_process_cpu_seconds_total{site=\"$cluster\"}[5m]))"
+	previousDefaultClusterCPUQuery     = "sum by (site) (clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\"}[5m]), 0))"
+	defaultClusterCPUQuery             = "sum by (site) (clamp_min(rate(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\"}[5m]), 0))"
+	legacyDefaultClusterNodeCPUQuery   = "sum (rate(node_ext_slurm_job_process_cpu_seconds_total{site=\"$cluster\",instance=~\"$hostname:.*\"}[5m]))"
+	previousDefaultClusterNodeCPUQuery = "sum (clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\",instance=~\"$hostname:.*\"}[5m]), 0))"
+	defaultClusterNodeCPUQuery         = "sum (clamp_min(rate(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\",instance=~\"$hostname:.*\"}[5m]), 0))"
 )
 
 var platformVariableConfigMu sync.Mutex
@@ -75,7 +78,7 @@ func syncPlatformVariableConfigProjectionLocked() error {
 			log.Printf("legacy config reconciliation: variable=job.health history_enabled=true cache_only=false")
 		}
 		if cpuReconciled {
-			log.Printf("legacy config reconciliation: variables=job.query.cpu,job.cluster.cpu_usage_cores migrated from obsolete process CPU metric to supported job CPU metric")
+			log.Printf("legacy config reconciliation: variables=job.query.cpu,job.cluster.cpu_usage_cores migrated from shipped CPU query to counter-rate semantics")
 		}
 		if pendingJobsReconciled {
 			log.Printf("legacy config reconciliation: variable=scheduler.pending_jobs latest_enabled=true history_enabled=false")
@@ -162,9 +165,9 @@ func reconcileLegacySchedulerPendingJobsSampling(items []PlatformVariableRequest
 	return items, false
 }
 
-// reconcileLegacyJobMonitoringCPUQuery upgrades only shipped platform-default
-// CPU queries. A different query is treated as an explicit runtime override
-// and is preserved during projection.
+// reconcileLegacyJobMonitoringCPUQuery upgrades only exact shipped platform-
+// default CPU queries. A different query is treated as an explicit runtime
+// override and is preserved during projection.
 func reconcileLegacyJobMonitoringCPUQuery(items []PlatformVariableRequest) ([]PlatformVariableRequest, bool) {
 	reconciled := false
 	for index := range items {
@@ -173,16 +176,19 @@ func reconcileLegacyJobMonitoringCPUQuery(items []PlatformVariableRequest) ([]Pl
 		}
 		switch strings.TrimSpace(items[index].Key) {
 		case "job.query.cpu":
-			if configString(items[index].Config, "query", "") == legacyDefaultJobCPUQuery {
+			query := configString(items[index].Config, "query", "")
+			if query == legacyDefaultJobCPUQuery || query == previousDefaultJobCPUQuery {
 				items[index].Config["query"] = defaultJobCPUQuery
 				reconciled = true
 			}
 		case "job.cluster.cpu_usage_cores":
-			if configString(items[index].Config, "query", "") == legacyDefaultClusterCPUQuery {
+			query := configString(items[index].Config, "query", "")
+			if query == legacyDefaultClusterCPUQuery || query == previousDefaultClusterCPUQuery {
 				items[index].Config["query"] = defaultClusterCPUQuery
 				reconciled = true
 			}
-			if configString(items[index].Config, "node_query", "") == legacyDefaultClusterNodeCPUQuery {
+			nodeQuery := configString(items[index].Config, "node_query", "")
+			if nodeQuery == legacyDefaultClusterNodeCPUQuery || nodeQuery == previousDefaultClusterNodeCPUQuery {
 				items[index].Config["node_query"] = defaultClusterNodeCPUQuery
 				reconciled = true
 			}

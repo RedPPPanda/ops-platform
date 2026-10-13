@@ -222,8 +222,15 @@ func TestLoginNodeGovernanceHistoryCoverageDetectsInternalAndBoundaryGaps(t *tes
 	}
 	boundaryEnd := start.Add(7 * time.Hour)
 	boundary := assessLoginNodeGovernanceHistoryCoverage([]models.PlatformVariableSample{row(start.Add(5 * time.Hour)), row(boundaryEnd)}, start, boundaryEnd, 3600)
-	if boundary.Status != "partial" {
-		t.Fatalf("missing leading coverage must be partial: %#v", boundary)
+	if boundary.Status != "partial" || boundary.MaxGapSeconds != int64(2*time.Hour/time.Second) {
+		t.Fatalf("missing leading coverage must be partial without reporting warm-up as an internal sample gap: %#v", boundary)
+	}
+	if len(boundary.Reasons) != 1 || !strings.Contains(boundary.Reasons[0], "历史尚未覆盖所选窗口起点") || strings.Contains(boundary.Reasons[0], "最大采样间隔") {
+		t.Fatalf("leading history warm-up should have a distinct explanation: %#v", boundary.Reasons)
+	}
+	trailing := assessLoginNodeGovernanceHistoryCoverage([]models.PlatformVariableSample{row(start), row(start.Add(time.Hour))}, start, boundaryEnd, 3600)
+	if trailing.Status != "partial" || trailing.MaxGapSeconds != int64(time.Hour/time.Second) || len(trailing.Reasons) != 1 || !strings.Contains(trailing.Reasons[0], "历史尚未覆盖所选窗口末端") {
+		t.Fatalf("missing trailing coverage should be distinct from an internal gap: %#v", trailing)
 	}
 	unknown := assessLoginNodeGovernanceHistoryCoverage(nil, start, end, 60)
 	if unknown.Status != "unknown" || len(unknown.Reasons) == 0 {
