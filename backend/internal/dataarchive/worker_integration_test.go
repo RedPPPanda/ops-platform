@@ -2,9 +2,11 @@ package dataarchive
 
 import (
 	"bufio"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -96,7 +98,7 @@ func TestArchiveLegacyEpochCursorResumesWithoutDuplicatesOrGaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id := uint64(1); id <= 4; id++ {
-		line, _ := json.Marshal(map[string]any{"row": map[string]any{"id": id}})
+		line, _ := json.Marshal(map[string]any{"exported_at": base.Add(time.Duration(id) * time.Minute), "row": map[string]any{"id": id}})
 		if _, err := archive.Write(append(line, '\n')); err != nil {
 			t.Fatal(err)
 		}
@@ -150,13 +152,169 @@ func TestArchiveLegacyEpochCursorResumesWithoutDuplicatesOrGaps(t *testing.T) {
 	}
 }
 
+func TestArchiveProductionScaleTimezoneLegacyCursorResumesOnlyUnarchivedRows(t *testing.T) {
+	db := openArchiveIntegrationDB(t)
+	root := t.TempDir()
+	info := tableInfo{Name: "archive_fixture_rows", TimeColumn: "created_at"}
+	const firstID, archivedMaxID, sourceMaxID = uint64(1554), uint64(47694), uint64(48036)
+	base := time.Date(2026, 7, 15, 11, 3, 59, 114102000, time.UTC)
+	insertFixtureRowsRange(t, db, firstID, sourceMaxID, base)
+
+	// Mirror production's two prior monthly archive files and exact archived
+	// boundary. The boundary record's exported_at is later than every prior row.
+	writeArchiveFixtureRows(t, filepath.Join(root, info.Name, "2026-08.jsonl.gz"), info.Name, firstID, 29777, time.Date(2026, 8, 31, 22, 23, 51, 307669000, time.UTC))
+	writeArchiveFixtureRows(t, filepath.Join(root, info.Name, "2026-09.jsonl.gz"), info.Name, 29778, archivedMaxID, time.Date(2026, 9, 28, 22, 53, 43, 774638000, time.UTC))
+	legacyAt := time.Date(1970, 1, 1, 0, 0, 0, 0, time.FixedZone("UTC+08", 8*60*60))
+	cursor := models.DataFileArchiveCursor{TableName: info.Name, CursorAt: legacyAt, CursorID: archivedMaxID, ExportedRows: archivedMaxID - firstID + 1}
+	if err := db.Create(&cursor).Error; err != nil {
+		t.Fatal(err)
+	}
+	var stored models.DataFileArchiveCursor
+	if err := db.Where("table_name = ?", info.Name).First(&stored).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !isLegacyEpochCursor(stored.CursorAt) {
+		t.Fatalf("timezone-adjusted epoch was not recognized: %s (unix=%d)", stored.CursorAt, stored.CursorAt.Unix())
+	}
+
+	count, err := exportTableWithDB(context.Background(), db, root, info, 1000, 100000)
+	if err != nil {
+		t.Fatalf("first production-scale resume: %v", err)
+	}
+	if count != 342 {
+		t.Fatalf("first resume exported %d rows, want 342", count)
+	}
+	currentFile := filepath.Join(root, info.Name, time.Now().Format("2006-01")+".jsonl")
+	assertArchiveFileIDs(t, currentFile, 47695, 48036)
+	assertArchiveTreeExactRange(t, filepath.Join(root, info.Name), firstID, sourceMaxID)
+
+	if err := db.Where("table_name = ?", info.Name).First(&stored).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.CursorID != sourceMaxID || stored.ExportedRows != sourceMaxID-firstID+1 {
+		t.Fatalf("cursor after first resume id=%d exported_rows=%d, want %d/%d", stored.CursorID, stored.ExportedRows, sourceMaxID, sourceMaxID-firstID+1)
+	}
+	wantLastAt := base.Add(time.Duration(sourceMaxID-firstID) * time.Microsecond)
+	if !stored.CursorAt.Equal(wantLastAt) {
+		t.Fatalf("cursor timestamp=%s, want %s", stored.CursorAt, wantLastAt)
+	}
+	stableCursor := stored
+	fileInfo, err := os.Stat(currentFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count, err = exportTableWithDB(context.Background(), db, root, info, 1000, 100000)
+	if err != nil || count != 0 {
+		t.Fatalf("second cycle exported %d rows, err=%v; want 0", count, err)
+	}
+	if err := db.Where("table_name = ?", info.Name).First(&stored).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.CursorAt != stableCursor.CursorAt || stored.CursorID != stableCursor.CursorID || stored.ExportedRows != stableCursor.ExportedRows || !stored.UpdatedAt.Equal(stableCursor.UpdatedAt) {
+		t.Fatalf("second cycle changed cursor: before=%#v after=%#v", stableCursor, stored)
+	}
+	fileInfoAfter, err := os.Stat(currentFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fileInfoAfter.Size() != fileInfo.Size() {
+		t.Fatalf("second cycle changed archive size: before=%d after=%d", fileInfo.Size(), fileInfoAfter.Size())
+	}
+
+	insertFixtureRowsRange(t, db, 48037, 48050, base)
+	count, err = exportTableWithDB(context.Background(), db, root, info, 1000, 100000)
+	if err != nil || count != 14 {
+		t.Fatalf("third cycle exported %d rows, err=%v; want 14", count, err)
+	}
+	assertArchiveFileIDs(t, currentFile, 47695, 48050)
+	assertArchiveTreeExactRange(t, filepath.Join(root, info.Name), firstID, 48050)
+	if err := db.Where("table_name = ?", info.Name).First(&stored).Error; err != nil {
+		t.Fatal(err)
+	}
+	if stored.CursorID != 48050 || stored.ExportedRows != 46497 {
+		t.Fatalf("cursor after append id=%d exported_rows=%d, want 48050/46497", stored.CursorID, stored.ExportedRows)
+	}
+}
+
+func TestArchiveLegacyCursorUsesIDTieBreakForEqualTimestamps(t *testing.T) {
+	db := openArchiveIntegrationDB(t)
+	root := t.TempDir()
+	info := tableInfo{Name: "archive_fixture_rows", TimeColumn: "created_at"}
+	sameAt := time.Date(2026, 9, 28, 22, 44, 13, 701320000, time.FixedZone("UTC+08", 8*60*60))
+	for id := uint64(47690); id <= 47695; id++ {
+		if err := db.Exec("INSERT INTO archive_fixture_rows (id, created_at, value) VALUES (?, ?, ?)", id, sameAt, fmt.Sprintf("row-%d", id)).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeArchiveFixtureRows(t, filepath.Join(root, info.Name, "2026-09.jsonl.gz"), info.Name, 47690, 47694, time.Date(2026, 9, 28, 22, 53, 43, 0, time.UTC))
+	cursor := models.DataFileArchiveCursor{
+		TableName: info.Name,
+		CursorAt:  time.Date(1970, 1, 1, 0, 0, 0, 0, time.FixedZone("UTC+08", 8*60*60)),
+		CursorID:  47694,
+	}
+	if err := db.Create(&cursor).Error; err != nil {
+		t.Fatal(err)
+	}
+	count, err := exportTableWithDB(context.Background(), db, root, info, 100, 100)
+	if err != nil || count != 1 {
+		t.Fatalf("same-timestamp resume exported %d rows, err=%v; want only ID 47695", count, err)
+	}
+	currentFile := filepath.Join(root, info.Name, time.Now().Format("2006-01")+".jsonl")
+	assertArchiveFileIDs(t, currentFile, 47695, 47695)
+	assertArchiveTreeExactRange(t, filepath.Join(root, info.Name), 47690, 47695)
+}
+
+func TestArchiveLegacyCursorFailsClosedWhenArchiveBoundaryDisagrees(t *testing.T) {
+	db := openArchiveIntegrationDB(t)
+	root := t.TempDir()
+	info := tableInfo{Name: "archive_fixture_rows", TimeColumn: "created_at"}
+	base := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	if err := db.Exec("INSERT INTO archive_fixture_rows (id, created_at, value) VALUES (?, ?, ?)", 47694, base, "row").Error; err != nil {
+		t.Fatal(err)
+	}
+	writeArchiveFixtureRows(t, filepath.Join(root, info.Name, "2026-09.jsonl.gz"), info.Name, 47693, 47693, base)
+	cursor := models.DataFileArchiveCursor{TableName: info.Name, CursorAt: time.Unix(0, 0).UTC(), CursorID: 47694}
+	if err := db.Create(&cursor).Error; err != nil {
+		t.Fatal(err)
+	}
+	_, err := exportTableWithDB(context.Background(), db, root, info, 100, 100)
+	if err == nil || !strings.Contains(err.Error(), "legacy archive boundary mismatch") {
+		t.Fatalf("expected archive boundary mismatch, got %v", err)
+	}
+	var after models.DataFileArchiveCursor
+	if err := db.Where("table_name = ?", info.Name).First(&after).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after.CursorID != cursor.CursorID || !isLegacyEpochCursor(after.CursorAt) {
+		t.Fatalf("mismatched boundary changed cursor: %#v", after)
+	}
+	currentFile := filepath.Join(root, info.Name, time.Now().Format("2006-01")+".jsonl")
+	if _, err := os.Stat(currentFile); !os.IsNotExist(err) {
+		t.Fatalf("archive output should not be created before boundary validation: stat err=%v", err)
+	}
+}
+
+func TestIsLegacyEpochCursorRecognizesTimezoneAdjustedSentinels(t *testing.T) {
+	if !isLegacyEpochCursor(time.Date(1970, 1, 1, 0, 0, 0, 0, time.FixedZone("UTC+08", 8*60*60))) {
+		t.Fatal("UTC+08 wall epoch should be recognized as a legacy sentinel")
+	}
+	if !isLegacyEpochCursor(time.Unix(0, 0).UTC()) {
+		t.Fatal("UTC Unix epoch should be recognized as a legacy sentinel")
+	}
+	if isLegacyEpochCursor(time.Date(2026, 9, 28, 22, 44, 13, 701320000, time.UTC)) {
+		t.Fatal("normal archive timestamp must not be treated as a sentinel")
+	}
+}
+
 func TestArchiveMissingLegacyCursorSourceFailsClosed(t *testing.T) {
 	db := openArchiveIntegrationDB(t)
+	root := t.TempDir()
 	cursor := models.DataFileArchiveCursor{TableName: "archive_fixture_rows", CursorAt: time.Unix(0, 0).UTC(), CursorID: 88, ExportedRows: 88}
 	if err := db.Create(&cursor).Error; err != nil {
 		t.Fatal(err)
 	}
-	_, err := exportTableWithDB(context.Background(), db, t.TempDir(), tableInfo{Name: cursor.TableName, TimeColumn: "created_at"}, 100, 100)
+	writeArchiveFixtureRows(t, filepath.Join(root, cursor.TableName, "2026-09.jsonl.gz"), cursor.TableName, 88, 88, time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC))
+	_, err := exportTableWithDB(context.Background(), db, root, tableInfo{Name: cursor.TableName, TimeColumn: "created_at"}, 100, 100)
 	if err == nil || !strings.Contains(err.Error(), "missing source row id 88") {
 		t.Fatalf("expected diagnostic error for missing cursor source row, got %v", err)
 	}
@@ -164,7 +322,7 @@ func TestArchiveMissingLegacyCursorSourceFailsClosed(t *testing.T) {
 	if err := db.Where("table_name = ?", cursor.TableName).First(&after).Error; err != nil {
 		t.Fatal(err)
 	}
-	if after.CursorID != cursor.CursorID || !after.CursorAt.Equal(time.Unix(0, 0)) {
+	if after.CursorID != cursor.CursorID || !after.CursorAt.Equal(cursor.CursorAt) {
 		t.Fatalf("missing-source cursor was changed: %#v", after)
 	}
 }
@@ -176,7 +334,7 @@ func TestArchiveNormalCursorIsUnchanged(t *testing.T) {
 	if err := db.Create(&cursor).Error; err != nil {
 		t.Fatal(err)
 	}
-	got, err := normalizeLegacyArchiveCursor(context.Background(), db, tableInfo{Name: cursor.TableName, TimeColumn: "created_at"}, cursor)
+	got, err := normalizeLegacyArchiveCursor(context.Background(), db, t.TempDir(), tableInfo{Name: cursor.TableName, TimeColumn: "created_at"}, cursor)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,6 +384,126 @@ func openArchiveIntegrationDB(t *testing.T) *gorm.DB {
 		}
 	})
 	return db
+}
+
+func insertFixtureRowsRange(t *testing.T, db *gorm.DB, first, last uint64, base time.Time) {
+	t.Helper()
+	if err := db.Exec(`INSERT INTO archive_fixture_rows (id, created_at, value)
+		SELECT series.id, ?::timestamptz + ((series.id - 1554) * interval '1 microsecond'), 'row-' || series.id::text
+		FROM generate_series(?::bigint, ?::bigint) AS series(id)`, base, first, last).Error; err != nil {
+		t.Fatalf("insert fixture IDs %d..%d: %v", first, last, err)
+	}
+}
+
+func writeArchiveFixtureRows(t *testing.T, path, table string, first, last uint64, exportedAt time.Time) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output io.Writer = file
+	var compressed *gzip.Writer
+	if strings.HasSuffix(path, ".jsonl.gz") {
+		compressed = gzip.NewWriter(file)
+		output = compressed
+	}
+	buffered := bufio.NewWriter(output)
+	for id := first; id <= last; id++ {
+		line, err := json.Marshal(map[string]any{
+			"table":       table,
+			"operation":   "upsert",
+			"exported_at": exportedAt,
+			"row":         map[string]any{"id": id},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := buffered.Write(append(line, '\n')); err != nil {
+			t.Fatal(err)
+		}
+		if id == ^uint64(0) {
+			break
+		}
+	}
+	if err := buffered.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if compressed != nil {
+		if err := compressed.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertArchiveFileIDs(t *testing.T, path string, first, last uint64) {
+	t.Helper()
+	assertArchiveIDs(t, path, first, last)
+}
+
+func assertArchiveTreeExactRange(t *testing.T, root string, first, last uint64) {
+	t.Helper()
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := map[uint64]int{}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || (!strings.HasSuffix(name, ".jsonl") && !strings.HasSuffix(name, ".jsonl.gz")) {
+			continue
+		}
+		file, err := os.Open(filepath.Join(root, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var reader io.Reader = file
+		var compressed *gzip.Reader
+		if strings.HasSuffix(name, ".jsonl.gz") {
+			compressed, err = gzip.NewReader(file)
+			if err != nil {
+				_ = file.Close()
+				t.Fatal(err)
+			}
+			reader = compressed
+		}
+		scanner := bufio.NewScanner(reader)
+		for scanner.Scan() {
+			var record struct {
+				Row struct {
+					ID uint64 `json:"id"`
+				} `json:"row"`
+			}
+			if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
+				t.Fatal(err)
+			}
+			counts[record.Row.ID]++
+		}
+		if err := scanner.Err(); err != nil {
+			t.Fatal(err)
+		}
+		if compressed != nil {
+			if err := compressed.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := file.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id := first; id <= last; id++ {
+		if counts[id] != 1 {
+			t.Errorf("archive tree ID %d count=%d, want exactly 1", id, counts[id])
+		}
+	}
+	if uint64(len(counts)) != last-first+1 {
+		t.Errorf("archive tree has %d unique IDs, want %d", len(counts), last-first+1)
+	}
 }
 
 func dsnWithArchiveSearchPath(dsn string, schema string) string {

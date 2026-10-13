@@ -63,10 +63,12 @@ type DataFileArchiveConfig struct {
 }
 
 type DataFileArchiveCursor struct {
-	ID           uint      `gorm:"primaryKey" json:"id"`
-	TableName    string    `gorm:"size:128;not null;uniqueIndex" json:"table_name"`
-	CursorAt     time.Time `gorm:"index" json:"cursor_at"`
-	CursorID     uint64    `json:"cursor_id"`
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	TableName string    `gorm:"size:128;not null;uniqueIndex" json:"table_name"`
+	CursorAt  time.Time `gorm:"index" json:"cursor_at"`
+	CursorID  uint64    `json:"cursor_id"`
+	// ExportedRows is the lifetime number of rows appended by archive runs; it
+	// is not a count of unique IDs currently present in archive files.
 	ExportedRows uint64    `gorm:"default:0" json:"exported_rows"`
 	CreatedAt    time.Time `json:"created_at"`
 	UpdatedAt    time.Time `json:"updated_at"`

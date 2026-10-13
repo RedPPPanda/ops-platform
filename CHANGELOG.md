@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.1.15 - Unreleased
+
+### Fixed
+
+- Recognize timezone-offset legacy epoch archive cursors and verify the latest on-disk archive record matches the cursor before recovery; ambiguous boundaries now fail closed instead of replaying history.
+- Resume archive export from the recovered `(time_column, id)` boundary using strict keyset ordering, preventing legacy cursor replay while preserving same-timestamp ID tie-breaking.
+
 ## v1.1.14 - Unreleased
 
 ### Fixed

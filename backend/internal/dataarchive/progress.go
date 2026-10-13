@@ -113,7 +113,10 @@ func tableProgress(ctx context.Context, root string, table tableInfo, cursor mod
 func tableProgressWithDB(ctx context.Context, db *gorm.DB, root string, table tableInfo, cursor models.DataFileArchiveCursor) (TableProgress, error) {
 	item := TableProgress{Table: table.Name, SourceRows: table.EstimatedRows, ExportedRows: cursor.ExportedRows}
 	if cursor.ID != 0 {
-		if table.TimeColumn != "" && cursor.CursorID > 0 && cursor.CursorAt.Equal(time.Unix(0, 0)) {
+		if table.TimeColumn != "" && cursor.CursorID > 0 && isLegacyEpochCursor(cursor.CursorAt) {
+			if err := verifyLegacyArchiveBoundary(root, table.Name, cursor.CursorID); err != nil {
+				return item, err
+			}
 			cursorAt, err := legacyArchiveCursorTimestamp(ctx, db, table, cursor)
 			if err != nil {
 				return item, err

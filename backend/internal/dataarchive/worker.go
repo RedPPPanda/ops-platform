@@ -2,13 +2,16 @@ package dataarchive
 
 import (
 	"bufio"
+	"compress/gzip"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +27,7 @@ var runMu sync.Mutex
 var identifier = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 
 const defaultArchiveRoot = "/var/lib/ops-platform/data-archive"
+const legacyEpochTolerance = 24 * time.Hour
 
 type tableInfo struct {
 	Name          string
@@ -208,7 +212,7 @@ func exportTableWithDB(ctx context.Context, db *gorm.DB, root string, table tabl
 	if err != nil {
 		return 0, err
 	}
-	cursor, err = normalizeLegacyArchiveCursor(ctx, db, table, cursor)
+	cursor, err = normalizeLegacyArchiveCursor(ctx, db, root, table, cursor)
 	if err != nil {
 		return 0, err
 	}
@@ -300,9 +304,12 @@ func ensureArchiveCursor(db *gorm.DB, tableName string) (models.DataFileArchiveC
 	return cursor, nil
 }
 
-func normalizeLegacyArchiveCursor(ctx context.Context, db *gorm.DB, table tableInfo, cursor models.DataFileArchiveCursor) (models.DataFileArchiveCursor, error) {
-	if table.TimeColumn == "" || cursor.CursorID == 0 || !cursor.CursorAt.Equal(time.Unix(0, 0)) {
+func normalizeLegacyArchiveCursor(ctx context.Context, db *gorm.DB, root string, table tableInfo, cursor models.DataFileArchiveCursor) (models.DataFileArchiveCursor, error) {
+	if table.TimeColumn == "" || cursor.CursorID == 0 || !isLegacyEpochCursor(cursor.CursorAt) {
 		return cursor, nil
+	}
+	if err := verifyLegacyArchiveBoundary(root, table.Name, cursor.CursorID); err != nil {
+		return cursor, err
 	}
 	recoveredAt, err := legacyArchiveCursorTimestamp(ctx, db, table, cursor)
 	if err != nil {
@@ -330,6 +337,118 @@ func normalizeLegacyArchiveCursor(ctx context.Context, db *gorm.DB, table tableI
 	cursor.CursorAt = recoveredAt
 	cursor.UpdatedAt = time.Now()
 	return cursor, nil
+}
+
+// isLegacyEpochCursor accepts epoch sentinels written with a database/session
+// timezone offset. A wall-clock 1970-01-01 00:00:00+08 value is eight hours
+// before the UTC Unix epoch as an instant, so time.Time.Equal(epoch) misses it.
+func isLegacyEpochCursor(value time.Time) bool {
+	epoch := time.Unix(0, 0).UTC()
+	delta := value.Sub(epoch)
+	return delta >= -legacyEpochTolerance && delta <= legacyEpochTolerance
+}
+
+// verifyLegacyArchiveBoundary ensures the legacy cursor ID is the last row
+// actually appended to the table's archive before using its source timestamp
+// as a resume point. This is intentionally used only for one-time legacy
+// sentinel recovery; if the archive cannot prove the boundary, export fails
+// closed instead of replaying historical rows.
+func verifyLegacyArchiveBoundary(root, tableName string, cursorID uint64) error {
+	if !identifier.MatchString(tableName) || cursorID == 0 {
+		return fmt.Errorf("invalid legacy archive boundary %q/%d", tableName, cursorID)
+	}
+	dir := filepath.Join(root, tableName)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("read legacy archive boundary for %s: %w", tableName, err)
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+
+	var latestAt time.Time
+	var latestID uint64
+	found := false
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		compressed := strings.HasSuffix(name, ".jsonl.gz")
+		if !compressed && !strings.HasSuffix(name, ".jsonl") {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		file, err := os.Open(path)
+		if err != nil {
+			return fmt.Errorf("open legacy archive boundary %s: %w", path, err)
+		}
+		var reader io.Reader = file
+		var gz *gzip.Reader
+		if compressed {
+			gz, err = gzip.NewReader(file)
+			if err != nil {
+				_ = file.Close()
+				return fmt.Errorf("open compressed legacy archive boundary %s: %w", path, err)
+			}
+			reader = gz
+		}
+		buffered := bufio.NewReader(reader)
+		lineNumber := 0
+		for {
+			line, readErr := buffered.ReadBytes('\n')
+			if len(line) > 0 {
+				lineNumber++
+				var record struct {
+					ExportedAt time.Time `json:"exported_at"`
+					Row        struct {
+						ID uint64 `json:"id"`
+					} `json:"row"`
+				}
+				if err := json.Unmarshal(line, &record); err != nil {
+					if gz != nil {
+						_ = gz.Close()
+					}
+					_ = file.Close()
+					return fmt.Errorf("decode legacy archive boundary %s line %d: %w", path, lineNumber, err)
+				}
+				if record.Row.ID == 0 || record.ExportedAt.IsZero() {
+					if gz != nil {
+						_ = gz.Close()
+					}
+					_ = file.Close()
+					return fmt.Errorf("legacy archive boundary %s line %d lacks exported_at or row.id", path, lineNumber)
+				}
+				if !found || !record.ExportedAt.Before(latestAt) {
+					latestAt, latestID, found = record.ExportedAt, record.Row.ID, true
+				}
+			}
+			if readErr == io.EOF {
+				break
+			}
+			if readErr != nil {
+				if gz != nil {
+					_ = gz.Close()
+				}
+				_ = file.Close()
+				return fmt.Errorf("read legacy archive boundary %s line %d: %w", path, lineNumber+1, readErr)
+			}
+		}
+		if gz != nil {
+			if err := gz.Close(); err != nil {
+				_ = file.Close()
+				return fmt.Errorf("close compressed legacy archive boundary %s: %w", path, err)
+			}
+		}
+		if err := file.Close(); err != nil {
+			return fmt.Errorf("close legacy archive boundary %s: %w", path, err)
+		}
+	}
+	if !found {
+		return fmt.Errorf("legacy archive boundary for %s is empty; refusing to replay cursor id %d", tableName, cursorID)
+	}
+	if latestID != cursorID {
+		return fmt.Errorf("legacy archive boundary mismatch for %s: latest archived row id %d does not match cursor id %d", tableName, latestID, cursorID)
+	}
+	return nil
 }
 
 func legacyArchiveCursorTimestamp(ctx context.Context, db *gorm.DB, table tableInfo, cursor models.DataFileArchiveCursor) (time.Time, error) {
