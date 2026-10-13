@@ -15,6 +15,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const analysisPanelErrorCacheTTL = 30 * time.Second
+
 func ListAnalysisTemplates(c *gin.Context) {
 	templates, err := loadAnalysisTemplates()
 	if err != nil {
@@ -76,7 +78,7 @@ func GetAnalysisDashboard(c *gin.Context) {
 		if ok, err := cache.GetJSON(c.Request.Context(), cacheKey, &cached); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "load analysis cache failed"})
 			return
-		} else if ok {
+		} else if ok && !analysisDashboardHasPanelErrors(cached) {
 			cached.CacheKey = cacheKey
 			cached.CacheHit = true
 			maybeRefreshAnalysisDashboardAhead(c.Request.Context(), template, cluster.ID, analysisRange, from, to, cacheKey, false, customTimeRange)
@@ -89,13 +91,29 @@ func GetAnalysisDashboard(c *gin.Context) {
 	if template.Cache.Enabled {
 		cachedAt := time.Now()
 		response.CachedAt = &cachedAt
-		if err := cache.SetJSON(c.Request.Context(), cacheKey, response, analysisCacheTTL(template, analysisRange)); err != nil {
+		ttl := analysisCacheTTL(template, analysisRange)
+		hasPanelErrors := analysisDashboardHasPanelErrors(response)
+		if hasPanelErrors {
+			ttl = analysisPanelErrorCacheTTL
+		}
+		if err := cache.SetJSON(c.Request.Context(), cacheKey, response, ttl); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "cache analysis dashboard failed"})
 			return
 		}
-		maybeRefreshAnalysisDashboardAhead(c.Request.Context(), template, cluster.ID, analysisRange, from, to, cacheKey, true, customTimeRange)
+		if !hasPanelErrors {
+			maybeRefreshAnalysisDashboardAhead(c.Request.Context(), template, cluster.ID, analysisRange, from, to, cacheKey, true, customTimeRange)
+		}
 	}
 	c.JSON(http.StatusOK, response)
+}
+
+func analysisDashboardHasPanelErrors(response AnalysisDashboardResponse) bool {
+	for _, panel := range response.Panels {
+		if strings.EqualFold(strings.TrimSpace(panel.Status), "error") {
+			return true
+		}
+	}
+	return false
 }
 
 func buildAnalysisDashboardResponse(ctx context.Context, template AnalysisTemplate, clusterID uint, analysisRange string, from time.Time, to time.Time, cacheKey string) AnalysisDashboardResponse {

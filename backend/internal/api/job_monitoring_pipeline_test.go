@@ -239,6 +239,30 @@ func TestApplyJobMonitoringArchiveFreshness(t *testing.T) {
 	if response.DataStatus != "stale" || response.Message == "" {
 		t.Fatalf("unexpected stale response: %#v", response)
 	}
+
+	response = JobMonitoringResponse{ObservedAt: &freshAt}
+	applyJobMonitoringArchiveFreshness(&response, now, models.ScheduledTaskState{Status: "failed", LastFinishedAt: &now, LastError: "another cluster snapshot failed"})
+	if response.DataStatus != "fresh" || response.Message != "" {
+		t.Fatalf("fresh cluster snapshot was downgraded by global failure: %#v", response)
+	}
+
+	response = JobMonitoringResponse{}
+	applyJobMonitoringArchiveFreshness(&response, now, models.ScheduledTaskState{Status: "failed", LastFinishedAt: &freshAt, LastError: "archive failed"})
+	if response.DataStatus != "stale" {
+		t.Fatalf("failed task without cluster snapshot was not fail-closed: %#v", response)
+	}
+}
+
+func TestOldestJobMonitoringObservationRequiresCompleteTimestamps(t *testing.T) {
+	older := time.Date(2026, 9, 8, 11, 58, 0, 0, time.UTC)
+	newer := older.Add(time.Minute)
+	got := oldestJobMonitoringObservation([]JobMonitoringItem{{ObservedAt: &newer}, {ObservedAt: &older}})
+	if got == nil || !got.Equal(older) {
+		t.Fatalf("oldest observation = %v, want %v", got, older)
+	}
+	if got := oldestJobMonitoringObservation([]JobMonitoringItem{{ObservedAt: &newer}, {}}); got != nil {
+		t.Fatalf("observation with an unresolved timestamp = %v, want nil", got)
+	}
 }
 
 func TestFillJobMonitoringResponseFromArchivePropagatesStoreError(t *testing.T) {

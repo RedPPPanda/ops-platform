@@ -114,6 +114,7 @@ func loadJobMonitoringArchiveState() models.ScheduledTaskState {
 
 func applyJobMonitoringArchiveFreshness(response *JobMonitoringResponse, now time.Time, state models.ScheduledTaskState) {
 	observedAt := response.ObservedAt
+	hasClusterSnapshot := observedAt != nil && !observedAt.IsZero()
 	if observedAt == nil && state.LastFinishedAt != nil {
 		observedAt = state.LastFinishedAt
 		response.ObservedAt = observedAt
@@ -128,7 +129,11 @@ func applyJobMonitoringArchiveFreshness(response *JobMonitoringResponse, now tim
 		age = 0
 	}
 	response.DataAgeSeconds = int64(age / time.Second)
-	if age > jobMonitoringCurrentFreshness || state.Status == "failed" {
+	// Task state is global across clusters. A failure in another cluster must
+	// not make a recently archived cluster look stale; when the response has a
+	// cluster-local observation time, use that evidence. If no cluster snapshot
+	// exists, retain the global failure as a fail-closed signal.
+	if age > jobMonitoringCurrentFreshness || (state.Status == "failed" && !hasClusterSnapshot) {
 		response.DataStatus = "stale"
 		if state.Status == "failed" && strings.TrimSpace(state.LastError) != "" {
 			response.Message = "作业归档最近一次执行失败，当前展示最后一次成功保存的数据"
@@ -152,10 +157,13 @@ func fillJobMonitoringResponseFromArchive(repository jobmonitoring.MonitoringSto
 	recomputeJobMonitoringDerivedFields(items, config)
 	_ = jobmonitoring.NewIdleWindowHealthService(repository).Apply(cluster.ID, items)
 	items = filterJobMonitoringItems(items, req.State, config)
-	for _, item := range items {
-		if item.ObservedAt != nil && (response.ObservedAt == nil || item.ObservedAt.After(*response.ObservedAt)) {
-			response.ObservedAt = item.ObservedAt
-		}
+	response.ObservedAt = oldestJobMonitoringObservation(items)
+	if response.ObservedAt == nil && len(items) > 0 {
+		// An active archive row without a timestamp cannot prove freshness.
+		// Keep a non-nil zero marker so the global task timestamp is not used as
+		// a substitute for unresolved cluster-local data.
+		unresolved := time.Time{}
+		response.ObservedAt = &unresolved
 	}
 
 	projectJobMonitoringResponse(response, items, req.SortBy, req.SortOrder, req.Page, req.PageSize, config)
@@ -166,6 +174,20 @@ func fillJobMonitoringResponseFromArchive(repository jobmonitoring.MonitoringSto
 		response.Message = "no job monitoring archive found for current filters"
 	}
 	return true, nil
+}
+
+func oldestJobMonitoringObservation(items []JobMonitoringItem) *time.Time {
+	var oldest *time.Time
+	for _, item := range items {
+		if item.ObservedAt == nil || item.ObservedAt.IsZero() {
+			return nil
+		}
+		if oldest == nil || item.ObservedAt.Before(*oldest) {
+			observedAt := *item.ObservedAt
+			oldest = &observedAt
+		}
+	}
+	return oldest
 }
 
 func archivedJobMonitoringItems(rows []models.JobCurrent, config jobMetricConfig, req jobMonitoringRequest) []JobMonitoringItem {

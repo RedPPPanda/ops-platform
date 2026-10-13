@@ -2,6 +2,7 @@ package jobmonitoring
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -41,12 +42,22 @@ func (service *Service) Archive(ctx context.Context, taskConfig models.JSONB) (A
 	maxJobs := boundedInt(policy, "max_jobs_per_cluster", 5000, 1, 20000)
 	allowedSources := stringSet(stringList(source, "data_source_keys"))
 	result := ArchiveResult{}
+	var clusterErrors []error
 	for _, cluster := range clusters {
+		if err := ctx.Err(); err != nil {
+			clusterErrors = append(clusterErrors, err)
+			break
+		}
 		clusterResult, err := service.backend.ArchiveCluster(ctx, cluster, taskConfig, maxJobs, allowedSources)
 		result.Add(clusterResult)
 		if err != nil {
-			return result, err
+			clusterErrors = append(clusterErrors, clusterOperationError(cluster, "archive", err))
 		}
+	}
+	if err := errors.Join(clusterErrors...); err != nil {
+		// Do not run cross-cluster cleanup if any source failed validation or
+		// archival. Other clusters have still been processed independently.
+		return result, err
 	}
 	startedAt := time.Now()
 	cleaned, err := service.backend.CleanupArchive(policy)
@@ -66,14 +77,19 @@ func (service *Service) Backfill(ctx context.Context, taskConfig models.JSONB) (
 	}
 	allowedSources := stringSet(stringList(source, "data_source_keys"))
 	result := ArchiveResult{}
+	var clusterErrors []error
 	for _, cluster := range clusters {
+		if err := ctx.Err(); err != nil {
+			clusterErrors = append(clusterErrors, err)
+			break
+		}
 		clusterResult, err := service.backend.BackfillCluster(ctx, cluster, objectValue(taskConfig, "backfill"), allowedSources)
 		result.Add(clusterResult)
 		if err != nil {
-			return result, err
+			clusterErrors = append(clusterErrors, clusterOperationError(cluster, "backfill", err))
 		}
 	}
-	return result, nil
+	return result, errors.Join(clusterErrors...)
 }
 
 func (service *Service) ArchiveAccounting(ctx context.Context, taskConfig models.JSONB) (ArchiveResult, error) {
@@ -87,17 +103,27 @@ func (service *Service) ArchiveAccounting(ctx context.Context, taskConfig models
 	}
 	allowedSources := stringSet(stringList(source, "data_source_keys"))
 	result := ArchiveResult{}
+	var clusterErrors []error
 	for _, cluster := range clusters {
 		if err := ctx.Err(); err != nil {
-			return result, err
+			clusterErrors = append(clusterErrors, err)
+			break
 		}
 		clusterResult, err := service.backend.ArchiveAccountingCluster(ctx, cluster, objectValue(taskConfig, "accounting"), allowedSources)
 		result.Add(clusterResult)
 		if err != nil {
-			return result, err
+			clusterErrors = append(clusterErrors, clusterOperationError(cluster, "accounting archive", err))
 		}
 	}
-	return result, nil
+	return result, errors.Join(clusterErrors...)
+}
+
+func clusterOperationError(cluster models.Cluster, operation string, err error) error {
+	identity := strings.TrimSpace(cluster.Code)
+	if identity == "" {
+		identity = fmt.Sprintf("id=%d", cluster.ID)
+	}
+	return fmt.Errorf("cluster %s %s: %w", identity, operation, err)
 }
 
 func (service *Service) Cleanup(ctx context.Context, taskConfig models.JSONB) (ArchiveResult, error) {

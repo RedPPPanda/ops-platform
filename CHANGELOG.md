@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.1.18 - Unreleased
+
+### Fixed
+
+- Accept the production Slurm exporter's observed five-minute refresh cadence while retaining a bounded stale-source guard; continue independent job archival for other clusters when one cluster's snapshot is stale, and report freshness from each cluster's own archived observations.
+- Prevent transient Analysis panel query errors from being retained in the long-lived dashboard cache, and allow the user-coverage diagnostics query a bounded window appropriate for its measured workload.
+
 ## v1.1.17 - Unreleased
 
 ### Fixed

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"ops-platform/backend/internal/models"
@@ -14,11 +15,14 @@ type fakeBackend struct {
 	syncedWithBindings []bool
 	requestedCodes     []string
 	archiveResults     map[uint]ArchiveResult
+	archiveErrors      map[uint]error
+	archivedClusterIDs []uint
 	archiveMaxJobs     []int
 	archiveSources     map[string]struct{}
 	backfillResults    map[uint]ArchiveResult
 	accountingResults  map[uint]ArchiveResult
 	cleanupCount       int64
+	cleanupCalls       int
 	syncErr            error
 	operationErr       error
 }
@@ -34,9 +38,14 @@ func (backend *fakeBackend) Clusters(codes []string) ([]models.Cluster, error) {
 }
 
 func (backend *fakeBackend) ArchiveCluster(_ context.Context, cluster models.Cluster, _ models.JSONB, maxJobs int, sources map[string]struct{}) (ArchiveResult, error) {
+	backend.archivedClusterIDs = append(backend.archivedClusterIDs, cluster.ID)
 	backend.archiveMaxJobs = append(backend.archiveMaxJobs, maxJobs)
 	backend.archiveSources = sources
-	return backend.archiveResults[cluster.ID], backend.operationErr
+	err := backend.archiveErrors[cluster.ID]
+	if err == nil {
+		err = backend.operationErr
+	}
+	return backend.archiveResults[cluster.ID], err
 }
 
 func (backend *fakeBackend) BackfillCluster(_ context.Context, cluster models.Cluster, _ models.JSONB, _ map[string]struct{}) (ArchiveResult, error) {
@@ -48,6 +57,7 @@ func (backend *fakeBackend) ArchiveAccountingCluster(_ context.Context, cluster 
 }
 
 func (backend *fakeBackend) CleanupArchive(models.JSONB) (int64, error) {
+	backend.cleanupCalls++
 	return backend.cleanupCount, backend.operationErr
 }
 
@@ -122,5 +132,33 @@ func TestServiceReturnsPartialResultOnClusterFailure(t *testing.T) {
 	result, err := NewService(backend).Archive(context.Background(), models.JSONB{})
 	if !errors.Is(err, wantErr) || result.Clusters != 1 || result.Jobs != 2 {
 		t.Fatalf("Archive() = (%#v, %v), want partial result and %v", result, err, wantErr)
+	}
+}
+
+func TestServiceArchiveContinuesAcrossClustersButSkipsCleanupOnPartialFailure(t *testing.T) {
+	wantErr := errors.New("source snapshot is stale")
+	backend := &fakeBackend{
+		clusters: []models.Cluster{{ID: 2, Code: "hanhai22"}, {ID: 3, Code: "hanhai25"}},
+		archiveResults: map[uint]ArchiveResult{
+			3: {Clusters: 1, Jobs: 7, Samples: 21},
+		},
+		archiveErrors: map[uint]error{2: wantErr},
+		cleanupCount:  99,
+	}
+	result, err := NewService(backend).Archive(context.Background(), models.JSONB{})
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("Archive() error = %v, want wrapped cluster error", err)
+	}
+	if !strings.Contains(err.Error(), "cluster hanhai22 archive") {
+		t.Fatalf("Archive() error lacks cluster provenance: %v", err)
+	}
+	if !reflect.DeepEqual(backend.archivedClusterIDs, []uint{2, 3}) {
+		t.Fatalf("archive cluster calls = %v, want both clusters", backend.archivedClusterIDs)
+	}
+	if result.Clusters != 1 || result.Jobs != 7 || result.Samples != 21 {
+		t.Fatalf("aggregated successful cluster result = %#v", result)
+	}
+	if backend.cleanupCalls != 0 {
+		t.Fatalf("CleanupArchive called %d times after partial source failure", backend.cleanupCalls)
 	}
 }

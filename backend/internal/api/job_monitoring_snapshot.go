@@ -12,7 +12,11 @@ import (
 	"ops-platform/backend/internal/models"
 )
 
-const jobMonitoringArchiveSourceMaxAge = 3 * time.Minute
+// The Slurm exporter refreshes the aggregate and per-job snapshots on a
+// five-minute cadence in production. Allow one refresh interval plus one
+// minute of scrape/scheduling jitter, while still failing closed if either
+// source stops advancing for longer than six minutes.
+const jobMonitoringArchiveSourceMaxAge = 6 * time.Minute
 const jobMonitoringArchiveCountTolerance = 0.20
 
 var jobMonitoringArchiveStates = []string{"pending", "running"}

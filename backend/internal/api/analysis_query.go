@@ -11,6 +11,8 @@ import (
 	"ops-platform/backend/internal/models"
 )
 
+const analysisUserCoverageReasonsQueryTimeout = 10 * time.Second
+
 type analysisDataset struct {
 	Model      any
 	TimeField  string
@@ -1821,7 +1823,7 @@ ORDER BY c.period, c.pairs DESC, c.reason`
 		clusterID, clusterID, clusterID,
 		clusterID, clusterID, clusterID,
 	}
-	queryCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	queryCtx, cancel := context.WithTimeout(ctx, analysisUserCoverageReasonsQueryTimeout)
 	defer cancel()
 	if err := database.DB.WithContext(queryCtx).Raw(query, args...).Scan(&rows).Error; err != nil {
 		return analysisPanelError(panel, err.Error())

@@ -75,6 +75,18 @@ func TestAlertEffectAnalysisIncludesCoverageReasonPanel(t *testing.T) {
 	}
 }
 
+func TestAnalysisDashboardPanelErrorsAreNotKeptInLongCache(t *testing.T) {
+	if !analysisDashboardHasPanelErrors(AnalysisDashboardResponse{Panels: []AnalysisPanelResult{{Status: " error "}}}) {
+		t.Fatal("error panel should invalidate a long-lived cached dashboard")
+	}
+	if analysisDashboardHasPanelErrors(AnalysisDashboardResponse{Panels: []AnalysisPanelResult{{Status: "ok"}, {Status: "no_data"}}}) {
+		t.Fatal("non-error panel statuses should remain cacheable")
+	}
+	if analysisPanelErrorCacheTTL >= analysisCacheTTL(AnalysisTemplate{Cache: AnalysisCacheConfig{TTLSeconds: 3600}}, "24h") {
+		t.Fatal("error responses must have a shorter cache lifetime")
+	}
+}
+
 func TestAlertTrendBucket(t *testing.T) {
 	to := time.Date(2026, 9, 4, 10, 0, 0, 0, time.Local)
 	tests := []struct {

@@ -27,8 +27,8 @@ func TestValidateJobMonitoringArchiveSourceRequiresFreshCompleteSnapshot(t *test
 		return []jobmonitoring.PrometheusResponse{
 			rows("success", map[string]string{"running": "284", "pending": "135"}),
 			rows("success", map[string]string{"running": "289", "pending": "135"}),
-			rows("success", map[string]string{"running": "50", "pending": "51"}),
-			rows("success", map[string]string{"running": "50", "pending": "51"}),
+			rows("success", map[string]string{"running": "90", "pending": "90"}),
+			rows("success", map[string]string{"running": "300", "pending": "300"}),
 		}
 	}
 
@@ -55,10 +55,23 @@ func TestValidateJobMonitoringArchiveSourceRequiresFreshCompleteSnapshot(t *test
 			wantErr: true,
 		},
 		{
-			name: "stale per-job source",
+			name:      "per-job source within observed five-minute refresh cadence",
+			responses: goodResponses(),
+		},
+		{
+			name: "stale aggregate source beyond one refresh plus jitter",
 			responses: func() []jobmonitoring.PrometheusResponse {
 				responses := goodResponses()
-				responses[3] = rows("success", map[string]string{"running": "245", "pending": "245"})
+				responses[2] = rows("success", map[string]string{"running": "361", "pending": "361"})
+				return responses
+			}(),
+			wantErr: true,
+		},
+		{
+			name: "stale per-job source beyond one refresh plus jitter",
+			responses: func() []jobmonitoring.PrometheusResponse {
+				responses := goodResponses()
+				responses[3] = rows("success", map[string]string{"running": "361", "pending": "361"})
 				return responses
 			}(),
 			wantErr: true,
