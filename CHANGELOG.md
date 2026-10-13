@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.19 - Unreleased
+
+### Fixed
+
+- Preserve the source-declared GPFS quota scope in stored quota samples, including when the scope label is present on a later metric series, so storage views and quota evaluation do not lose filesystem/fileset identity.
+
 ## v1.1.18 - Unreleased
 
 ### Fixed

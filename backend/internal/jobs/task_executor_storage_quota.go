@@ -167,6 +167,12 @@ func storageQuotaSampleForMetric(rows map[string]*models.StorageQuotaSample, clu
 	objectName = storageQuotaDefaultString(objectName, sample.Metric["username"])
 	key := strings.Join([]string{fmt.Sprint(cluster.ID), filesystem, fileset, objectType, objectName}, "\x00")
 	if row, ok := rows[key]; ok {
+		// Some exporter versions expose quota_scope on the info series but omit
+		// it from usage series. Query iteration order is not stable, so fill a
+		// missing scope from a later series rather than persisting an empty scope.
+		if row.QuotaScope == "" {
+			row.QuotaScope = sample.Metric["quota_scope"]
+		}
 		return row
 	}
 	labels := labelsToJSONB(sample.Metric)
@@ -174,6 +180,7 @@ func storageQuotaSampleForMetric(rows map[string]*models.StorageQuotaSample, clu
 		ClusterID:       cluster.ID,
 		Filesystem:      filesystem,
 		Fileset:         fileset,
+		QuotaScope:      sample.Metric["quota_scope"],
 		ObjectType:      objectType,
 		ObjectName:      objectName,
 		ObjectID:        storageQuotaDefaultString(sample.Metric["object_id"], sample.Metric["uid"]),
@@ -199,6 +206,7 @@ func upsertStorageQuotaSamples(items []models.StorageQuotaSample) error {
 		},
 		DoUpdates: clause.AssignmentColumns([]string{
 			"object_id",
+			"quota_scope",
 			"block_usage_bytes",
 			"block_quota_bytes",
 			"block_limit_bytes",
