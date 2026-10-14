@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.25 - Unreleased
+
+### Fixed
+
+- Distinguish alert-linked jobs whose accounting recovery was attempted but produced no persistable terminal record from cases with no retained evidence, so Analysis coverage diagnostics report the verified recovery outcome without hiding historical gaps; version this panel's cache namespace to replace stale aggregate reasons immediately.
+
 ## v1.1.24 - 2026-10-14
 
 ### Fixed

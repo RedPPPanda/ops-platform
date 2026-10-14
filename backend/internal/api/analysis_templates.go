@@ -15,6 +15,7 @@ import (
 const (
 	legacyRunningProgramDistributionDescription = "统计所选时间范围内处于运行态的作业，优先使用节点侧 node_ext_slurm_program_job_info 识别出的程序；每个作业只计一次。"
 	runningProgramDistributionDescription       = "展示所选周期内运行作业的程序分布。"
+	alertUserCoverageDiagnosticsRevision        = "accounting-recovery-outcome-v1"
 )
 
 func loadAnalysisTemplates() ([]AnalysisTemplate, error) {
@@ -177,6 +178,17 @@ func normalizeAnalysisCacheConfig(config *AnalysisCacheConfig) {
 
 func analysisTemplateSignature(template AnalysisTemplate) string {
 	bytes, _ := json.Marshal(template)
-	sum := sha1.Sum(bytes)
+	signatureInput := bytes
+	for _, panel := range template.Panels {
+		if panel.Dataset == "alert_user_coverage_reasons" {
+			// The diagnostic SQL/reason semantics can change independently of the
+			// preserved runtime template. Version this cache namespace so old
+			// aggregate reasons do not survive a code-only semantic update.
+			signatureInput = append(append([]byte(nil), bytes...), 0)
+			signatureInput = append(signatureInput, alertUserCoverageDiagnosticsRevision...)
+			break
+		}
+	}
+	sum := sha1.Sum(signatureInput)
 	return fmt.Sprintf("%x", sum)
 }

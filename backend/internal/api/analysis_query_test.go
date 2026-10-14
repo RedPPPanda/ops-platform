@@ -1,7 +1,9 @@
 package api
 
 import (
+	"crypto/sha1"
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -75,6 +77,21 @@ func TestAlertEffectAnalysisIncludesCoverageReasonPanel(t *testing.T) {
 	}
 }
 
+func TestAnalysisTemplateSignatureVersionsCoverageDiagnosticsCache(t *testing.T) {
+	template := AnalysisTemplate{Key: "alert-effect-analysis", Panels: []AnalysisPanelConfig{{Dataset: "alert_user_coverage_reasons"}}}
+	content, err := json.Marshal(template)
+	if err != nil {
+		t.Fatalf("marshal template: %v", err)
+	}
+	legacyHash := sha1.Sum(content)
+	if got, legacy := analysisTemplateSignature(template), fmt.Sprintf("%x", legacyHash); got == legacy {
+		t.Fatalf("coverage diagnostics signature did not change its cache namespace: %s", got)
+	}
+	if got, again := analysisTemplateSignature(template), analysisTemplateSignature(template); got != again {
+		t.Fatalf("coverage diagnostics signature is not deterministic: %s != %s", got, again)
+	}
+}
+
 func TestClassifyAlertUserCoverageReasonPriority(t *testing.T) {
 	tests := []struct {
 		name string
@@ -88,6 +105,7 @@ func TestClassifyAlertUserCoverageReasonPriority(t *testing.T) {
 		{name: "node sample before event", item: alertUserCoverageEvidence{Username: "alice", NodeSample: true, JobEvent: true}, want: "node_sample_without_job_summary"},
 		{name: "event before array parent", item: alertUserCoverageEvidence{Username: "alice", JobEvent: true, ArrayParent: true}, want: "job_event_without_summary"},
 		{name: "array parent candidate", item: alertUserCoverageEvidence{Username: "alice", ArrayParent: true}, want: "array_parent_identity_candidate"},
+		{name: "recovery attempted without persistable record", item: alertUserCoverageEvidence{Username: "alice", AccountingRecoveryAttempted: true}, want: "accounting_recovery_no_persistable_record"},
 		{name: "unknown when no retained evidence", item: alertUserCoverageEvidence{Username: "alice"}, want: "no_retained_record_unknown"},
 	}
 	for _, test := range tests {

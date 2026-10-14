@@ -750,6 +750,7 @@ function coverageReasonLabel(reason: unknown) {
     node_sample_without_job_summary: '保留了节点采样，但缺少作业汇总记录',
     job_event_without_summary: '保留了作业事件，但缺少作业汇总记录',
     array_parent_identity_candidate: '疑似数组作业父子 ID 不一致（待核实）',
+    accounting_recovery_no_persistable_record: '已尝试恢复，但当前 accounting 来源未提供可持久化的终态作业记录',
     no_retained_record_unknown: '无保留记录，原因未知',
   }
   const value = String(reason || '')

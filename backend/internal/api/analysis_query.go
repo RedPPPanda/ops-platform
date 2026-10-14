@@ -1811,6 +1811,8 @@ SELECT m.period, m.username, m.job_id,
 	EXISTS (SELECT 1 FROM node_sample_evidence j WHERE j.job_id = m.job_id) AS node_sample,
 	EXISTS (SELECT 1 FROM event_evidence j WHERE j.job_id = m.job_id) AS job_event,
 	EXISTS (SELECT 1 FROM array_parent_evidence j WHERE j.child_job_id = m.job_id) AS array_parent,
+	EXISTS (SELECT 1 FROM job_accounting_alert_recovery_attempts r
+		CROSS JOIN params cfg WHERE r.cluster_id = cfg.cluster_id AND r.job_id = m.job_id) AS accounting_recovery_attempted,
 	m.first_alert_at, m.last_alert_at
 FROM missing m
 ORDER BY m.period, m.last_alert_at DESC, m.job_id`
@@ -1860,19 +1862,20 @@ ORDER BY m.period, m.last_alert_at DESC, m.job_id`
 }
 
 type alertUserCoverageEvidence struct {
-	Period           string
-	Username         string
-	JobID            string
-	CurrentUserMatch bool
-	HistoryUserMatch bool
-	CurrentRecord    bool
-	HistoryRecord    bool
-	JobSample        bool
-	NodeSample       bool
-	JobEvent         bool
-	ArrayParent      bool
-	FirstAlertAt     *time.Time
-	LastAlertAt      *time.Time
+	Period                      string
+	Username                    string
+	JobID                       string
+	CurrentUserMatch            bool
+	HistoryUserMatch            bool
+	CurrentRecord               bool
+	HistoryRecord               bool
+	JobSample                   bool
+	NodeSample                  bool
+	JobEvent                    bool
+	ArrayParent                 bool
+	AccountingRecoveryAttempted bool
+	FirstAlertAt                *time.Time
+	LastAlertAt                 *time.Time
 }
 
 type alertUserCoverageCount struct {
@@ -1902,6 +1905,8 @@ func classifyAlertUserCoverageReason(item alertUserCoverageEvidence) string {
 		return "job_event_without_summary"
 	case item.ArrayParent:
 		return "array_parent_identity_candidate"
+	case item.AccountingRecoveryAttempted:
+		return "accounting_recovery_no_persistable_record"
 	default:
 		return "no_retained_record_unknown"
 	}
