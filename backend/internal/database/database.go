@@ -135,6 +135,7 @@ func migrateSchema() error {
 		&models.ExtensionShadowSupplementObservation{},
 		&models.JobCurrent{},
 		&models.JobAccountingReconciliationCursor{},
+		&models.JobAccountingAlertRecoveryAttempt{},
 		&models.JobEvent{},
 		&models.JobHistory{},
 		&models.JobHistorySample{},

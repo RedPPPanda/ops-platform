@@ -17,6 +17,9 @@
       "reconciliation_min_window_seconds": 900,
       "reconciliation_window_seconds": 3600,
       "reconciliation_windows_per_run": 2,
+      "alert_recovery_lookback_seconds": 5356800,
+      "alert_recovery_batch_size": 100,
+      "alert_recovery_retry_seconds": 21600,
       "selector_labels": [
         "site",
         "cluster"

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -117,20 +118,6 @@ func TestQueryAccountingInfoPropagatesClientError(t *testing.T) {
 	}
 }
 
-func TestAccountingSourceHasSeriesUsesSmallCountProbe(t *testing.T) {
-	response := jobmonitoring.PrometheusResponse{}
-	response.Data.Result = []jobmonitoring.PrometheusResult{{}}
-	client := &recordingPrometheusClient{queryResponses: []jobmonitoring.PrometheusResponse{{}, response}}
-	available, err := accountingSourceHasSeries(client, context.Background(), models.DataSource{}, "alpha", "acct_info", []string{"site", "cluster"})
-	if err != nil || !available {
-		t.Fatalf("available=%v err=%v", available, err)
-	}
-	want := []string{`count(acct_info{site="alpha"})`, `count(acct_info{cluster="alpha"})`}
-	if len(client.queries) != len(want) || client.queries[0] != want[0] || client.queries[1] != want[1] {
-		t.Fatalf("queries=%#v want=%#v", client.queries, want)
-	}
-}
-
 func TestAccountingLookbackQueryRecoversStaleSeries(t *testing.T) {
 	got := accountingLookbackQuery("acct_info", "acct_end", "site", "alpha", 7200, nil)
 	want := `last_over_time(acct_info{site="alpha"}[7200s]) and on(job_id) (last_over_time(acct_end{site="alpha"}[7200s]) >= time()-7200)`
@@ -148,6 +135,52 @@ func TestAccountingLookbackQuerySupportsHistoricalEvaluation(t *testing.T) {
 	want := `last_over_time(acct_info{site="alpha"}[7200s] @ 20000) and on(job_id) (last_over_time(acct_end{site="alpha"}[7200s] @ 20000) >= 12800)`
 	if got != want {
 		t.Fatalf("historical accounting query = %q, want %q", got, want)
+	}
+}
+
+func TestQueryAccountingMetricsForJobIDsUsesExactBoundedIdentityMatchers(t *testing.T) {
+	response := jobmonitoring.PrometheusResponse{}
+	response.Data.Result = []jobmonitoring.PrometheusResult{{Metric: map[string]string{"__name__": "acct_info", "job_id": "244563_11"}}}
+	client := &recordingPrometheusClient{queryResponses: []jobmonitoring.PrometheusResponse{response}}
+	metrics := map[string]string{"info": "acct_info", "end": "acct_end"}
+	got, label, err := queryAccountingMetricsForJobIDs(client, context.Background(), models.DataSource{}, "alpha", []string{"site", "cluster"}, metrics, []string{"244563_12", "244563_11"}, 5356800)
+	if err != nil {
+		t.Fatalf("queryAccountingMetricsForJobIDs() error = %v", err)
+	}
+	want := `last_over_time({__name__=~"^(acct_end|acct_info)$",site="alpha",job_id=~"^(244563_11|244563_12)$"}[5356800s])`
+	if len(client.queries) != 1 || client.queries[0] != want {
+		t.Fatalf("queries = %#v, want only identity-scoped query %q", client.queries, want)
+	}
+	if label != "site" || len(got.Data.Result) != 1 {
+		t.Fatalf("query result label=%q result=%#v", label, got.Data.Result)
+	}
+	if strings.Contains(client.queries[0], `job_id=~".*"`) || strings.Contains(client.queries[0], `job_id=~"^(244563)$"`) {
+		t.Fatalf("query widened the concrete array-task identity: %s", client.queries[0])
+	}
+}
+
+func TestAccountingRecordsFromMetricSetKeepsArrayTasksIsolatedAndRequiresEndTime(t *testing.T) {
+	samples := []PrometheusQueryResult{
+		{Metric: map[string]string{"__name__": "acct_info", "job_id": "244563_11", "state": "COMPLETED", "user": "alice"}, Value: []any{float64(100), "1"}},
+		{Metric: map[string]string{"__name__": "acct_info", "job_id": "244563_12", "state": "COMPLETED", "user": "alice"}, Value: []any{float64(100), "1"}},
+		{Metric: map[string]string{"__name__": "acct_end", "job_id": "244563_11"}, Value: []any{float64(100), "90"}},
+		{Metric: map[string]string{"__name__": "acct_alloc", "job_id": "244563_11"}, Value: []any{float64(100), "4"}},
+		{Metric: map[string]string{"__name__": "acct_alloc", "job_id": "244563_12"}, Value: []any{float64(100), "8"}},
+	}
+	records := accountingRecordsFromMetricSet(samples, map[string]string{
+		"info":          "acct_info",
+		"end":           "acct_end",
+		"allocated_cpu": "acct_alloc",
+	})
+	if len(records) != 1 {
+		t.Fatalf("records = %#v, want only the task with a matched end timestamp", records)
+	}
+	first := records["244563_11"]
+	if first == nil || first.JobID != "244563_11" || first.EndSeconds == nil || *first.EndSeconds != 90 || first.AllocatedCPU == nil || *first.AllocatedCPU != 4 {
+		t.Fatalf("task 244563_11 record = %#v", first)
+	}
+	if records["244563_12"] != nil {
+		t.Fatal("task 244563_12 without an end timestamp must not be synthesized as a history record")
 	}
 }
 

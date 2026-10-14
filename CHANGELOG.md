@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.1.24 - Unreleased
+
+### Fixed
+
+- Recover missing recent alert-linked job histories by querying only their exact Slurm job identities in bounded Prometheus batches, restoring Analysis coverage without a broad historical metric scan.
+- Throttle retries for identities whose Prometheus accounting series are not yet available, while keeping the recovery idempotent and preserving the existing observation-time reconciliation cursor.
+
 ## v1.1.23 - 2026-10-14
 
 ### Fixed

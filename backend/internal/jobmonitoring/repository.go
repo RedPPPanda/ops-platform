@@ -83,6 +83,63 @@ func (repository *Repository) FindHistories(clusterID uint, jobIDs []string) (ma
 	return result, nil
 }
 
+// FindMissingAccountingAlertJobIDs returns distinct, recent alert job identities
+// that have no retained current or historical job record. The result is bounded
+// by the caller's time window and ordered newest-first so bounded Prometheus
+// batches recover the Analysis-visible identities promptly.
+func (repository *Repository) FindMissingAccountingAlertJobIDs(clusterID uint, since time.Time, retryAfter time.Time) ([]string, error) {
+	var jobIDs []string
+	err := repository.db.Raw(`
+		SELECT ah.labels->>'job_id' AS job_id
+		FROM alert_event_histories ah
+		WHERE ah.cluster_id = ?
+			AND ah.occurred_at >= ?
+			AND ah.action IN ('firing', 'refiring')
+			AND NULLIF(ah.labels->>'job_id', '') IS NOT NULL
+			AND NOT EXISTS (
+				SELECT 1 FROM job_histories h
+				WHERE h.cluster_id = ah.cluster_id AND h.job_id = ah.labels->>'job_id'
+			)
+			AND NOT EXISTS (
+				SELECT 1 FROM job_currents c
+				WHERE c.cluster_id = ah.cluster_id AND c.job_id = ah.labels->>'job_id'
+			)
+			AND NOT EXISTS (
+				SELECT 1 FROM job_accounting_alert_recovery_attempts r
+				WHERE r.cluster_id = ah.cluster_id AND r.job_id = ah.labels->>'job_id'
+					AND r.last_attempt_at >= ?
+			)
+		GROUP BY ah.labels->>'job_id'
+		ORDER BY MAX(ah.occurred_at) DESC, ah.labels->>'job_id'
+	`, clusterID, since, retryAfter).Scan(&jobIDs).Error
+	return jobIDs, err
+}
+
+func (repository *Repository) RecordAccountingAlertRecoveryAttempt(clusterID uint, jobIDs []string, attemptedAt time.Time) error {
+	if len(jobIDs) == 0 {
+		return nil
+	}
+	rows := make([]models.JobAccountingAlertRecoveryAttempt, 0, len(jobIDs))
+	for _, jobID := range jobIDs {
+		jobID = strings.TrimSpace(jobID)
+		if jobID == "" {
+			continue
+		}
+		rows = append(rows, models.JobAccountingAlertRecoveryAttempt{ClusterID: clusterID, JobID: jobID, LastAttemptAt: attemptedAt, AttemptCount: 1})
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	return repository.db.Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "cluster_id"}, {Name: "job_id"}},
+		DoUpdates: clause.Assignments(map[string]any{
+			"last_attempt_at": attemptedAt,
+			"attempt_count":   gorm.Expr("job_accounting_alert_recovery_attempts.attempt_count + 1"),
+			"updated_at":      attemptedAt,
+		}),
+	}).CreateInBatches(&rows, 500).Error
+}
+
 func (repository *Repository) SaveArchiveBatch(batch ArchiveBatch, finalize func(*Repository) error) error {
 	return repository.db.Transaction(func(tx *gorm.DB) error {
 		transaction := NewRepository(tx)

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -31,8 +33,12 @@ func archiveAccountingJobHistories(repository *jobmonitoring.Repository, prometh
 	if !configBool(accountingConfig, "reconciliation_enabled", false) {
 		return count, nil
 	}
+	alertRecovered, err := reconcileMissingAlertAccountingJobHistories(repository, prometheus, ctx, dataSource, cluster, accountingConfig)
+	if err != nil {
+		return count + alertRecovered, err
+	}
 	reconciled, err := reconcileHistoricalAccountingJobHistories(repository, prometheus, ctx, dataSource, cluster, accountingConfig)
-	return count + reconciled, err
+	return count + alertRecovered + reconciled, err
 }
 
 func archiveAccountingJobHistoriesWindow(repository *jobmonitoring.Repository, prometheus jobmonitoring.PrometheusClient, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, accountingConfig models.JSONB, evaluationAt *time.Time) (int, error) {
@@ -84,13 +90,20 @@ func archiveAccountingJobHistoriesWindow(repository *jobmonitoring.Repository, p
 		}
 		applyAccountingNumericMetric(records, key, result.Data.Result)
 	}
+	return persistAccountingRecords(repository, ctx, cluster.ID, records)
+}
+
+func persistAccountingRecords(repository *jobmonitoring.Repository, ctx context.Context, clusterID uint, records map[string]*jobAccountingRecord) (int, error) {
+	if len(records) == 0 {
+		return 0, nil
+	}
 	jobIDs := make([]string, 0, len(records))
 	for jobID := range records {
 		if strings.TrimSpace(jobID) != "" {
 			jobIDs = append(jobIDs, jobID)
 		}
 	}
-	accountingStates, err := repository.FindAccountingStates(cluster.ID, jobIDs)
+	accountingStates, err := repository.FindAccountingStates(clusterID, jobIDs)
 	if err != nil {
 		return 0, err
 	}
@@ -107,7 +120,7 @@ func archiveAccountingJobHistoriesWindow(repository *jobmonitoring.Repository, p
 			continue
 		}
 		accountingState := accountingStates[record.JobID]
-		history, current, hasCurrent := accountingHistoryFromState(accountingState, cluster.ID, record, state)
+		history, current, hasCurrent := accountingHistoryFromState(accountingState, clusterID, record, state)
 		preparedHistory, err := prepareJobHistory(history)
 		if err != nil {
 			return count, err
@@ -134,6 +147,141 @@ func archiveAccountingJobHistoriesWindow(repository *jobmonitoring.Repository, p
 	return count, nil
 }
 
+func reconcileMissingAlertAccountingJobHistories(repository *jobmonitoring.Repository, prometheus jobmonitoring.PrometheusClient, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, accountingConfig models.JSONB) (int, error) {
+	lookbackSeconds := boundedIntConfig(accountingConfig, "alert_recovery_lookback_seconds", 62*24*60*60, 24*60*60, 90*24*60*60)
+	batchSize := boundedIntConfig(accountingConfig, "alert_recovery_batch_size", 100, 10, 300)
+	retryAfterSeconds := boundedIntConfig(accountingConfig, "alert_recovery_retry_seconds", 6*60*60, 15*60, 7*24*60*60)
+	now := time.Now()
+	jobIDs, err := repository.FindMissingAccountingAlertJobIDs(cluster.ID, now.Add(-time.Duration(lookbackSeconds)*time.Second), now.Add(-time.Duration(retryAfterSeconds)*time.Second))
+	if err != nil || len(jobIDs) == 0 {
+		return 0, err
+	}
+	metrics := accountingMetricNames(accountingConfig)
+	queryDataSource := dataSource
+	if queryDataSource.TimeoutSeconds < 30 {
+		queryDataSource.TimeoutSeconds = 30
+	}
+	total := 0
+	for start := 0; start < len(jobIDs); start += batchSize {
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
+		end := start + batchSize
+		if end > len(jobIDs) {
+			end = len(jobIDs)
+		}
+		result, _, err := queryAccountingMetricsForJobIDs(prometheus, ctx, queryDataSource, cluster.Code, configStringList(accountingConfig, "selector_labels"), metrics, jobIDs[start:end], lookbackSeconds)
+		if err != nil {
+			return total, err
+		}
+		records := accountingRecordsFromMetricSet(result.Data.Result, metrics)
+		saved, err := persistAccountingRecords(repository, ctx, cluster.ID, records)
+		total += saved
+		if err != nil {
+			return total, err
+		}
+		if err := repository.RecordAccountingAlertRecoveryAttempt(cluster.ID, jobIDs[start:end], time.Now()); err != nil {
+			return total, err
+		}
+	}
+	return total, nil
+}
+
+func accountingRecordsFromMetricSet(samples []PrometheusQueryResult, metrics map[string]string) map[string]*jobAccountingRecord {
+	byMetric := make(map[string][]PrometheusQueryResult)
+	for _, sample := range samples {
+		name := strings.TrimSpace(sample.Metric["__name__"])
+		if name != "" {
+			byMetric[name] = append(byMetric[name], sample)
+		}
+	}
+	records := accountingRecordsFromInfo(byMetric[metrics["info"]])
+	for key, metric := range metrics {
+		if key == "info" || metric == "" {
+			continue
+		}
+		applyAccountingNumericMetric(records, key, byMetric[metric])
+	}
+	for jobID, record := range records {
+		if accountingTime(record.EndSeconds) == nil {
+			delete(records, jobID)
+		}
+	}
+	return records
+}
+
+func accountingMetricNames(config models.JSONB) map[string]string {
+	return map[string]string{
+		"info":          configString(config, "info_metric", "cluster_ext_slurm_acct_job_info"),
+		"submit":        configString(config, "submit_metric", "cluster_ext_slurm_acct_job_submit_timestamp_seconds"),
+		"start":         configString(config, "start_metric", "cluster_ext_slurm_acct_job_start_timestamp_seconds"),
+		"end":           configString(config, "end_metric", "cluster_ext_slurm_acct_job_end_timestamp_seconds"),
+		"elapsed":       configString(config, "elapsed_metric", "cluster_ext_slurm_acct_job_elapsed_seconds"),
+		"allocated_cpu": configString(config, "alloc_cpus_metric", "cluster_ext_slurm_acct_job_alloc_cpus"),
+	}
+}
+
+func queryAccountingMetricsForJobIDs(prometheus jobmonitoring.PrometheusClient, ctx context.Context, dataSource models.DataSource, clusterCode string, selectorLabels []string, metrics map[string]string, jobIDs []string, lookbackSeconds int) (jobmonitoring.PrometheusResponse, string, error) {
+	if len(selectorLabels) == 0 {
+		selectorLabels = []string{"site", "cluster"}
+	}
+	metricSet := make(map[string]struct{}, len(metrics))
+	for _, metric := range metrics {
+		if metric = strings.TrimSpace(metric); metric != "" {
+			metricSet[metric] = struct{}{}
+		}
+	}
+	metricNames := make([]string, 0, len(metricSet))
+	for metric := range metricSet {
+		metricNames = append(metricNames, regexp.QuoteMeta(metric))
+	}
+	sort.Strings(metricNames)
+	if len(metricNames) == 0 || len(jobIDs) == 0 {
+		return jobmonitoring.PrometheusResponse{}, "", nil
+	}
+	jobPatterns := make([]string, 0, len(jobIDs))
+	for _, jobID := range jobIDs {
+		jobID = strings.TrimSpace(jobID)
+		if jobID != "" {
+			jobPatterns = append(jobPatterns, regexp.QuoteMeta(jobID))
+		}
+	}
+	sort.Strings(jobPatterns)
+	if len(jobPatterns) == 0 {
+		return jobmonitoring.PrometheusResponse{}, "", nil
+	}
+	selector := "^(" + strings.Join(metricNames, "|") + ")$"
+	jobSelector := "^(" + strings.Join(jobPatterns, "|") + ")$"
+	last := jobmonitoring.PrometheusResponse{}
+	for _, label := range selectorLabels {
+		label = strings.TrimSpace(label)
+		if label == "" {
+			continue
+		}
+		query := fmt.Sprintf(`last_over_time({__name__=~"%s",%s="%s",job_id=~"%s"}[%ds])`, selector, label, escapePrometheusLabelValue(clusterCode), jobSelector, lookbackSeconds)
+		result, err := prometheus.Query(ctx, dataSource, query)
+		if err != nil {
+			return result, label, err
+		}
+		if len(result.Data.Result) > 0 {
+			return result, label, nil
+		}
+		last = result
+	}
+	return last, strings.TrimSpace(selectorLabels[0]), nil
+}
+
+func boundedIntConfig(config models.JSONB, key string, fallback int, minimum int, maximum int) int {
+	value := configInt(config, key, fallback)
+	if value < minimum {
+		return minimum
+	}
+	if value > maximum {
+		return maximum
+	}
+	return value
+}
+
 func reconcileHistoricalAccountingJobHistories(repository *jobmonitoring.Repository, prometheus jobmonitoring.PrometheusClient, ctx context.Context, dataSource models.DataSource, cluster models.Cluster, accountingConfig models.JSONB) (int, error) {
 	now := time.Now().UTC().Truncate(time.Minute)
 	infoMetric := configString(accountingConfig, "info_metric", "cluster_ext_slurm_acct_job_info")
@@ -146,9 +294,6 @@ func reconcileHistoricalAccountingJobHistories(repository *jobmonitoring.Reposit
 		return 0, err
 	}
 	if !sourceAvailable {
-		// Do not consume reconciliation windows while the accounting exporter is
-		// absent for this cluster. Once the source appears, the same cursor is
-		// retried and the configured lookback can still be recovered.
 		return 0, nil
 	}
 	lookbackSeconds := configInt(accountingConfig, "reconciliation_lookback_seconds", 14*24*60*60)

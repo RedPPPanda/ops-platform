@@ -12,6 +12,19 @@ type JobAccountingReconciliationCursor struct {
 	UpdatedAt     time.Time  `json:"updated_at"`
 }
 
+// JobAccountingAlertRecoveryAttempt throttles retries for alert-linked jobs
+// whose accounting series are not yet available in Prometheus. This keeps
+// missing historical sources from being queried on every archive run.
+type JobAccountingAlertRecoveryAttempt struct {
+	ID            uint      `gorm:"primaryKey" json:"id"`
+	ClusterID     uint      `gorm:"not null;uniqueIndex:idx_job_accounting_alert_recovery_cluster_job,priority:1" json:"cluster_id"`
+	JobID         string    `gorm:"size:160;not null;uniqueIndex:idx_job_accounting_alert_recovery_cluster_job,priority:2" json:"job_id"`
+	LastAttemptAt time.Time `gorm:"not null;index" json:"last_attempt_at"`
+	AttemptCount  uint      `gorm:"not null;default:1" json:"attempt_count"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
 type JobCurrent struct {
 	ID              uint       `gorm:"primaryKey" json:"id"`
 	ClusterID       uint       `gorm:"not null;uniqueIndex:idx_job_current_cluster_job;index" json:"cluster_id"`
