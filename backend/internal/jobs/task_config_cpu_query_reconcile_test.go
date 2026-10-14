@@ -70,7 +70,13 @@ func TestReconcileLegacyJobHistoryBackfillPreservesCustomQueries(t *testing.T) {
 		"key":  "job_history_backfill",
 		"type": "job_history_backfill",
 		"config": map[string]any{"backfill": map[string]any{
-			"job_metrics": []any{map[string]any{"key": "cpu", "query": "user_custom_cpu_query"}},
+			"job_metrics": []any{
+				map[string]any{"key": "cpu", "query": "user_custom_cpu_query"},
+				map[string]any{"key": "cpu_raw_rate", "query": `sum by (job_id) (rate(node_ext_slurm_job_cpu_seconds_total{site="$cluster",job_id="$job_id"}[$rate_window]))`},
+			},
+			"node_metrics": []any{
+				map[string]any{"key": "cpu_raw_rate", "query": `sum by (node) (label_replace(rate(node_ext_slurm_job_cpu_seconds_total{site="$cluster",job_id="$job_id"}[$rate_window]), "node", "$1", "instance", "([^:]+).*"))`},
+			},
 		}},
 	}
 	original, err := json.Marshal(fixture)
