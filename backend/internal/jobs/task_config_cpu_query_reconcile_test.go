@@ -16,11 +16,11 @@ func TestReconcileLegacyJobHistoryBackfillCPUQueries(t *testing.T) {
 			"enabled": true,
 			"backfill": map[string]any{
 				"job_metrics": []any{
-					map[string]any{"key": "cpu", "query": previousJobHistoryBackfillCPUQuery},
+					map[string]any{"key": "cpu", "query": previousRateJobHistoryBackfillCPUQuery},
 					map[string]any{"key": "memory", "query": "custom_memory_query"},
 				},
 				"node_metrics": []any{
-					map[string]any{"key": "cpu", "query": previousJobHistoryBackfillNodeCPUQuery},
+					map[string]any{"key": "cpu", "query": previousRateJobHistoryBackfillNodeCPUQuery},
 					map[string]any{"key": "gpu", "query": "custom_gpu_query"},
 				},
 			},
@@ -43,14 +43,14 @@ func TestReconcileLegacyJobHistoryBackfillCPUQueries(t *testing.T) {
 	backfill := config["backfill"].(map[string]any)
 	jobMetrics := backfill["job_metrics"].([]any)
 	if query := jobMetrics[0].(map[string]any)["query"]; query != defaultJobHistoryBackfillCPUQuery {
-		t.Fatalf("job CPU query = %v, want migrated counter-rate query", query)
+		t.Fatalf("job CPU query = %v, want migrated reset-tolerant deriv query", query)
 	}
 	if query := jobMetrics[1].(map[string]any)["query"]; query != "custom_memory_query" {
 		t.Fatalf("unrelated memory query changed: %v", query)
 	}
 	nodeMetrics := backfill["node_metrics"].([]any)
 	if query := nodeMetrics[0].(map[string]any)["query"]; query != defaultJobHistoryBackfillNodeCPUQuery {
-		t.Fatalf("node CPU query = %v, want migrated counter-rate query", query)
+		t.Fatalf("node CPU query = %v, want migrated reset-tolerant deriv query", query)
 	}
 	if query := nodeMetrics[1].(map[string]any)["query"]; query != "custom_gpu_query" {
 		t.Fatalf("unrelated GPU query changed: %v", query)
@@ -87,7 +87,7 @@ func TestReconcileLegacyJobHistoryBackfillIgnoresOtherTasks(t *testing.T) {
 	document := map[string]any{
 		"key": "other_task", "type": "job_history_backfill",
 		"config": map[string]any{"backfill": map[string]any{
-			"job_metrics": []any{map[string]any{"key": "cpu", "query": previousJobHistoryBackfillCPUQuery}},
+			"job_metrics": []any{map[string]any{"key": "cpu", "query": previousRateJobHistoryBackfillCPUQuery}},
 		}},
 	}
 	original, err := json.Marshal(document)
@@ -111,7 +111,7 @@ func TestScheduledTaskLoaderPersistsExactBackfillCPUQueryMigration(t *testing.T)
 		"key": "job_history_backfill", "name": "backfill", "type": "job_history_backfill", "enabled": true,
 		"interval_seconds": 300,
 		"config": map[string]any{"backfill": map[string]any{
-			"job_metrics": []any{map[string]any{"key": "cpu", "query": previousJobHistoryBackfillCPUQuery}},
+			"job_metrics": []any{map[string]any{"key": "cpu", "query": previousRateJobHistoryBackfillCPUQuery}},
 		}},
 	}
 	data, err := json.MarshalIndent(fixture, "", "  ")
@@ -136,7 +136,7 @@ func TestScheduledTaskLoaderPersistsExactBackfillCPUQueryMigration(t *testing.T)
 	backfill := persisted["config"].(map[string]any)["backfill"].(map[string]any)
 	query := backfill["job_metrics"].([]any)[0].(map[string]any)["query"]
 	if query != defaultJobHistoryBackfillCPUQuery {
-		t.Fatalf("persisted CPU query = %v, want rate-based default", query)
+		t.Fatalf("persisted CPU query = %v, want reset-tolerant deriv default", query)
 	}
 	if _, err := loadScheduledTaskPackageFile(); err != nil {
 		t.Fatalf("second load task package: %v", err)

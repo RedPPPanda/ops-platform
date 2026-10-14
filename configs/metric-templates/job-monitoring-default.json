@@ -44,7 +44,7 @@
             "type": "stat",
             "unit": "cores",
             "node_label": "instance",
-            "query": "sum by (instance) (clamp_min(rate(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\",job_id=\"$job_id\"}[$rate_window]), 0) or clamp_min(rate(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\",array_display_id=\"$job_id\"}[$rate_window]), 0))"
+            "query": "sum by (instance) (clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\",job_id=\"$job_id\"}[$rate_window]), 0) or clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\",array_display_id=\"$job_id\"}[$rate_window]), 0))"
           },
           {
             "key": "job_node_cpus_allocated",

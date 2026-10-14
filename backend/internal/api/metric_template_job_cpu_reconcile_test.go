@@ -103,11 +103,11 @@ func TestJobMonitoringNodeCPUReconciliationPreservesUnrelatedTemplates(t *testin
 	}
 }
 
-func TestJobMonitoringDetailCPUQueryMigratesExactDefaultToRate(t *testing.T) {
+func TestJobMonitoringDetailCPUQueryMigratesExactRateDefaultToDeriv(t *testing.T) {
 	data, err := json.Marshal(map[string]any{
 		"key": defaultJobMonitoringTemplateKey, "type": "job_panel", "enabled": true,
 		"config": map[string]any{"job_monitoring": map[string]any{"node_detail": map[string]any{"queries": []any{
-			map[string]any{"key": "job_node_cpu_cores", "title": "作业 CPU", "query": previousJobNodeCPUQuery},
+			map[string]any{"key": "job_node_cpu_cores", "title": "作业 CPU", "query": previousRateJobNodeCPUQuery},
 			map[string]any{"key": "unrelated", "query": "keep_me"},
 		}}}},
 	})
@@ -125,7 +125,7 @@ func TestJobMonitoringDetailCPUQueryMigratesExactDefaultToRate(t *testing.T) {
 	jobMonitoring := document["config"].(map[string]any)["job_monitoring"].(map[string]any)
 	queries := jobMonitoring["node_detail"].(map[string]any)["queries"].([]any)
 	if got := queries[0].(map[string]any)["query"]; got != defaultJobNodeCPUQuery {
-		t.Fatalf("job node CPU query = %v, want counter-rate query", got)
+		t.Fatalf("job node CPU query = %v, want reset-tolerant deriv query", got)
 	}
 	if got := queries[1].(map[string]any)["query"]; got != "keep_me" {
 		t.Fatalf("unrelated query changed: %v", got)

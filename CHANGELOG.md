@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.21 - Unreleased
+
+### Fixed
+
+- Prevent false Job CPU spikes when the Slurm CPU-seconds series drops to a non-zero baseline; restore reset-tolerant `deriv()` defaults for live, node-detail, cluster, and backfill queries, and migrate only exact shipped rate-based defaults while preserving custom queries.
+
 ## v1.1.20 - Unreleased
 
 ### Fixed

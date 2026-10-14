@@ -7,15 +7,15 @@ import (
 )
 
 const (
-	previousJobHistoryBackfillCPUQuery     = `sum by (job_id) (clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site="$cluster",job_id="$job_id"}[$rate_window]), 0))`
-	defaultJobHistoryBackfillCPUQuery      = `sum by (job_id) (clamp_min(rate(node_ext_slurm_job_cpu_seconds_total{site="$cluster",job_id="$job_id"}[$rate_window]), 0))`
-	previousJobHistoryBackfillNodeCPUQuery = `sum by (node) (label_replace(clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site="$cluster",job_id="$job_id"}[$rate_window]), 0), "node", "$1", "instance", "([^:]+).*"))`
-	defaultJobHistoryBackfillNodeCPUQuery  = `sum by (node) (label_replace(clamp_min(rate(node_ext_slurm_job_cpu_seconds_total{site="$cluster",job_id="$job_id"}[$rate_window]), 0), "node", "$1", "instance", "([^:]+).*"))`
+	previousRateJobHistoryBackfillCPUQuery     = `sum by (job_id) (clamp_min(rate(node_ext_slurm_job_cpu_seconds_total{site="$cluster",job_id="$job_id"}[$rate_window]), 0))`
+	defaultJobHistoryBackfillCPUQuery          = `sum by (job_id) (clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site="$cluster",job_id="$job_id"}[$rate_window]), 0))`
+	previousRateJobHistoryBackfillNodeCPUQuery = `sum by (node) (label_replace(clamp_min(rate(node_ext_slurm_job_cpu_seconds_total{site="$cluster",job_id="$job_id"}[$rate_window]), 0), "node", "$1", "instance", "([^:]+).*"))`
+	defaultJobHistoryBackfillNodeCPUQuery      = `sum by (node) (label_replace(clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site="$cluster",job_id="$job_id"}[$rate_window]), 0), "node", "$1", "instance", "([^:]+).*"))`
 )
 
 // reconcileLegacyJobHistoryBackfillCPUQueries changes only exact shipped
-// deriv-based CPU counter queries. Any customized query and all unrelated task
-// fields are preserved.
+// rate-based CPU queries that predate the reset-tolerant deriv default. Any
+// customized query and all unrelated task fields are preserved.
 func reconcileLegacyJobHistoryBackfillCPUQueries(data []byte) ([]byte, bool, error) {
 	var document map[string]any
 	decoder := json.NewDecoder(bytes.NewReader(data))
@@ -34,8 +34,8 @@ func reconcileLegacyJobHistoryBackfillCPUQueries(data []byte) ([]byte, bool, err
 	if !ok {
 		return data, false, nil
 	}
-	changed := reconcileBackfillCPUQueryList(backfill, "job_metrics", previousJobHistoryBackfillCPUQuery, defaultJobHistoryBackfillCPUQuery)
-	changed = reconcileBackfillCPUQueryList(backfill, "node_metrics", previousJobHistoryBackfillNodeCPUQuery, defaultJobHistoryBackfillNodeCPUQuery) || changed
+	changed := reconcileBackfillCPUQueryList(backfill, "job_metrics", previousRateJobHistoryBackfillCPUQuery, defaultJobHistoryBackfillCPUQuery)
+	changed = reconcileBackfillCPUQueryList(backfill, "node_metrics", previousRateJobHistoryBackfillNodeCPUQuery, defaultJobHistoryBackfillNodeCPUQuery) || changed
 	if !changed {
 		return data, false, nil
 	}

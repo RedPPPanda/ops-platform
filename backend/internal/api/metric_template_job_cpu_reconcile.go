@@ -13,14 +13,14 @@ const (
 	defaultJobMonitoringTemplateKey = "job-monitoring-default"
 	defaultNodeCPUUsageQuery        = `node_ext_node_cpu_usage_ratio{site="$cluster",instance=~"$node_regex:.*"} * 100`
 	legacyNodeCPUUsageQuery         = defaultNodeCPUUsageQuery
-	previousJobNodeCPUQuery         = `sum by (instance) (clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site="$cluster",job_id="$job_id"}[$rate_window]), 0) or clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site="$cluster",array_display_id="$job_id"}[$rate_window]), 0))`
-	defaultJobNodeCPUQuery          = `sum by (instance) (clamp_min(rate(node_ext_slurm_job_cpu_seconds_total{site="$cluster",job_id="$job_id"}[$rate_window]), 0) or clamp_min(rate(node_ext_slurm_job_cpu_seconds_total{site="$cluster",array_display_id="$job_id"}[$rate_window]), 0))`
+	previousRateJobNodeCPUQuery     = `sum by (instance) (clamp_min(rate(node_ext_slurm_job_cpu_seconds_total{site="$cluster",job_id="$job_id"}[$rate_window]), 0) or clamp_min(rate(node_ext_slurm_job_cpu_seconds_total{site="$cluster",array_display_id="$job_id"}[$rate_window]), 0))`
+	defaultJobNodeCPUQuery          = `sum by (instance) (clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site="$cluster",job_id="$job_id"}[$rate_window]), 0) or clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site="$cluster",array_display_id="$job_id"}[$rate_window]), 0))`
 )
 
-// reconcileDefaultJobMonitoringCPUQuery migrates only the exact platform
-// default node CPU panel's stale cache preference. The supported Prometheus
-// query remains unchanged; user-edited queries or cache settings are preserved.
-// It runs before the template is projected.
+// reconcileDefaultJobMonitoringCPUQuery migrates only exact shipped defaults
+// in the Job Monitoring node-detail panel: the prior rate-based job CPU query
+// and stale node-CPU cache preference. User-edited queries or cache settings
+// are preserved. It runs before the template is projected.
 func reconcileDefaultJobMonitoringCPUQuery() (int, error) {
 	dir, err := config.ResolveConfigDir("metric-templates")
 	if err != nil {
@@ -64,7 +64,7 @@ func reconcileJobMonitoringCPUQueryJSON(data []byte) ([]byte, int, error) {
 		}
 		switch rawJSONString(query["key"]) {
 		case "job_node_cpu_cores":
-			if rawJSONString(query["query"]) != previousJobNodeCPUQuery {
+			if rawJSONString(query["query"]) != previousRateJobNodeCPUQuery {
 				continue
 			}
 			query["query"], _ = json.Marshal(defaultJobNodeCPUQuery)

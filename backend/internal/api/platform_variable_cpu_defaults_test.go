@@ -33,8 +33,8 @@ func TestPublicJobCPUDefaultsUseSupportedMetric(t *testing.T) {
 	if got := configString(jobCPU.Config, "query", ""); got != defaultJobCPUQuery {
 		t.Fatalf("job.query.cpu default = %q, want %q", got, defaultJobCPUQuery)
 	}
-	if strings.Contains(configString(jobCPU.Config, "query", ""), "deriv(") {
-		t.Fatal("CPU-seconds counter default must use rate rather than deriv")
+	if !strings.Contains(configString(jobCPU.Config, "query", ""), "deriv(") || strings.Contains(configString(jobCPU.Config, "query", ""), "rate(") {
+		t.Fatal("CPU-seconds default must use reset-tolerant deriv rather than rate")
 	}
 
 	clusterCPU, ok := byKey["job.cluster.cpu_usage_cores"]
@@ -89,29 +89,36 @@ func TestReconcileLegacyJobMonitoringCPUQuery(t *testing.T) {
 		t.Fatalf("legacy metric query was not reconciled to the supported job metric: %#v", oldMetric)
 	}
 
-	derivDefaults := []PlatformVariableRequest{
+	rateDefaults := []PlatformVariableRequest{
 		{Key: "job.query.cpu", Config: models.JSONB{"query": previousDefaultJobCPUQuery}},
 		{Key: "job.cluster.cpu_usage_cores", Config: models.JSONB{"query": previousDefaultClusterCPUQuery, "node_query": previousDefaultClusterNodeCPUQuery}},
 		{Key: "custom.cpu", Config: models.JSONB{"query": "user_custom_query"}},
 	}
-	derivDefaults, changed = reconcileLegacyJobMonitoringCPUQuery(derivDefaults)
+	rateDefaults, changed = reconcileLegacyJobMonitoringCPUQuery(rateDefaults)
 	if !changed {
-		t.Fatal("expected exact shipped deriv defaults to migrate to rate")
+		t.Fatal("expected exact shipped rate defaults to migrate to deriv")
 	}
-	if got := configString(derivDefaults[0].Config, "query", ""); got != defaultJobCPUQuery {
-		t.Fatalf("job CPU query = %q, want rate default", got)
+	if got := configString(rateDefaults[0].Config, "query", ""); got != defaultJobCPUQuery {
+		t.Fatalf("job CPU query = %q, want deriv default", got)
 	}
-	if got := configString(derivDefaults[1].Config, "query", ""); got != defaultClusterCPUQuery {
-		t.Fatalf("cluster CPU query = %q, want rate default", got)
+	if got := configString(rateDefaults[1].Config, "query", ""); got != defaultClusterCPUQuery {
+		t.Fatalf("cluster CPU query = %q, want deriv default", got)
 	}
-	if got := configString(derivDefaults[1].Config, "node_query", ""); got != defaultClusterNodeCPUQuery {
-		t.Fatalf("cluster node query = %q, want rate default", got)
+	if got := configString(rateDefaults[1].Config, "node_query", ""); got != defaultClusterNodeCPUQuery {
+		t.Fatalf("cluster node query = %q, want deriv default", got)
 	}
-	if got := configString(derivDefaults[2].Config, "query", ""); got != "user_custom_query" {
+	if got := configString(rateDefaults[2].Config, "query", ""); got != "user_custom_query" {
 		t.Fatalf("user CPU override changed: %q", got)
 	}
-	secondPass, changed = reconcileLegacyJobMonitoringCPUQuery(derivDefaults)
+	secondPass, changed = reconcileLegacyJobMonitoringCPUQuery(rateDefaults)
 	if changed || configString(secondPass[0].Config, "query", "") != defaultJobCPUQuery {
-		t.Fatalf("rate migration is not idempotent: changed=%v config=%#v", changed, secondPass[0].Config)
+		t.Fatalf("CPU migration is not idempotent: changed=%v config=%#v", changed, secondPass[0].Config)
+	}
+	currentDefaults := []PlatformVariableRequest{
+		{Key: "job.query.cpu", Config: models.JSONB{"query": defaultJobCPUQuery}},
+		{Key: "job.cluster.cpu_usage_cores", Config: models.JSONB{"query": defaultClusterCPUQuery, "node_query": defaultClusterNodeCPUQuery}},
+	}
+	if unchanged, changed := reconcileLegacyJobMonitoringCPUQuery(currentDefaults); changed || configString(unchanged[0].Config, "query", "") != defaultJobCPUQuery {
+		t.Fatalf("current deriv defaults should remain unchanged: changed=%v config=%#v", changed, unchanged)
 	}
 }

@@ -26,7 +26,7 @@
       "job_metrics": [
         {
           "key": "cpu",
-          "query": "sum by (job_id) (clamp_min(rate(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\",job_id=\"$job_id\"}[$rate_window]), 0))"
+          "query": "sum by (job_id) (clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\",job_id=\"$job_id\"}[$rate_window]), 0))"
         },
         {
           "key": "memory",
@@ -95,7 +95,7 @@
       "node_metrics": [
         {
           "key": "cpu",
-          "query": "sum by (node) (label_replace(clamp_min(rate(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\",job_id=\"$job_id\"}[$rate_window]), 0), \"node\", \"$1\", \"instance\", \"([^:]+).*\"))"
+          "query": "sum by (node) (label_replace(clamp_min(deriv(node_ext_slurm_job_cpu_seconds_total{site=\"$cluster\",job_id=\"$job_id\"}[$rate_window]), 0), \"node\", \"$1\", \"instance\", \"([^:]+).*\"))"
         },
         {
           "key": "memory",
