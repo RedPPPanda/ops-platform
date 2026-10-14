@@ -20,6 +20,20 @@ func TestRenderJobNodeDetailQueryExpandsNodeVariables(t *testing.T) {
 	}
 }
 
+func TestRenderJobNodeDetailQueryGroupsMultipleNodeRegexBeforePortSuffix(t *testing.T) {
+	config := jobMetricConfig{}
+	rows := []JobNodeDetailRow{
+		{Name: "anode054", Node: models.Node{Hostname: "anode054"}},
+		{Name: "anode073", Node: models.Node{Hostname: "anode073"}},
+	}
+
+	rendered := renderJobNodeDetailQuery(`node_cpu{site="$cluster",instance=~"$node_regex:.*"} * 100`, "hanhai25", config, "281167", rows)
+	want := `instance=~"(anode054|anode073):.*"`
+	if !strings.Contains(rendered, want) {
+		t.Fatalf("multi-node selector %q does not contain grouped alternatives %q", rendered, want)
+	}
+}
+
 func TestRenderJobNodeDetailQueryUsesArrayTaskAllocationIdentity(t *testing.T) {
 	config := jobMetricConfig{}
 	query := `cluster_ext_slurm_job_node_cpus_allocated{array_job_id="$array_job_id",array_task_id="$array_task_id"}`

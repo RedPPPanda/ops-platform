@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.23 - Unreleased
+
+### Fixed
+
+- Group multi-node hostname alternatives before appending Prometheus instance-port matchers, so Job Node Context returns node metrics for every allocated node.
+
 ## v1.1.22 - 2026-10-14
 
 ### Fixed

@@ -63,7 +63,13 @@ func jobNodeDetailRegex(rows []JobNodeDetailRow) string {
 	if len(items) == 0 {
 		return ".*"
 	}
-	return strings.Join(items, "|")
+	if len(items) == 1 {
+		return items[0]
+	}
+	// Keep the hostname alternatives grouped. Templates commonly append a
+	// port suffix (for example, "$node_regex:.*"); without grouping that
+	// suffix applies only to the final alternative.
+	return "(" + strings.Join(items, "|") + ")"
 }
 
 func jobNodeDetailRowIndex(rows []JobNodeDetailRow, relation JobMonitoringNodeRelationConfig) map[string]int {
