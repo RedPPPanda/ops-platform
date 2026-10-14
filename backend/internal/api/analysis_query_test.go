@@ -75,6 +75,58 @@ func TestAlertEffectAnalysisIncludesCoverageReasonPanel(t *testing.T) {
 	}
 }
 
+func TestClassifyAlertUserCoverageReasonPriority(t *testing.T) {
+	tests := []struct {
+		name string
+		item alertUserCoverageEvidence
+		want string
+	}{
+		{name: "missing user takes precedence", item: alertUserCoverageEvidence{Username: "-", CurrentRecord: true}, want: "user_identity_missing"},
+		{name: "matching record outside window", item: alertUserCoverageEvidence{Username: "alice", CurrentUserMatch: true, HistoryRecord: true}, want: "record_outside_selected_window"},
+		{name: "same job different user", item: alertUserCoverageEvidence{Username: "alice", CurrentRecord: true, JobSample: true}, want: "job_id_present_user_mismatch"},
+		{name: "job sample before node sample", item: alertUserCoverageEvidence{Username: "alice", JobSample: true, NodeSample: true}, want: "job_sample_without_summary"},
+		{name: "node sample before event", item: alertUserCoverageEvidence{Username: "alice", NodeSample: true, JobEvent: true}, want: "node_sample_without_job_summary"},
+		{name: "event before array parent", item: alertUserCoverageEvidence{Username: "alice", JobEvent: true, ArrayParent: true}, want: "job_event_without_summary"},
+		{name: "array parent candidate", item: alertUserCoverageEvidence{Username: "alice", ArrayParent: true}, want: "array_parent_identity_candidate"},
+		{name: "unknown when no retained evidence", item: alertUserCoverageEvidence{Username: "alice"}, want: "no_retained_record_unknown"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := classifyAlertUserCoverageReason(test.item); got != test.want {
+				t.Fatalf("classifyAlertUserCoverageReason() = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestAggregateAlertUserCoverageReasons(t *testing.T) {
+	first := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	last := first.Add(2 * time.Hour)
+	rows := []alertUserCoverageEvidence{
+		{Period: "current", Username: "alice", JobID: "101", FirstAlertAt: &first, LastAlertAt: &first},
+		{Period: "current", Username: "alice", JobID: "102", FirstAlertAt: &last, LastAlertAt: &last},
+		{Period: "current", Username: "bob", JobID: "102", JobSample: true, FirstAlertAt: &first, LastAlertAt: &last},
+		{Period: "previous", Username: "-", JobID: "103", FirstAlertAt: &first, LastAlertAt: &first},
+	}
+
+	got := aggregateAlertUserCoverageReasons(rows)
+	if len(got) != 3 {
+		t.Fatalf("aggregate returned %d buckets, want 3: %#v", len(got), got)
+	}
+	if got[0].Period != "current" || got[0].Reason != "no_retained_record_unknown" || got[0].Pairs != 2 || got[0].Jobs != 2 || got[0].Users != 1 || got[0].Percentage != 66.67 {
+		t.Fatalf("unexpected current unknown bucket: %#v", got[0])
+	}
+	if got[1].Reason != "job_sample_without_summary" || got[1].Percentage != 33.33 {
+		t.Fatalf("unexpected current sample bucket: %#v", got[1])
+	}
+	if got[2].Period != "previous" || got[2].Reason != "user_identity_missing" || got[2].Users != 0 || got[2].Percentage != 100 {
+		t.Fatalf("unexpected previous bucket: %#v", got[2])
+	}
+	if got[0].FirstAlertAt == nil || !got[0].FirstAlertAt.Equal(first) || got[0].LastAlertAt == nil || !got[0].LastAlertAt.Equal(last) {
+		t.Fatalf("unexpected alert time bounds: %#v", got[0])
+	}
+}
+
 func TestAnalysisDashboardPanelErrorsAreNotKeptInLongCache(t *testing.T) {
 	if !analysisDashboardHasPanelErrors(AnalysisDashboardResponse{Panels: []AnalysisPanelResult{{Status: " error "}}}) {
 		t.Fatal("error panel should invalidate a long-lived cached dashboard")

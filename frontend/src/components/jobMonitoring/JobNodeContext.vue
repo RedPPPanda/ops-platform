@@ -8,6 +8,7 @@
             {{ resolveResult?.matched_nodes?.length || 0 }} / {{ resolveResult?.requested_nodes?.length || nodeNames.length }} 个节点已匹配资产
             <span v-if="resolveResult?.source_variable">，来源 {{ resolveResult.source_variable }}</span>
           </div>
+          <div class="node-context-cpu-note">作业 CPU 占比按该作业分配核数计算；整机 CPU 利用率按节点全部逻辑核数计算，包含其他作业和系统进程。</div>
         </div>
         <el-button size="small" :loading="loading" @click="loadData">刷新</el-button>
       </div>
@@ -33,7 +34,7 @@
         <el-table-column
           v-for="column in detailColumns"
           :key="column.key"
-          :label="column.title || column.key"
+          :label="detailColumnLabel(column)"
           :width="column.width"
           :min-width="column.min_width || 90"
           show-overflow-tooltip
@@ -101,6 +102,16 @@ const detailColumns = computed(() => {
 function filterDetailColumnsForContext(columns: JobNodeDetailColumn[]) {
   if (!props.readonly) return columns
   return columns.filter((column) => column.key !== 'job_node_allocation_estimated')
+}
+
+function detailColumnLabel(column: JobNodeDetailColumn) {
+  const semanticLabels: Record<string, string> = {
+    job_node_cpu_cores: '作业 CPU (核)',
+    job_node_cpus_allocated: '作业分配 CPU (核)',
+    job_node_cpu_percent: '占该作业分配 CPU (%)',
+    node_cpu_usage: '整机 CPU 使用率 (%)',
+  }
+  return semanticLabels[column.key] || column.title || column.key
 }
 
 async function loadData() {
@@ -203,6 +214,12 @@ onMounted(loadData)
 }
 
 .node-context-meta {
+  margin-top: 4px;
+  color: var(--ops-text-muted);
+  font-size: 12px;
+}
+
+.node-context-cpu-note {
   margin-top: 4px;
   color: var(--ops-text-muted);
   font-size: 12px;

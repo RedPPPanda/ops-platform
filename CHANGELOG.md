@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.1.22 - Unreleased
+
+### Fixed
+
+- Reduce cold-cache latency in alert user-coverage diagnostics by classifying missing alert/job pairs through candidate-scoped evidence sets while preserving the existing reason priority and counts.
+- Clarify Job Monitoring CPU semantics: job CPU shares are relative to job allocation, while node CPU utilization is whole-node load; compact empty Analysis panels to avoid oversized whitespace.
+
 ## v1.1.21 - 2026-10-14
 
 ### Fixed

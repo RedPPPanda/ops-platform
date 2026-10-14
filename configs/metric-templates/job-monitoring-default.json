@@ -73,7 +73,7 @@
           },
           {
             "key": "node_cpu_usage",
-            "title": "节点 CPU",
+            "title": "整机 CPU 使用率",
             "type": "stat",
             "unit": "%",
             "node_label": "instance",
@@ -138,7 +138,7 @@
         "derived_fields": [
           {
             "key": "job_node_cpu_percent",
-            "title": "作业节点利用率",
+            "title": "占该作业分配 CPU (%)",
             "type": "expression",
             "unit": "%",
             "expression": "job_node_cpu_cores / job_node_cpus_allocated * 100"
@@ -165,7 +165,7 @@
           },
           {
             "key": "job_node_cpu_percent",
-            "title": "作业节点利用率",
+            "title": "占该作业分配 CPU (%)",
             "unit": "%",
             "width": 125
           },
@@ -183,7 +183,7 @@
           },
           {
             "key": "node_cpu_usage",
-            "title": "节点 CPU",
+            "title": "整机 CPU 使用率",
             "unit": "%",
             "width": 95
           },
